@@ -191,6 +191,16 @@ def day_parameters(cfg) -> float:
     return float(blocks + head + critic)
 
 
+def _shaped(preset: Optional[str], cfg):
+    """``cfg`` where it has the brain's dimensions, else ``preset``'s own config (a caller that knows
+    only the donor, as the console's demo: its day step counted for the preset), else None."""
+    if cfg is not None and hasattr(cfg, "memory_dim") and hasattr(cfg, "model_dim"):
+        return cfg
+    from ..config import PRESETS, Config, apply_preset
+
+    return apply_preset(Config(), preset) if preset in PRESETS else None
+
+
 def day_cost(cfg, factor: float = 1.0, reference: Optional[dict] = None) -> Dict[str, float]:
     """The day learning's step for ``cfg``'s brain on a CPU ``factor`` times the reference's
     (``cpu_factor``; a card's: its moment's ratio to the reference's): the reference's stages
@@ -764,7 +774,8 @@ def estimate_for(preset: str, cfg, path: str, cpu: Dict[str, object], card: Opti
     moment = float(ref["moment"]) / factor
     how = "estimated" + (", scaled by size from a measured brain" if ref.get("scaled") else "")
     # The day learning's step runs on the CPU on both paths: its groups are not the offload's units.
-    day = day_cost(cfg, factor) if cfg is not None else None
+    shaped = _shaped(preset, cfg)
+    day = day_cost(shaped, factor) if shaped is not None else None
     if path == "cpu":
         return with_day(Speed("cpu", moment, moment * ratio, how,
                               f"the reference CPU's measurement scaled by cores, clock and vector width "
@@ -915,7 +926,8 @@ def gpu_estimate(preset: str, cfg, trainable: float, tflops: float, where: str) 
     rate = float(ref["unit_gflop"]) / max(float(ref["units"]), 1e-9)          # GFLOP/s the CPU reached
     total = float(ref["unit_gflop"]) + (float(ref["moment"]) - float(ref["units"])) * rate
     moment = total / (tflops * 1e3 * GPU_EFFICIENCY) + LAUNCH_SECONDS
-    day = day_cost(cfg, float(ref["moment"]) / moment) if cfg is not None else None
+    shaped = _shaped(preset, cfg)
+    day = day_cost(shaped, float(ref["moment"]) / moment) if shaped is not None else None
     return with_day(Speed(where, moment, moment * float(REFERENCE["night_ratio"]), "estimated",
                           f"its arithmetic ({total:,.0f} GFLOP a moment) at {GPU_EFFICIENCY:.0%} of {tflops:,.0f} "
                           f"bf16 TFLOPS"), day)
