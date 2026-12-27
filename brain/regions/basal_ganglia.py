@@ -110,10 +110,13 @@ class BasalGanglia(nn.Module):
                 self.option_query = nn.Linear(dim, self.scale_width)
                 self.option_key = nn.Linear(cfg.model_dim, self.scale_width)
             # What each option relieves of each felt need (the hypothalamus's ``NEEDS``): zero at
-            # first, learnt from what going for it was worth with that need unmet.
+            # first, learnt from what going for it was worth with that need unmet. Made on a
+            # generator of its own too: a layer's construction draws its first weights even when
+            # they are then zeroed, and drawn from the brain's own it shifted every weight after it.
             from .hypothalamus import NEEDS
 
-            self.option_relief = nn.Linear(cfg.model_dim, len(NEEDS))
+            with torch.random.fork_rng(devices=[]):
+                self.option_relief = nn.Linear(cfg.model_dim, len(NEEDS))
             nn.init.zeros_(self.option_relief.weight)
             nn.init.zeros_(self.option_relief.bias)
         # <<< the body's choice
