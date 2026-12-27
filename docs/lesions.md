@@ -168,6 +168,9 @@ Three choices in this table need a reason:
     striatum is where the learning happens. The step and the number of steps were chosen from
     round four's sweep, on a brain trained on the same code before this round; the study's
     numbers below come from a brain trained after it.
+  - *Its first run* ([round five](#results-after-round-five-the-seventh-round)): exactly 0.50
+    under every lesion. Not a result about the VTA: no body in the stretch goes for anything, so
+    no value moves.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -201,6 +204,69 @@ The findings use these thresholds, set in `lesions.py`:
 | **smeared** | several parts each cost the same job |
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
+
+## Results after round five (the seventh round)
+
+Round five gave the striatum an attention over which words it heard, as they enter the
+workspace's stack (`BasalGanglia.hear`; [training.md](training.md#round-five)), and the matrix a
+new probe, `learning_stability`, added after round four's result (its rule above, committed
+before its first run). The 900-round matrix is one seed, 1,429 s of training, 2.05M parameters;
+it is in the study's output, not in `img/` (`img/lesions-900.json` is still round four's).
+
+| Probe | 900, round four | 900, round five | Chance |
+|---|---|---|---|
+| `see` | **0.31** | **0.28** | 0.06 |
+| `hear` | **0.75** | **0.94** | 0.12 |
+| `read` | 0.00 | 0.21 | 0.08 |
+| `predict` | −0.14 | −0.06 | 0.00 |
+| `choose` | **1.00** | **1.00** | 0.06 |
+| `drive` | **0.04** | **0.05** | 0.00 |
+| `act` | **0.81** | **0.76** | 0.23 |
+| `feel` | **0.25** | **0.66** | 0.06 |
+| `salience` | 0.06 | 0.44 | 0.50 |
+| `monitor` | **0.76** | 0.66 | 0.50 |
+| `empathy` | **0.47** | **0.40** | 0.00 |
+| `selfother` | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.30 | 0.00 | 0.50 |
+| `selfmodel` | **0.53** | **0.53** | 0.12 |
+| `selfreport` | 0.64 | **0.68** | 0.50 |
+| `continuity` | 0.25 | 0.00 | 0.12 |
+| `agency` | **0.75** | **0.78** | 0.50 |
+| `learning` | 0.00 | 0.00 | 0.00 |
+| `learning_stability` | — | 0.50 | 0.50 |
+| `surprise` | 0.56 | **0.72** | 0.50 |
+| `gain` | 0.12 | **0.22** | 0.06 |
+
+**Own jobs at 900 rounds**: the auditory cortex (`hear`), the insula (`feel`, deficit 1.00), the
+parietal cortex (`agency`), the temporoparietal junction (`empathy`), the hypothalamus
+(`drive`), the basal ganglia (`choose`), the motor cortex (`act`). The report (`selfreport`
+0.68) and noradrenaline's rise after the unexpected (`surprise` 0.72) are above chance on this
+brain but no lesion of their parts counts. 18 of the measures' 22 expected lesion effects hold.
+
+**The policy over its mind still does not follow which situation it hears.** What the new
+route hands the striatum tells the four situations apart at 1.00 (nearest centroid, one left
+out; round four's route at 0.00), but its choice is the same for all four: thinking 0.51,
+replay 0.21-0.22, reading 0.08, asking 0.02 (hearing nothing: thinking 0.78). With the route
+silenced (its output its mean) and with the VTA silenced it is the same to two decimals.
+[training.md](training.md#round-five) says what is left: the sentences hardly differ as the
+workspace takes them in, and the policy settles on one action.
+
+**Saying how it is.** Only being glad is said truly (hungry 0.56, tired 0.64, unsure 0.80, glad
+1.00 as AUCs over 96 felt states). The body's channels reach what the default mode speaks from
+(a held-out linear read of hunger 0.97, of tiredness 0.99); Broca's area reads valence from it
+for every attribute ([training.md](training.md#round-five)).
+
+**`learning_stability` measured nothing, and neither has `learning`.** The new probe scored
+exactly 0.50 intact and under every lesion, the VTA's included, and `learning` exactly 0.00:
+on the stretch both learn from (four beings, three moments each), no body goes for anything
+(the motor cortex's target is "nothing" at all twelve moments on this brain; on round four's
+the twelve values are the same zero and do not move either). The striatum's value of "nothing" is the constant zero, so there is no value to learn,
+no error that reaches its weights, and no movement for either probe to score. `learning`'s 0.00
+in every round so far is this, not a striatum that learns nothing. This is not evidence for or
+against a job of the VTA. A stretch where the bodies go for things is needed first: twelve
+moments each have one in twelve (4 of 48). Round four's sweep (the learning running away with
+the VTA silenced, −0.29 and −70) does not reproduce on round four's brain with this round's code:
+its values are the same zero and do not move. What made them move then is not known.
 
 ## Results after round four (the sixth round)
 
