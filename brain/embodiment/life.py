@@ -920,14 +920,16 @@ class Life:
         steps: List[Dict[str, object]] = []
         # >>> epistemic: what it did with its mind last moment, and what that brings now
         # (brain/embodiment/epistemic.py)
-        chose = None
-        mind_rng = torch.Generator().manual_seed(self.rng.randrange(2**31))
+        # On a generator of its own: the life's own (what the caregiver and the room do) is drawn
+        # from exactly as before.
+        chose, mind = None, random.Random(0x5EED + self.lived)
+        mind_rng = torch.Generator().manual_seed(mind.randrange(2**31))
         # <<< epistemic
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
             # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now
-            said = epistemic.words(chose, self.beings, getattr(trainer, "episodic", None), self.rng)
+            said = epistemic.words(chose, self.beings, getattr(trainer, "episodic", None), mind)
             if said:
                 tokens = epistemic.rewrite(tokens, said, trainer.tokenizer)
                 inputs["text"] = tokens.to(inputs["text"].device)
