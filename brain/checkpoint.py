@@ -279,7 +279,10 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                # round five: which words, the striatum's attention over them
                "basal_ganglia.word_attention.",
                # round five (docs/training.md): the locus coeruleus's drive of arousal
-               "locus_coeruleus.arousal")
+               "locus_coeruleus.arousal",
+               # round six, continued: what each action of mind is worth, the striatum's values
+               # of them from its input and from which words it heard
+               "basal_ganglia.action_values.", "basal_ganglia.word_values.")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
@@ -415,7 +418,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     "basal_ganglia.from_words.", "basal_ganglia.word_attention.out.",
                     # the locus coeruleus's drive of arousal: a life that gains it feels what it
                     # did until it learns one
-                    "locus_coeruleus.arousal")
+                    "locus_coeruleus.arousal",
+                    # what each action of mind is worth: nothing more than another, until a choice
+                    # earns something (docs/training.md, round six continued)
+                    "basal_ganglia.action_values.", "basal_ganglia.word_values.")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

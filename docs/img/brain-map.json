@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5068539911,
-  "trainable": 5068539911,
-  "grown": 1126819303,
+  "parameters": 5068563479,
+  "trainable": 5068563479,
+  "grown": 1126842871,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -2764,11 +2764,11 @@
    "band": "choosing",
    "does": "the policy over its eight actions, and their value",
    "uncatalogued": false,
-   "parameters": 13613070,
-   "grown": 13613070,
+   "parameters": 13636638,
+   "grown": 13636638,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 13613070,
+   "trainable": 13636638,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -2935,6 +2935,40 @@
      "status": "grown"
     },
     {
+     "name": "action_values.weight",
+     "shape": [
+      8,
+      2816
+     ],
+     "parameters": 22528,
+     "status": "grown"
+    },
+    {
+     "name": "action_values.bias",
+     "shape": [
+      8
+     ],
+     "parameters": 8,
+     "status": "grown"
+    },
+    {
+     "name": "word_values.weight",
+     "shape": [
+      8,
+      128
+     ],
+     "parameters": 1024,
+     "status": "grown"
+    },
+    {
+     "name": "word_values.bias",
+     "shape": [
+      8
+     ],
+     "parameters": 8,
+     "status": "grown"
+    },
+    {
      "name": "option_query.weight",
      "shape": [
       128,
@@ -3013,6 +3047,20 @@
      "type": "WordAttention",
      "describe": "WordAttention (standardise, query, key, value, \u2026)",
      "parameters": 1248512,
+     "status": "grown"
+    },
+    {
+     "path": "action_values",
+     "type": "Linear",
+     "describe": "Linear 2816 \u2192 8",
+     "parameters": 22536,
+     "status": "grown"
+    },
+    {
+     "path": "word_values",
+     "type": "Linear",
+     "describe": "Linear 128 \u2192 8",
+     "parameters": 1032,
      "status": "grown"
     },
     {
@@ -9017,6 +9065,31 @@
    ]
   },
   {
+   "from": "text",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "anterior_cingulate",
    "to": "basal_ganglia",
    "via": "BasalGanglia.hear",
@@ -9117,7 +9190,7 @@
    ]
   },
   {
-   "from": "language_cortex",
+   "from": "lexicon",
    "to": "basal_ganglia",
    "via": "BasalGanglia.hear",
    "arg": "words",
@@ -9273,6 +9346,131 @@
    "from": "vta",
    "to": "basal_ganglia",
    "via": "BasalGanglia.forward",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.worth",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "default_mode",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.worth",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.worth",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.worth",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "vta",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.worth",
    "arg": "memory",
    "delayed": false,
    "return": false,
@@ -13155,8 +13353,28 @@
    }
   },
   {
+   "region": "lexicon",
+   "via": "Embedding (embedding)",
+   "outputs": {
+    "out": [
+     16,
+     32,
+     2048
+    ]
+   }
+  },
+  {
    "region": "basal_ganglia",
    "via": "BasalGanglia.hear",
+   "outputs": {
+    "out": [
+     128
+    ]
+   }
+  },
+  {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.into",
    "outputs": {
     "out": [
      2816
@@ -13180,6 +13398,15 @@
      8
     ],
     "[1]": []
+   }
+  },
+  {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.worth",
+   "outputs": {
+    "out": [
+     8
+    ]
    }
   },
   {
@@ -13207,17 +13434,6 @@
    "outputs": {
     "out": [
      17
-    ]
-   }
-  },
-  {
-   "region": "lexicon",
-   "via": "Embedding (embedding)",
-   "outputs": {
-    "out": [
-     16,
-     32,
-     2048
     ]
    }
   },
@@ -13820,6 +14036,9 @@
    "prefrontal_cortex->basal_ganglia|BasalGanglia.words|latent|0|0": [
     48
    ],
+   "text->lexicon|Embedding (embedding)|input|0|0": [
+    24
+   ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.hear|state|0|0": [
     40
    ],
@@ -13832,7 +14051,7 @@
    "hypothalamus->basal_ganglia|BasalGanglia.hear|state|0|0": [
     40
    ],
-   "language_cortex->basal_ganglia|BasalGanglia.hear|words|0|0": [
+   "lexicon->basal_ganglia|BasalGanglia.hear|words|0|0": [
     24,
     48
    ],
@@ -13852,6 +14071,21 @@
     40
    ],
    "vta->basal_ganglia|BasalGanglia.forward|memory|0|0": [
+    40
+   ],
+   "anterior_cingulate->basal_ganglia|BasalGanglia.worth|memory|0|0": [
+    40
+   ],
+   "default_mode->basal_ganglia|BasalGanglia.worth|memory|0|0": [
+    40
+   ],
+   "hippocampus->basal_ganglia|BasalGanglia.worth|memory|0|0": [
+    40
+   ],
+   "hypothalamus->basal_ganglia|BasalGanglia.worth|memory|0|0": [
+    40
+   ],
+   "vta->basal_ganglia|BasalGanglia.worth|memory|0|0": [
     40
    ],
    "hippocampus->hypothalamus|Hypothalamus.regulate|memory|0|0": [

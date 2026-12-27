@@ -680,6 +680,7 @@ class Mind:
         # reply): the self-recognition measure reads these, never templates or a voice.
         self.own_words: List[str] = []
         self._pending_states: List[torch.Tensor] = []
+        self._pending_heard: List[Optional[torch.Tensor]] = []
         self._pending_actions: List[int] = []
         self._pending_rewards: List[float] = []
         # Rows not yet appended to the logs ``write_logs`` keeps.
@@ -883,7 +884,10 @@ class Mind:
             float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
             if observation is not None else 1.0
         )
-        logits, value = self.brain.basal_ganglia(memory)
+        # And which words it heard, as its values read them (``BasalGanglia.worth``).
+        heard = outputs.get("heard_words")
+        logits, value = (self.brain.basal_ganglia(memory) if heard is None
+                         else self.brain.basal_ganglia(memory, heard))
         logits = logits.float() / temperature
         mask = torch.tensor(self._feasible(), device=logits.device)
         logits = logits.masked_fill(~mask, float("-inf"))
@@ -897,6 +901,7 @@ class Mind:
             "probability": float(probabilities[index]),
             "probabilities": {a: round(float(p), 6) for a, p in zip(ACTIONS, probabilities)},
             "state": memory.detach().clone(),
+            "heard": None if heard is None else heard.detach().clone(),
             "temperature": temperature,
             "self_state": self._self_state(),
         }
@@ -1503,6 +1508,7 @@ class Mind:
         self.decisions.append(decision)
         self._unwritten_row("decisions", asdict(decision))
         self._pending_states.append(choice["state"])
+        self._pending_heard.append(choice.get("heard"))
         self._pending_actions.append(choice["index"])
         self._pending_rewards.append(reward)
 
@@ -1541,14 +1547,19 @@ class Mind:
         states = torch.cat(self._pending_states, dim=0)
         actions = torch.tensor(self._pending_actions, device=states.device)
         rewards = torch.tensor(self._pending_rewards, device=states.device, dtype=torch.float32)
-        logits, value = ganglia(states)
-        terms = policy_loss(logits, value, actions, rewards)
+        heard = (torch.cat(self._pending_heard, dim=0)
+                 if self._pending_heard and all(h is not None for h in self._pending_heard) else None)
+        logits, value = ganglia(states) if heard is None else ganglia(states, heard)
+        # What each action is worth is learnt from what the one it carried out did, as in a lived
+        # stretch of training (``BasalGanglia.worth``).
+        terms = policy_loss(logits, value, actions, rewards, values=ganglia.worth(states, heard))
         self.optimizer.zero_grad(set_to_none=True)
         terms["total"].backward()
         torch.nn.utils.clip_grad_norm_(ganglia.parameters(), 1.0)
         self.optimizer.step()
         ganglia.eval()
         self._pending_states.clear()
+        self._pending_heard.clear()
         self._pending_actions.clear()
         self._pending_rewards.clear()
         self._improvements += 1

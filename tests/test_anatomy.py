@@ -54,6 +54,9 @@ NEW += ("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum
 #: And round five's: the striatum's attention over which words it hears (its output starts at zero,
 #: ``checkpoint.QUIET_FOR_A_LIFE``; its query, keys and running scales start as a new brain's).
 NEW += ("basal_ganglia.word_attention.",)
+#: And round six's: what each action of mind is worth, from the striatum's input and from which words
+#: it heard (zero at first, ``checkpoint.QUIET_FOR_A_LIFE``).
+NEW += ("basal_ganglia.action_values.", "basal_ganglia.word_values.")
 
 
 @pytest.fixture(scope="module")
@@ -204,6 +207,8 @@ def _moment_losses(brain, cfg, out, inputs):
     target = inputs["text"]
     loss = F.cross_entropy(out["action_logits"], torch.zeros(out["action_logits"].shape[0], dtype=torch.long))
     loss = loss + out["value"].pow(2).mean()
+    if "action_values" in out:                       # what a choice earned teaches its value
+        loss = loss + (out["action_values"][:, 0] - 0.5).pow(2).mean()
     logits = out["language_logits"][:, : target.shape[1]]
     loss = loss + F.cross_entropy(logits.reshape(-1, logits.shape[-1]), target.reshape(-1))
     loss = loss + out["workspace"].pow(2).mean() + out.get("prediction_error", torch.zeros(1)).mean()

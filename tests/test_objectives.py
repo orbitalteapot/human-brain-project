@@ -636,6 +636,79 @@ def test_a_lived_choice_is_scored_under_the_distribution_it_was_drawn_from():
     assert torch.allclose(film["policy"], -(chosen * (progress - value)).mean(), atol=1e-6)
 
 
+def test_an_action_of_mind_not_chosen_keeps_its_worth():
+    """A softmax policy's gradient on an action scales with how often it is drawn, so an action rarely
+    drawn was squeezed toward nothing and never came back: in every round-six run some situation went
+    over to another's action and stayed there. What each action is worth, from the striatum's input
+    and from which words it heard, is moved only where that action is carried out, by dopamine's
+    error on what it earned; the choice follows the values, never less than nothing, and neither the
+    policy gradient nor a film's step, where nothing is carried out, moves one; where the values
+    choose, the head's policy gradient is left out (docs/training.md, round six continued)."""
+    from brain.embodiment import epistemic
+    from brain.regions.basal_ganglia import ACTIONS, VALUE_GAIN, policy_loss
+
+    trainer = trainer_for(tiny())
+    striatum = trainer.model.basal_ganglia
+    generator = torch.Generator().manual_seed(0)
+    state = torch.randn(4, trainer.cfg.memory_dim, generator=generator)
+    heard = torch.randn(4, striatum.word_values.in_features, generator=generator)
+    # Worth nothing at first: it chooses as its head does.
+    with torch.no_grad():
+        assert torch.all(striatum.worth(state, heard) == 0)
+        assert torch.equal(striatum(state, heard)[0], striatum.action_head(state))
+    read = ACTIONS.index("read")
+    others = [i for i in range(len(ACTIONS)) if i != read]
+    values = list(striatum.action_values.parameters()) + list(striatum.word_values.parameters())
+    optimizer = torch.optim.SGD(values, lr=0.1)
+    before = striatum.worth(state, heard).detach()
+    logits, value = striatum(state, heard)
+    terms = policy_loss(logits, value, torch.full((4,), read), torch.full((4,), epistemic.PAID),
+                        values=striatum.worth(state, heard))
+    assert all(g is None for g in torch.autograd.grad(terms["policy"], values, retain_graph=True,
+                                                      allow_unused=True))
+    # Where the values choose, the head learns nothing from the choice.
+    head = list(striatum.action_head.parameters())
+    assert all(g is None for g in torch.autograd.grad(terms["total"], head, retain_graph=True, allow_unused=True))
+    terms["total"].backward()
+    assert all(float(p.grad.abs().sum()) > 0 for p in values)          # from its input and from the words
+    optimizer.step()
+    # Its input, which the motor cortex and the body's values read too, is read and not taught;
+    # which words it heard is its own attention's, and is.
+    taught = state.clone().requires_grad_(True), heard.clone().requires_grad_(True)
+    grads = torch.autograd.grad(striatum.worth(*taught)[:, read].sum(), taught, allow_unused=True)
+    assert grads[0] is None and float(grads[1].abs().sum()) > 0
+    with torch.no_grad():
+        after = striatum.worth(state, heard)
+        assert torch.all(after[:, read] > before[:, read])
+        assert torch.equal(after[:, others], before[:, others])         # what was not chosen keeps its worth
+        # The choice follows the values: VALUE_GAIN in the logits for each unit of worth ...
+        assert torch.allclose(striatum(state, heard)[0] - striatum.action_head(state), VALUE_GAIN * after, atol=1e-5)
+        # ... and a value carried below nothing counts as nothing.
+        striatum.action_values.bias[read] -= 10.0
+        assert torch.allclose(striatum(state, heard)[0], striatum.action_head(state), atol=1e-5)
+    # Taught where the choices were carried out, a lived stretch; a film's argmax earns nothing.
+    with torch.no_grad():
+        striatum.action_values.bias[read] += 20.0       # reading worth far more than the rest
+    ticks = 2
+    states = [{"action_logits": striatum(state, heard)[0], "value": striatum(state, heard)[1],
+               "action_values": striatum.worth(state, heard)} for _ in range(ticks)]
+    taken = torch.full((4, ticks), read)
+    reward = torch.full((4, ticks), epistemic.PAID)
+    lived = trainer._policy_loss(states, None, {"world": {"epistemic": taken, "epistemic_reward": reward,
+                                                          "reward": reward}})
+    film = trainer._policy_loss(states, None, {})
+    assert "worth" in lived and "worth" not in film
+    assert all(g is None for g in torch.autograd.grad(film["total"], values, retain_graph=True, allow_unused=True))
+    # A film's argmax is the head's own, what the values favour taken out of it.
+    from brain.regions.basal_ganglia import LIVE_ONLY, mask_actions
+
+    own = mask_actions(torch.stack([striatum.action_head(state)] * ticks, dim=1), LIVE_ONLY).log_softmax(-1)
+    chosen = own.gather(-1, own.argmax(-1, keepdim=True)).squeeze(-1)
+    critic = torch.stack([s["value"] for s in states], dim=1)
+    assert not torch.all(own.argmax(-1) == read)
+    assert torch.allclose(film["policy"], -(chosen * (float(trainer._learning_progress) - critic)).mean(), atol=1e-5)
+
+
 def test_a_question_met_is_paid_by_who_was_there_when_it_was_asked(monkeypatch):
     """A question comes only with someone in view, and asking it pays when someone is there to answer.
     It was judged after the moment's actions were sent, so a question asked of someone who then
@@ -669,11 +742,43 @@ def test_a_question_met_is_paid_by_who_was_there_when_it_was_asked(monkeypatch):
     assert torch.all(batch["world"]["epistemic_reward"] == epistemic.PAID)
 
 
-def test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_in_silence():
-    """Which words were said reach the striatum as the language cortex hands them on, one token per
-    word piece, never its padding: the workspace's pool of them, an average over the sentence once
-    trained, carried the four situations at 0.4% of its length and the policy could not learn which
-    it heard (docs/training.md, round six). A moment with no words adds nothing."""
+def test_a_film_reads_which_words_it_heard_without_teaching_them():
+    """Which words it heard is learnt from what its choices of mind earn, where they are carried out
+    (a stretch of life, with a world). A film's step credits its argmax with the step's learning
+    progress, drawn and carried out nowhere, and it put nine times the lived step's gradient on the
+    word attention's query, keys and values: the route was trained by what a film's argmax was
+    credited with (docs/training.md, round six continued)."""
+    from brain.data.tokenizer import tokenizer_for
+    from brain.embodiment.objective import window
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    batch = life_for(trainer).rollout()
+    model = trainer.model.train()
+    striatum = model.basal_ganglia
+    with torch.no_grad():
+        striatum.word_attention.out.weight.normal_(0.0, 0.5)    # as if it had learnt something
+    tokenizer = tokenizer_for(cfg)
+    text = tokenizer.encode("here, read this page")[: cfg.text_tokens].unsqueeze(0).repeat(2, 1)
+    inputs = dict(video=None, audio=None, text=text, sensors=batch["sensors"][:, 0],
+                  telemetry=torch.zeros(2, cfg.telemetry_dim), drives=torch.zeros(2, cfg.drive_dim),
+                  age_fraction=torch.zeros(2, 1), language_gate=torch.ones(2, 1))
+    route = list(striatum.word_attention.parameters())
+    for lived in (True, False):
+        out = model.encode(**inputs, **(window(batch, 0, torch.device("cpu")) if lived else {}))
+        grads = torch.autograd.grad(out["action_logits"].sum() + out["value"].sum(), route, allow_unused=True)
+        assert any(g is not None and float(g.abs().sum()) > 0 for g in grads) == lived
+        assert out["heard_words"].abs().sum() > 0                  # heard all the same
+
+
+def test_the_striatum_hears_the_words_as_the_lexicon_holds_them_and_nothing_in_silence():
+    """Which words were said reach the striatum one vector per word piece, never its padding: the
+    workspace's pool of them, an average over the sentence once trained, carried the four situations
+    at 0.4% of its length and the policy could not learn which it heard (docs/training.md, round six).
+    They are the lexicon's rows, not the language cortex's tokens: those moved 3 to 11% of their
+    length a round as reading trained the language cortex, faster than the striatum's values could
+    follow (round six continued). Read without teaching the lexicon; a moment with no words adds
+    nothing."""
     from brain.data.tokenizer import tokenizer_for
     from brain.embodiment.objective import window
 
@@ -695,16 +800,18 @@ def test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_i
                   telemetry=torch.zeros(2, cfg.telemetry_dim), drives=torch.zeros(2, cfg.drive_dim),
                   age_fraction=torch.zeros(2, 1), language_gate=torch.ones(2, 1),
                   **window(batch, 0, torch.device("cpu")))
-    model.encode(**inputs)                              # with its graph: is the line one way?
+    out = model.encode(**inputs)                        # with its graph: is the line one way?
     for hook in hooks:
         hook.remove()
     _, words, padding = got["heard"]
     language = got["language"]
-    # Read, not taught: its choices' errors stay at the striatum's synapses.
-    assert language["tokens"].requires_grad and torch.equal(words, language["tokens"]) and not words.requires_grad
+    # The lexicon's rows of the words said, read, not taught.
+    assert torch.equal(words, model.language_cortex.embedding(text)) and not words.requires_grad
     assert torch.equal(padding, language["padding_mask"] | language["empty"].unsqueeze(1))
     assert padding[1].all() and not padding[0].all()
     assert float(got["out"][0].abs().sum()) > 0 and torch.all(got["out"][1] == 0)
+    assert torch.all(striatum.into(got["out"])[1] == 0)            # nothing heard, nothing added
+    assert torch.equal(out["heard_words"], got["out"])
     # Its words alone decide what it reads of them: the padding after them is never attended to.
     longer = words.clone()
     longer[0, padding[0]] = torch.randn_like(longer[0, padding[0]]) * 5.0
