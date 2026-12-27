@@ -168,6 +168,66 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round four (the sixth round)
+
+Round four gave the striatum the moment's words (the workspace's word tokens, `BasalGanglia.
+from_words`), the self-model's foresight an efference copy of what its body is doing
+(`DefaultMode.foresee_act`), and the study's brain its self-loop's running scales (it had run
+every probe in the loop's warm-up, where every felt surprise is 0.5). It includes round three's
+corrections: a situation no longer takes the place of what its mind brought, and the foresight's
+kept moments are capped. The 900-round matrix is [`img/lesions-900.json`](img/lesions-900.json)
+(1,207 s of training, one seed).
+
+| Probe | 900, round three | 900, round four | Chance |
+|---|---|---|---|
+| `see` | **0.28** | **0.31** | 0.06 |
+| `hear` | **0.88** | **0.75** | 0.12 |
+| `read` | **0.38** | 0.00 | 0.08 |
+| `predict` | −0.18 | −0.14 | 0.00 |
+| `choose` | **1.00** | **1.00** | 0.06 |
+| `drive` | **0.05** | **0.04** | 0.00 |
+| `act` | **0.75** | **0.81** | 0.23 |
+| `feel` | **0.91** | **0.25** | 0.06 |
+| `salience` | 0.12 | 0.06 | 0.50 |
+| `monitor` | **0.88** | **0.76** | 0.50 |
+| `empathy` | **0.43** | **0.47** | 0.00 |
+| `selfother` | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.10 | 0.30 | 0.50 |
+| `selfmodel` | **0.62** | **0.53** | 0.12 |
+| `selfreport` | 0.56 | 0.64 | 0.50 |
+| `continuity` | 0.25 | 0.25 | 0.12 |
+| `agency` | **0.78** | **0.75** | 0.50 |
+| `learning` | −0.01 | 0.00 | 0.00 |
+| `surprise` | 0.59 | 0.56 | 0.50 |
+| `gain` | **0.28** | 0.12 | 0.06 |
+
+**Own jobs at 900 rounds**: the auditory cortex (`hear`), the parietal cortex (`agency`), the
+temporoparietal junction (`empathy`), the hypothalamus (`drive`), the basal ganglia (`choose`),
+the motor cortex (`act`). Round three's insula (`feel` 0.25 here) and anterior cingulate
+(`monitor` 0.76, 0.50 silenced, but q 0.18 over the matrix) are not counted on this brain, and
+reading fell to chance: one seed each, so what moved between the two brains is not yet told
+apart from which brain it was.
+
+**What has a job, and what does not:**
+
+| Part | Its job | On this brain |
+|---|---|---|
+| hypothalamus | hunger steering its aim | yes |
+| temporoparietal junction | reading how she feels | yes |
+| insula | its own state reaching what it reports from | round three yes, here no (0.25) |
+| anterior cingulate | confidence following its own reading's accuracy | round three yes (q 0.02); here 0.76 → 0.50 silenced, q 0.18 |
+| default mode, self cortex | saying how it is; foreseeing itself | no: the report is 0.64 (0.50 with the default mode silenced, q 0.94), and only being glad is told truly; foresight with its efference copy ties the onlooker (0.53 and 0.53) |
+| dopamine | learning values from its error | no: twenty steps leave the values' error where it was (0.00); with the VTA silenced and a larger step, it runs away (−0.29 at rate 0.3), so the VTA keeps the striatum's learning in bounds, which a probe scored as error gone cannot count |
+| noradrenaline | rising after the unexpected | no: each being now feels its own surprise, but its world model does not find another room's moment more surprising than the one that came, so there is no rise to follow (0.56; 0.44 silenced, q 0.57) |
+| acetylcholine | seeing through noise | no (0.12) |
+
+**The policy over its mind** now follows what it hears: hearing nothing, it reads (0.66);
+hearing any of the four situations, it replays (0.91). Cutting the words' route to the
+striatum leaves it at replay 0.36 whatever it hears, and silencing the reading cortex makes it
+replay also when it heard nothing; silencing the VTA in a trained brain changes nothing (it
+teaches; it does not carry the choice). But it does not yet tell the situations apart: a page
+held out, a question and a puzzle all bring replay.
+
 ## Results after round three (the fifth round)
 
 Round two's 900-round matrix lost the temporoparietal junction's reading of feelings and

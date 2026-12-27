@@ -248,6 +248,14 @@ report's (+1.00); the VTA's the policy's (+0.77) and the basal ganglia's the str
 and the policy's (+0.35). The text step's reading makes most of the brain's update (0.83), as
 it does whenever the audit samples a text step from a brain that reads well.
 
+### Round four
+
+The striatum hears the moment's words, as the workspace's word tokens (`BasalGanglia.from_words`,
+zero at first); the foresight adds what the efference copy of what its body is doing adds
+(`DefaultMode.foresee_act`, zero at first; the verb carried out, the caregiver's where it was
+guided: `training.executed_verbs`); the lesion study's brain keeps its self-loop's running scales.
+What each did is in [lesions.md](lesions.md#results-after-round-four-the-sixth-round).
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
