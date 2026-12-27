@@ -354,7 +354,11 @@ class Config:
     # Intrinsically motivated action selection, and knowing what is worth asking about.
     # Both are small: they shape where attention goes, and should not be competing with
     # the objectives that build the representation attention is spent on.
-    policy_weight: float = 0.05
+    # 0.5 since its actions have consequences in a lived stretch (``brain/embodiment/epistemic.py``):
+    # at 0.05 three hundred rounds left it as flat as it began.
+    policy_weight: float = 0.5
+    # How much the policy is kept from settling on one action before what pays has shown itself.
+    policy_entropy_weight: float = 0.01
     inquiry_weight: float = 0.05
     # The hypothalamus's forecast of how much progress a situation affords, against the
     # progress then measured (``LifespanTrainer.media_step``'s ``drive`` objective). It was

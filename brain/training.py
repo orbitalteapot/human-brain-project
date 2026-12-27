@@ -1834,9 +1834,9 @@ class LifespanTrainer:
         In a stretch of life (``batch``'s ``world`` carries ``epistemic``: what it did with its
         mind each moment, drawn from its policy, and with the consequence that has in life,
         ``brain/embodiment/epistemic.py``), the action credited is the one it took and the reward
-        the moment's own (its body's needs met, being answered, learning progress), discounted
-        over the stretch to a return whose last moment is bootstrapped from the striatum's own
-        value: an actor-critic over what it does with its mind, its error the VTA's.
+        what that choice earned in the moment's situation (``epistemic.paid``) plus the striatum's
+        value of the next moment (one step of temporal difference): an actor-critic over what it
+        does with its mind, its error the VTA's.
 
         Elsewhere (a film) the reward is a scalar for the whole step: with one intrinsic signal
         and no consequence there is nothing finer to attribute, and it moves the policy toward
@@ -1853,13 +1853,15 @@ class LifespanTrainer:
             from .embodiment.epistemic import UNAVAILABLE
 
             taken = lived["epistemic"].to(logits.device).long()
-            rewards = lived["reward"].to(value.device).float()
-            returns = torch.zeros_like(rewards)
-            following = value[:, -1].detach().float()
-            for t in reversed(range(rewards.shape[1])):
-                following = rewards[:, t] + self.cfg.motor_discount * following
-                returns[:, t] = following
-            reward = returns.to(value.dtype)
+            # What its choices of mind earned (``epistemic.paid``): the body's reward is the body's
+            # aim's to learn from, and beside eating's (up to 3) a met question's 0.5 was noise.
+            rewards = lived.get("epistemic_reward", lived["reward"]).to(value.device).float()
+            # One step of temporal difference: what this choice earned, and what the striatum
+            # values the next moment at (the last one bootstrapped from itself). A choice of mind
+            # pays in the moment it meets its situation; a whole stretch's return would credit it
+            # with the situations that came after it, which it did nothing to meet.
+            following = torch.cat([value[:, 1:], value[:, -1:]], dim=1).detach().float()
+            reward = (rewards + self.cfg.motor_discount * following).to(value.dtype)
 
         # Affect's third outlet: how widely to explore. A frightened or bored being
         # should not weigh its options the same way an engaged one does, and scaling
@@ -1890,6 +1892,7 @@ class LifespanTrainer:
             value.reshape(-1),
             action.reshape(-1),
             reward.reshape(-1),
+            entropy_weight=self.cfg.policy_entropy_weight,
             teach=self.model.vta.teach if getattr(self.model, "vta", None) is not None else None,
         )
 

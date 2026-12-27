@@ -928,8 +928,12 @@ class Life:
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
-            # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now
+            # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now;
+            # and the situation this moment brings, if any, as it hears it
             said = epistemic.words(chose, self.beings, getattr(trainer, "episodic", None), mind)
+            situations = epistemic.situation(mind, self.beings,
+                                             epistemic.quiet(tokens, int(getattr(trainer.tokenizer, "pad_id", 0))))
+            said.update(epistemic.heard(situations))
             if said:
                 tokens = epistemic.rewrite(tokens, said, trainer.tokenizer)
                 inputs["text"] = tokens.to(inputs["text"].device)
@@ -966,7 +970,13 @@ class Life:
             # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
             # of frames were 1.2 GB for 4 beings, twice over once collated.
             seen = features is not None and "vision" in features
-            steps.append({"records": self._live(moments, actions, chosen, guidance, outputs),
+            records = self._live(moments, actions, chosen, guidance, outputs)
+            # epistemic: what meeting this moment's situation earned (``epistemic.paid``), its own
+            # reward beside the body's: the policy over its mind learns from it, the body's aim
+            # from what the body did
+            world["epistemic_reward"] = torch.tensor(epistemic.paid(situations, chose, self.beings,
+                                                                    getattr(trainer, "episodic", None)))
+            steps.append({"records": records,
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
                           "video": inputs["video"].cpu() if inputs["video"] is not None and not seen
                           else None,
