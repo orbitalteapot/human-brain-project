@@ -393,7 +393,12 @@ def test_the_learning_probe_trains_a_copy_and_leaves_the_brain_as_it_was(made):
     bench = P.Bench(brain, cfg, narrative, beings=2, ticks=6, learning_steps=1)
     before = _state(brain)
     score = bench.score(P.BY_NAME["learning"])
-    assert len(score["values"]) == len(P.PASSAGES) and score["chance"] == 0.0
+    # Its items are the moments a body went for something (round six: in round five's stretch no
+    # body did, and the value of nothing is a constant zero).
+    stretch = bench._stretch["world"]
+    assert stretch["target"].shape == (P.STRETCH_KITCHENS, P.STRETCH_TICKS)
+    going = int((stretch["target"] > 0).sum())
+    assert 0 < going == len(score["values"]) and score["chance"] == 0.0
     assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
 
 
@@ -402,9 +407,14 @@ def test_the_learning_stability_probe_scores_shares_and_leaves_the_brain_as_it_w
     bench = P.Bench(brain, cfg, narrative, beings=2, ticks=6, stability_steps=2)
     before = _state(brain)
     score = bench.score(P.BY_NAME["learning_stability"])
-    assert len(score["values"]) == len(P.PASSAGES) and score["chance"] == 0.5
+    held = bench._stretch
+    assert len(score["values"]) == int((held["world"]["target"] > 0).sum()) > 0 and score["chance"] == 0.5
     assert all(0.0 <= v <= 1.0 for v in score["values"])            # the first half's share of the movement
     assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
+    # Lived once and kept: every lesion learns from the same moments.
+    bench.condition = "a lesion"
+    again = bench.score(P.BY_NAME["learning_stability"])
+    assert bench._stretch is held and len(again["values"]) == len(score["values"])
 
 
 # ------------------------------------------------------------------ for researchers
