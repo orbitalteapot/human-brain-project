@@ -362,8 +362,9 @@ class Config:
     drive_forecast_weight: float = 0.05
     # What the workspace's readout must carry of each sense (``LifespanTrainer._readout_senses``):
     # the readout tells its moments apart by what each sense brought, contrastively. Without it
-    # the readout kept the slow scene and lost the senses (docs/lesions.md).
-    readout_senses_weight: float = 1.0
+    # the readout kept the slow scene and lost the senses (docs/lesions.md). 0.5 from the curve
+    # (docs/training.md): at 0.25 reading fell near chance, at 0.5 and 1.0 the senses held.
+    readout_senses_weight: float = 0.5
     # The world model's prediction told apart from the other next moments (contrastive predictive
     # coding): a world model that predicts the average moment pays for it.
     world_contrast_weight: float = 0.25
