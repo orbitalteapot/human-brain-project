@@ -111,8 +111,21 @@ def report_loss(speech, state: torch.Tensor, truth: torch.Tensor, tokenizer,
         both = tokens.unsqueeze(0).expand(rows, -1, -1).reshape(rows * 2, -1)
         likelihood = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both, pad).reshape(rows, 2)
         true = truth[:, index].to(likelihood.device).long()
-        told.append(F.cross_entropy(likelihood, 1 - true, reduction="none"))   # yes is column 0
+        # Per token where they differ: summed over the ten or so tokens after "i am ", the two
+        # likelihoods drift nats apart, and a two-way choice between them saturates with a
+        # gradient ten times a per-token one (at weight 0.2 it was 0.65 of the whole update).
+        told.append(F.cross_entropy(likelihood / _differing(tokens, pad), 1 - true, reduction="none"))
     return torch.cat(told).mean()
+
+
+def _differing(tokens: torch.Tensor, pad: int) -> float:
+    """How many tokens two statements ``[2, L]`` have after their shared start, the longer's, up to
+    and with its end (its first PAD)."""
+    ends = [int((row.eq(pad).cumsum(0) <= 1).sum()) for row in tokens]
+    shared = 0
+    while shared < min(ends) and int(tokens[0, shared]) == int(tokens[1, shared]):
+        shared += 1
+    return float(max(max(ends) - shared, 1))
 
 
 def preference(speech, state: torch.Tensor, tokenizer) -> torch.Tensor:
