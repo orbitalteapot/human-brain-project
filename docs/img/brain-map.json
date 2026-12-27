@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5060883878,
-  "trainable": 5060883878,
-  "grown": 1119163270,
+  "parameters": 5061471662,
+  "trainable": 5061471662,
+  "grown": 1119751054,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -2764,11 +2764,11 @@
    "band": "choosing",
    "does": "the policy over its eight actions, and their value",
    "uncatalogued": false,
-   "parameters": 6584329,
-   "grown": 6584329,
+   "parameters": 6594574,
+   "grown": 6594574,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 6584329,
+   "trainable": 6594574,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -2874,6 +2874,23 @@
      ],
      "parameters": 128,
      "status": "grown"
+    },
+    {
+     "name": "option_relief.weight",
+     "shape": [
+      5,
+      2048
+     ],
+     "parameters": 10240,
+     "status": "grown"
+    },
+    {
+     "name": "option_relief.bias",
+     "shape": [
+      5
+     ],
+     "parameters": 5,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -2903,6 +2920,13 @@
      "type": "Linear",
      "describe": "Linear 2048 \u2192 128",
      "parameters": 262272,
+     "status": "grown"
+    },
+    {
+     "path": "option_relief",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 5",
+     "parameters": 10245,
      "status": "grown"
     }
    ]
@@ -4062,11 +4086,11 @@
    "band": "relay",
    "does": "surprise: arousal's anchor, gain on the workspace, exploration",
    "uncatalogued": false,
-   "parameters": 524,
-   "grown": 524,
+   "parameters": 525,
+   "grown": 525,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 524,
+   "trainable": 525,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4077,6 +4101,12 @@
       9
      ],
      "parameters": 9,
+     "status": "grown"
+    },
+    {
+     "name": "integration",
+     "shape": [],
+     "parameters": 1,
      "status": "grown"
     },
     {
@@ -4113,6 +4143,14 @@
      ],
      "describe": "9",
      "parameters": 9,
+     "status": "grown"
+    },
+    {
+     "path": "integration",
+     "type": "Parameter",
+     "shape": [],
+     "describe": "",
+     "parameters": 1,
      "status": "grown"
     }
    ]
@@ -5637,11 +5675,11 @@
    "band": "relay",
    "does": "expected uncertainty: the precision of the relayed senses",
    "uncatalogued": false,
-   "parameters": 3,
-   "grown": 3,
+   "parameters": 5,
+   "grown": 5,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 3,
+   "trainable": 5,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -5652,6 +5690,14 @@
       3
      ],
      "parameters": 3,
+     "status": "grown"
+    },
+    {
+     "name": "readout_mix",
+     "shape": [
+      2
+     ],
+     "parameters": 2,
      "status": "grown"
     }
    ],
@@ -5664,6 +5710,16 @@
      ],
      "describe": "3",
      "parameters": 3,
+     "status": "grown"
+    },
+    {
+     "path": "readout_mix",
+     "type": "Parameter",
+     "shape": [
+      2
+     ],
+     "describe": "2",
+     "parameters": 2,
      "status": "grown"
     }
    ]
@@ -6077,11 +6133,11 @@
    "band": "self",
    "does": "the self-model; writes into the self tokens, choosing and speech",
    "uncatalogued": false,
-   "parameters": 14211864,
-   "grown": 14211864,
+   "parameters": 14789400,
+   "grown": 14789400,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 14211864,
+   "trainable": 14789400,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -6153,6 +6209,49 @@
      ],
      "parameters": 2048,
      "status": "grown"
+    },
+    {
+     "name": "feeling.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.1.weight",
+     "shape": [
+      2048,
+      128
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "interoceptive.weight",
+     "shape": [
+      2048,
+      24
+     ],
+     "parameters": 49152,
+     "status": "grown"
+    },
+    {
+     "name": "interoceptive.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -6182,6 +6281,20 @@
      "type": "Linear",
      "describe": "Linear 2048 \u2192 2048",
      "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "feeling",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 128 \u2192 2048",
+     "parameters": 526336,
+     "status": "grown"
+    },
+    {
+     "path": "interoceptive",
+     "type": "Linear",
+     "describe": "Linear 24 \u2192 2048",
+     "parameters": 51200,
      "status": "grown"
     }
    ]
@@ -7252,6 +7365,31 @@
    ]
   },
   {
+   "from": "visual_cortex",
+   "to": "basal_forebrain",
+   "via": "BasalForebrain.uncertainty",
+   "arg": "seen.slot_instability",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    12
+   ],
+   "shapes": {
+    "1": [
+     12
+    ],
+    "2": [
+     12
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "body_state",
    "to": "basal_forebrain",
    "via": "BasalForebrain.level",
@@ -7986,6 +8124,63 @@
    ]
   },
   {
+   "from": "locus_coeruleus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "readout_gain",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "basal_forebrain",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "sense_mix.slots",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "basal_forebrain",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "sense_mix.audio",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "prefrontal_cortex",
    "to": "hippocampus",
    "via": "Hippocampus.forward",
@@ -8408,6 +8603,77 @@
    ]
   },
   {
+   "from": "insula",
+   "to": "default_mode",
+   "via": "DefaultMode.forward",
+   "arg": "felt",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "default_mode",
+   "via": "DefaultMode.forward",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "default_mode",
+   "via": "DefaultMode.forward",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "self_cortex",
    "to": "default_mode",
    "via": "DefaultMode.forward",
@@ -8707,6 +8973,52 @@
    ]
   },
   {
+   "from": "body_state",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "arg": "felt",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "arg": "felt",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "anterior_cingulate",
    "to": "basal_ganglia",
    "via": "BasalGanglia.option_values",
@@ -8850,6 +9162,31 @@
     "2": [
      17,
      2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "needs",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
     ]
    },
    "batched": true,
@@ -10976,6 +11313,27 @@
    ]
   },
   {
+   "from": "insula",
+   "to": "default_mode",
+   "via": "DefaultMode.forward",
+   "arg": "state",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
    "from": "hypothalamus",
    "to": "hypothalamus",
    "via": "Hypothalamus.motivate",
@@ -11000,6 +11358,27 @@
    "from": "insula",
    "to": "hypothalamus",
    "via": "Hypothalamus.motivate",
+   "arg": "felt",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
    "arg": "felt",
    "delayed": true,
    "return": false,
@@ -12124,6 +12503,13 @@
   },
   {
    "region": "basal_forebrain",
+   "via": "BasalForebrain.uncertainty",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "basal_forebrain",
    "via": "BasalForebrain.level",
    "outputs": {
     "out": []
@@ -12247,6 +12633,21 @@
     "[1]": [
      2048
     ]
+   }
+  },
+  {
+   "region": "locus_coeruleus",
+   "via": "LocusCoeruleus.readout_gain",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "basal_forebrain",
+   "via": "BasalForebrain.readout_precision",
+   "outputs": {
+    "slots": [],
+    "audio": []
    }
   },
   {
@@ -12399,6 +12800,15 @@
      3
     ],
     "expected_progress": []
+   }
+  },
+  {
+   "region": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "outputs": {
+    "out": [
+     5
+    ]
    }
   },
   {
@@ -12823,6 +13233,9 @@
    "world->locus_coeruleus|LocusCoeruleus.level|felt|0|0": [
     24
    ],
+   "visual_cortex->basal_forebrain|BasalForebrain.uncertainty|seen.slot_instability|0|0": [
+    7
+   ],
    "body_state->basal_forebrain|BasalForebrain.level|felt|0|0": [
     24
    ],
@@ -12922,6 +13335,9 @@
    "locus_coeruleus->prefrontal_cortex|PrefrontalCortex.forward|stream_gain|0|0": [
     9
    ],
+   "locus_coeruleus->prefrontal_cortex|PrefrontalCortex.forward|readout_gain|0|0": [],
+   "basal_forebrain->prefrontal_cortex|PrefrontalCortex.forward|sense_mix.slots|0|0": [],
+   "basal_forebrain->prefrontal_cortex|PrefrontalCortex.forward|sense_mix.audio|0|0": [],
    "prefrontal_cortex->hippocampus|Hippocampus.forward|workspace_latent|0|0": [
     48
    ],
@@ -12976,6 +13392,15 @@
    "parietal->self_cortex|SelfCortex.forward|parts.parietal|0|0": [
     48
    ],
+   "insula->default_mode|DefaultMode.forward|felt|0|0": [
+    48
+   ],
+   "body_state->default_mode|DefaultMode.forward|state|0|0": [
+    24
+   ],
+   "world->default_mode|DefaultMode.forward|state|0|0": [
+    24
+   ],
    "self_cortex->default_mode|DefaultMode.forward|cortex.tokens|0|0": [
     5,
     48
@@ -13013,6 +13438,12 @@
    "hippocampus->hypothalamus|Hypothalamus.regulate|memory|0|0": [
     40
    ],
+   "body_state->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
+    24
+   ],
+   "world->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
+    24
+   ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.option_values|state|0|0": [
     40
    ],
@@ -13031,6 +13462,9 @@
    "prefrontal_cortex->basal_ganglia|BasalGanglia.option_values|options|0|0": [
     10,
     48
+   ],
+   "hypothalamus->basal_ganglia|BasalGanglia.option_values|needs|0|0": [
+    5
    ],
    "world->lexicon|Embedding (embedding)|input|0|0": [
     9,
@@ -13297,10 +13731,16 @@
     48
    ],
    "basal_ganglia->default_mode|DefaultMode.forward|thinking|1|0": [],
+   "insula->default_mode|DefaultMode.forward|state|1|0": [
+    24
+   ],
    "hypothalamus->hypothalamus|Hypothalamus.motivate|drives|1|0": [
     3
    ],
    "insula->hypothalamus|Hypothalamus.motivate|felt|1|0": [
+    24
+   ],
+   "insula->hypothalamus|Hypothalamus.needs_of|felt|1|0": [
     24
    ],
    "cerebellum->cerebellum|Cerebellum.surprise|predicted|1|0": [

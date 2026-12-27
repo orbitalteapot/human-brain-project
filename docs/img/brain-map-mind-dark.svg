@@ -167,23 +167,26 @@
 <text x="363.0" y="569.0" font-size="12" fill="#9198a1" text-anchor="start">falls</text>
 </g>
 <g data-node="insula">
-<rect x="520.0" y="495.0" width="364.0" height="165.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="520.0" y="495.0" width="364.0" height="165.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<rect x="520.0" y="495.0" width="364.0" height="181.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="520.0" y="495.0" width="364.0" height="181.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
 <text x="531.0" y="519.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula · the felt state</text>
 <text x="531.0" y="536.0" font-size="12" fill="#f0f6fc" text-anchor="start">its monitor: 24 measured channels → 5 feeling tokens</text>
 <text x="531.0" y="552.5" font-size="12" fill="#f0f6fc" text-anchor="start">(21.1M); the anterior insula's felt vector 2048 (4.2M)</text>
 <g data-pairs="anterior_cingulate->insula body_state->insula thalamus->insula world->insula">
 <text x="531.0" y="568.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Thalamus, world</text>
 </g>
-<g data-pairs="insula->anterior_cingulate insula->basal_forebrain insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
-<text x="531.0" y="584.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Cingulate, Acetylcholine, Drives, Noradrenaline, Parietal,</text>
+<g data-pairs="insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
+<text x="531.0" y="584.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Cingulate, Acetylcholine, Default mode, Drives,</text>
 </g>
-<g data-pairs="insula->anterior_cingulate insula->basal_forebrain insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
-<text x="531.0" y="600.5" font-size="11.5" fill="#9198a1" text-anchor="start">Workspace, Self cortex, Self and other, Thalamus, Dopamine</text>
+<g data-pairs="insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
+<text x="531.0" y="600.5" font-size="11.5" fill="#9198a1" text-anchor="start">Noradrenaline, Parietal, Workspace, Self cortex, Self and</text>
 </g>
-<text x="531.0" y="617.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">25.3M · grown</text>
-<text x="531.0" y="633.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the felt state → its tokens, the relay and the nuclei, next</text>
-<text x="531.0" y="649.0" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
+<g data-pairs="insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
+<text x="531.0" y="616.5" font-size="11.5" fill="#9198a1" text-anchor="start">other, Thalamus, Dopamine</text>
+</g>
+<text x="531.0" y="633.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">25.3M · grown</text>
+<text x="531.0" y="649.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the felt state → its tokens, the relay and the nuclei, next</text>
+<text x="531.0" y="665.0" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
 </g>
 <g data-node="hypothalamus">
 <rect x="928.0" y="495.0" width="150.0" height="249.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -482,13 +485,13 @@
 <text x="651.0" y="1613.0" font-size="12" fill="#9198a1" text-anchor="start">the self-model: its own coming felt state (5 queries → 24 channels); writes into the self tokens</text>
 <text x="651.0" y="1629.5" font-size="12" fill="#9198a1" text-anchor="start">(next moment), the choice and speech, from zero; full strength at rest or thinking, half while</text>
 <text x="651.0" y="1646.0" font-size="12" fill="#9198a1" text-anchor="start">engaged</text>
-<g data-pairs="basal_ganglia->default_mode self_cortex->default_mode">
-<text x="651.0" y="1662.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, Self cortex</text>
+<g data-pairs="basal_ganglia->default_mode body_state->default_mode insula->default_mode self_cortex->default_mode world->default_mode">
+<text x="651.0" y="1662.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, body state, Insula, Self cortex, world</text>
 </g>
 <g data-pairs="default_mode->basal_ganglia default_mode->language_production default_mode->prefrontal_cortex">
 <text x="651.0" y="1678.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Choosing, Speaking, Workspace</text>
 </g>
-<text x="651.0" y="1694.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">14.2M · grown</text>
+<text x="651.0" y="1694.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">14.8M · grown</text>
 </g>
 <g data-node="vta">
 <rect x="24.0" y="1799.0" width="390.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -516,7 +519,7 @@
 <g data-pairs="locus_coeruleus->amygdala locus_coeruleus->prefrontal_cortex">
 <text x="441.0" y="1888.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Workspace</text>
 </g>
-<text x="441.0" y="1905.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">524 · grown</text>
+<text x="441.0" y="1905.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">525 · grown</text>
 </g>
 <g data-node="basal_forebrain">
 <rect x="836.0" y="1799.0" width="400.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -524,13 +527,13 @@
 <text x="847.0" y="1823.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Acetylcholine · basal forebrain</text>
 <text x="847.0" y="1840.0" font-size="12" fill="#9198a1" text-anchor="start">expected uncertainty (1 − its felt confidence): the precision of</text>
 <text x="847.0" y="1856.5" font-size="12" fill="#9198a1" text-anchor="start">what the thalamus relays</text>
-<g data-pairs="body_state->basal_forebrain insula->basal_forebrain world->basal_forebrain">
-<text x="847.0" y="1872.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, world</text>
+<g data-pairs="body_state->basal_forebrain insula->basal_forebrain visual_cortex->basal_forebrain world->basal_forebrain">
+<text x="847.0" y="1872.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, Visual cortex, world</text>
 </g>
-<g data-pairs="basal_forebrain->thalamus">
-<text x="847.0" y="1888.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Thalamus</text>
+<g data-pairs="basal_forebrain->prefrontal_cortex basal_forebrain->thalamus">
+<text x="847.0" y="1888.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Workspace, Thalamus</text>
 </g>
-<text x="847.0" y="1905.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">3 · grown</text>
+<text x="847.0" y="1905.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">5 · grown</text>
 </g>
 <g data-node="connectome">
 <text x="142.0" y="2083.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">vision 2048</text>

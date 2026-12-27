@@ -94,11 +94,14 @@ EDGES: List[List[str]] = [
     ["prefrontal_cortex", "temporoparietal"], ["temporoparietal", "self_cortex"],
     # the self cortex and the default mode
     ["prefrontal_cortex", "self_cortex"], ["self_cortex", "default_mode"],
+    ["insula", "default_mode"],                   # the feeling it reports and predicts
     ["basal_ganglia", "default_mode"], ["default_mode", "prefrontal_cortex"],
     ["default_mode", "basal_ganglia"], ["default_mode", "language_production"],
     # the neuromodulators' broadcast
     ["vta", "basal_ganglia"], ["locus_coeruleus", "prefrontal_cortex"],
     ["basal_forebrain", "thalamus"],
+    ["visual_cortex", "basal_forebrain"],          # how sure sight is: the senses' weight
+    ["basal_forebrain", "prefrontal_cortex"],      # acetylcholine's mix of the senses in the readout
     # choosing and the relay: the basal ganglia's loop through the thalamus
     ["basal_ganglia", "thalamus"],
     ["hypothalamus", "brainstem"],                # the regulated drives, next moment
