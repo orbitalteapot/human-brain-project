@@ -1774,11 +1774,8 @@ class LifespanTrainer:
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length, place=(place, place_seen))
-            # The usual moment (a new place's trace begins from it) and how precise its predictions
-            # usually are (``Cerebellum.surprise``), from this step's moments and errors.
-            self.model.cerebellum.observe(
-                torch.cat(perceived), torch.cat([n - p.detach() for p, n in zip(predictions, nexts)])
-                if predictions else None)
+            # The usual moment a new place's trace begins from, from this step's moments.
+            self.model.cerebellum.observe(torch.cat(perceived))
             # Where the last window's regulation left them: every window's change, as the
             # windows of this step were perceived (not only the last one's).
             self.drives = drives.detach().float()

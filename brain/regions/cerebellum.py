@@ -13,8 +13,9 @@ docs/training.md, round six: the world model). A forward model that read the mem
 to the six rooms it lived in, predicted their mean in a room it had not lived in.
 
 Its surprise is the error weighed by how precise its predictions usually are in each direction
-(the inverse of its errors' running covariance, Feldman & Friston 2010): an error where it is always
-wrong (whether someone will speak) surprises less than one where it is usually right (the room).
+(the inverse of the running covariance of its errors as it lives, Feldman & Friston 2010): an error
+where it is always wrong (whether someone will speak) surprises less than one where it is usually
+right (the room).
 
 The slot predictor looks several windows ahead rather than one. Slot identity is carried
 across frames, so consecutive slots are nearly identical by construction; a one-step
@@ -183,19 +184,27 @@ class Cerebellum(nn.Module):
                 for p in module.parameters()] + [self.place_gain]
 
     @torch.no_grad()
-    def observe(self, perceived: torch.Tensor, errors: Optional[torch.Tensor] = None) -> None:
-        """Training's moments, ``perceived`` ``(n, model_dim)``, into the usual moment, and its
-        prediction ``errors`` (``(m, model_dim)``) into their running covariance and its precision
-        (``surprise``). Running means of every update until ``1 / USUAL_RATE`` of them, exponential
-        after."""
+    def observe(self, perceived: torch.Tensor) -> None:
+        """Training's moments, ``perceived`` ``(n, model_dim)``, into the usual moment a new place's
+        trace begins from: a running mean of every update until ``1 / USUAL_RATE`` of them,
+        exponential after."""
         perceived = perceived.detach().float().reshape(-1, self.usual.shape[0])
         if perceived.shape[0]:
             self.usual_seen += 1
             rate = max(1.0 / float(self.usual_seen), USUAL_RATE)
             self.usual.lerp_(perceived.mean(0).to(self.usual.device), rate)
-        if errors is None or not errors.numel():
-            return
+
+    @torch.no_grad()
+    def observe_errors(self, errors: torch.Tensor) -> None:
+        """Its prediction errors as it lives them (``(n, model_dim)``: the moment that came less the
+        prediction, in a lived moment, ``Life.rollout``) into their running covariance and its
+        precision (``surprise``): a running mean of every error until ``1 / USUAL_RATE`` updates,
+        exponential after. Lived moments, not training's: training's errors carry its dropout and
+        its senses' masks, which no moment it lives has, so a precision learnt from them made a
+        conversation's surprise smaller than any training's (``tests/test_continuity.py``)."""
         errors = errors.detach().float().reshape(-1, self.usual.shape[0]).to(self.error_covariance.device)
+        if not errors.shape[0]:
+            return
         dim = errors.shape[-1]
         first = float(self.error_seen) == 0.0
         self.error_seen += errors.shape[0]
@@ -212,8 +221,8 @@ class Cerebellum(nn.Module):
 
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         """Per-sample prediction error — the signal curiosity and segmentation read: the squared
-        error weighed by its precision (``observe``), the plain squared error before it has seen
-        ``PRECISE_AFTER`` errors."""
+        error weighed by its precision (``observe_errors``), the plain squared error before it has
+        seen ``PRECISE_AFTER`` errors."""
         # Over the width it was born at (a brain grown wider computes what it did: growth/width.py).
         error = predicted.float() - actual.float()
         if float(self.error_seen) < PRECISE_AFTER:
