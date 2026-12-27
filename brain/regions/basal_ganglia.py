@@ -36,7 +36,7 @@ and value come out in float32.
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -109,6 +109,13 @@ class BasalGanglia(nn.Module):
                 torch.manual_seed((torch.initial_seed() + 0xB61) % 2**63)
                 self.option_query = nn.Linear(dim, self.scale_width)
                 self.option_key = nn.Linear(cfg.model_dim, self.scale_width)
+            # What each option relieves of each felt need (the hypothalamus's ``NEEDS``): zero at
+            # first, learnt from what going for it was worth with that need unmet.
+            from .hypothalamus import NEEDS
+
+            self.option_relief = nn.Linear(cfg.model_dim, len(NEEDS))
+            nn.init.zeros_(self.option_relief.weight)
+            nn.init.zeros_(self.option_relief.bias)
         # <<< the body's choice
 
     @property
@@ -124,7 +131,8 @@ class BasalGanglia(nn.Module):
         memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
 
-    def option_values(self, state: torch.Tensor, options: torch.Tensor) -> torch.Tensor:
+    def option_values(self, state: torch.Tensor, options: torch.Tensor,
+                      needs: Optional[torch.Tensor] = None) -> torch.Tensor:
         """What each option is worth now, ``[B, O]``: the striatum's value of aiming at each of
         ``options`` ``[B, O, model_dim]`` (its own body, the things in view: the motor cortex's
         tokens of them) from its input ``state`` ``[B, memory_dim]`` — the memory, with the
@@ -133,10 +141,19 @@ class BasalGanglia(nn.Module):
         worth more because the hypothalamus's pull is in ``state``. Learned from what aiming at
         an option was then worth (the return), with dopamine's error as the teaching signal
         (``brain/embodiment/objective.py``; Schultz, Dayan & Montague 1997). In float32 like the
-        rest of the region's outputs."""
+        rest of the region's outputs.
+
+        ``needs`` ``[B, len(NEEDS)]``, how much each felt need is unmet (``Hypothalamus.needs_of``):
+        beside that, each option is worth what it relieves of each need times how much that need is
+        unmet — incentive salience, wanting scaled by need (Berridge 2004; Zhang et al. 2009): food
+        is worth something to a hungry body and nothing more to a fed one."""
         query = self.option_query(state.to(self.dtype)).float()
         key = self.option_key(options.to(self.dtype)).float()
-        return (query.unsqueeze(1) * key).sum(-1) / float(self.scale_width) ** 0.5
+        values = (query.unsqueeze(1) * key).sum(-1) / float(self.scale_width) ** 0.5
+        if needs is not None and getattr(self, "option_relief", None) is not None:
+            relief = self.option_relief(options.to(self.dtype)).float()            # [B, O, needs]
+            values = values + (relief * needs.float().to(relief.device).unsqueeze(1)).sum(-1)
+        return values
 
     def critic_value(self, memory: torch.Tensor) -> torch.Tensor:
         """The critic's value of ``memory`` alone, ``(batch,)``: what ``forward`` gives beside

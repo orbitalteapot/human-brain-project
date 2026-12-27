@@ -881,7 +881,8 @@ class Brain(nn.Module):
             # The striatum's value of each thing the body could aim at, now (nothing is the
             # reference, worth zero): the basal ganglia's say in what the motor cortex aims at.
             options = torch.cat([output["scene_body"].unsqueeze(1), output["scene_things"]], dim=1)
-            values = self.basal_ganglia.option_values(choice_input, options)
+            needs = self.hypothalamus.needs_of(interoception, batch, device, dtype)
+            values = self.basal_ganglia.option_values(choice_input, options, needs)
             output["striatal_values"] = torch.cat([values.new_zeros(batch, 1), values], dim=1)
         social.finish(self, output, world)               # friendship: how they seem to feel
         # >>> connectome: what is read outside encode, and this moment's sources

@@ -64,6 +64,21 @@ class Hypothalamus(nn.Module):
         memory_dim)``."""
         return self.drive_delta_head(self.trunk(memory))
 
+    def needs_of(self, felt: Optional[torch.Tensor], batch: int, device, dtype) -> torch.Tensor:
+        """How much each of the body's felt needs (``NEEDS``) is unmet, ``[B, len(NEEDS)]`` in 0..1:
+        hunger (1 - energy), tiredness (1 - rest), cold ((0.5 - warmth) x 2), pain, injury (1 -
+        health), read from the felt state (neutral without one). What the striatum's values of the
+        body's options are scaled by (``BasalGanglia.option_values``): wanting by need (Berridge
+        2004; Zhang, Berridge, Tindell, Smith & Aldridge 2009)."""
+        from ..selfhood.interoception import CHANNEL_INDEX, InteroceptiveState, widen
+
+        if felt is None:
+            felt = InteroceptiveState().to_tensor(batch, device, dtype)
+        level = widen(felt)[..., [CHANNEL_INDEX[n] for n in NEEDS]].to(device, torch.float32)
+        energy, rest, warmth, pain, health = level.unbind(-1)
+        unmet = torch.stack([1.0 - energy, 1.0 - rest, (0.5 - warmth) * 2.0, pain, 1.0 - health], dim=-1)
+        return unmet.clamp(0.0, 1.0)
+
     def motivate(self, drives: torch.Tensor, felt: Optional[torch.Tensor]) -> Dict[str, torch.Tensor]:
         """The pull its ``drives`` ``[B, drive_dim]`` and the felt needs (the ``NEEDS`` channels of
         ``felt``, the felt state; neutral without one) put on choosing (``choice``, ``[B,

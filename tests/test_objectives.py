@@ -446,3 +446,25 @@ def test_acetylcholine_follows_how_unsteady_sight_is():
     assert nucleus.level(felt) is not None and nucleus.uncertainty(None) is None
     mix = nucleus.readout_precision(noisy, torch.float32)
     assert set(mix) == {"slots", "audio"} and all(torch.all(v == 0) for v in mix.values())   # zero at first
+
+
+def test_what_an_option_is_worth_scales_with_the_need_it_meets():
+    from brain.regions.hypothalamus import NEEDS
+    from brain.selfhood import InteroceptiveState
+
+    cfg = tiny()
+    torch.manual_seed(0)
+    brain = Brain(cfg)
+    striatum, hypothalamus = brain.basal_ganglia, brain.hypothalamus
+    hungry = hypothalamus.needs_of(InteroceptiveState(energy=0.1, rest=0.9).to_tensor(1), 1, "cpu", torch.float32)
+    fed = hypothalamus.needs_of(InteroceptiveState(energy=1.0, rest=0.9).to_tensor(1), 1, "cpu", torch.float32)
+    assert hungry[0, NEEDS.index("energy")] == pytest.approx(0.9) and fed[0, NEEDS.index("energy")] == 0.0
+    state, options = torch.randn(1, cfg.memory_dim), torch.randn(1, 3, cfg.model_dim)
+    with torch.no_grad():
+        # Zero at first: a need changes nothing until it is learnt what meets it.
+        assert torch.equal(striatum.option_values(state, options, hungry), striatum.option_values(state, options, fed))
+        # Option 0 meets hunger: worth more to the hungry body, nothing more to the fed one.
+        striatum.option_relief.weight.zero_()
+        striatum.option_relief.weight[NEEDS.index("energy")] = options[0, 0] / options[0, 0].norm() ** 2
+        gap = striatum.option_values(state, options, hungry) - striatum.option_values(state, options, fed)
+    assert float(gap[0, 0]) == pytest.approx(0.9, abs=1e-4)
