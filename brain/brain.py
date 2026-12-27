@@ -809,6 +809,10 @@ class Brain(nn.Module):
         motivation = self.hypothalamus.motivate(drives, interoception)
         choice_input = choice_input + (selfhood["control"]["choice"] + selfhood["default_mode"]["choice"]
                                        + motivation["choice"]).to(choice_input.dtype)
+        # and from the language cortex, the words of the moment (zero at first)
+        heard_words = getattr(self.basal_ganglia, "words", None)
+        if heard_words is not None:
+            choice_input = choice_input + heard_words(text_latent).to(choice_input.dtype)
         vigor = self.vta.invigorate(dopamine, choice_input.dtype)
         if vigor is not None:
             choice_input = choice_input * vigor

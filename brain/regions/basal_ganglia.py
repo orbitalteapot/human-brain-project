@@ -91,6 +91,15 @@ class BasalGanglia(nn.Module):
         self.value_head = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
         )
+        # The words of the moment, from the language cortex (the temporal cortex's projection to
+        # the striatum: Yeterian & Van Hoesen 1978; Haber 2003): what the policy over its mind
+        # chooses from had barely carried what it heard, so a question, a page held out or a
+        # puzzle could not decide what it did. Zero at first (a life from before chooses as it
+        # did), on a generator of its own.
+        with torch.random.fork_rng(devices=[]):
+            self.from_words = nn.Linear(cfg.model_dim, dim)
+        nn.init.zeros_(self.from_words.weight)
+        nn.init.zeros_(self.from_words.bias)
         # >>> the body's choice (a brain with a body only): what each thing it could aim at is
         # worth to it now (``option_values``), the striatum's action values over the motor
         # cortex's options. Drawn from a generator of its own, so every other weight of a new
@@ -120,6 +129,13 @@ class BasalGanglia(nn.Module):
             nn.init.zeros_(self.option_relief.weight)
             nn.init.zeros_(self.option_relief.bias)
         # <<< the body's choice
+
+    def words(self, latent: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """``[B, memory_dim]``: the striatum's input from the language cortex's reading of the
+        moment's words (``latent`` ``[B, model_dim]``); None without words."""
+        if latent is None:
+            return None
+        return self.from_words(latent.to(self.from_words.weight.dtype))
 
     @property
     def dtype(self) -> torch.dtype:
