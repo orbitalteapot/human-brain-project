@@ -369,9 +369,10 @@ searched for banks the width wide. A training head that is full in a brain up to
 rank-128 pair in a wider one (`nn.projection_head`: the readout's heads, the world model's critic)
 is made, as the brain crosses 128, the pair that computes what the full head did (the identity
 into its first rows, the head's weights out of them), and trained where the head was. Undo narrows
-every tensor and moment back, puts back every size it changed (heads, features) and every full
-head, and restores what was compensated, so a night whose growth the continuity guard undid
-trains on.
+every tensor and plain moment back (an 8-bit state a step made at the wider size cannot be
+narrowed: it goes, and the state the growth restarted comes back as it was), puts back every size
+it changed (heads, features) and every full head, and restores what was compensated, so a night
+whose growth the continuity guard undid trains on, under either optimizer.
 
 **It checks itself before it is kept**: `Brain.moment` on probe moments before and after (every
 region's outputs, the self's, memory's, speech's, action's), each output equal on its old

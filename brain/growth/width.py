@@ -730,9 +730,20 @@ def train_pairs(trainer, swapped: Sequence[Tuple[nn.Module, str, nn.Module, nn.M
     return undo
 
 
-def _moments(optimizer, changed: Sequence[Changed]) -> int:
+def _plain(state: dict, shape: Sequence[int]) -> bool:
+    """A parameter's optimizer state is plain moments of ``shape``: every tensor in it (but a step
+    count) of that shape, in floats — plain AdamW's, and bitsandbytes' for a parameter too small to
+    quantize. An 8-bit state is not (bitsandbytes' codes, block scales and code maps; torchao's
+    quantized tensors): it cannot be laid out or narrowed entry by entry."""
+    return all(not torch.is_tensor(v) or v.numel() <= 1 or
+               (type(v) is torch.Tensor and tuple(v.shape) == tuple(shape) and v.is_floating_point())
+               for v in state.values())
+
+
+def _moments(optimizer, changed: Sequence[Changed], kept: Optional[dict] = None) -> int:
     """The optimizer's moments of every grown parameter laid out as it was grown (new entries: a
-    first moment of zero, a second of the tensor's mean); a state that is not plain restarts.
+    first moment of zero, a second of the tensor's mean); a state that is not plain (``_plain``)
+    restarts, kept in ``kept`` (by parameter) for the undo to give back (``narrow_moments``).
     Returns how many restarted."""
     from .ops import SECOND_MOMENTS
 
@@ -746,14 +757,11 @@ def _moments(optimizer, changed: Sequence[Changed]) -> int:
         state = optimizer.state.get(param)
         if not state:
             continue
-        # Plain AdamW's moments have the tensor's old shape, in floats; an 8-bit optimizer's state
-        # (bitsandbytes' codes, block scales and code maps; torchao's quantized tensors) does not.
         old = tuple(sum(n for _, _, n in axis) for axis in item.runs)
-        plain = all(not torch.is_tensor(v) or v.numel() <= 1 or
-                    (type(v) is torch.Tensor and tuple(v.shape) == old and v.is_floating_point())
-                    for v in state.values())
-        if not plain:
-            optimizer.state.pop(param, None)
+        if not _plain(state, old):
+            popped = optimizer.state.pop(param, None)
+            if kept is not None and popped is not None:
+                kept[param] = popped
             restarted += 1
             continue
         for key, value in list(state.items()):
@@ -770,23 +778,28 @@ def _moments(optimizer, changed: Sequence[Changed]) -> int:
     return restarted
 
 
-def narrow_moments(optimizer, changed: Sequence[Changed]) -> None:
-    """``_moments`` undone: every grown parameter's moments narrowed to its old entries as the parameter
-    is (``take_back``), so the optimizer steps it at its old shape (before any step, exactly the moments
-    it had; a state that restarted stays restarted)."""
+def narrow_moments(optimizer, changed: Sequence[Changed], kept: Optional[dict] = None) -> None:
+    """``_moments`` undone, before the parameters are narrowed (``take_back``): every grown parameter's
+    plain moments narrowed to its old entries, so the optimizer steps it at its old shape (before any
+    step, exactly the moments it had). A state that is not plain (an 8-bit one, made at the wider
+    shape by a step since) cannot be narrowed: it goes, and the state the growth restarted (``kept``)
+    comes back as it was, or the optimizer starts it again at the old shape."""
     if optimizer is None:
         return
     for item in changed:
         if item.kind != "parameter":
             continue
-        state = optimizer.state.get(item.module._parameters[item.name])
-        if not state:
-            continue
-        old = tuple(sum(n for _, _, n in axis) for axis in item.runs)
-        for key, value in list(state.items()):
-            if torch.is_tensor(value) and value.numel() > 1 and tuple(value.shape) != old \
-                    and value.dim() == len(item.runs):
-                state[key] = narrow(value, item.runs)
+        param = item.module._parameters[item.name]
+        state = optimizer.state.get(param)
+        if state:
+            if _plain(state, tuple(param.shape)):
+                for key, value in list(state.items()):
+                    if torch.is_tensor(value) and value.numel() > 1:
+                        state[key] = narrow(value, item.runs)
+            else:
+                optimizer.state.pop(param, None)
+        if kept and param in kept:
+            optimizer.state[param] = kept.pop(param)
 
 
 def pad_store(store, width: int) -> int:
@@ -876,7 +889,8 @@ def widen(trainer, width: int, budget=None, stores: Sequence = (), people: Seque
     SWAPPED.clear()
     # The trainer's own banks of past states (its negatives for contrast), found, not listed.
     held_changed = grow_held(trainer, dim, int(width))
-    restarted = _moments(getattr(trainer, "optimizer", None), changed + narrative_changed)
+    kept: dict = {}                               # 8-bit states the growth restarted, for the undo
+    restarted = _moments(getattr(trainer, "optimizer", None), changed + narrative_changed, kept)
     held = [s for s in dict.fromkeys([getattr(trainer, "episodic", None), *stores]) if s is not None]
     padded = [(store, pad_store(store, int(width))) for store in held]
     saved = [(memory, dict(memory.vectors)) for memory in people]
@@ -885,7 +899,7 @@ def widen(trainer, width: int, budget=None, stores: Sequence = (), people: Seque
                           for pid, v in memory.vectors.items()}
 
     def undo() -> None:
-        narrow_moments(getattr(trainer, "optimizer", None), changed + narrative_changed)
+        narrow_moments(getattr(trainer, "optimizer", None), changed + narrative_changed, kept)
         undo_model()
         rejoin()
         take_back(target_changed + narrative_changed + held_changed, side_norms)

@@ -169,16 +169,25 @@ def test_every_tensor_at_the_width_grows_wherever_it_sits(trainer, text_dir):
         assert torch.isfinite(torch.tensor(trainer.step("text", next(rows))["loss"]))
 
 
+def eight_bit(p) -> dict:
+    """A parameter's state as bitsandbytes keeps it: codes into a code map, each block of 256 scaled."""
+    blocks = (p.numel() + 255) // 256
+    return {"step": 1, "state1": torch.zeros(p.shape, dtype=torch.uint8), "state2": torch.zeros(p.shape, dtype=torch.uint8),
+            "qmap1": torch.randn(256), "qmap2": torch.rand(256), "absmax1": torch.rand(blocks), "absmax2": torch.rand(blocks)}
+
+
 def test_an_8bit_state_restarts_rather_than_being_laid_out_as_a_moment(trainer):
     """bitsandbytes keeps a parameter's moments as 8-bit codes into a code map, scaled per block
-    (``brain/optim.py``): none of it is a moment of the parameter's shape to lay out, so it restarts."""
+    (``brain/optim.py``): none of it is a moment of the parameter's shape to lay out, so it restarts.
+    Undone after a step made it a state at the wider shape, that state cannot be narrowed (its codes
+    would, its blocks' scales would not): it goes, and the state it had comes back as it was."""
     p = trainer.model.language_production.embedding.weight
-    blocks = p.numel() // 256 + 1
-    trainer.optimizer.state[p] = {
-        "step": 1, "state1": torch.zeros(p.shape, dtype=torch.uint8), "state2": torch.zeros(p.shape, dtype=torch.uint8),
-        "qmap1": torch.randn(256), "qmap2": torch.rand(256), "absmax1": torch.rand(blocks), "absmax2": torch.rand(blocks)}
+    trainer.optimizer.state[p] = had = eight_bit(p)
     growth = width.widen(trainer, 96)
     assert growth.restarted == 1 and p not in trainer.optimizer.state and "8-bit" in growth.detail
+    trainer.optimizer.state[p] = eight_bit(p)                   # what a step at 96 would leave
+    growth.take_back()
+    assert trainer.optimizer.state[p] is had and had["state1"].shape == p.shape
 
 
 def test_a_trainer_widens_trains_and_its_new_channels_learn(trainer, text_dir):
