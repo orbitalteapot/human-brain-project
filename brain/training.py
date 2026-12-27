@@ -1775,8 +1775,10 @@ class LifespanTrainer:
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length, place=(place, place_seen))
             # The usual moment of the places it has lived in, a new place's trace begins from: a
-            # lived stretch's moments (a film is not a place it lives in).
-            if isinstance(batch, dict) and isinstance(batch.get("world"), dict):
+            # lived stretch's moments (a film is not a place it lives in); a brain without a body
+            # lives in none, and its usual moment is of everything it perceives.
+            lived = isinstance(batch, dict) and isinstance(batch.get("world"), dict)
+            if lived or not modalities.embodied(self.cfg):
                 self.model.cerebellum.observe(torch.cat(perceived))
             # Where the last window's regulation left them: every window's change, as the
             # windows of this step were perceived (not only the last one's).

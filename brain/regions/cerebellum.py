@@ -103,8 +103,9 @@ class Cerebellum(nn.Module):
     #: How strongly the correction on the trace of the place shrinks toward nothing, per unit of the
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
     #: fitted without it to the rooms it lived in, the correction moved the prediction away from
-    #: the trace of a room it had not (docs/training.md, round six).
-    DECAY = 10.0
+    #: the trace of a room it had not; at ten it left the memory nothing to learn from the world
+    #: model, and a hungry body no longer learnt to walk to food (docs/training.md, round six).
+    DECAY = 3.0
 
     def correction_parameters(self) -> list:
         """What ``DECAY`` shrinks: the forward model's residual blocks and its head, weights and
@@ -171,9 +172,10 @@ class Cerebellum(nn.Module):
 
     @torch.no_grad()
     def observe(self, perceived: torch.Tensor) -> None:
-        """Moments it lived (``perceived`` ``(n, model_dim)``, a lived stretch's in training) into the
-        usual moment a new place's trace begins from: a running mean of every update until
-        ``1 / USUAL_RATE`` of them, exponential after. A film is not a place it lives in."""
+        """Moments it lived (``perceived`` ``(n, model_dim)``, a lived stretch's in training; a brain
+        without a body, everything it perceives) into the usual moment a new place's trace begins
+        from: a running mean of every update until ``1 / USUAL_RATE`` of them, exponential after. A
+        film is not a place it lives in."""
         perceived = perceived.detach().float().reshape(-1, self.usual.shape[0])
         if perceived.shape[0]:
             self.usual_seen += 1
