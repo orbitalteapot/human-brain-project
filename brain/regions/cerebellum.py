@@ -60,8 +60,9 @@ class Cerebellum(nn.Module):
         )
         # Contrastive predictive coding's critic (van den Oord, Li & Vinyals 2018: the ``W_k``
         # of its score): the prediction mapped into the space the next moment is told apart in
-        # (``LifespanTrainer._world_contrast``), so telling moments apart does not reshape the
-        # prediction itself, which keeps its scale for the error a moment is graded by. Used in
+        # (``LifespanTrainer._world_contrast``). Its gradient still reaches the prediction through
+        # it: in a lived step of round four's 900-round brain, three times the world term's on the
+        # world-model head (docs/training.md, round five). Used in
         # training only; drawn from a generator of its own, so every other weight is as it was.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xC9C) % 2**63)

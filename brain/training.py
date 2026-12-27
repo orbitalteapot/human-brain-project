@@ -1694,7 +1694,8 @@ class LifespanTrainer:
         moments of the step and past ones (``world_queue``): contrastive predictive coding (van den
         Oord, Li & Vinyals 2018), on unit vectors, so predicting the average moment wins nothing.
         The prediction is scored through the cerebellum's critic (``Cerebellum.contrast``, CPC's
-        ``W_k``), so the contrast does not inflate or bend the prediction it grades surprise by.
+        ``W_k``); the contrast's gradient still reaches the prediction through it (docs/training.md,
+        round five).
         The target takes no gradient. (A variance term on the predictions, VICReg's, was tried
         beside it and left out: spread that does not follow the moment only adds to the error.)"""
         target = target.detach()
