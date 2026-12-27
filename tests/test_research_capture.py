@@ -927,11 +927,14 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
     the owner's growth steps. Now its night is in the ledger beside its checkpoint: started
     again in the same window it rests in bed until the window closes — no phase, no growth
     step, no second report, and the welfare pause raised after the night stays — and the next
-    night sleeps and grows as ever."""
+    night sleeps and grows as ever. Its first three nights are ordinary: an owner's step is judged
+    against what an ordinary night changes, and waits until three are measured
+    (``continuity_of_self.MIN_NIGHTS``)."""
     import datetime as dt
 
     from brain.agency.night import NightLedger
     from brain.config import read_config_sidecar
+    from brain.eval.continuity_of_self import MIN_NIGHTS, NightLog
     from brain.growth import ops, owner
     from brain.research.record import LIFTED
     from synthetic import write_books
@@ -939,17 +942,14 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
     text = tmp_path / "corpora" / "text"
     text.mkdir(parents=True)
     write_books(text)
-    now = [dt.datetime(2027, 1, 6, 0, 50)]
+    now = [dt.datetime(2027, 1, 3, 0, 50)]
     living = _living(tmp_path, monkeypatch, night_minutes=0.05)
     living.night.clock = lambda: now[0]
     root, checkpoint = tmp_path / "research", living.args.checkpoint
-    living.run(ticks=4)
-    layers = ops.layer_count(living.model)
-    hidden = ops._swiglu(ops.workspace(living.model).layers[-1]).down_proj.in_features
-    capacity = int(living.cfg.episodic_capacity)
-    owner.OwnerPlan(asked_at=time.time(), start={"layers": layers, "hidden": hidden, "capacity": capacity},
-                    target={"layers": layers + 3, "hidden": hidden, "capacity": capacity}
-                    ).save(owner.plan_path(checkpoint))
+
+    def a_day(life, day):
+        now[0] = dt.datetime(2027, 1, day, 0, 50)
+        life.run(ticks=4)                     # what it lived, the night's material
 
     def sleep_a_night(life):
         _to_bed_near(life)
@@ -958,12 +958,33 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
         life.until(lambda it: it.night.state == "awake", 20)
         assert life.night.state == "awake"
 
+    # Its first days and nights, ordinary (nothing grows: there is nothing yet to judge a growth
+    # against), each night measured by the continuity battery as it begins and ends.
+    for night in range(MIN_NIGHTS):
+        a_day(living, 3 + night)
+        now[0] = dt.datetime(2027, 1, 3 + night, 1, 0)
+        sleep_a_night(living)
+    assert NightLog.beside(checkpoint).waiting() == "" and len(NightLog.beside(checkpoint).ordinary()) == MIN_NIGHTS
+    ordinary = len([n for n in _night_rows(root, living) if n["phase"] == "report"])
+    assert ordinary == MIN_NIGHTS
+
+    a_day(living, 6)
+    layers = ops.layer_count(living.model)
+    hidden = ops._swiglu(ops.workspace(living.model).layers[-1]).down_proj.in_features
+    capacity = int(living.cfg.episodic_capacity)
+    owner.OwnerPlan(asked_at=time.time(), start={"layers": layers, "hidden": hidden, "capacity": capacity},
+                    target={"layers": layers + 3, "hidden": hidden, "capacity": capacity}
+                    ).save(owner.plan_path(checkpoint))
+
     now[0] = dt.datetime(2027, 1, 6, 1, 0)
     sleep_a_night(living)
     assert len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 1
     assert read_config_sidecar(checkpoint).transformer_layers == layers + 1
+    # The step was judged against what its ordinary nights changed, and it stayed itself.
+    step = [r for r in NightLog.beside(checkpoint).rows() if r["kind"] == "growth"]
+    assert len(step) == 1 and step[0]["passed"] and step[0]["thresholds"] and "as the owner asked" in step[0]["what"]
     reports = [n for n in _night_rows(root, living) if n["phase"] == "report"]
-    assert len(reports) == 1 and reports[0]["saved"] is True
+    assert len(reports) == ordinary + 1 and reports[-1]["saved"] is True
     ledger = NightLedger.beside(checkpoint).read()
     assert ledger["night"] == "2027-01-05" and ledger["how"] == "finished" and "tune" in ledger["phases"]
     # After its night, a welfare rule pauses research (a session ended for pain at 02:40).
@@ -991,7 +1012,7 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
     assert again.night.state == "awake" and not made and getattr(again, "trainer", None) is None
     assert len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 1
     assert read_config_sidecar(checkpoint).transformer_layers == layers + 1
-    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == 1
+    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == ordinary + 1
     assert [n["phase"] for n in _night_rows(root)][-4:] == ["bedtime", "resting", "waking", "awake"]
     assert again.research.paused is not None and not list(rows(root, kinds=[LIFTED]))
     assert NightLedger.beside(checkpoint).read() == ledger
@@ -1001,7 +1022,7 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
     sleep_a_night(again)
     assert len(made) == 1 and len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 2
     assert read_config_sidecar(checkpoint).transformer_layers == layers + 2
-    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == 2
+    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == ordinary + 2
     again.close()
     assert verify(root).ok
 
