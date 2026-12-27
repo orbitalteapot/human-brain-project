@@ -104,8 +104,9 @@ class Cerebellum(nn.Module):
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
     #: fitted without it to the rooms it lived in, the correction moved the prediction away from
     #: the trace of a room it had not; at ten it left the memory nothing to learn from the world
-    #: model, and a hungry body no longer learnt to walk to food (docs/training.md, round six).
-    DECAY = 3.0
+    #: model, and a hungry body no longer learnt to walk to food, nor at three under one of the
+    #: test suite's interpreters (docs/training.md, round six).
+    DECAY = 1.0
 
     def correction_parameters(self) -> list:
         """What ``DECAY`` shrinks: the forward model's residual blocks and its head, weights and
