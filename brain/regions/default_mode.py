@@ -39,6 +39,7 @@ from typing import Dict, Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..nn import projection_head
 
@@ -97,8 +98,27 @@ class DefaultMode(nn.Module):
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed((torch.initial_seed() + 0xF02E) % 2**63)
                 self.foresee = nn.Linear(model_dim, channels)
+            # And from the efference copy of what its body is doing (``world.api.VERBS``, one-hot):
+            # "if I eat, my hunger falls" is what an onlooker who sees it now does not know. Zero at
+            # first (the foresight as it was), on a generator of its own.
+            from world.api import VERBS
+
+            with torch.random.fork_rng(devices=[]):
+                self.foresee_act = nn.Linear(len(VERBS), channels)
+            nn.init.zeros_(self.foresee_act.weight)
+            nn.init.zeros_(self.foresee_act.bias)
         else:
-            self.foresee = None
+            self.foresee = self.foresee_act = None
+
+    def acted(self, foresight: torch.Tensor, verbs: Optional[torch.Tensor]) -> torch.Tensor:
+        """``foresight`` ``[B, channels]`` with what the efference copy of the action its body is
+        taking (``verbs`` ``[B]``, indices into ``world.api.VERBS``; None: nothing more) adds."""
+        if verbs is None or self.foresee_act is None:
+            return foresight
+        from world.api import VERBS
+
+        copy = F.one_hot(verbs.long().reshape(-1), len(VERBS)).to(self.foresee_act.weight)
+        return foresight + self.foresee_act(copy).to(foresight.dtype)
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:

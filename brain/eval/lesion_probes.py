@@ -1173,8 +1173,19 @@ def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
     record = bench.replay()
     horizon = DefaultMode.FORESIGHT
     if record["foresight"] and bench.ticks > horizon:
+        from world.api import VERBS
+
         now = [_felt_with_body(f, b) for f, b in zip(record["felt"], record["body"])]
-        credits = [identification(now[t] + record["foresight"][t].to(now[t].device), now[t + horizon])
+        mode = bench.brain.default_mode
+
+        def doing(tick: int) -> torch.Tensor:
+            """The verb each being's body carried out at ``tick`` (its efference copy)."""
+            return torch.tensor([VERBS.index(scene.action.verb) if scene.action is not None
+                                 and scene.action.verb in VERBS else 0
+                                 for scene in (bench.lived[b][tick] for b in range(bench.count))])
+        with torch.no_grad():
+            foreseen = [mode.acted(record["foresight"][t], doing(t)) for t in range(bench.ticks - horizon)]
+        credits = [identification(now[t] + foreseen[t].to(now[t].device), now[t + horizon])
                    for t in range(bench.ticks - horizon)]
         onlooker = float(np.concatenate([identification(now[t], now[t + horizon])
                                          for t in range(bench.ticks - horizon)]).mean())

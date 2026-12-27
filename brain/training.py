@@ -23,7 +23,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -175,6 +175,20 @@ def _with_pathways(names, checkpoint: dict):
             if key.startswith(f"{prefix}{name}.") and key not in present and torch.is_tensor(value) \
                     and value.is_floating_point():                     # parameters, not ``born``
                 out[0 if value.ndim > 1 or len(out) < 2 else 1].append(key)
+    return out
+
+
+def executed_verbs(world: Dict[str, torch.Tensor], length: int) -> List[torch.Tensor]:
+    """Per window of a lived stretch, ``[B]``: the verb its body carried out (``world.api.VERBS``),
+    the caregiver's where it was guided and its own elsewhere: its efference copy."""
+    own, shown = world["verb"], world.get("guide_verb")
+    guided = world.get("guided")
+    out = []
+    for index in range(length):
+        verb = own[:, index].long()
+        if shown is not None and guided is not None:
+            verb = torch.where(guided[:, index].bool(), shown[:, index].long(), verb)
+        out.append(verb)
     return out
 
 
@@ -1715,6 +1729,8 @@ class LifespanTrainer:
 
         horizon, last = DefaultMode.FORESIGHT, len(states) - 1
         truths = [_felt_with_body(felt_in[i], world["interoception"][:, i]) for i in range(len(states))]
+        mode = self.model.default_mode
+        verbs = executed_verbs(world, len(states))                     # its efference copy
         streams, chunks = batch.get("stream"), batch.get("chunk")
         kept = self.__dict__.setdefault("_foreseen", {})
         guesses, changes = [], []
@@ -1734,16 +1750,19 @@ class LifespanTrainer:
                     while queue and queue[0][0] < tick - horizon:
                         queue.popleft()                               # a gap: it never came due
                     if queue and queue[0][0] == tick - horizon:
-                        _, then_known, then_felt = queue.popleft()
-                        guesses.append(foresee(then_known.to(known.device, foresee.weight.dtype)))
+                        _, then_known, then_felt, then_verb = queue.popleft()
+                        guess = foresee(then_known.to(known.device, foresee.weight.dtype).unsqueeze(0))
+                        guesses.append(mode.acted(guess, then_verb.reshape(1)).squeeze(0))
                         changes.append(truths[index][row] - then_felt.to(truths[index].device))
-                    queue.append((tick, known[row].cpu(), truths[index][row].cpu()))
+                    queue.append((tick, known[row].cpu(), truths[index][row].cpu(),
+                                  verbs[index][row].cpu()))
         if guesses:
             return F.mse_loss(torch.stack(guesses).float(), torch.stack(changes).float())
         losses = []
         for index in range(last):
             change = (truths[last] - truths[index]) * (horizon / float(last - index))
-            guess = foresee(states[index]["self_known"].detach().to(foresee.weight.dtype)).float()
+            guess = mode.acted(foresee(states[index]["self_known"].detach().to(foresee.weight.dtype)),
+                               verbs[index].to(foresee.weight.device)).float()
             losses.append(F.mse_loss(guess, change.to(guess.device)))
         return torch.stack(losses).mean()
 

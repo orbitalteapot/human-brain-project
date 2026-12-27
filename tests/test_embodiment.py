@@ -425,7 +425,8 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
                                              "parietal.efference_in.",
                                              "temporoparietal.feeling",
                                              "basal_ganglia.option_",
-                                             "default_mode.foresee.")) for m in missing)
+                                             "default_mode.foresee.",
+                                             "default_mode.foresee_act.")) for m in missing)
     assert "GAINS scene" in capsys.readouterr().out
 
 
