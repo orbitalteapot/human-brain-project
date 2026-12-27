@@ -81,6 +81,11 @@ class DefaultMode(nn.Module):
             torch.manual_seed((torch.initial_seed() + 0xD5E) % 2**63)
             self.feeling = projection_head(model_dim)
             _live(self.feeling if isinstance(self.feeling, nn.Linear) else self.feeling[-1])
+            # And the felt state's own channels as the insula carries them (its body's energy,
+            # rest, warmth, pain and health among them): the anterior insula's vector is made
+            # from the workspace's feeling tokens, where how hungry or tired it is was faint
+            # (a held-out linear read of hunger from it, 0.66 AUC, of valence 0.99).
+            self.interoceptive = _live(nn.Linear(channels, model_dim))
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:
@@ -94,16 +99,19 @@ class DefaultMode(nn.Module):
 
     def forward(self, cortex: Dict[str, torch.Tensor], engaged: torch.Tensor,
                 thinking: Optional[torch.Tensor] = None,
-                felt: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
-        """From the self cortex's ``tokens`` and ``readout`` (and the anterior insula's ``felt``
-        vector ``[B, D]``, read beside it): ``prediction`` ``[B, channels]``, ``workspace`` ``[B, Q,
-        D]`` (for the next moment's self tokens), ``choice`` ``[B, M]``, ``speech`` ``[B, D]``, and the
-        ``gain`` they carry."""
+                felt: Optional[torch.Tensor] = None,
+                state: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
+        """From the self cortex's ``tokens`` and ``readout`` (and, read beside it, the anterior
+        insula's ``felt`` vector ``[B, D]`` and the felt ``state`` ``[B, channels]`` the insula
+        carries): ``prediction`` ``[B, channels]``, ``workspace`` ``[B, Q, D]`` (for the next moment's
+        self tokens), ``choice`` ``[B, M]``, ``speech`` ``[B, D]``, and the ``gain`` they carry."""
         dtype = self.predict.weight.dtype
         tokens, readout = cortex["tokens"].to(dtype), cortex["readout"].to(dtype)
         feeling = None
         if felt is not None and getattr(self, "feeling", None) is not None:
             feeling = self.feeling(felt.to(dtype))
+            if state is not None and getattr(self, "interoceptive", None) is not None:
+                feeling = feeling + self.interoceptive(state.to(dtype))
         # What it predicts of itself reads what it feels beside what the self cortex made of the
         # moment; what it says of itself carries it too, as directly (the readout's own reading
         # of the moment is large and steady, and a feeling mixed into it first would be a ripple).

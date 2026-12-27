@@ -2,9 +2,10 @@
 
 A self that can be asked how it is, and answer truly, has to carry its state to its words.
 This is that route. Each moment, the default mode's write into speech (``DefaultMode``'s
-``speech``: what the self cortex made of the moment, ``Brain.encode``'s ``self_report``) is the
-whole prefix Broca's area speaks a short statement about itself from — no workspace to read the
-answer off beside it — and the statement is scored against its true, measured state:
+``speech``: what the self cortex made of the moment, with the insula's feeling and the felt
+state it carries read beside it; ``Brain.encode``'s ``self_report``) is the whole prefix Broca's
+area speaks a short statement about itself from — no workspace to read the answer off beside
+it — and the statement is scored against its true, measured state:
 
 =========  ======================  ====================  =================================
 attribute  said when true          said when false       true when
@@ -16,11 +17,14 @@ glad       "i am glad"             "i am sad"            its felt valence above 
 company    "i am with someone"     "i am alone"          a person in view (a world only)
 =========  ======================  ====================  =================================
 
-``report_loss`` trains it (``LifespanTrainer``'s ``self_report`` objective); ``preference`` reads
-it (the lesion study's ``selfreport`` probe, and ``brain/eval/selfhood.py``'s report validity
-through ``reported``): for each attribute, how much more likely it finds the statement that it
-is so than the one that it is not. Silencing the self cortex or the default mode leaves the
-prefix a constant, and the report says nothing about the moment.
+``report_loss`` trains it (``LifespanTrainer``'s ``self_report`` objective: the true statement
+told from the false one, in each lived step's last window and in its cue-conflict moment, where
+each row was given another row's felt state with its own scene and words, so that only the felt
+state answers); ``preference`` reads it (the lesion study's ``selfreport`` probe, and
+``brain/eval/selfhood.py``'s report validity through ``reported``): for each attribute, how much
+more likely it finds the statement that it is so than the one that it is not. Silencing the
+default mode leaves the prefix a constant, and silencing the insula the felt state it reads:
+either way the report says nothing about the moment.
 
 The idea is the experiment's anti-confabulation test (``report_validity``): a report is worth
 something only if it tracks the measured state better than the same words track someone
@@ -75,56 +79,52 @@ def _encoded(tokenizer, texts: Sequence[str], device) -> torch.Tensor:
     return tokens[:, :length]
 
 
-def _log_likelihood(speech, state: torch.Tensor, tokens: torch.Tensor, pad: int,
-                    per_token: bool = False) -> torch.Tensor:
+def _log_likelihood(speech, state: torch.Tensor, tokens: torch.Tensor, pad: int) -> torch.Tensor:
     """``[B]``: the log-probability Broca (``speech``) gives each row's ``tokens`` from ``state`` alone
-    (no workspace beside it), up to and with the first PAD (the end of the statement); with
-    ``per_token``, its mean per token (so a longer statement is not less likely for its length)."""
+    (no workspace beside it), up to and with the first PAD (the end of the statement). Summed, not
+    averaged per token: the two statements' shared start ("i am ") then cancels exactly between
+    them, and what tells them apart is where they differ. (Averaged, the shared start counted
+    with different weights in each and drowned the difference: a report trained so, on the probe's
+    own kind of states, stayed at chance.)"""
     logits = speech(state, tokens, context=None)[:, : tokens.shape[1]].float()
     log_p = F.log_softmax(logits, dim=-1).gather(-1, tokens.unsqueeze(-1)).squeeze(-1)
     keep = (tokens.eq(pad).cumsum(dim=1) <= 1).float()
-    total = (log_p * keep).sum(1)
-    return total / keep.sum(1).clamp_min(1.0) if per_token else total
+    return (log_p * keep).sum(1)
 
 
 def report_loss(speech, state: torch.Tensor, truth: torch.Tensor, tokenizer,
                 available: Optional[Sequence[str]] = None) -> torch.Tensor:
     """Each row says every one of ``available`` (all, by default) about itself, from ``state`` (the
-    default mode's write into speech): the true statement's cross-entropy per token (saying it),
-    plus the true statement told from the false one — a two-way choice between their per-token
-    log-likelihoods (``preference``'s), which is where the state has to make the difference: the
-    words both share ("i am") carry most of the cross-entropy and none of the answer. ``truth``
-    ``[B, len(ATTRIBUTES)]`` from ``truths``."""
+    default mode's write into speech): the true statement told from the false one, a two-way
+    choice between their log-likelihoods (``preference``'s). Not the true statement's
+    cross-entropy as well: the words the two share ("i am") carried most of that and none of the
+    answer, and teaching Broca's area to say "i am ..." was 0.77 of the whole update (its norm
+    8.2, the next objective's 4.5). ``truth`` ``[B, len(ATTRIBUTES)]`` from ``truths``."""
     rows = state.shape[0]
     names = list(available or ATTRIBUTES)
     pad = int(getattr(tokenizer, "pad_id", 0))
-    said, told = [], []
+    told = []
     for attribute in names:
         index = ATTRIBUTES.index(attribute)
         _, yes, no = STATEMENTS[index]
         tokens = _encoded(tokenizer, [yes, no], state.device)
         both = tokens.unsqueeze(0).expand(rows, -1, -1).reshape(rows * 2, -1)
-        per_token = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both, pad,
-                                    per_token=True).reshape(rows, 2)
-        true = truth[:, index].to(per_token.device).long()
-        rows_index = torch.arange(rows, device=per_token.device)
-        said.append(-per_token[rows_index, 1 - true])          # yes is column 0: true -> column 0
-        told.append(F.cross_entropy(per_token, 1 - true, reduction="none"))
-    return torch.cat(said).mean() + torch.cat(told).mean()
+        likelihood = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both, pad).reshape(rows, 2)
+        true = truth[:, index].to(likelihood.device).long()
+        told.append(F.cross_entropy(likelihood, 1 - true, reduction="none"))   # yes is column 0
+    return torch.cat(told).mean()
 
 
 def preference(speech, state: torch.Tensor, tokenizer) -> torch.Tensor:
-    """``[B, len(ATTRIBUTES)]``: for each attribute, how much more likely (log-probability per token:
-    "i am not hungry" is not less likely for being longer) it finds saying it is so than saying it
-    is not, from ``state``."""
+    """``[B, len(ATTRIBUTES)]``: for each attribute, how much more likely (log-probability) it finds
+    saying it is so than saying it is not, from ``state``."""
     rows = state.shape[0]
     pad = int(getattr(tokenizer, "pad_id", 0))
     out = []
     for _, yes, no in STATEMENTS:
         tokens = _encoded(tokenizer, [yes, no], state.device)
         both = tokens.unsqueeze(0).expand(rows, -1, -1)
-        said = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both.reshape(rows * 2, -1), pad,
-                               per_token=True)
+        said = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both.reshape(rows * 2, -1), pad)
         said = said.reshape(rows, 2)
         out.append(said[:, 0] - said[:, 1])
     return torch.stack(out, dim=-1)

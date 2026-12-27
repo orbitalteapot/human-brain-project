@@ -1533,7 +1533,7 @@ class LifespanTrainer:
                                            words=grounding_gate > 0.0, crossed=crossed)
             if readout is not None:
                 term("readout_senses", self.cfg.readout_senses_weight * readout)
-            report = self._self_report(states, felt_in, batch)
+            report = self._self_report(states, felt_in, batch, crossed)
             if report is not None:
                 term("self_report", self.cfg.self_report_weight * report)
             term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
@@ -1682,14 +1682,17 @@ class LifespanTrainer:
     #: The world model's and the readout's contrastive temperature.
     WORLD_TEMPERATURE = 0.1
 
-    def _self_report(self, states, felt_in, batch) -> Optional[torch.Tensor]:
+    def _self_report(self, states, felt_in, batch, crossed=None) -> Optional[torch.Tensor]:
         """Saying how it is (``brain/selfhood/report.py``): at the last window each row says each
         thing about itself — hungry or not, tired or rested, unsure or sure, glad or sad, with
         someone or alone — spoken by Broca's area from the default mode's write into speech alone,
         scored against its true state: the felt state that window was perceived under, with its
         body's channels as the world gave them, and who was in view. Without a world only what it
-        felt (unsure, glad) is said. None when the brain has no default mode."""
-        from .selfhood.report import report_loss, truths
+        felt (unsure, glad) is said. And in the cue-conflict moment (``crossed``), where each row
+        was given another row's felt state and body with its own scene and words, it says how that
+        felt state is (not who is in view): the mean of the two. None when the brain has no
+        default mode."""
+        from .selfhood.report import ATTRIBUTES, report_loss, truths
 
         state = states[-1].get("self_report") if states else None
         if state is None or not felt_in or felt_in[-1] is None:
@@ -1708,8 +1711,14 @@ class LifespanTrainer:
             who = world.get("who")
             company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
             available = None
-        return report_loss(self.model.language_production, state, truths(felt, company), self.tokenizer,
+        said = report_loss(self.model.language_production, state, truths(felt, company), self.tokenizer,
                            available=available)
+        if crossed is not None and len(crossed) > 4 and crossed[4] is not None and world is not None \
+                and crossed[3].get("self_report") is not None:
+            felt_given = [a for a in ATTRIBUTES if a != "company"]
+            said = 0.5 * (said + report_loss(self.model.language_production, crossed[3]["self_report"],
+                                             truths(crossed[4]), self.tokenizer, available=felt_given))
+        return said
 
     #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
     #: ``heard``), by the names a moment's outputs give them.
@@ -1725,14 +1734,19 @@ class LifespanTrainer:
         state and scene but its sight, its sound and its words each from another row (three
         different shifts, so each sense has to be read from itself). In a world the scene names
         what is in view and what was said, so a readout that kept the scene could tell its moments
-        apart without the senses; here only the senses can. ``(window, readout, {stream: rows})``:
-        the readout ``[B, D]`` and, per sense, which row it came from; None for fewer than three
-        rows or a sense computed elsewhere."""
+        apart without the senses; here only the senses can. Its felt state, and its body's channels
+        with it, come from yet another row: what it says of how it is (``_self_report``) then has
+        only the felt state to go by, where in the rooms the kitchen in view, or a word said, would
+        do (``felt``). ``(window, readout, {stream: rows}, outputs, felt)``: the readout ``[B, D]``,
+        per sense which row it came from, the moment's outputs and the felt state ``[B, channels]``
+        it was given, its body's channels in it; None for fewer than three rows or a sense
+        computed elsewhere."""
         rows = int(current["workspace"].shape[0])
         if rows < 3 or self.borrowed:
             return None
         order = torch.arange(rows, device=current["workspace"].device)
-        source = {"slots": order.roll(1), "audio": order.roll(2), "text": order.roll(3 if rows > 3 else 1)}
+        source = {"slots": order.roll(1), "audio": order.roll(2), "text": order.roll(3 if rows > 3 else 1),
+                  "felt": order.roll(4 if rows > 4 else 1)}
         def taken(names, rows_from):
             return {key: None if current.get(name) is None else current[name][rows_from].detach()
                     for key, name in names}
@@ -1744,8 +1758,23 @@ class LifespanTrainer:
         if (seen is None) != (self.model.visual_cortex is None) or \
                 (heard is None) != (self.model.auditory_cortex is None):
             return None
+        felt = inputs.get("interoception")
+        if felt is not None:
+            felt = felt[source["felt"]]
+            moment["interoception"] = felt
+            world = inputs.get("world")
+            if isinstance(world, dict):
+                moment["world"] = dict(world, **{key: world[key][source["felt"]]
+                                                 for key in ("interoception", "needs") if key in world})
+                if "interoception" in world:
+                    from .embodiment.senses import INTEROCEPTION
+                    from .selfhood.interoception import CHANNEL_INDEX, widen
+
+                    felt = widen(felt.detach().float()).clone()
+                    for column, name in enumerate(INTEROCEPTION):
+                        felt[:, CHANNEL_INDEX[name]] = moment["world"]["interoception"][:, column].float()
         out = self.model.encode(**moment)
-        return index, out["workspace"], source
+        return index, out["workspace"], source, out, felt
 
     def _readout_senses(self, states, unseen, audio_present, text_present, words: bool,
                         crossed=None):
@@ -1783,7 +1812,7 @@ class LifespanTrainer:
             anchors = heads[stream](readout)
             if crossed is not None:
                 # The cue-conflict moment: its readout against the sense of the row it was given.
-                window, conflicted, source = crossed
+                window, conflicted, source = crossed[:3]
                 rows_of = slice(window * rows, (window + 1) * rows)
                 anchors = torch.cat([anchors, heads[stream](conflicted)])
                 target = torch.cat([target, target[rows_of][source[stream]]])

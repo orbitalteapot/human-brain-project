@@ -932,7 +932,7 @@ class Brain(nn.Module):
         from .regions.basal_ganglia import ACTIONS
 
         thinking = None if choice is None else choice[:, ACTIONS.index("think")]
-        default_mode = self.default_mode(cortex, engaged, thinking, felt=felt)
+        default_mode = self.default_mode(cortex, engaged, thinking, felt=felt, state=interoception)
         return {"felt": felt, "fast": fast, "control": control, "cortex": cortex,
                 "default_mode": default_mode}
 

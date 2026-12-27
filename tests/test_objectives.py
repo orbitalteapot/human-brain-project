@@ -247,12 +247,18 @@ def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
     terms = seen[-1][0]
     assert "readout_senses" in terms and "world_contrast" in terms
     (found,) = crossed
-    window, readout, source = found
+    window, readout, source, outputs, felt = found
     assert window == cfg.sequence_length - 1 and readout.shape == (4, cfg.model_dim)
     rows = torch.arange(4)
-    # each sense from another row, and from a different one for each sense
+    # each sense from another row, and from a different one for each sense (and its felt state,
+    # with four rows, from the row its sight came from: still not its own)
     assert all(not torch.equal(source[s], rows) for s in source)
-    assert len({tuple(v.tolist()) for v in source.values()}) == 3
+    assert len({tuple(source[s].tolist()) for s in ("slots", "audio", "text")}) == 3
+    # what it says of how it is in that moment is said from the felt state it was given
+    assert outputs["self_report"].shape == (4, cfg.model_dim) and "self_report" in terms
+    from brain.selfhood.interoception import CHANNEL_INDEX
+    lived = life.beings
+    assert felt.shape[0] == 4 and float(felt[:, CHANNEL_INDEX["energy"]].min()) >= 0.0 and len(lived) == 4
 
 
 def test_the_readout_heads_and_the_striatums_values_all_learn():
