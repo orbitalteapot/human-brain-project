@@ -327,5 +327,7 @@ def test_which_spark_preset_can_afford_the_finer_grid():
     assert day_frames_gb(apply_preset(Config(), "spark-max"), on_disk=False) == pytest.approx(12.04, abs=0.01)
     donor = plan("spark-donor", "vision_grid=16", "vision_grid_from=8")
     biggest = plan("spark-max", "vision_grid=16", "vision_grid_from=8")
-    assert donor["fits"] and donor["pipeline_fits"] and donor["margin_gb"] > 20
-    assert not biggest["fits"] and biggest["peak"][0] == "night"
+    # (With the day learner counted, 3.4 GB in spark-donor's accelerated days: brain/day_learning.py.)
+    assert donor["fits"] and donor["pipeline_fits"] and donor["margin_gb"] > 15
+    assert not biggest["fits"] and biggest["peak"][0] in ("night", "infancy")
+    assert biggest["phases"]["night"]["total"] > 128
