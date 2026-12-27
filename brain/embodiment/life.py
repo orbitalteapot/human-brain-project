@@ -37,7 +37,7 @@ import torch
 
 from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
 
-from . import activities, caregiver
+from . import activities, caregiver, epistemic
 from .senses import (LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change, drive,
                      efference, frame_of, stack)
 
@@ -918,9 +918,20 @@ class Life:
         previous = felt = predicted = None
         guidance = self.guidance_now()
         steps: List[Dict[str, object]] = []
+        # >>> epistemic: what it did with its mind last moment, and what that brings now
+        # (brain/embodiment/epistemic.py)
+        chose = None
+        mind_rng = torch.Generator().manual_seed(self.rng.randrange(2**31))
+        # <<< epistemic
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
+            # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now
+            said = epistemic.words(chose, self.beings, getattr(trainer, "episodic", None), self.rng)
+            if said:
+                tokens = epistemic.rewrite(tokens, said, trainer.tokenizer)
+                inputs["text"] = tokens.to(inputs["text"].device)
+            # <<< epistemic
             features = self._features(inputs)                      # borrowed senses
             if features is not None:
                 inputs["features"] = features
@@ -933,6 +944,12 @@ class Life:
                                       target_regions=getattr(trainer, "target", None))
             memory, previous = outputs["memory"], outputs.get("sources")
             felt, predicted = outputs["interoception_next"], outputs["predicted_next"]
+            # >>> epistemic: what it does with its mind, drawn from its policy; the next moment
+            # reads that choice, not the distribution it was drawn from
+            chose = epistemic.choose(outputs, mind_rng)
+            previous = epistemic.carry(previous, chose)
+            world["epistemic"] = chose.clone()
+            # <<< epistemic
             # >>> day learning: this moment's errors kept, and a small step of the two day
             # groups when one is due (brain/day_learning.py); accelerated, nothing waits for it
             if self.day is not None:
@@ -942,6 +959,7 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
+            actions = epistemic.ask(actions, chose)            # epistemic: a question, aloud
             # The frames are kept only when the step needs them: with the features it
             # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
             # of frames were 1.2 GB for 4 beings, twice over once collated.

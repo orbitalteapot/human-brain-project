@@ -1,0 +1,125 @@
+"""What its choices of what to do with its mind bring, in a lived stretch of training.
+
+The basal ganglia choose, every moment, among eight things to do with its mind
+(``regions/basal_ganglia.ACTIONS``): attend, ask, consult, use a tool, read, replay, report,
+think. In a conversation each has a consequence; in the training rooms none had any, so the
+policy's only training signal was one number per step, the same for every action, and it
+stayed flat (its top action 0.14 of the probability where an even choice is 0.125). Here, in a
+stretch of life (``life.Life.rollout``), the action is drawn from its policy and has the
+consequence it has in life, the next moment:
+
+=========  ==============================================================================
+ask        it asks aloud ("what is that?"): whoever is near hears it and answers, as Ada
+           answers anything said to her (and being answered is rewarded, ``life.ANSWERED``)
+read       a page: the next moment's words are a line of a book (``PAGES``)
+replay     an episode comes back: the next moment's words are what it said or heard in one
+           it kept (``EpisodicStore``), when it has kept any
+consult    advice: the next moment's words are what a helper would tell it about what it needs
+           and what in view meets it (``advice``)
+think      the default mode runs at its full strength the next moment (its gain reads the
+           choice: ``DefaultMode.gain``)
+attend     the senses' relay opens as its gate learns to for what it chose
+           (``Thalamus.gains``: the cortico-basal ganglia-thalamo-cortical loop)
+report     nothing more than ending its deliberation, as in life
+use_tool   no instrument in a room: never drawn here
+=========  ==============================================================================
+
+What it chose reaches the next moment as chosen (``carry``: the choice the thalamus and the
+default mode read is the one drawn, not the distribution it was drawn from), and the stretch's
+reward — its body's needs met, being answered, learning progress — is what the striatum's value
+and the policy learn from, by dopamine's error (``LifespanTrainer._policy_loss``).
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Dict, List, Optional, Sequence
+
+import torch
+
+from ..regions.basal_ganglia import ACTIONS
+
+#: What it reads when it chooses to read.
+PAGES = ("the fox ran over the hill", "a cup of tea sat on the table", "the rain fell all night",
+         "she opened the door and smiled", "seven birds sat on the wire", "the apple was red and sweet",
+         "the clock struck nine", "a small boat sailed away")
+#: What it asks when it chooses to ask.
+QUESTION = "what is that?"
+#: Never drawn in a room: no instrument there.
+UNAVAILABLE = ("use_tool",)
+
+
+def choose(outputs: Dict[str, torch.Tensor], generator: torch.Generator) -> torch.Tensor:
+    """``[B]``: what it does with its mind this moment, drawn from its policy (``outputs["policy"]``'s
+    probabilities), never an action unavailable in a room."""
+    probabilities = outputs["policy"]["probabilities"].detach().float().cpu().clone()
+    for name in UNAVAILABLE:
+        probabilities[:, ACTIONS.index(name)] = 0.0
+    probabilities = probabilities / probabilities.sum(-1, keepdim=True).clamp_min(1e-12)
+    return torch.multinomial(probabilities, 1, generator=generator).squeeze(-1)
+
+
+def carry(previous: Optional[Dict[str, torch.Tensor]], choice: torch.Tensor) -> Optional[Dict[str, torch.Tensor]]:
+    """``previous`` (a moment's ``sources``) with the choice the next moment reads being the one drawn
+    (one-hot), not the distribution it was drawn from."""
+    if previous is None or "anatomy.choice" not in previous:
+        return previous
+    current = previous["anatomy.choice"]
+    chosen = torch.zeros_like(current)
+    chosen[torch.arange(chosen.shape[0]), choice.to(chosen.device)] = 1.0
+    return {**previous, "anatomy.choice": chosen}
+
+
+def ask(actions: List, choice: torch.Tensor) -> List:
+    """Each being's action with its question said aloud where it chose to ask and says nothing else."""
+    for row, action in enumerate(actions):
+        if int(choice[row]) == ACTIONS.index("ask") and not getattr(action, "say", None):
+            action.say = QUESTION
+    return actions
+
+
+def advice(observation) -> str:
+    """What a helper would tell it: its most pressing need and what in view meets it."""
+    from .caregiver import BED, FOOD, WARMTH
+    from .senses import needs
+
+    need = needs(observation.body)
+    pressing = max(("hunger", "fatigue", "cold"), key=lambda k: need[k])
+    if need[pressing] < 0.3:
+        return "you are fine, look around"
+    kinds = {"hunger": FOOD, "fatigue": BED, "cold": WARMTH}[pressing]
+    seen = [s for s in observation.seen if s.kind in kinds and not s.reflection]
+    what = {"hunger": "hungry", "fatigue": "tired", "cold": "cold"}[pressing]
+    if seen:
+        return f"you are {what}, go to the {min(seen, key=lambda s: s.distance).kind}"
+    return f"you are {what}, look for the {kinds[0]}"
+
+
+def words(last: Optional[torch.Tensor], beings: Sequence, episodic, rng: random.Random) -> Dict[int, str]:
+    """``{row: text}``: what reading, replaying or consulting last moment brings to each being's words
+    this moment (rows that chose otherwise are left out)."""
+    if last is None:
+        return {}
+    out: Dict[int, str] = {}
+    kept = list(episodic.recent(32)) if episodic is not None and len(episodic) else []
+    for row, being in enumerate(beings):
+        action = ACTIONS[int(last[row])]
+        if action == "read":
+            out[row] = rng.choice(PAGES)
+        elif action == "consult" and being.observation is not None:
+            out[row] = advice(being.observation)
+        elif action == "replay" and kept:
+            text = getattr(rng.choice(kept), "text", "") or ""
+            if text.strip():
+                out[row] = text
+    return out
+
+
+def rewrite(tokens: torch.Tensor, said: Dict[int, str], tokenizer) -> torch.Tensor:
+    """``tokens`` ``[B, L]`` with each row of ``said`` replaced by its text, encoded the same way."""
+    if not said:
+        return tokens
+    tokens = tokens.clone()
+    for row, text in said.items():
+        tokens[row] = tokenizer.encode(text).to(tokens.device, tokens.dtype)[: tokens.shape[1]]
+    return tokens

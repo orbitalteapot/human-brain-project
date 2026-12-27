@@ -503,3 +503,33 @@ def test_it_says_how_it_is_from_its_self_model_and_report_validity_reads_it():
     validity = report_validity(report_probes(speech, state, felt, tokenizer), channels=REPORTED_CHANNELS)
     assert validity["sufficient"] and set(validity["channels"]) == set(REPORTED_CHANNELS)
     assert validity["channels"]["energy"]["correlation"] > 0.5
+
+
+# ------------------------------------------------------------------ what its choices bring
+def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
+    from brain.data.tokenizer import tokenizer_for
+    from brain.embodiment import epistemic
+    from brain.regions.basal_ganglia import ACTIONS
+    from world.api import Action
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    life = life_for(trainer, count=3)
+    batch = life.rollout()
+    taken = batch["world"]["epistemic"]
+    assert taken.shape == (3, cfg.sequence_length) and not (taken == ACTIONS.index("use_tool")).any()
+    # Reading brings a page, consulting advice; asking is said aloud; what it chose is carried.
+    tokenizer = tokenizer_for(cfg)
+    chose = torch.tensor([ACTIONS.index("read"), ACTIONS.index("consult"), ACTIONS.index("report")])
+    said = epistemic.words(chose, life.beings, None, __import__("random").Random(0))
+    assert said[0] in epistemic.PAGES and said[1].startswith("you are") and 2 not in said
+    tokens = epistemic.rewrite(torch.zeros(3, cfg.text_tokens, dtype=torch.long), said, tokenizer)
+    assert torch.equal(tokens[0], tokenizer.encode(said[0])[: cfg.text_tokens])
+    asked = epistemic.ask([Action(), Action(say="hi")], torch.tensor([ACTIONS.index("ask")] * 2))
+    assert asked[0].say == epistemic.QUESTION and asked[1].say == "hi"
+    carried = epistemic.carry({"anatomy.choice": torch.full((3, len(ACTIONS)), 1 / len(ACTIONS))}, chose)
+    assert torch.equal(carried["anatomy.choice"].argmax(-1), chose) and float(carried["anatomy.choice"].sum()) == 3
+    # The policy is credited with what it did, by the stretch's own reward.
+    seen = watched(trainer)
+    trainer.step("world", batch)
+    assert "policy" in seen[-1][0]

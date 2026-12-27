@@ -1286,6 +1286,12 @@ class LifespanTrainer:
                 felt_in.append(window_inputs["interoception"])
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
+                lived = batch.get("world") if isinstance(batch, dict) else None
+                if lived is not None and "epistemic" in lived:
+                    # What it did with its mind in the stretch reaches the next moment as it did
+                    # when it lived it (``brain/embodiment/epistemic.py``).
+                    from .embodiment.epistemic import carry
+                    previous = carry(previous, lived["epistemic"][:, index])
 
                 # The self-loop. Runs every window so affect and confidence track the
                 # sequence rather than being sampled once per batch.
@@ -1556,7 +1562,7 @@ class LifespanTrainer:
             # which is what closes the loop the self-system turns on: curiosity scores
             # progress, the policy picks where to attend, agency measures what that
             # changed, and appraisal turns it into affect that biases the next choice.
-            policy = self._policy_loss(states, self_observations)
+            policy = self._policy_loss(states, self_observations, batch)
             term("policy", self.cfg.policy_weight * policy["total"])
             self_metrics["policy"] = float(policy["policy"].detach())
             self_metrics["value_baseline"] = float(policy["value"].detach())
@@ -1790,19 +1796,38 @@ class LifespanTrainer:
                 queue.enqueue(target[: len(states) * rows][mask[: len(states) * rows]])
         return sum(losses) / len(losses) if losses else None
 
-    def _policy_loss(self, states, observations=None):
-        """Advantage-weighted policy gradient rewarded by learning progress.
+    def _policy_loss(self, states, observations=None, batch=None):
+        """Advantage-weighted policy gradient, its advantage dopamine's error.
 
-        The reward is a scalar for the whole step rather than per-action credit: with
-        one intrinsic signal and no environment there is nothing finer to attribute
-        with, and pretending otherwise would be inventing structure. It is enough to
-        move the policy toward whatever it was doing when understanding improved.
+        In a stretch of life (``batch``'s ``world`` carries ``epistemic``: what it did with its
+        mind each moment, drawn from its policy, and with the consequence that has in life,
+        ``brain/embodiment/epistemic.py``), the action credited is the one it took and the reward
+        the moment's own (its body's needs met, being answered, learning progress), discounted
+        over the stretch to a return whose last moment is bootstrapped from the striatum's own
+        value: an actor-critic over what it does with its mind, its error the VTA's.
+
+        Elsewhere (a film) the reward is a scalar for the whole step: with one intrinsic signal
+        and no consequence there is nothing finer to attribute, and it moves the policy toward
+        whatever it was doing when understanding improved.
         """
-        from .regions.basal_ganglia import policy_loss
+        from .regions.basal_ganglia import LIVE_ONLY, policy_loss
 
         logits = torch.stack([s["action_logits"] for s in states], dim=1)
         value = torch.stack([s["value"] for s in states], dim=1)
         reward = torch.full_like(value, float(self._learning_progress))
+        lived = batch.get("world") if isinstance(batch, dict) else None
+        taken = None
+        if lived is not None and "epistemic" in lived and "reward" in lived:
+            from .embodiment.epistemic import UNAVAILABLE
+
+            taken = lived["epistemic"].to(logits.device).long()
+            rewards = lived["reward"].to(value.device).float()
+            returns = torch.zeros_like(rewards)
+            following = value[:, -1].detach().float()
+            for t in reversed(range(rewards.shape[1])):
+                following = rewards[:, t] + self.cfg.motor_discount * following
+                returns[:, t] = following
+            reward = returns.to(value.dtype)
 
         # Affect's third outlet: how widely to explore. A frightened or bored being
         # should not weigh its options the same way an engaged one does, and scaling
@@ -1820,8 +1845,13 @@ class LifespanTrainer:
         # arrive at its first conversation already preferring to consult, learned from
         # coincidence. Masked, those rows take exactly no gradient here and are learned
         # only where using an instrument has consequences.
-        logits = mask_actions(logits)
-        action = logits.detach().argmax(dim=-1)
+        if taken is not None:
+            # In a stretch of life every action but an instrument has its consequence.
+            logits = mask_actions(logits, UNAVAILABLE)
+            action = taken
+        else:
+            logits = mask_actions(logits, LIVE_ONLY)
+            action = logits.detach().argmax(dim=-1)
 
         return policy_loss(
             logits.reshape(-1, logits.shape[-1]),
