@@ -740,7 +740,7 @@ PRESETS = {
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
                    "cerebellum_layers": 2, "narrative_layers": 4, "self_cortex_layers": 24},
         "batch_size": 10,
-        "note": "5.96B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
+        "note": "5.97B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
                 "and Whisper-turbo (on feature hosts); a 24-layer workspace and a self cortex as deep "
                 "· <=116 GB of 128 · 160 windows/step (320s of continuous experience)",
     },
