@@ -55,7 +55,6 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Union
 
 import torch
-import torch.nn.functional as F
 
 from .optim import attach_parameters, detach_parameters
 from .regions.connectome import Connectome, Probe, brain_dtype
@@ -248,7 +247,7 @@ def _target_workspace(trainer, text, gate, sensors, telemetry, drives, age, blan
 def moments(trainer, tokens: torch.Tensor, gate: float, objective: Optional[Objective] = None):
     """Rows of ``tokens`` ``[B, S, L]`` perceived as S consecutive moments, eyes and ears
     closed. Returns ``(loss, terms, states)``. Nothing of the trainer's life changes."""
-    from .losses import masked_reconstruction_loss
+    from .losses import masked_reconstruction_loss, world_error
     from .regions.borrowed import blank_tokens
     from .selfhood import InteroceptiveState
 
@@ -303,7 +302,7 @@ def moments(trainer, tokens: torch.Tensor, gate: float, objective: Optional[Obje
                                        telemetry, drives, age, blank)
             predicted = model.cerebellum.predict_next_passive(
                 states[index].get("cerebellum_input", states[index]["memory"]))
-            world = world + F.smooth_l1_loss(predicted, target)
+            world = world + world_error(predicted, target)
         count = float(length)
         loss = (gate * cfg.speech_production_weight * production / count
                 + cfg.world_loss_weight * world / max(count - 1, 1)

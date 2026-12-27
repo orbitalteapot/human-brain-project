@@ -185,6 +185,23 @@ def effective_rank(embeddings: torch.Tensor) -> torch.Tensor:
     return entropy.exp()
 
 
+# ------------------------------------------------------------- the world model
+def world_error(predicted: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """The world model's error on the next moment it predicted: half the squared error, averaged
+    over the rows and the width (``0.5 * MSE``; smooth L1's quadratic branch, kept for every size of
+    error).
+
+    Squared, because squared error is what every reader of the prediction grades it by: the
+    cerebellum's surprise (``Cerebellum.surprise``, which arousal, curiosity and event boundaries
+    read) and the lesion study's ``predict`` probe (R² against the mean). Its minimum is the
+    expected next moment. Smooth L1 (what it was) is linear beyond an error of 1, so its minimum
+    is a median: where the next moment flips between a few kinds (in a room, someone speaks or
+    does not, a thing comes into view or not), it learns to commit to the commonest kind, and
+    against the mean that scores below a prediction that never changes (docs/training.md, round
+    five)."""
+    return 0.5 * F.mse_loss(predicted, target)
+
+
 # ------------------------------------------------------------- reconstruction
 def masked_reconstruction_loss(
     prediction: torch.Tensor, target: torch.Tensor, mask: torch.Tensor
