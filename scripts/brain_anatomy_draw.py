@@ -923,8 +923,8 @@ def _outline(svg: Canvas, view: View) -> None:
 
 def _landmarks(svg: Canvas, view: View) -> None:
     """The words for a view's landmarks (its lobes; the structures of the cut), each at its
-    spot or the nearest one clear of every line and word; one with no clear spot near is left
-    out (``moved`` says so)."""
+    spot or the nearest one clear of every line and word; with none near, a callout from the
+    nearest clear spot further off, a leader to the structure (``callout``)."""
     band = svg.bands[view.name]
     leaders = [c for c, owner in svg.courses if owner.startswith("leader:")]
     for text, x, y, anchor_ in LANDMARKS[view.name]:
@@ -941,7 +941,8 @@ def _landmarks(svg: Canvas, view: View) -> None:
                 svg.labels.append((box, text, "landmark"))
                 break
         else:
-            svg.moved.append(f"landmark {text}: nowhere clear")
+            spot = Place(view.name, x, y, text, rx=4, ry=4)
+            callout(svg, view, spot, [(text, 11.5, False)], f"landmark:{text}", reach=260, italic=not upper)
 
 
 def _grow(box: Rect, by: float) -> Rect:
