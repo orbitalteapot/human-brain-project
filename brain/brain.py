@@ -168,6 +168,10 @@ class Brain(nn.Module):
                             efference=len(EFFERENCE) if modalities.embodied(cfg) else 0)
         for name in PARTS:
             setattr(self, name, parts[name])
+        # Noradrenaline's gain on each workspace block's contribution needs a stack that takes one
+        # (``CorticalEncoder``, ``HybridStack``); a brain with the legacy blocks has none to set.
+        if not hasattr(self.prefrontal_cortex.workspace, "block_gain"):
+            self.locus_coeruleus.register_parameter("sharpness", None)
         # The self-loop: the order those regions run in, not a region (it owns none of them).
         object.__setattr__(self, "self_system", SelfSystem(
             weights=SelfWeights(introspection=getattr(cfg, "introspection_weight", 0.10),
@@ -774,6 +778,7 @@ class Brain(nn.Module):
                           control_gain=None if bias is None else bias[0],
                           control_shift=None if bias is None else bias[1],
                           readout_gain=self.locus_coeruleus.readout_gain(noradrenaline, dtype),
+                          block_gain=self.locus_coeruleus.block_gain(noradrenaline, dtype),
                           sense_mix=self.basal_forebrain.readout_precision(acetylcholine, dtype))
         # <<< anatomy
 

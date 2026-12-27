@@ -154,6 +154,9 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         # Adaptive gain where it survives the workspace's norm: on how much the workspace's own
         # integration of the moment moves its readout (``readout_gain``); zero, a gain of one.
         self.integration = nn.Parameter(torch.zeros(()))
+        # Its gain on each workspace block's contribution, scaled before it joins the stream
+        # (``block_gain``): zero at first, every block as it was.
+        self.sharpness = nn.Parameter(torch.zeros(()))
 
     @torch.no_grad()
     def phasic(self, surprise: torch.Tensor) -> torch.Tensor:
@@ -180,6 +183,18 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         """The policy's exploration temperature from the felt state (the affect's trunk with its
         valence and arousal), centred on 1.0: neutral affect leaves choosing as it was."""
         return 1.0 + self.temperature(felt).squeeze(-1) - 0.6931472
+
+    def block_gain(self, noradrenaline: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
+        """Noradrenaline's gain on what each block of the workspace adds to its stream, ``[B]``: ``1 +
+        tanh(sharpness) x NE / 2``, within half again and half (one at first; None without it).
+        Each block's output is its input plus its contribution; scaled before it is added, the
+        contribution survives the next block's pre-norm, where a gain on the tokens going in did
+        not: adaptive gain on what is integrated at every stage (Aston-Jones & Cohen 2005), with no
+        change inside the blocks. Bounded: unbounded, one large step turned every block's
+        contribution around."""
+        if noradrenaline is None or self.sharpness is None:
+            return None
+        return 1.0 + 0.5 * torch.tanh(self.sharpness.to(dtype)) * noradrenaline.to(dtype)
 
     def readout_gain(self, noradrenaline: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """Noradrenaline's gain on the workspace's contribution to its readout, ``[B]``: ``1 +

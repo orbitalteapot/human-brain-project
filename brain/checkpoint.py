@@ -275,7 +275,7 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                # body's options (docs/training.md)
                "prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast.",
                # the nuclei's gains where they survive the workspace's norm
-               "locus_coeruleus.integration")
+               "locus_coeruleus.integration", "locus_coeruleus.sharpness")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint

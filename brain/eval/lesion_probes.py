@@ -1145,9 +1145,12 @@ def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_surprise(bench: Bench) -> Dict[str, Any]:
-    """Arousal at the unexpected: at two moments of each life, the next moment as it came against
-    another room's moment in its place (memory, felt state and prediction the same); is its
-    arousal higher for the one it could not have predicted?"""
+    """Arousal at the unexpected, and noradrenaline after it: at two moments of each life, the next
+    moment as it came against another room's moment in its place (memory, felt state and
+    prediction the same); is its arousal higher for the one it could not have predicted? And the
+    moment after each, the same moment both times, begun from the felt state each left: is its
+    noradrenaline higher after the unexpected one (the locus coeruleus fires after a surprise,
+    not before it)? Per pair, 1 when higher, 0.5 a tie."""
     record = bench.replay()
     count = bench.count
     rows = (bench.ticks // 3, 2 * bench.ticks // 3)
@@ -1164,9 +1167,21 @@ def probe_surprise(bench: Bench) -> Dict[str, Any]:
                            narrative_state=record["state_in"][nxt],
                            previous_prediction=record["prediction_in"][nxt])
             felt = record["felt"][nxt]
-            a = bench.think(dict(bench.inputs(other), interoception=felt), **carried)["arousal"]
-            b = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)["arousal"]
-            values.extend(ordered(a.float().reshape(-1).tolist(), b.float().reshape(-1).tolist()))
+            surprised = bench.think(dict(bench.inputs(other), interoception=felt), **carried)
+            usual = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)
+            values.extend(ordered(surprised["arousal"].float().reshape(-1).tolist(),
+                                  usual["arousal"].float().reshape(-1).tolist()))
+            after = nxt + 1
+            if after < bench.ticks:
+                following = bench.inputs([bench.lived[b][after] for b in range(count)])
+                levels = []
+                for out in (surprised, usual):
+                    then = bench.think(dict(following, interoception=out["interoception_next"]),
+                                       memory=out["memory"])
+                    level = then.get("noradrenaline")
+                    levels.append(None if level is None else level.float().reshape(-1).tolist())
+                if levels[0] is not None and levels[1] is not None:
+                    values.extend(ordered(levels[0], levels[1]))
         return np.asarray(values)
     return _score(bench.cached("surprise", run), 0.5, note="per being, two moments of its day")
 

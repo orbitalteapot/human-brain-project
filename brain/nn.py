@@ -386,6 +386,9 @@ class CorticalEncoder(nn.Module):
             for _ in range(num_layers)
         )
         self.gradient_checkpointing = gradient_checkpointing
+        #: A per-row gain ``[B]`` on each block's contribution to the stream, set by the caller for
+        #: one pass (noradrenaline's, ``LocusCoeruleus.block_gain``); None: each block as it is.
+        self.block_gain: Optional[torch.Tensor] = None
         # Read by the cortices: a stack with rotary positions needs none added to its
         # input, and one without needs the caller's own (2-D for the patch grid).
         self.rotary = rotary
@@ -416,11 +419,15 @@ class CorticalEncoder(nn.Module):
         keep = None if src_key_padding_mask is None else ~src_key_padding_mask.bool()
 
         out = src
+        gain = self.block_gain
         for layer in self.layers:
+            before = out
             if self.gradient_checkpointing and self.training and out.requires_grad:
                 out = checkpoint(layer, out, keep, is_causal, use_reentrant=False)
             else:
                 out = layer(out, keep, is_causal)
+            if gain is not None:            # (gain - 1) x: at a gain of one, exactly as it was
+                out = out + (gain.to(out.dtype) - 1.0)[:, None, None] * (out - before)
         return out
 
 
@@ -815,6 +822,9 @@ class HybridStack(nn.Module):
         self.layers = nn.ModuleList(HybridBlock(shape, kind) for kind in kinds)
         self.entry = RMSNorm(shape.hidden) if entry else None
         self.gradient_checkpointing = gradient_checkpointing
+        #: A per-row gain ``[B]`` on each block's contribution to the stream, set by the caller for
+        #: one pass (noradrenaline's, ``LocusCoeruleus.block_gain``); None: each block as it is.
+        self.block_gain: Optional[torch.Tensor] = None
         self.rotary = True        # its positions are its own: callers add none
         self.causal = True
 
@@ -831,8 +841,10 @@ class HybridStack(nn.Module):
             x = self.entry(x)
         keeping = want_cache or caches is not None
         updated: List[Optional[Dict[str, torch.Tensor]]] = []
+        gain = self.block_gain
         for index, layer in enumerate(self.layers):
             cache = caches[index] if caches is not None and index < len(caches) else None
+            before = x
             if (not keeping and self.gradient_checkpointing and self.training
                     and x.requires_grad):
                 x = checkpoint(layer.plain, x, keep, use_reentrant=False)
@@ -840,6 +852,11 @@ class HybridStack(nn.Module):
             else:
                 x, new = layer(x, keep, cache=cache, offset=offset, want_cache=keeping)
                 updated.append(new)
+            if gain is not None:
+                # Each block's contribution to the stream, scaled before it is added (the gain the
+                # caller set, ``[B]``): what survives the next block's pre-norm.
+                # (gain - 1) x: at a gain of one, exactly as it was.
+                x = x + (gain.to(x.dtype) - 1.0)[:, None, None] * (x - before)
         return x, updated
 
     def forward(self, src: torch.Tensor, mask: Optional[torch.Tensor] = None,

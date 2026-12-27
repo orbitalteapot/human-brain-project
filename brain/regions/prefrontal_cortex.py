@@ -140,6 +140,7 @@ class PrefrontalCortex(nn.Module):
         control_gain: Optional[torch.Tensor] = None,                # anatomy
         control_shift: Optional[torch.Tensor] = None,               # anatomy
         readout_gain: Optional[torch.Tensor] = None,                # anatomy
+        block_gain: Optional[torch.Tensor] = None,                  # anatomy
         sense_mix: Optional[Dict[str, torch.Tensor]] = None,        # anatomy
     ) -> Dict[str, torch.Tensor]:
         """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
@@ -166,7 +167,8 @@ class PrefrontalCortex(nn.Module):
         ``readout_gain`` ``[B]``, noradrenaline's gain on what the workspace made of the moment (the
         readout is the CLS token as it entered plus that, times the gain); ``sense_mix`` ``{stream:
         [B]}``, acetylcholine's weight of each sense's tokens, as the workspace made them, added to
-        the readout. None: the readout as it was."""
+        the readout. In the stack: ``block_gain`` ``[B]``, noradrenaline's gain on what each block
+        adds to the stream. None: as it was."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -220,8 +222,15 @@ class PrefrontalCortex(nn.Module):
             tokens.shape[1], tokens.shape[-1], tokens.device, dtype, born=born_width(self.cfg)
         )
 
-        encoded = (self.workspace(tokens) if padding is None                 # embodiment
-                   else self.workspace(tokens, src_key_padding_mask=padding))
+        takes_gain = hasattr(self.workspace, "block_gain")                 # anatomy
+        if takes_gain:
+            self.workspace.block_gain = block_gain
+        try:
+            encoded = (self.workspace(tokens) if padding is None             # embodiment
+                       else self.workspace(tokens, src_key_padding_mask=padding))
+        finally:
+            if takes_gain:
+                self.workspace.block_gain = None
         # The CLS token is the readout. Mean-pooling here would undo the whole point of
         # keeping the structure separate in the first place.
         cls = spans["cls"][0]
