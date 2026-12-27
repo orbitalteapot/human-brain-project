@@ -121,7 +121,9 @@ def paid(situations: Sequence[Optional[str]], choice: torch.Tensor, beings: Sequ
 
 def choose(outputs: Dict[str, torch.Tensor], generator: torch.Generator) -> torch.Tensor:
     """``[B]``: what it does with its mind this moment, drawn from its policy (``outputs["policy"]``'s
-    probabilities), never an action unavailable in a room."""
+    probabilities, at a temperature of one), never an action unavailable in a room. The lived
+    policy loss scores the choice under this same distribution (``LifespanTrainer._policy_loss``):
+    scored under another, its gradient is not the gradient of what was drawn."""
     probabilities = outputs["policy"]["probabilities"].detach().float().cpu().clone()
     for name in UNAVAILABLE:
         probabilities[:, ACTIONS.index(name)] = 0.0

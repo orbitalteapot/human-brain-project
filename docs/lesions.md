@@ -111,8 +111,8 @@ moments, varying one stream and holding the rest still.
 | `selfreport` | saying truly how it is: for 16 felt states in a quiet moment, is it readier to say "i am hungry" (tired, unsure, glad) than the opposite in the states where it is so, spoken by Broca's area from the default mode's write into speech alone (default mode; the self's cortex) | concordance of that readiness, standardized within each attribute, with its being so | 0.5 |
 | `continuity` | which life it is living: its narrative halfway matched to its narrative at the end (narrative; autobiographical) | identification | 1/8 |
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
-| `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean (dopamine) | the error gone | 0 |
-| `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment, the share of its value's movement made in the first twenty steps | 0.5 |
+| `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean; **its stretch rebuilt in round six (post hoc), see below**: kitchens where the bodies go for things, scored on the moments they do (dopamine) | per moment a body goes for something, the error gone | 0 |
+| `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment a body goes for something, the share of its value's movement made in the first twenty steps | 0.5 |
 | `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
@@ -168,9 +168,45 @@ Three choices in this table need a reason:
     striatum is where the learning happens. The step and the number of steps were chosen from
     round four's sweep, on a brain trained on the same code before this round; the study's
     numbers below come from a brain trained after it.
-  - *Its first run* ([round five](#results-after-round-five-the-seventh-round)): exactly 0.50
+  - *Its first run* ([round five](#results-after-round-five-which-words-it-hears-the-seventh-round)): exactly 0.50
     under every lesion. Not a result about the VTA: no body in the stretch goes for anything, so
     no value moves.
+- **Round six rebuilt the stretch both learning probes learn from (post hoc: a change made after
+  seeing round five's null result).** In round five's stretch (two fed beings in social rooms and
+  two hungry ones in kitchens, three ticks) the body's own aim was "nothing" at all twelve
+  moments, and the striatum's value of nothing is a constant zero: `learning` scored exactly
+  0.00 and `learning_stability` exactly 0.50 intact and under every lesion, and `learning`'s
+  0.00 in every round before was the same. The stretch, the items and the scoring below were
+  written down and committed before either probe was run on them, and are reported whatever they
+  show.
+  - *Rationale.* What the striatum's value learning can show needs values that can move: moments
+    at which the body goes for something. A hungry body goes for food it can see (a body with
+    none in view searches, aiming at nothing), and a fed one sometimes does too, so a stretch of
+    hungry and fed bodies each with food in view gives values of the same thing whose returns
+    differ by need: what the values have to learn. The values of nothing are left out: they are
+    not learnt, and every one of them would score as if nothing were learnt.
+  - *The stretch.* Eight kitchens (`FakeWorld.feeding`, seeds 510 to 517, rendered when the brain
+    sees), one body each, standing where it joins (the middle of the room, facing north) with an
+    apple placed 1.8 m ahead of it; the first, third, fifth and seventh hungry (energy 0.25), the
+    others fed; the caregiver guiding as in training (half the moments); eight ticks. It is lived
+    once, by the brain as it is the first time either probe runs (the study runs the intact brain
+    first), and kept: every lesion learns from the same stretch, so the items are the same moments
+    under every lesion (round five's was lived again under each lesion). Checked before this was
+    written, without running either probe: on round five's 900-round brain 36 of the 64 moments
+    have the body's own aim on a thing.
+  - *Items.* The moments at which the body's own aim (the motor cortex's target, the option whose
+    value the striatum's objective learns: `world["target"]`) is not "nothing". None: the probes
+    are missing on that brain.
+  - *`learning`'s score.* As before on these items: per item, the squared error of the value's
+    difference from the items' mean value against the return's difference from the items' mean
+    return (the returns as first measured), before learning minus after 20 steps at 0.05. Chance 0.
+  - *`learning_stability`'s score.* As before on these items: per item, |v20 − v0| / (|v20 − v0| +
+    |v40 − v20|) over 40 steps at 0.3, 0.5 where it did not move, 0 where it is no longer a finite
+    number. Chance 0.5.
+  - *Its first runs* ([round six](#results-after-round-six-the-eighth-round)): on round five's
+    900-round brain `learning` 0.10 and `learning_stability` 0.63, both above chance, and with the
+    VTA silenced −0.55 and 0.03; on round six's, 0.08 (not above chance) and 0.64, with the VTA
+    silenced −12.1 and 0.15 (the VTA's own job).
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -205,7 +241,84 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
-## Results after round five (the seventh round)
+## Results after round six (the eighth round)
+
+Round six set out to make the striatum's choice follow what it hears
+([training.md](training.md#round-six-the-choice-follows-what-it-hears): a lived choice scored under
+the distribution it was drawn from; the striatum's attention over the language cortex's word
+tokens, each against its sentence, read without teaching the language cortex) and rebuilt the
+stretch both learning probes learn from (above, its rule committed before it ran). Two 900-round
+matrices, one seed each, 2.05M parameters (none added): the round's code (1,501 s of training),
+and the commit before its last, where the striatum's line taught the language cortex (1,730 s).
+Neither is in `img/`.
+
+| Probe | 900, round five | 900, round six, taught line | 900, round six | Chance |
+|---|---|---|---|---|
+| `see` | **0.28** | **0.25** | **0.22** | 0.06 |
+| `hear` | **0.94** | **0.38** | **0.69** | 0.12 |
+| `read` | 0.21 | 0.25 | **0.29** | 0.08 |
+| `predict` | −0.06 | −0.70 | −0.52 | 0.00 |
+| `choose` | **1.00** | **1.00** | **0.88** | 0.06 |
+| `drive` | **0.05** | **0.03** | **0.02** | 0.00 |
+| `act` | **0.76** | **0.79** | **0.80** | 0.23 |
+| `feel` | **0.66** | 0.12 | **0.56** | 0.06 |
+| `salience` | 0.44 | 0.12 | **0.81** | 0.50 |
+| `monitor` | 0.66 | **0.82** | **0.75** | 0.50 |
+| `empathy` | **0.40** | **0.48** | **0.46** | 0.00 |
+| `selfother` | **1.00** | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.00 | 0.60 | 0.80 | 0.50 |
+| `selfmodel` | **0.53** | **0.45** | **0.55** | 0.12 |
+| `selfreport` | **0.68** | 0.51 | **0.71** | 0.50 |
+| `continuity` | 0.00 | 0.19 | 0.31 | 0.12 |
+| `agency` | **0.78** | **0.83** | **0.79** | 0.50 |
+| `learning` | 0.00 | 0.03 | 0.08 | 0.00 |
+| `learning_stability` | 0.50 | **0.85** | **0.64** | 0.50 |
+| `surprise` | **0.72** | 0.59 | 0.44 | 0.50 |
+| `gain` | **0.22** | 0.06 | 0.16 | 0.06 |
+
+**Own jobs at 900 rounds, the round's code**: the VTA (`learning_stability`, deficit 3.57:
+dopamine's first job in the study), the auditory cortex (`hear`), the insula (`feel`), the parietal
+cortex (`agency`), the temporoparietal junction (`empathy`), the basal ganglia (`choose`), the
+motor cortex (`act`). Round five's, less the hypothalamus (`drive` 0.02; silenced −0.00, deficit
+1.06, q 0.13), plus the VTA. With the taught line hearing and feeling were lost (0.38 and 0.12)
+and only the VTA, the parietal cortex, the junction, the basal ganglia and the motor cortex had
+jobs. Against round five's matrix: reading (0.29), the cingulate's monitor (0.75; silenced 0.50,
+deficit 1.00, q 0.32 on 24 items), the felt state's salience (0.81), the self-model (0.55) and the
+report (0.71) are above chance and no lower; hearing (0.69) and seeing (0.22) are lower, and
+noradrenaline's rise after the unexpected (0.44), the gain in noise (0.16) and the prediction
+(−0.52) are at chance, the last three round 5c's to take apart.
+
+**Hearing and feeling are swamped by the scene.** In every matrix silencing the scene cortex lifts
+them: on the round's brain `feel` 0.56 to 0.97 and `see` 0.22 to 0.69 (`hear` stays 0.69); with
+the taught line `hear` 0.38 to 1.00 and `feel` 0.12 to 0.91; on round five's `hear` 0.94 to 1.00
+and `feel` 0.66 to 1.00. The scene's tokens drown what the senses and the felt state bring the
+workspace. Silencing the basal ganglia moves none of them: the striatum's input does not reach
+perception as it runs. What lowered them with the taught line was the training of the language
+cortex by the policy (54% of its gradient in a lived step).
+
+**The choice over its mind** ([training.md](training.md#round-six-the-choice-follows-what-it-hears)
+has all three runs). With the taught line, on seed 0 a page is read (1.000; at most 0.632 in the
+other three situations) and "where did you leave it?" brings a replay (0.93; the puzzle 0.915), and
+on seed 1 a question brings asking (0.43; at most 0.002) and a puzzle thinking (1.000; at most
+0.068); silencing the word attention takes it away. On the round's code (seed 0) every situation
+went over to thinking (1.00): its word attention tells the four apart at 1.00, so what is missing is
+how the choice is learnt, not what it hears. `choose` (0.88) asks only that the choice follow the
+situation the moment is in, which a spread choice in moments with nothing heard still does.
+
+**Value learning: dopamine keeps it in bounds.** On the rebuilt stretch (eight kitchens; 45 of its
+64 moments with the body's own aim on a thing on both of this round's brains) the striatum's values
+move. `learning_stability` is 0.64 [0.57, 0.71] intact on the round's brain (0.85 with the taught
+line): the learning slows as its error closes. With the VTA silenced (its teaching signal a
+constant) it is 0.15 (0.07): the values run on, or past any number; with the basal ganglia
+silenced 0.50, nothing moves. `learning` is 0.08 [−0.02, 0.19] intact, not above chance; with the
+VTA silenced the error on which is worth more grows (−12.1; −0.33 with the taught line), but no
+deficit is counted below chance. On round five's 900-round brain, measured on the same stretch
+with round five's code (the probe's commit), both are above chance: `learning` 0.10 [0.05, 0.15]
+(VTA silenced −0.55, drop 0.66, paired permutation p 0.0002) and `learning_stability` 0.63 [0.61,
+0.66] (VTA silenced 0.03, p 0.0002), on 38 items. Round four's sweep (the learning running away
+with the VTA silenced) was about this, on a stretch where something moved.
+
+## Results after round five: which words it hears (the seventh round)
 
 Round five gave the striatum an attention over which words it heard, as they enter the
 workspace's stack (`BasalGanglia.hear`; [training.md](training.md#round-five)), and the matrix a
@@ -296,7 +409,7 @@ of the measurement, whichever way it moves the scores: on round four's brain car
 `predict` from −0.14 to −0.32. The bench carries it from round five on, and round five's table
 gives the 900-round brain's probes both ways.
 
-## Results after round five (the seventh round)
+## Results after round five: surprise and the world model (the seventh round)
 
 Round five gave the self-loop each moment's own surprise in training and made the locus
 coeruleus's burst drive arousal (`LocusCoeruleus.arouse`), stopped the world contrast reaching the

@@ -9117,28 +9117,53 @@
    ]
   },
   {
-   "from": "prefrontal_cortex",
+   "from": "language_cortex",
    "to": "basal_ganglia",
    "via": "BasalGanglia.hear",
    "arg": "words",
    "delayed": false,
    "return": false,
    "shape": [
-    32,
+    256,
     2048
    ],
    "shapes": {
     "1": [
-     32,
+     256,
      2048
     ],
     "2": [
-     32,
+     256,
      2048
     ]
    },
    "batched": true,
    "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "padding",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
    "moments": [
     1,
     2
@@ -13001,10 +13026,6 @@
     "tokens": [
      98,
      2048
-    ],
-    "words": [
-     32,
-     2048
     ]
    }
   },
@@ -13811,9 +13832,12 @@
    "hypothalamus->basal_ganglia|BasalGanglia.hear|state|0|0": [
     40
    ],
-   "prefrontal_cortex->basal_ganglia|BasalGanglia.hear|words|0|0": [
-    6,
+   "language_cortex->basal_ganglia|BasalGanglia.hear|words|0|0": [
+    24,
     48
+   ],
+   "language_cortex->basal_ganglia|BasalGanglia.hear|padding|0|0": [
+    24
    ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.forward|memory|0|0": [
     40

@@ -90,10 +90,15 @@ class RunningStandardiser(nn.Module):
         self.register_buffer("square", torch.ones(width, dtype=torch.float32))
         self.register_buffer("seen", torch.zeros((), dtype=torch.float32))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         """``x`` ``(..., width)`` minus the running mean, over the running spread (never scaled up more
         than ``GAIN`` past the features' typical spread). In training the statistics then take in
-        this batch, so the batch is scaled by what was known before it."""
+        this batch, so the batch is scaled by what was known before it.
+
+        ``mask`` ``x.shape[:-1]`` (true: counts): only those rows are taken into the statistics (the
+        words of a sentence, not the padding after them); a batch with none of them leaves the
+        statistics as they were. Without a branch on the data, so a pass on the meta device (the
+        brain's map) runs the same code. None: every row counts."""
         variance = self.square - self.mean.pow(2)
         floor = variance.mean().clamp_min(1e-8) / self.GAIN ** 2
         variance = variance.clamp_min(float(floor)).clamp_min(1e-6)
@@ -102,9 +107,21 @@ class RunningStandardiser(nn.Module):
             with torch.no_grad():
                 flat = x.detach().float().reshape(-1, x.shape[-1])
                 rate = max(self.momentum, 1.0 / (float(self.seen) + self.PRIOR))
-                self.mean.lerp_(flat.mean(0).to(self.mean.device), rate)
-                self.square.lerp_(flat.pow(2).mean(0).to(self.square.device), rate)
-                self.seen.add_(1.0)
+                if mask is None:
+                    self.mean.lerp_(flat.mean(0).to(self.mean.device), rate)
+                    self.square.lerp_(flat.pow(2).mean(0).to(self.square.device), rate)
+                    self.seen.add_(1.0)
+                else:
+                    weight = mask.detach().reshape(-1, 1).float()
+                    count = weight.sum()
+                    # No row that counts: a rate of zero, the statistics as they were.
+                    rate = rate * count.clamp_max(1.0)
+                    total = count.clamp_min(1.0)
+                    self.mean.lerp_(((flat * weight).sum(0) / total).to(self.mean.device),
+                                    rate.to(self.mean.device))
+                    self.square.lerp_(((flat.pow(2) * weight).sum(0) / total).to(self.square.device),
+                                      rate.to(self.square.device))
+                    self.seen.add_(count.clamp_max(1.0).to(self.seen.device))
         return scaled
 
     def _apply(self, fn, recurse: bool = True):

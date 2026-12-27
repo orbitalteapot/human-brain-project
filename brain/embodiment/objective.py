@@ -112,6 +112,10 @@ def _striatum(trainer, states, world, returns: torch.Tensor, metrics: Dict[str, 
     if any(v is None for v in found) or getattr(model, "vta", None) is None:
         return None
     taken = world["target"].long()
+    if "own" in world and "guide_target" in world:
+        # The option the body went for is the one sent: the caregiver's where its lead was the
+        # action carried out (``own`` 0), so the return it brought is credited to that option.
+        taken = torch.where(world["own"].bool(), taken, world["guide_target"].long())
     values = torch.stack([v.gather(1, taken[:, t:t + 1].clamp(0, v.shape[1] - 1)).squeeze(1)
                           for t, v in enumerate(found)], dim=1).float()
     error = model.vta.teach(returns, values).reshape(values.shape)

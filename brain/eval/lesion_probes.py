@@ -250,6 +250,8 @@ class Bench:
         self._cache: Dict[Tuple[str, str], Any] = {}
         self._lived: Optional[List[List[Scene]]] = None
         self._lived_inputs: Dict[int, Dict[str, Any]] = {}
+        #: The learning probes' stretch (``_striatum_learning``), lived once and kept.
+        self._stretch: Optional[Dict[str, Any]] = None
         self.sees = getattr(brain, "visual_cortex", None) is not None
         self.hears = getattr(brain, "auditory_cortex", None) is not None
         self.body = getattr(brain, "motor_cortex", None) is not None
@@ -1264,17 +1266,26 @@ class _Indifferent:
         return 0.0
 
 
+#: The stretch the learning probes learn from (rebuilt in round six, after both had measured nothing:
+#: docs/lesions.md gives the rule, written before it first ran): kitchens, a body in each standing where
+#: it joins with an apple ``APPLE_AHEAD`` metres ahead of it, every other one hungry (``HUNGRY``, its
+#: energy), lived ``STRETCH_TICKS`` ticks with the caregiver guiding half of them, as in training.
+STRETCH_KITCHENS = 8
+STRETCH_TICKS = 8
+APPLE_AHEAD = 1.8
+HUNGRY = 0.25
+
+
 def _striatum_learning(bench: Bench, rate: float):
-    """``(trainer, held, taken)`` for the probes of the striatum's value learning (``learning``,
-    ``learning_stability``): a stretch it lives (``held``: four beings, two of them hungry in a
-    kitchen), a trainer whose only learning is the striatum's, from its own objective, in plain
-    gradient steps of ``rate``, and ``taken()``: the striatum's values of what each body went for on
-    that stretch and the returns that followed, measured without learning."""
+    """``(trainer, held, taken, going)`` for the probes of the striatum's value learning (``learning``,
+    ``learning_stability``): the stretch (``held``, ``_stretch``), a trainer whose only learning is the
+    striatum's, from its own objective, in plain gradient steps of ``rate``, ``taken()``: the
+    striatum's values of what each body went for on that stretch and the returns that followed,
+    measured without learning, and ``going`` ``[B, L]``: the moments at which the body's own aim is
+    a thing, not "nothing" (whose value is a constant zero, never learnt) — the probes' items."""
     import copy
 
     from ..curriculum import Curriculum
-    from ..embodiment.fake_world import FakeWorld
-    from ..embodiment.life import Life
     from ..training import LifespanTrainer
 
     bench.need_body()
@@ -1299,12 +1310,8 @@ def _striatum_learning(bench: Bench, rate: float):
     # derivative of its errors over the steps, so it would move what the values learn toward
     # from one step to the next on the same stretch.
     trainer._embodied_curiosity = _Indifferent()
-    worlds = [FakeWorld(seed=500 + i, render=bench.sees, chatter=0.3, person_moves=0.2) for i in range(2)]
-    worlds += [FakeWorld.feeding(seed=510 + i, render=bench.sees) for i in range(2)]
-    life = Life(trainer, worlds, guidance=0.5)
-    for being in life.beings[2:]:
-        being.world.set_body(being.name, energy=0.25)
-    held = life.rollout()
+    held = _stretch(bench, trainer)
+    going = held["world"]["target"] > 0
 
     def taken() -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
         """The striatum's values of what each body went for on the held stretch, and the returns."""
@@ -1321,25 +1328,54 @@ def _striatum_learning(bench: Bench, rate: float):
             trainer._optimize = optimize
         return getattr(trainer, "striatal_taken", None)
 
-    return trainer, held, taken
+    return trainer, held, taken, going
+
+
+def _stretch(bench: Bench, trainer) -> Dict[str, Any]:
+    """The learning probes' stretch: lived once, by the brain as it is the first time either probe
+    runs (the study runs the intact brain first), and kept, so every lesion learns from the same
+    moments. Round five's was lived again under each lesion, by two fed beings in social rooms and
+    two hungry ones in kitchens over three ticks, and no body in it went for anything: the
+    striatum's value of nothing is a constant zero, so no value moved (docs/lesions.md)."""
+    import math
+
+    from ..embodiment.fake_world import FakeWorld
+    from ..embodiment.life import Life
+
+    if bench._stretch is None:
+        worlds = [FakeWorld.feeding(seed=510 + i, render=bench.sees) for i in range(STRETCH_KITCHENS)]
+        life = Life(trainer, worlds, guidance=0.5)
+        for index, being in enumerate(life.beings):
+            body = being.world.body_of(being.name)
+            being.world.place("apple-1", body.x + APPLE_AHEAD * math.cos(body.heading),
+                              body.z + APPLE_AHEAD * math.sin(body.heading))
+            if index % 2 == 0:
+                being.world.set_body(being.name, energy=HUNGRY)
+        bench._stretch = life.rollout(STRETCH_TICKS)
+    return bench._stretch
 
 
 def probe_learning(bench: Bench) -> Dict[str, Any]:
-    """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
-    two of them hungry in a kitchen), and the striatum's values of what each body went for against
-    the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
-    after ``learning_steps`` (20) steps of learning from that stretch (the trainer's own world step at
-    the learning rate without warm-up, with only the striatum's objective counted and only the
-    striatum learning: a fresh optimizer's first steps on every objective move everything, and
-    what is asked is what the values learn). The error is taken on the values' differences from their mean over the
-    stretch, so a constant teaching signal, which can shift every value alike, cannot lower it:
-    what is learned is which is worth more. Per moment, the error gone (dopamine: its error is
-    the teaching signal)."""
+    """How much a few lived steps teach it what things are worth: a stretch of bodies going for things
+    (``_stretch``: kitchens, an apple in view, every other body hungry), and the striatum's values of
+    what each body went for against the return that followed (``brain/embodiment/objective.py``'s
+    ``striatal_error``), before and after ``learning_steps`` (20) steps of learning from that stretch
+    (the trainer's own world step at the learning rate without warm-up, with only the striatum's
+    objective counted and only the striatum learning: a fresh optimizer's first steps on every
+    objective move everything, and what is asked is what the values learn). The items are the moments
+    at which the body's own aim is a thing (round six; docs/lesions.md has the rule, written before it
+    first ran): the value of nothing is a constant zero, never learnt. The error is taken on the
+    values' differences from their mean over the items, so a constant teaching signal, which can
+    shift every value alike, cannot lower it: what is learned is which is worth more. Per item, the
+    error gone (dopamine: its error is the teaching signal)."""
     import copy
 
-    trainer, held, taken = _striatum_learning(bench, VALUE_RATE)
+    trainer, held, taken, going = _striatum_learning(bench, VALUE_RATE)
+    if not bool(going.any()):
+        raise Missing("no body in the stretch went for anything")
 
     def error(values: torch.Tensor, returns: torch.Tensor) -> torch.Tensor:
+        values, returns = values[going], returns[going]
         return ((returns - returns.mean()) - (values - values.mean())).pow(2)
 
     first = taken()
@@ -1352,8 +1388,8 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
     # (curiosity's progress is the being's, and changes as it learns).
     values = (error(*first) - error(later[0], first[1])).reshape(-1).tolist()
     return _score(values, 0.0, unit="squared error",
-                  note=f"{bench.learning_steps} lived steps; the striatum's error on its values' differences")
-
+                  note=f"{bench.learning_steps} lived steps; the striatum's error on its values' differences, "
+                  f"at the {len(values)} moments a body went for something")
 
 
 #: ``learning_stability``'s step and its number of steps (added after round four, post hoc:
@@ -1369,7 +1405,8 @@ def probe_learning_stability(bench: Bench) -> Dict[str, Any]:
     docs/lesions.md says why and gives this rule, written before it was first run): the stretch and
     the striatum-only learning of ``learning``, at a step six times larger (``STABILITY_RATE``), for
     ``stability_steps`` (40) steps; the striatum's value of what each body went for at the start, at
-    the half and at the end. Per moment, the share of its value's movement made in the first half:
+    the half and at the end. Per moment a body went for something (``learning``'s items), the share of
+    its value's movement made in the first half:
     ``|v_half - v_0| / (|v_half - v_0| + |v_end - v_half|)``, 0.5 where it did not move at all, 0
     where it ran past any number. A teaching signal that is the error closes as the values reach
     what follows, so its learning slows and the share is above 0.5; one that is the same whatever
@@ -1377,7 +1414,9 @@ def probe_learning_stability(bench: Bench) -> Dict[str, Any]:
     in the first, or farther, and a striatum that does not learn does not move them: 0.5 is chance."""
     import copy
 
-    trainer, held, taken = _striatum_learning(bench, STABILITY_RATE)
+    trainer, held, taken, going = _striatum_learning(bench, STABILITY_RATE)
+    if not bool(going.any()):
+        raise Missing("no body in the stretch went for anything")
     first = taken()
     if first is None:
         raise Missing("this brain's striatum gives no values of what its body goes for")
@@ -1388,14 +1427,15 @@ def probe_learning_stability(bench: Bench) -> Dict[str, Any]:
     for _ in range(bench.stability_steps - half):
         trainer.step("world", copy.copy(held))
     last = taken()
-    early = (middle[0] - first[0]).double().abs().reshape(-1)
-    late = (last[0] - middle[0]).double().abs().reshape(-1)
+    early = (middle[0] - first[0])[going].double().abs()
+    late = (last[0] - middle[0])[going].double().abs()
     share = torch.full_like(early, 0.5)
     moved = (early + late) > 1e-12
     share[moved] = early[moved] / (early[moved] + late[moved])
     share[~(torch.isfinite(early) & torch.isfinite(late))] = 0.0          # it ran past any number
     return _score(share.tolist(), 0.5, note=f"{bench.stability_steps} lived steps at {STABILITY_RATE}; "
-                  "the share of each value's movement made in the first half")
+                  "the share of each value's movement made in the first half, "
+                  f"at the {len(share)} moments a body went for something")
 
 #: Every probe, in the order the matrix shows them.
 PROBES: Tuple[Probe, ...] = (

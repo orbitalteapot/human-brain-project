@@ -180,14 +180,16 @@ def _with_pathways(names, checkpoint: dict):
 
 def executed_verbs(world: Dict[str, torch.Tensor], length: int) -> List[torch.Tensor]:
     """Per window of a lived stretch, ``[B]``: the verb its body carried out (``world.api.VERBS``),
-    the caregiver's where it was guided and its own elsewhere: its efference copy."""
-    own, shown = world["verb"], world.get("guide_verb")
-    guided = world.get("guided")
+    the caregiver's where that was the one sent and its own elsewhere: its efference copy.
+
+    ``world["own"]`` is 0 exactly where the caregiver's action was sent (``life.live_tick``);
+    ``world["guided"]`` only says a lead was offered, which it may not have followed."""
+    chosen, shown, own = world["verb"], world.get("guide_verb"), world.get("own")
     out = []
     for index in range(length):
-        verb = own[:, index].long()
-        if shown is not None and guided is not None:
-            verb = torch.where(guided[:, index].bool(), shown[:, index].long(), verb)
+        verb = chosen[:, index].long()
+        if shown is not None and own is not None:
+            verb = torch.where(own[:, index].bool(), verb, shown[:, index].long())
         out.append(verb)
     return out
 
@@ -2023,7 +2025,15 @@ class LifespanTrainer:
         # should not weigh its options the same way an engaged one does, and scaling
         # the logits is the whole of what that means here. It is also what puts the
         # temperature head on the loss path — an outlet nothing consumes is decoration.
-        if observations:
+        # Not in a stretch of life: there the choice was drawn from the policy as it is
+        # (``epistemic.choose``, at a temperature of one), and a policy gradient is the gradient
+        # of the choices drawn only under the distribution they were drawn from. Scored at the
+        # felt temperature, it trained one they were not drawn from: the temperature fell from
+        # 1.0 to its floor (0.31) within a hundred rounds, the distribution trained put 0.99 on
+        # thinking while the one drawn from put 0.85, every unrewarded moment pushed the top
+        # choice up, and after round 50 asking and reading were never drawn (docs/training.md,
+        # round six).
+        if observations and taken is None:
             temperature = torch.stack(
                 [o["temperature"] for o in observations], dim=1
             ).clamp(0.25, 4.0)
