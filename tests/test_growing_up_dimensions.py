@@ -94,6 +94,8 @@ def test_a_trainer_grows_its_memory_trains_and_takes_it_back(trainer, text_dir):
     growth.take_back()
     after = trainer.model.state_dict()
     assert trainer.cfg.memory_dim == old and all(after[k].shape == before[k].shape for k in before)
+    # Undone (the continuity guard's way), the night trains on: its moments narrowed with it.
+    assert torch.isfinite(torch.tensor(trainer.step("text", next(rows))["loss"]))
     with pytest.raises(ops.Refused):
         dimensions.widen_memory(trainer, old)
 
