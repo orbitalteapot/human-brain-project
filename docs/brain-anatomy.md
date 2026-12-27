@@ -142,12 +142,15 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | **mPFC → striatum** | the default mode's `to_choice` (zero) into the striatum's input | Haber & Knutson 2010 |
 | **mPFC → the workspace's self tokens** | the default mode's `to_workspace` (zero), added to the insula's feeling tokens next moment | the DMN's reentrant projections; Northoff et al. 2006 |
 | **mPFC → speech** | the default mode's `to_speech` (zero), added to the state speech's prefix is made from | the mPFC's projections to Broca's region in self-referential speech (Kelley et al. 2002) |
+| **Insula → mPFC** | the anterior insula's felt vector (`DefaultMode.feeling`, low-rank in a wide brain) and the felt state's own channels it carries (`DefaultMode.interoceptive`) read beside the self cortex's readout: into what the default mode predicts and chooses, and straight into what it says (zero for a life from before) | Craig 2009; Menon & Uddin 2010 |
+| **Hypothalamus → striatum (incentive salience)** | the striatum's value of each option adds what it would relieve of the needs now unmet (`BasalGanglia.option_relief` × `Hypothalamus.needs_of`): food is worth more the hungrier it is (zero at first) | Berridge 2004; Zhang et al. 2009 |
 | **Dopamine → striatum** | `1 + vigor · DA` per feature on the striatum's input (the identity at first); in training, dopamine's error teaches the striatum's values (`VentralTegmental.teach`) | Niv et al. 2007; Schultz et al. 1997; Reynolds, Hyland & Wickens 2001 |
 | **Striatum → motor cortex (the body's choice)** | the striatum's values of what the body could aim at (`BasalGanglia.option_values`, from its input with the hypothalamus's pull) added to the motor cortex's target logits (zero for a life from before) | Alexander, DeLong & Strick 1986; Berridge 2004 |
 | **Dopamine → valence** | the valence anchor is the phasic error, `tanh(RPE / 2 · scale)` | Joffily & Coricelli 2013; Schultz et al. 1997 |
-| **Noradrenaline → workspace** | `1 + gain · NE` per stream (zero gains at first) | Aston-Jones & Cohen 2005: adaptive gain |
+| **Noradrenaline → workspace** | `1 + gain · NE` per stream (zero gains at first); and on the readout, where gain survives the workspace's norm: the readout's own integration (the stack's change to it) scaled by `1 + integration · NE` before the final norm (zero at first) | Aston-Jones & Cohen 2005: adaptive gain |
 | **Noradrenaline → exploration** | the policy's temperature | Aston-Jones & Cohen 2005: tonic LC and exploration |
 | **Acetylcholine → thalamic precision** | `1 + gain · ACh` per relayed stream (zero gains) | Yu & Dayan 2005; Hasselmo 2006 |
+| **Acetylcholine → the senses' weight in the readout** | each sense's tokens, as the workspace made them, joined to the readout by `readout_mix · ACh` before the final norm (zero at first): the precision of the senses relative to what the workspace integrated. ACh is read from how unsure it felt and how unsteady its sight is against its own baseline (the slots' instability, a z-score), so it varies with the stimulus | Feldman & Friston 2010; Hasselmo 2006; Yu & Dayan 2005 |
 | **Cerebellum → locus coeruleus** | the surprise the LC's phasic response is computed from | the cerebellum's prediction error; Aston-Jones & Cohen 2005 |
 
 ### Where the neuromodulators' numbers come from
@@ -498,10 +501,15 @@ forms before a night).
   VTA and the SNc), and no tonic/phasic dynamics beyond the running scales. Dopamine's error is
   the teaching signal of the striatum's values (`VentralTegmental.teach`: the values of what the
   body could aim at, and the epistemic policy's advantage; [training.md](training.md#what-each-objective-asks-of-the-brain));
-  no other learning is gated by a nucleus. Noradrenaline's and acetylcholine's gains scale a
-  stream's tokens before the workspace, which normalises each token before it attends (pre-norm),
-  so they cannot change what its readout reads: the lesion study's third round found them inert
-  there ([lesions.md](lesions.md#results-after-the-objectives-the-third-round)).
+  no other learning is gated by a nucleus. Noradrenaline's and acetylcholine's gains on a
+  stream's tokens before the workspace cannot change what its readout reads: the workspace
+  normalises each token before it attends (pre-norm), and the lesion study's third round found
+  them inert there ([lesions.md](lesions.md#results-after-the-objectives-the-third-round)). So
+  each also acts after the workspace, before its final norm, where a gain survives:
+  noradrenaline on how much the readout takes from what the workspace integrated, acetylcholine
+  on how much of the senses' own tokens join it. Noradrenaline's gain on attention's sharpness
+  (its logits' temperature) is not built: the workspace's donor layers run their own attention
+  and take no temperature or mask from outside.
 - **Serotonin is not added.** Its best-supported computational roles — patience and the
   discounting of delayed reward, aversive prediction (Doya 2002; Dayan & Huys 2009) — have
   nothing to act on here: the policy has no discount factor and the being no punishment
@@ -558,6 +566,8 @@ forms before a night).
   action. *NeuroImage* 15:596-603.
 - Fleming SM, Dolan RJ (2012) The neural basis of metacognitive ability. *Phil Trans R Soc
   B* 367:1338-1349.
+- Feldman H, Friston KJ (2010) Attention, uncertainty, and free-energy. *Front Hum Neurosci*
+  4:215.
 - Fox MD, Snyder AZ, Vincent JL, Corbetta M, Van Essen DC, Raichle ME (2005) The human brain
   is intrinsically organized into dynamic, anticorrelated functional networks. *PNAS*
   102:9673-9678.
@@ -614,3 +624,5 @@ forms before a night).
 - Yeo BTT, Krienen FM, Sepulcre J, et al. (2011) The organization of the human cerebral
   cortex estimated by intrinsic functional connectivity. *J Neurophysiol* 106:1125-1165.
 - Yu AJ, Dayan P (2005) Uncertainty, neuromodulation, and attention. *Neuron* 46:681-692.
+- Zhang J, Berridge KC, Tindell AJ, Smith KS, Aldridge JW (2009) A neural computational model of
+  incentive salience. *PLoS Comput Biol* 5:e1000437.

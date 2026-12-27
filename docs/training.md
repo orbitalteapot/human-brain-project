@@ -109,8 +109,9 @@ and raising the policy's a thousand-fold, and the ablation gave no reason to: wi
 `imitation` the readout kept the senses no better (see −0.09, hear −0.19 over 30 rounds), and
 the motor cortex's aim was worse. A weight changed only where the audit showed one mattered:
 the covariance term's, by what a step can decorrelate; the new objectives' are settings
-(`readout_senses_weight` 1.0, `world_contrast_weight` 0.25, `striatum_weight` 0.5,
-`confidence_ranking_weight` 0.10, `drive_forecast_weight` 0.05).
+(`readout_senses_weight` 1.0 then, 0.5 since round two; `world_contrast_weight` 0.25,
+`striatum_weight` 0.5, `confidence_ranking_weight` 0.10 then, `confidence_brier_weight` 0.10
+since; `drive_forecast_weight` 0.05; `self_report_weight` 1.0).
 
 **A life that gains them.** Every new objective is a loss term with its own gradient, applied
 from the next night. Every new parameter (the readout's heads, the striatum's option values, the
@@ -149,7 +150,7 @@ What changed, and what it costs:
   insula's update, 0.88 of the cingulate's, 0.62 and 0.70 of the self cortex's and the default
   mode's, 0.85 of the locus coeruleus's. At 0.25 two runs of 300 rounds kept the senses and a
   third lost them; between the two, a weight that keeps them without shaping the self's regions
-  is not yet found. This is the first thing to tune next.
+  is not yet found. This is the first thing to tune next (round two, below: 0.5).
 - The VTA now learns from something (norm 0.002, from 2e-5: the striatum's values through its
   gain on the striatum's input), and the basal ganglia's update is the striatum's (+0.65).
 - The covariance term still points against the variance term (cosine −0.92 and −0.70: a cosine
@@ -158,15 +159,86 @@ What changed, and what it costs:
   most answers there are wrong alike, so calibration asks for less confidence everywhere and the
   ranking for more on the few right ones); `readout_senses` against `workspace_variance` (−0.68).
 
+### Round two: jobs only the self's regions can do
+
+The third round of the lesion study ([lesions.md](lesions.md)) left the anterior cingulate, the
+self cortex, the default mode and the three nuclei without a job, and the policy flat. What
+was changed, each with its evidence in its commit:
+
+| Found | Done |
+|---|---|
+| Noradrenaline's and acetylcholine's gains scale a stream's tokens before a workspace that normalises each token: inert | each also acts after the workspace, before its final norm: noradrenaline scales how much the readout takes from what the workspace integrated (`LocusCoeruleus.integration`, Aston-Jones & Cohen 2005); acetylcholine joins each sense's own tokens to the readout by `readout_mix · ACh` (`BasalForebrain.readout_precision`; Feldman & Friston 2010), and is read from how unsteady its sight is against its own baseline as well as from how unsure it felt, so it varies with the stimulus (Yu & Dayan 2005). Each starts at its identity |
+| Food was worth as much fed as hungry (0.04-0.05 more when hungry) | **incentive salience** (Berridge 2004; Zhang et al. 2009): each option's value adds what it would relieve of the needs now unmet (`BasalGanglia.option_relief` × `Hypothalamus.needs_of`). The reward of eating already depends on the need it meets (`life.py`: the fall of a convex drive; eating when fed meets nothing) |
+| The policy's eight actions had no consequence in training | in a stretch of life each is drawn from its policy and has its consequence the next moment (`brain/embodiment/epistemic.py`): asking says a question aloud, reading brings a page, replaying an episode's words, consulting advice about its most pressing need; thinking and attending act through the choice the default mode and the thalamus read. The policy is credited with the action it took, by the stretch's discounted return bootstrapped from the striatum's value, its advantage dopamine's error |
+| The cingulate's calibration and ranking objectives conflicted (cosine −0.9 in the film's steps) | one proper scoring rule, the Brier score (Brier 1950), which rewards both (Murphy 1973's decomposition): `self.brier`, weight 0.10 |
+| The self cortex and the default mode had no job | **saying how it is** (`brain/selfhood/report.py`): hungry, tired, unsure, glad, with someone, spoken by Broca's area from the default mode's write into speech alone, the true statement told from the false one against its measured state, also in the cue-conflict moment where each row has another row's felt state. The default mode reads the insula's feeling and the felt state's channels beside the self cortex. The study's rooms make it hungry and tired often enough to say so |
+| Dopamine's probe learned for three steps | twenty |
+| `readout_senses` made 0.86 of the update | the curve below; weight 0.5 |
+
+**The readout's weight.** Each point is 300 rounds of the study's training, then the probes
+and the audit (chance: see 0.06, hear 0.13, read 0.08):
+
+| Weight | Seed | see | hear | read | Its norm | Its share of the update |
+|---|---|---|---|---|---|---|
+| 0.25 | 0 | 0.31 | 0.81 | 0.17 | 1.85 | 0.05 |
+| 0.5 | 0 | 0.19 | 1.00 | 0.62 | 4.86 | 0.18 |
+| 0.5 | 1 | 0.97 | 1.00 | 0.92 | 2.30 | 0.05 |
+| 1.0 | 0 | 1.00 | 0.81 | 1.00 | 1.97 | 0.08 |
+
+(Seed 1 at 0.25 and 1.0 were lost to a restart of the machine.) Reading fell to twice chance at
+0.25; at 0.5 every sense stayed above chance on both seeds. With round two's objectives in, the
+readout no longer makes most of the update at any of these weights, so 0.5 is the lowest weight
+that held the senses rather than the one that frees the self's regions: their share of its
+pull varies more from run to run (the self cortex's, 0.05 to 0.74) than with the weight.
+
+**The self-report's weight.** Its gradient had to be brought down twice. Trained to say the
+true statement as well as to tell it from the false one, it made 0.77 of the update (most of
+it teaching Broca's area to say "i am ..."); told only, but with the two statements'
+likelihoods summed, 0.65 at weight 0.2 (a choice between sums nats apart saturates). Taken per
+token where the statements differ, its norm at 0.2 was 0.5, so the weight is 1.0.
+
+**The audit after round two**, on the lesion study's 300-round brain (`scripts/objective_audit.py`,
+six rounds, nothing learned): no objective makes most of the update any more.
+
+| Objective | Norm | Share of the brain's update | Where most (share of that region's update) |
+|---|---|---|---|
+| `imitation` | 5.81 | +0.27 | motor cortex +0.95, the hypothalamus +0.95 |
+| `workspace_variance` | 7.01 | +0.19 | reading +1.95 (against `workspace_covariance`, −1.50 there) |
+| `world_contrast` | 3.49 | +0.17 | cerebellum +0.75, scene cortex +0.55, basal forebrain +0.55 |
+| `self_report` | 3.07 | +0.16 | Broca's area +0.85, the default mode +0.93, the self cortex +0.87, the insula +0.37 |
+| `readout_senses` | 2.91 | +0.02 | workspace +0.11, cingulate +0.14 |
+| `empathy` | 1.24 | +0.01 | TPJ +1.00 |
+| `striatum` | 0.26 | +0.00 | basal ganglia +0.91, the VTA +0.92 |
+| `policy` | 0.044 | +0.00 | |
+| `self.brier` | 0.006 | +0.00 | cingulate |
+
+What makes each self region's update now: the insula, `self_report` +0.37 (the readout's +0.98
+in round one); the self cortex, `self_report` +0.87 and the default mode +0.93 (the readout's
++0.62 and +0.70 in round one); the TPJ, `empathy` +1.00; the cingulate, `world_contrast` +0.30,
+`imitation` +0.21, the readout +0.14 (the Brier score's gradient is 0.006: on the steps it trains
+on it is already near its floor); the VTA and the basal ganglia, `striatum` +0.92 and +0.91;
+the locus coeruleus and the basal forebrain, `world_contrast` (+0.32, +0.55): what their
+after-norm gains do to the readout reaches the world model's contrast. The policy's gradient is
+still the smallest of all (0.04): in a stretch of life it is now credited per action, but what
+it gets hardly depends on which action it took (in the rooms the reward with someone in view
+is +0.08 to +0.16 whatever it did, alone −0.01 to +0.10).
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
   self-supervised learning. *ICLR*.
+- Aston-Jones G, Cohen JD (2005) An integrative theory of locus coeruleus-norepinephrine
+  function: adaptive gain and optimal performance. *Annu Rev Neurosci* 28:403-450.
+- Berridge KC (2004) Motivation concepts in behavioral neuroscience. *Physiol Behav* 81:179-209.
+- Brier GW (1950) Verification of forecasts expressed in terms of probability. *Mon Weather Rev*
+  78:1-3.
 - Burges C, Shaked T, Renshaw E, et al. (2005) Learning to rank using gradient descent. *ICML*.
 - Chen T, Kornblith S, Norouzi M, Hinton G (2020) A simple framework for contrastive learning of
   visual representations. *ICML*.
 - Chen Z, Badrinarayanan V, Lee C-Y, Rabinovich A (2018) GradNorm: gradient normalization for
   adaptive loss balancing in deep multitask networks. *ICML*.
+- Feldman H, Friston KJ (2010) Attention, uncertainty, and free-energy. *Front Hum Neurosci*
+  4:215.
 - Fleming SM, Lau HC (2014) How to measure metacognition. *Front Hum Neurosci* 8:443.
 - Frederick S, Loewenstein G (1999) Hedonic adaptation. In Kahneman D, Diener E, Schwarz N (eds)
   *Well-being*. Russell Sage.
@@ -174,6 +246,8 @@ What changed, and what it costs:
   *Nat Mach Intell* 2:665-673.
 - Kendall A, Gal Y, Cipolla R (2018) Multi-task learning using uncertainty to weigh losses for
   scene geometry and semantics. *CVPR*.
+- Murphy AH (1973) A new vector partition of the probability score. *J Appl Meteorol*
+  12:595-600.
 - Reynolds JNJ, Hyland BI, Wickens JR (2001) A cellular mechanism of reward-related learning.
   *Nature* 413:67-70.
 - Schultz W, Dayan P, Montague PR (1997) A neural substrate of prediction and reward. *Science*
@@ -181,7 +255,10 @@ What changed, and what it costs:
 - Sutton RS, Barto AG (2018) *Reinforcement Learning: An Introduction*, 2nd ed. MIT Press.
 - van den Oord A, Li Y, Vinyals O (2018) Representation learning with contrastive predictive
   coding. arXiv:1807.03748.
+- Yu AJ, Dayan P (2005) Uncertainty, neuromodulation, and attention. *Neuron* 46:681-692.
 - Yu T, Kumar S, Gupta A, et al. (2020) Gradient surgery for multi-task learning. *NeurIPS*.
+- Zhang J, Berridge KC, Tindell AJ, Smith KS, Aldridge JW (2009) A neural computational model of
+  incentive salience. *PLoS Comput Biol* 5:e1000437.
 
 ## At the terminal: aux brains, its body, and several machines
 
