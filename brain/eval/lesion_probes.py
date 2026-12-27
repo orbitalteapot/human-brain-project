@@ -55,6 +55,8 @@ selfref        statements about itself moving its self-     larger self response
                (default-mode self network; self cortex)
 selfmodel      its own coming felt state, predicted by its  identification among     1/N
                self-model (default mode; self cortex)       the beings
+selfreport     saying truly how it is, from its self-model  the true statement        0.5
+               (default mode; self cortex)                  preferred
 continuity     which life it is living, its narrative       identification            1/N
                half way and at the end (narrative;
                autobiographical)
@@ -1042,6 +1044,52 @@ def probe_selfother(bench: Bench) -> Dict[str, Any]:
                                                             "said by itself and by the person")
 
 
+def _felt_states(bench: Bench, seed_offset: int = 5):
+    """``(states, bodies)``: ``bench.items`` states of its body and its self-loop drawn at random
+    (energy, rest, warmth, pain, health; valence, arousal, confidence, sleep pressure), as the
+    felt state ``[n, channels]`` and the body's five channels ``[n, 5]``."""
+    from ..selfhood import InteroceptiveState
+
+    rng = np.random.default_rng(bench.seed + seed_offset)
+    states, bodies = [], []
+    for _ in range(bench.items):
+        energy, rest, warmth, pain, health = rng.uniform(0, 1, 5)
+        state = InteroceptiveState(valence=float(rng.uniform(-1, 1)), arousal=float(rng.uniform(0, 1)),
+                                   confidence=float(rng.uniform(0, 1)), sleep_pressure=float(rng.uniform(0, 1)),
+                                   energy=float(energy), rest=float(rest), warmth=float(warmth),
+                                   pain=float(pain), health=float(health))
+        states.append(state.to_tensor(1, bench.device, bench.dtype))
+        bodies.append(torch.tensor([[energy, rest, warmth, pain, health]], dtype=torch.float32))
+    return torch.cat(states), torch.cat(bodies)
+
+
+def probe_selfreport(bench: Bench) -> Dict[str, Any]:
+    """Saying truly how it is: sixteen states of its body and its self-loop, each felt in a quiet
+    moment; for hunger, tiredness, being unsure and being glad, does it find the statement that
+    it is so (``brain/selfhood/report.py``: spoken by Broca's area from the default mode's write
+    into speech alone) more likely than the one that it is not, exactly when it is so? Per state
+    and attribute, 1 right, 0.5 a tie, 0 wrong."""
+    from ..selfhood.report import ATTRIBUTES, CHANNEL, preference, truths
+
+    bench.need_body()
+    states, bodies = _felt_states(bench, seed_offset=13)
+    first, _ = _two_sets(bench)
+    n = states.shape[0]
+
+    def run():
+        out = bench.think(bench.inputs([first] * n, texts=[""] * n, interoception=states, body=bodies))
+        if out.get("self_report") is None:
+            raise Missing("this brain has no default mode to speak of itself from")
+        prefer = preference(bench.brain.language_production, out["self_report"], bench.tokenizer).float().cpu()
+        truth = truths(states.float().cpu())
+        columns = [ATTRIBUTES.index(a) for a in CHANNEL]
+        said = prefer[:, columns]
+        right = truth[:, columns].float() * 2.0 - 1.0
+        return np.where(said.abs().numpy() <= 1e-6, 0.5, (np.sign(said.numpy()) == right.numpy()).astype(float)).reshape(-1)
+    return _score(bench.cached("selfreport", run), 0.5,
+                  note=f"{n} states x {len(CHANNEL)} attributes (hungry, tired, unsure, glad)")
+
+
 def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
     """Its model of itself: at each tick of the lived day, the default mode's prediction of each
     being's coming felt state (``self_prediction``) matched to the felt state each then had
@@ -1201,6 +1249,8 @@ PROBES: Tuple[Probe, ...] = (
           ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfref),
     Probe("selfmodel", "predicting its own coming felt state (its model of itself)",
           ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfmodel),
+    Probe("selfreport", "saying truly how it is (hungry, tired, unsure, glad), from its self-model",
+          ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfreport),
     Probe("continuity", "autobiographical continuity: which life it is living",
           ("narrative", "autobiograph", "default mode", "default-mode"), probe_continuity),
     Probe("agency", "its own action told from an external one (efference comparison)",

@@ -45,7 +45,7 @@ import torch  # noqa: E402
 
 #: The tiny brain: the test suite's sizes (``tests/test_embodiment.py``'s ``tiny``), every
 #: sense the life has and a body, grown senses, a learning rate a few hundred CPU steps move.
-TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s) + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
+TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s, tiring 0.002) + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
             transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
             text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
             num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
@@ -181,9 +181,11 @@ def lessons(trainer, cfg, data: Dict[str, Path], step: Optional[Callable[[str, C
     # without them hunger was rare, and nothing taught its aim to follow it. The four people are
     # of four temperaments, low to cheerful, with moodier days than most (``TEMPERAMENTS``), and
     # being answered lifts them at most once a minute: with one mostly content Ada, delighted by
-    # every answer, its reading of feelings learned one mood.
+    # every answer, its reading of feelings learned one mood. Hunger rises and tiredness builds
+    # through a stretch (``fatigue_rate`` ten times the default), so how it is varies and follows
+    # from how it was: something for its self-model to predict and for it to say.
     worlds = [FakeWorld(seed=i, render=True, chatter=0.3, person_moves=0.2, social=True,
-                        hunger_rate=0.004, temperament=TEMPERAMENTS[i], mood_news=MOOD_NEWS,
+                        hunger_rate=0.004, fatigue_rate=0.002, temperament=TEMPERAMENTS[i], mood_news=MOOD_NEWS,
                         mood_spacing=MOOD_SPACING, mood_settle=MOOD_SETTLE)
               for i in range(4)]
     worlds += [FakeWorld.feeding(seed=10 + i, render=True) for i in range(2)]

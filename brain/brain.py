@@ -942,6 +942,8 @@ class Brain(nn.Module):
         default_mode = selfhood["default_mode"]
         production = output.get("production_state", output["memory_latent"])
         output["production_state"] = production + default_mode["speech"].to(production.dtype)
+        # What it says about how it is is spoken from this alone (``brain/selfhood/report.py``).
+        output["self_report"] = default_mode["speech"]
         output["choice_input"] = choice_input
         output["felt"] = selfhood["felt"]
         output["self_cortex"] = selfhood["cortex"]["readout"]

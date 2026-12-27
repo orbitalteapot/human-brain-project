@@ -467,3 +467,39 @@ def test_what_an_option_is_worth_scales_with_the_need_it_meets():
         striatum.option_relief.weight[NEEDS.index("energy")] = options[0, 0] / options[0, 0].norm() ** 2
         gap = striatum.option_values(state, options, hungry) - striatum.option_values(state, options, fed)
     assert float(gap[0, 0]) == pytest.approx(0.9, abs=1e-4)
+
+
+# ------------------------------------------------------------------ saying how it is
+def test_it_says_how_it_is_from_its_self_model_and_report_validity_reads_it():
+    from brain.data.tokenizer import tokenizer_for
+    from brain.eval.selfhood import report_validity
+    from brain.selfhood import InteroceptiveState
+    from brain.selfhood.report import (ATTRIBUTES, REPORTED_CHANNELS, preference, report_loss,
+                                       report_probes, truths)
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    seen = watched(trainer)
+    life_for(trainer).step()
+    assert "self_report" in seen[-1][0]                            # trained in a lived step
+    speech, tokenizer = trainer.model.language_production, tokenizer_for(cfg)
+    felt = torch.cat([InteroceptiveState(energy=e, rest=r, confidence=c, valence=v).to_tensor(1)
+                      for e, r, c, v in [(0.1, 0.9, 0.2, 0.5), (0.9, 0.1, 0.8, -0.5)] * 5])
+    truth = truths(felt)
+    assert truth[0, ATTRIBUTES.index("hunger")] and not truth[1, ATTRIBUTES.index("hunger")]
+    # Its report is spoken from the self-model's state alone: learning to say the truth there
+    # makes it prefer the true statement.
+    state = torch.randn(len(felt), cfg.model_dim, generator=torch.Generator().manual_seed(0))
+    state[1::2] = -state[0::2]
+    optimizer = torch.optim.Adam(speech.parameters(), lr=3e-3)
+    for _ in range(150):
+        optimizer.zero_grad()
+        report_loss(speech, state, truth, tokenizer, available=("hunger",)).backward()
+        optimizer.step()
+    with torch.no_grad():
+        prefer = preference(speech, state, tokenizer)
+    hunger = ATTRIBUTES.index("hunger")
+    assert torch.equal(prefer[:, hunger] > 0, truth[:, hunger])
+    validity = report_validity(report_probes(speech, state, felt, tokenizer), channels=REPORTED_CHANNELS)
+    assert validity["sufficient"] and set(validity["channels"]) == set(REPORTED_CHANNELS)
+    assert validity["channels"]["energy"]["correlation"] > 0.5

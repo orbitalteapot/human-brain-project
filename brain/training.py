@@ -1196,6 +1196,7 @@ class LifespanTrainer:
         totals: Dict[str, torch.Tensor] = {}
         states = []
         unseens = []           # per window: rows shown another row's content (None: none)
+        felt_in = []           # per window: the felt state it was perceived under
         crossed = None         # the readout's cue-conflict moment (``_crossed``)
         self_observations = []
         # Carried across windows and across steps, like the memory trace: how the being
@@ -1282,6 +1283,7 @@ class LifespanTrainer:
                         unseen = planting.foreign.to(self.device)
                 states.append(current)
                 unseens.append(unseen)
+                felt_in.append(window_inputs["interoception"])
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
 
@@ -1525,6 +1527,9 @@ class LifespanTrainer:
                                            words=grounding_gate > 0.0, crossed=crossed)
             if readout is not None:
                 term("readout_senses", self.cfg.readout_senses_weight * readout)
+            report = self._self_report(states, felt_in, batch)
+            if report is not None:
+                term("self_report", self.cfg.self_report_weight * report)
             term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
             term("audio_visual",
                  self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count)
@@ -1670,6 +1675,36 @@ class LifespanTrainer:
 
     #: The world model's and the readout's contrastive temperature.
     WORLD_TEMPERATURE = 0.1
+
+    def _self_report(self, states, felt_in, batch) -> Optional[torch.Tensor]:
+        """Saying how it is (``brain/selfhood/report.py``): at the last window each row says one
+        thing about itself — hungry or not, tired or rested, unsure or sure, glad or sad, with
+        someone or alone — spoken by Broca's area from the default mode's write into speech alone,
+        scored against its true state: the felt state that window was perceived under, with its
+        body's channels as the world gave them, and who was in view. Without a world only what it
+        felt (unsure, glad) is said. None when the brain has no default mode."""
+        from .selfhood.report import report_loss, truths
+
+        state = states[-1].get("self_report") if states else None
+        if state is None or not felt_in or felt_in[-1] is None:
+            return None
+        felt = felt_in[-1].detach().float().clone()
+        world = batch.get("world") if isinstance(batch, dict) else None
+        company, available = None, ("unsure", "glad")
+        if world is not None and "interoception" in world:
+            from .embodiment.senses import INTEROCEPTION
+            from .selfhood.interoception import CHANNEL_INDEX, widen
+
+            felt = widen(felt)
+            body = world["interoception"][:, -1].to(felt.device, felt.dtype)
+            for column, name in enumerate(INTEROCEPTION):
+                felt[:, CHANNEL_INDEX[name]] = body[:, column]
+            who = world.get("who")
+            company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
+            available = None
+        generator = torch.Generator().manual_seed(int(self.steps))
+        return report_loss(self.model.language_production, state, truths(felt, company), self.tokenizer,
+                           generator=generator, available=available)
 
     #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
     #: ``heard``), by the names a moment's outputs give them.

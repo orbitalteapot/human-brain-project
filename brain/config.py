@@ -367,6 +367,9 @@ class Config:
     # The world model's prediction told apart from the other next moments (contrastive predictive
     # coding): a world model that predicts the average moment pays for it.
     world_contrast_weight: float = 0.25
+    # Saying how it is, in words, from the default mode's write into speech alone, against its
+    # true state (``LifespanTrainer._self_report``, ``brain/selfhood/report.py``).
+    self_report_weight: float = 0.25
     # The anterior cingulate's confidence scored by the Brier score (``LifespanTrainer.
     # _confidence_brier``): calibrated and resolved at once, so higher for its better answers.
     confidence_brier_weight: float = 0.10
