@@ -106,13 +106,16 @@ class Cerebellum(nn.Module):
         # which predicts what it did until it learns to). Made without drawing on the random stream,
         # so every weight above is as it was.
         self.place_gain = nn.Parameter(torch.ones(()))
-        # The usual moment (a new place's trace begins from it) and the errors' running covariance,
-        # with how many of each it has seen: learnt in training (``observe``), kept with the brain.
+        # The usual moment (a new place's trace begins from it), learnt in training (``observe``),
+        # and, for a brain that lives in a world, its errors' running covariance and precision as it
+        # lives (``observe_errors``; a brain without a body has no lived moments to learn them from,
+        # and its surprise is the plain squared error), each with how many it has seen.
         self.register_buffer("usual", torch.zeros(dim))
         self.register_buffer("usual_seen", torch.zeros(()))
-        self.register_buffer("error_covariance", torch.zeros(dim, dim))
-        self.register_buffer("error_precision", torch.eye(dim))
-        self.register_buffer("error_seen", torch.zeros(()))
+        if modalities.embodied(cfg):
+            self.register_buffer("error_covariance", torch.zeros(dim, dim))
+            self.register_buffer("error_precision", torch.eye(dim))
+            self.register_buffer("error_seen", torch.zeros(()))
 
     #: How strongly the correction on the trace of the place shrinks toward nothing, per unit of the
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
@@ -202,6 +205,8 @@ class Cerebellum(nn.Module):
         exponential after. Lived moments, not training's: training's errors carry its dropout and
         its senses' masks, which no moment it lives has, so a precision learnt from them made a
         conversation's surprise smaller than any training's (``tests/test_continuity.py``)."""
+        if getattr(self, "error_seen", None) is None:
+            return
         errors = errors.detach().float().reshape(-1, self.usual.shape[0]).to(self.error_covariance.device)
         if not errors.shape[0]:
             return
@@ -225,7 +230,8 @@ class Cerebellum(nn.Module):
         seen ``PRECISE_AFTER`` errors."""
         # Over the width it was born at (a brain grown wider computes what it did: growth/width.py).
         error = predicted.float() - actual.float()
-        if float(self.error_seen) < PRECISE_AFTER:
+        seen = getattr(self, "error_seen", None)
+        if seen is None or float(seen) < PRECISE_AFTER:
             return error.pow(2).sum(dim=-1) / born_width(self.cfg)
         weighed = error @ self.error_precision.to(error.device)
         return (weighed * error).sum(dim=-1) / born_width(self.cfg)
