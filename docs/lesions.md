@@ -221,6 +221,15 @@ apart from which brain it was.
 | noradrenaline | rising after the unexpected | no: each being now feels its own surprise, but its world model does not find another room's moment more surprising than the one that came, so there is no rise to follow (0.56; 0.44 silenced, q 0.57) |
 | acetylcholine | seeing through noise | no (0.12) |
 
+**At 1,500 rounds** (the same code, [`img/lesions-1500.json`](img/lesions-1500.json), the matrix
+without the measures) more of the self has a job: own jobs for the auditory cortex (`hear`
+1.00), reading (`read` 0.50), the amygdala (`salience`), **the anterior cingulate (`monitor`
+0.90)**, the parietal cortex, the temporoparietal junction (`empathy` 0.53), **the default mode
+(`selfreport` 0.81)**, the hypothalamus (`drive` 0.11), the basal ganglia and the motor cortex.
+Its foresight is above the onlooker there (0.49 against 0.45) but not counted as the default
+mode's; the insula's `feel` (0.22) is above chance without a lesion that counts; dopamine,
+noradrenaline and acetylcholine still have none.
+
 **The policy over its mind** now follows what it hears: hearing nothing, it reads (0.66);
 hearing any of the four situations, it replays (0.91). Cutting the words' route to the
 striatum leaves it at replay 0.36 whatever it hears, and silencing the reading cortex makes it
