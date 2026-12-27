@@ -1719,6 +1719,13 @@ class LifespanTrainer:
         kept = self.__dict__.setdefault("_foreseen", {})
         guesses, changes = [], []
         if streams is not None and chunks is not None:
+            # Taken out and put back, so the oldest are the lives it has moved on from, and those
+            # past ``stream_limit`` are let go as ``_remember_streams`` lets films go (a new life
+            # each time a being is born again would otherwise keep its queue forever).
+            for stream in streams:
+                kept[stream] = kept.pop(stream, None) or deque()
+            for stale in list(kept)[: max(0, len(kept) - self.stream_limit)]:
+                del kept[stale]
             for index, state in enumerate(states):
                 known = state["self_known"].detach()
                 for row, stream in enumerate(streams):

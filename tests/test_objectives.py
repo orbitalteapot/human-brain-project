@@ -543,6 +543,22 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     assert "policy" in seen[-1][0]
 
 
+def test_its_foresight_learns_in_a_lived_stretch_and_keeps_only_the_lives_it_is_living():
+    from collections import deque
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    life = life_for(trainer, count=2)
+    trainer.stream_limit = 3
+    trainer._foreseen = {f"world:gone#{n}": deque([(0, None, None)]) for n in range(5)}
+    seen = watched(trainer)
+    batch = life.rollout()
+    trainer.step("world", batch)
+    assert "self.foresight" in seen[-1][0]
+    # The lives it moved on from are let go first; the ones it is living are kept.
+    assert len(trainer._foreseen) == 3 and all(s in trainer._foreseen for s in batch["stream"])
+
+
 def test_a_situation_never_takes_the_place_of_what_its_mind_brought():
     import random
 
