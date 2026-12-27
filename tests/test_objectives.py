@@ -255,7 +255,8 @@ def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
     assert all(not torch.equal(source[s], rows) for s in source)
     assert len({tuple(source[s].tolist()) for s in ("slots", "audio", "text")}) == 3
     # what it says of how it is in that moment is said from the felt state it was given
-    assert outputs["self_report"].shape == (4, cfg.model_dim) and "self_report" in terms
+    # (two prefix tokens: the default mode's write, its read of the felt state's channels apart)
+    assert outputs["self_report"].shape == (4, 2, cfg.model_dim) and "self_report" in terms
     from brain.selfhood.interoception import CHANNEL_INDEX
     lived = life.beings
     assert felt.shape[0] == 4 and float(felt[:, CHANNEL_INDEX["energy"]].min()) >= 0.0 and len(lived) == 4
@@ -572,6 +573,124 @@ def test_it_says_how_it_is_from_its_self_model_and_report_validity_reads_it():
     validity = report_validity(report_probes(speech, state, felt, tokenizer), channels=REPORTED_CHANNELS)
     assert validity["sufficient"] and set(validity["channels"]) == set(REPORTED_CHANNELS)
     assert validity["channels"]["energy"]["correlation"] > 0.5
+
+
+def test_each_thing_it_says_of_itself_begins_with_a_letter_of_its_own():
+    """After "i am " every statement begins with a token no other statement begins with, so the
+    next token Broca's area finds likely is a choice about one attribute: "i am sure" and "i am
+    sad" began alike, and learning to say "sad" moved the readiness to say "unsure"."""
+    from brain.data.tokenizer import tokenizer_for
+    from brain.selfhood.report import STATEMENTS
+
+    tokenizer = tokenizer_for(tiny())
+    said = [s for _, yes, no in STATEMENTS for s in (yes, no)]
+    stem = tokenizer.encode("i am ")
+    stem = stem[stem.ne(tokenizer.pad_id)]
+    first = []
+    for statement in said:
+        tokens = tokenizer.encode(statement)
+        assert torch.equal(tokens[: len(stem)], stem), statement
+        first.append(int(tokens[len(stem)]))
+    assert len(set(first)) == len(said)
+
+
+def test_its_report_hears_how_it_feels_however_the_moment_varies():
+    """What it says of how it is is spoken from the default mode's write with its read of the felt
+    state's own channels on a token of its own. Summed into one token, how hungry it was moved the
+    write by a hundredth of its length beside the moment's readout and the insula's feeling, and
+    a report trained on it stayed at chance (docs/training.md, round six); here, with the moment
+    varying as a lived one does, it learns to say it is hungry when it is."""
+    from brain.data.tokenizer import tokenizer_for
+    from brain.regions.default_mode import DefaultMode
+    from brain.regions.language_production import LanguageProductionCortex
+    from brain.selfhood import InteroceptiveState
+    from brain.selfhood.interoception import CHANNELS
+    from brain.selfhood.report import ATTRIBUTES, preference, report_loss, truths
+
+    cfg = tiny()
+    torch.manual_seed(0)
+    mode, speech = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS)), LanguageProductionCortex(cfg)
+    tokenizer = tokenizer_for(cfg)
+    draw = torch.Generator().manual_seed(1)
+
+    def moments(n):
+        """``n`` moments: the self cortex's readout and the insula's feeling large and varying, the
+        felt state any energy and any valence."""
+        felt = torch.cat([InteroceptiveState(energy=float(e), valence=float(v)).to_tensor(1)
+                          for e, v in zip(torch.rand(n, generator=draw), torch.rand(n, generator=draw) * 2 - 1)])
+        cortex = {"tokens": torch.randn(n, 2, cfg.model_dim, generator=draw),
+                  "readout": 3.0 * torch.randn(n, cfg.model_dim, generator=draw)}
+        written = mode(cortex, torch.ones(n), felt=3.0 * torch.randn(n, cfg.model_dim, generator=draw), state=felt)
+        return written["report"], felt
+
+    said, felt = moments(4)
+    assert said.shape == (4, 2, cfg.model_dim)
+    # its read of the felt state is the second token: the moment and the feeling do not move it
+    again = mode({"tokens": torch.randn(4, 2, cfg.model_dim), "readout": torch.randn(4, cfg.model_dim)},
+                 torch.ones(4), felt=torch.randn(4, cfg.model_dim), state=felt)["report"]
+    assert torch.allclose(again[:, 1], said[:, 1]) and not torch.allclose(again[:, 0], said[:, 0])
+    hunger = ATTRIBUTES.index("hunger")
+    optimizer = torch.optim.Adam(list(mode.parameters()) + list(speech.parameters()), lr=3e-3)
+    for _ in range(150):
+        said, felt = moments(32)
+        optimizer.zero_grad()
+        report_loss(speech, said, truths(felt), tokenizer, available=("hunger",)).backward()
+        optimizer.step()
+    with torch.no_grad():
+        said, felt = moments(64)
+        ready = preference(speech, said, tokenizer)[:, hunger]
+    hungry = truths(felt)[:, hunger]
+    concordance = (ready[hungry][:, None] > ready[~hungry][None, :]).float().mean()
+    assert float(concordance) > 0.9
+
+
+def test_unsure_is_less_sure_than_it_usually_is_where_it_says_so():
+    """Its felt confidence sat below 0.5 in 99% of the reports a life trained on: unsure is told
+    against how sure it usually is in the lived moments it says how it is (the monitor's running
+    median, saved with its scales), and against 0.5 before it knows."""
+    from brain.selfhood import InteroceptiveState
+    from brain.selfhood.interoception import InteroceptiveMonitor
+    from brain.selfhood.report import ATTRIBUTES, truths
+
+    unsure = ATTRIBUTES.index("unsure")
+    felt = torch.cat([InteroceptiveState(confidence=c).to_tensor(1) for c in (0.2, 0.35, 0.6)])
+    assert truths(felt)[:, unsure].tolist() == [True, True, False]
+    assert truths(felt, usual=0.3)[:, unsure].tolist() == [True, False, False]
+    monitor = InteroceptiveMonitor(warmup=4)
+    assert monitor.usual("confidence") is None
+    for value in (0.3, 0.3, 0.3, 0.3):
+        monitor.track("confidence", value)
+    monitor.observe(confidence=0.9)                       # what it feels elsewhere is not counted
+    assert monitor.usual("confidence") == pytest.approx(0.3)
+    # the value it is as often above as below: a few large ones do not lift it far
+    for value in [0.25, 0.35] * 50 + [0.9] * 5:
+        monitor.track("confidence", value)
+    assert abs(monitor.usual("confidence") - 0.3) <= 0.06
+    kept = InteroceptiveMonitor(warmup=4)
+    kept.load_state(monitor.state())
+    assert kept.usual("confidence") == pytest.approx(monitor.usual("confidence"))
+    # a lived step tells it how sure it usually is there
+    trainer = trainer_for(tiny())
+    life_for(trainer, count=3).step()
+    assert trainer.model.self_system.monitor._seen["confidence"] == 1
+
+
+def test_a_rare_answer_counts_as_much_over_a_life():
+    """Each row of the report counts by how rare its answer has been, so a life where hunger is
+    true a fifth of the time weighs saying so as much as saying it is not."""
+    from brain.selfhood.report import ATTRIBUTES, RAREST, ReportShares, balanced
+
+    true = torch.tensor([True, False, False, False, False])
+    weights = balanced(true, 0.2)
+    assert weights.tolist() == pytest.approx([2.5, 0.625, 0.625, 0.625, 0.625])
+    assert float(weights[true].sum()) == pytest.approx(float(weights[~true].sum()))
+    assert float(balanced(true, 0.0)[0]) == pytest.approx(0.5 / RAREST)
+    shares = ReportShares(momentum=0.5)
+    truth = torch.zeros(4, len(ATTRIBUTES), dtype=torch.bool)
+    truth[0, ATTRIBUTES.index("hunger")] = True
+    before = shares.update(truth)
+    assert before["hunger"] == 0.5                         # a step is not weighed by itself
+    assert shares.update(truth)["hunger"] == pytest.approx(0.5 * 0.5 + 0.5 * 0.25)
 
 
 # ------------------------------------------------------------------ what its choices bring

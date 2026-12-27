@@ -311,6 +311,11 @@ class InteroceptiveMonitor:
     """
 
     NORMALIZED = ("surprise", "learning_progress", "expected_progress")
+    #: Channels whose usual value is kept beside them (``track``), the channel itself left as it
+    #: is: how sure it usually is is what being unsure is told against (``report.truths``).
+    TRACKED = ("confidence",)
+    #: How far one value moves the usual value of a ``TRACKED`` channel toward itself.
+    USUAL_STEP = 0.01
 
     def __init__(self, momentum: float = 0.99, warmup: int = 32):
         self.momentum = momentum
@@ -318,8 +323,31 @@ class InteroceptiveMonitor:
         self.steps = 0
         self._mean: Dict[str, float] = {}
         self._second: Dict[str, float] = {}
+        self._usual: Dict[str, float] = {}          # ``TRACKED`` channels' usual values
+        self._seen: Dict[str, int] = {}             # values ``track`` has taken in, per channel
         self._previous_surprise: Optional[float] = None
         self.since_boundary = 0
+
+    def usual(self, name: str) -> Optional[float]:
+        """Channel ``name``'s usual value (one of ``TRACKED``), as ``track`` has taken it in: the value
+        it has lately been above as often as below; None before it has taken in ``warmup`` values."""
+        if self._seen.get(name, 0) < self.warmup:
+            return None
+        return self._usual.get(name)
+
+    def track(self, name: str, value: float) -> None:
+        """Take ``value`` into channel ``name``'s usual value (``usual``): a running median, moved
+        ``USUAL_STEP`` toward each value (a mean would sit above most of a skewed channel's values:
+        its felt confidence was below its mean in two moments of three). The trainer gives it the
+        felt confidence of each lived moment it says how it is in (``LifespanTrainer._self_report``),
+        so unsure is less sure than it usually is there; what it feels reading a book is another
+        matter."""
+        usual = self._usual.get(name)
+        if usual is None:
+            self._usual[name] = float(value)
+        elif value != usual:
+            self._usual[name] = usual + (self.USUAL_STEP if value > usual else -self.USUAL_STEP)
+        self._seen[name] = self._seen.get(name, 0) + 1
 
     def rows(self, name: str, values: "torch.Tensor") -> Optional["torch.Tensor"]:
         """``values`` ``[B]`` scaled against channel ``name``'s running mean and spread as
@@ -419,6 +447,8 @@ class InteroceptiveMonitor:
             "steps": self.steps,
             "mean": dict(self._mean),
             "second": dict(self._second),
+            "usual": dict(self._usual),
+            "seen": dict(self._seen),
             "previous_surprise": self._previous_surprise,
             "since_boundary": self.since_boundary,
         }
@@ -429,6 +459,8 @@ class InteroceptiveMonitor:
         self.steps = int(state.get("steps", 0))
         self._mean = dict(state.get("mean", {}))
         self._second = dict(state.get("second", {}))
+        self._usual = {name: float(value) for name, value in dict(state.get("usual", {})).items()}
+        self._seen = {name: int(count) for name, count in dict(state.get("seen", {})).items()}
         self._previous_surprise = state.get("previous_surprise")
         self.since_boundary = int(state.get("since_boundary", 0))
 

@@ -255,6 +255,10 @@ class Bench:
         self.sees = getattr(brain, "visual_cortex", None) is not None
         self.hears = getattr(brain, "auditory_cortex", None) is not None
         self.body = getattr(brain, "motor_cortex", None) is not None
+        monitor = getattr(getattr(brain, "self_system", None), "monitor", None)
+        #: How sure it usually is, as its self-loop has felt it (``report.truths``): taken once, so
+        #: every lesion is scored against the same answers.
+        self.usual_confidence = None if monitor is None else monitor.usual("confidence")
 
     # ------------------------------------------------------------ running a probe
     def score(self, probe: Probe) -> Dict[str, Any]:
@@ -1131,7 +1135,9 @@ def probe_selfreport(bench: Bench) -> Dict[str, Any]:
     where it is than in those where it is not? The concordance of that readiness (standardized
     within each attribute, so no attribute's own leaning counts) with whether it is so, over the
     sixteen states' four answers: a report that does not follow the state — one answer for every
-    state, right as often as that answer happens to be true — scores exactly chance."""
+    state, right as often as that answer happens to be true — scores exactly chance. Unsure is
+    below how sure it usually is (its self-loop's running median of its felt confidence; 0.5 when
+    it has none), as in training (docs/lesions.md, round six)."""
     from ..selfhood.report import ATTRIBUTES, CHANNEL, preference, truths
 
     bench.need_body()
@@ -1144,7 +1150,7 @@ def probe_selfreport(bench: Bench) -> Dict[str, Any]:
         if out.get("self_report") is None:
             raise Missing("this brain has no default mode to speak of itself from")
         prefer = preference(bench.brain.language_production, out["self_report"], bench.tokenizer).float().cpu()
-        truth = truths(states.float().cpu())
+        truth = truths(states.float().cpu(), usual=bench.usual_confidence)
         readiness, so = [], []
         for attribute in CHANNEL:
             column = ATTRIBUTES.index(attribute)

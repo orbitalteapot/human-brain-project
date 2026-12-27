@@ -23,7 +23,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -416,6 +416,12 @@ class LifespanTrainer:
 
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
+        # How often each thing it says of itself has been true, and the felt states it said it
+        # in (``_self_report``, ``_crossed``).
+        from .selfhood.report import LivedStates, ReportShares
+
+        self.report_shares = ReportShares()
+        self.lived_states = LivedStates(seed=int(torch.initial_seed()) % 2**31)
         self.self_model = SelfModel()
         self.narrator = SelfNarrator()
         connectomics.canonical(self)     # connectome: pathways it arrived with go last
@@ -1843,14 +1849,17 @@ class LifespanTrainer:
 
     def _self_report(self, states, felt_in, batch, crossed=None) -> Optional[torch.Tensor]:
         """Saying how it is (``brain/selfhood/report.py``): at the last window each row says each
-        thing about itself — hungry or not, tired or rested, unsure or sure, glad or sad, with
+        thing about itself — hungry or not, tired or rested, unsure or certain, glad or sad, with
         someone or alone — spoken by Broca's area from the default mode's write into speech alone,
         scored against its true state: the felt state that window was perceived under, with its
         body's channels as the world gave them, and who was in view. Without a world only what it
         felt (unsure, glad) is said. And in the cue-conflict moment (``crossed``), where each row
         was given another row's felt state and body with its own scene and words, it says how that
         felt state is (not who is in view): the mean of the two. None when the brain has no
-        default mode."""
+        default mode. Being unsure is told against how sure it usually is (the monitor's running
+        median of its felt confidence here), and each answer counts by how rare it has been
+        (``report.ReportShares``)."""
+        from .selfhood.interoception import CHANNEL_INDEX, widen
         from .selfhood.report import ATTRIBUTES, report_loss, truths
 
         state = states[-1].get("self_report") if states else None
@@ -1859,25 +1868,72 @@ class LifespanTrainer:
         felt = felt_in[-1].detach().float().clone()
         world = batch.get("world") if isinstance(batch, dict) else None
         company, available = None, ("unsure", "glad")
+        felt = widen(felt)
         if world is not None and "interoception" in world:
             from .embodiment.senses import INTEROCEPTION
-            from .selfhood.interoception import CHANNEL_INDEX, widen
 
-            felt = widen(felt)
             body = world["interoception"][:, -1].to(felt.device, felt.dtype)
             for column, name in enumerate(INTEROCEPTION):
                 felt[:, CHANNEL_INDEX[name]] = body[:, column]
             who = world.get("who")
             company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
             available = None
-        said = report_loss(self.model.language_production, state, truths(felt, company), self.tokenizer,
-                           available=available)
+        # How sure it usually is when it says how it is: its felt confidence is the self-loop's,
+        # one value for the step's rows.
+        monitor = self.model.self_system.monitor
+        usual = monitor.usual("confidence")
+        monitor.track("confidence", float(felt[:, CHANNEL_INDEX["confidence"]].mean()))
+        truth = truths(felt, company, usual=usual)
+        shares = self.report_shares.update(truth, available)
+        if world is not None and "interoception" in world:
+            self.lived_states.add(felt)
+        said = report_loss(self.model.language_production, state, truth, self.tokenizer,
+                           available=available, shares=shares)
+        felt_given = [a for a in ATTRIBUTES if a != "company"]
+        told = [said]
         if crossed is not None and len(crossed) > 4 and crossed[4] is not None and world is not None \
                 and crossed[3].get("self_report") is not None:
-            felt_given = [a for a in ATTRIBUTES if a != "company"]
-            said = 0.5 * (said + report_loss(self.model.language_production, crossed[3]["self_report"],
-                                             truths(crossed[4]), self.tokenizer, available=felt_given))
-        return said
+            told.append(report_loss(self.model.language_production, crossed[3]["self_report"],
+                                    truths(crossed[4], usual=usual), self.tokenizer,
+                                    available=felt_given, shares=shares))
+        rehearsed = None if world is None else self._rehearsed(states[-1], usual, shares, felt_given)
+        if rehearsed is not None:
+            told.append(rehearsed)
+        return torch.stack(told).mean()
+
+    #: How many felt states of its life each row rehearses saying, a lived step (``_rehearsed``).
+    REHEARSED = 8
+
+    def _rehearsed(self, moment: Dict[str, torch.Tensor], usual: Optional[float],
+                   shares: Dict[str, float], attributes: Sequence[str]) -> Optional[torch.Tensor]:
+        """Saying how it felt at other moments of its life (``lived_states``, each channel drawn on
+        its own): each row's write into speech this moment, held, beside the default mode's read of
+        a drawn felt state (``DefaultMode.felt_token``), ``REHEARSED`` of them a row; the report of
+        that state, as ``report_loss`` scores it. A step's two moments give its report twelve
+        states, most of them alike (six beings, one valence and one confidence among them); here
+        it hears dozens, in every combination its life has felt each channel in, and where the
+        write and the read disagree only the read can answer. Only the read and Broca's area learn
+        from it. None until enough states are kept, or with no read of the felt state."""
+        from .selfhood.report import report_loss, truths
+
+        written = moment.get("self_report")
+        mode = self.model.default_mode
+        if written is None or written.dim() != 3 or written.shape[1] < 2 or self.REHEARSED < 1 or \
+                getattr(mode, "felt_now", None) is None:
+            return None
+        rows = written.shape[0]
+        drawn = self.lived_states.draw(rows * self.REHEARSED)
+        if drawn is None:
+            return None
+        gain = moment.get("default_mode_gain")
+        gain = (torch.ones(rows, device=written.device) if gain is None else gain.detach().float())
+        gain = gain.repeat_interleave(self.REHEARSED).to(written.device)
+        width = mode.felt_now.in_features
+        read = mode.felt_token(drawn[:, :width].to(written.device)) * gain[:, None].to(written.dtype)
+        said = torch.stack([written[:, 0].detach().repeat_interleave(self.REHEARSED, dim=0),
+                            read.to(written.dtype)], dim=1)
+        return report_loss(self.model.language_production, said, truths(drawn, usual=usual),
+                           self.tokenizer, available=attributes, shares=shares)
 
     #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
     #: ``heard``), by the names a moment's outputs give them.
@@ -1894,9 +1950,11 @@ class LifespanTrainer:
         different shifts, so each sense has to be read from itself). In a world the scene names
         what is in view and what was said, so a readout that kept the scene could tell its moments
         apart without the senses; here only the senses can. Its felt state, and its body's channels
-        with it, come from yet another row: what it says of how it is (``_self_report``) then has
-        only the felt state to go by, where in the rooms the kitchen in view, or a word said, would
-        do (``felt``). ``(window, readout, {stream: rows}, outputs, felt)``: the readout ``[B, D]``,
+        with it, are each channel from a moment of its life drawn on its own (``lived_states``;
+        from yet another row until it has said how it is in enough of them): what it says of how
+        it is (``_self_report``) then has only the felt state to go by, where in the rooms the
+        kitchen in view, or a word said, would do, and no channel of it can answer for another
+        (``felt``). ``(window, readout, {stream: rows}, outputs, felt)``: the readout ``[B, D]``,
         per sense which row it came from, the moment's outputs and the felt state ``[B, channels]``
         it was given, its body's channels in it; None for fewer than three rows or a sense
         computed elsewhere."""
@@ -1918,10 +1976,14 @@ class LifespanTrainer:
                 (heard is None) != (self.model.auditory_cortex is None):
             return None
         felt = inputs.get("interoception")
-        if felt is not None:
+        world = inputs.get("world")
+        drawn = (self.lived_states.draw(rows) if felt is not None and isinstance(world, dict)
+                 and "interoception" in world else None)
+        if drawn is not None:
+            felt, moment["interoception"], moment["world"] = self._drawn_felt(drawn, felt, world)
+        elif felt is not None:
             felt = felt[source["felt"]]
             moment["interoception"] = felt
-            world = inputs.get("world")
             if isinstance(world, dict):
                 moment["world"] = dict(world, **{key: world[key][source["felt"]]
                                                  for key in ("interoception", "needs") if key in world})
@@ -1934,6 +1996,27 @@ class LifespanTrainer:
                         felt[:, CHANNEL_INDEX[name]] = moment["world"]["interoception"][:, column].float()
         out = self.model.encode(**moment)
         return index, out["workspace"], source, out, felt
+
+    @staticmethod
+    def _drawn_felt(drawn: torch.Tensor, felt: torch.Tensor, world: Dict[str, torch.Tensor]):
+        """A drawn felt state ``[B, channels]`` (``LivedStates.draw``) as the cue-conflict moment is
+        given it: ``(felt, interoception, world)``, the felt state widened in float, as the moment's
+        felt state (``felt``'s width and kind) and its world with the body's channels and needs read
+        from it (``embodiment.senses.needs``)."""
+        from .embodiment.senses import INTEROCEPTION, NEEDS
+        from .selfhood.interoception import CHANNEL_INDEX
+
+        drawn = drawn.to(felt.device)
+        given = drawn[:, : felt.shape[1]].to(felt.dtype)
+        body = drawn[:, [CHANNEL_INDEX[name] for name in INTEROCEPTION]]
+        energy, rest, warmth, pain, health = body.unbind(-1)
+        unmet = {"hunger": 1.0 - energy, "fatigue": 1.0 - rest, "cold": (0.5 - warmth) * 2.0,
+                 "heat": (warmth - 0.5) * 2.0, "pain": pain, "injury": 1.0 - health}
+        changed = dict(world, interoception=body.to(world["interoception"].device, world["interoception"].dtype))
+        if "needs" in world:
+            needs = torch.stack([unmet[name] for name in NEEDS], dim=-1).clamp(0.0, 1.0)
+            changed["needs"] = needs.to(world["needs"].device, world["needs"].dtype)
+        return drawn, given, changed
 
     def _readout_senses(self, states, unseen, audio_present, text_present, words: bool,
                         crossed=None):

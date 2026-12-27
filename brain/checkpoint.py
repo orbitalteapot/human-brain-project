@@ -406,6 +406,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     # brain a low-rank pair; both zero would leave neither a gradient)
                     "default_mode.feeling.weight", "default_mode.feeling.bias", "default_mode.feeling.1.",
                     "default_mode.interoceptive.",
+                    # round six: the felt state's channels against how it usually feels, the
+                    # token it says how it is from beside the write into speech (zero in a new
+                    # brain too: a new pathway)
+                    "default_mode.felt_now.",
                     "hypothalamus.motivation.", "hypothalamus.to_motor.",
                     # the striatum's values of the body's options (zero: worth nothing to aim
                     # at more than anything else, until it learns; docs/training.md)
