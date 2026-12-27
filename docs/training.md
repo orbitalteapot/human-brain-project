@@ -363,6 +363,146 @@ frozen inputs leave out: whatever trains the predictor also shapes what it reads
 was kept (the objectives test holds it in a lived step); whether it should reach the prediction
 is open.
 
+### Round five, acted on: the surprise chain and the world model
+
+Each change was measured on round four's 900-round brain first (its frozen inputs, or the brain
+fine-tuned 120 rounds at a constant 3e-4; one run each), then trained from scratch.
+
+**The surprise chain.** On round four's brain, over the bench's day, the world model's error was
+larger for another room's moment than for the one that came in 70% of the pairs, and noradrenaline
+the moment after followed it (70%); arousal did not (54%). Its slope in its novelty was 0.05, and
+with the novelty held at its mean it was 0.997 correlated with itself: arousal was the memory's.
+Two causes:
+
+- In training the self-loop's novelty was the last step's mean world error (`_last_surprise`):
+  one number for every row and every window of a step, and, a round being a stretch of life, a
+  film, a book and speech, another corpus's as often as not. The memory foretold it, so the affect
+  core learned arousal from the memory. The world model's error is now computed as each window is
+  perceived (`LifespanTrainer._world_pair`), and from the second window of a step the self-loop
+  feels each row's own, as a lived moment does (the first keeps the last step's mean).
+- Arousal was the affect core's readout of 96 memory features and four appraisals, held to the
+  locus coeruleus's burst only by a small anchor (0.05). Fine-tuned with each row's own surprise
+  and the anchor ten times as strong, its slope rose only to 0.19 (60% of pairs). The locus
+  coeruleus is the arousal system (Aston-Jones & Cohen 2005; Sara 2009): its burst's z-score
+  (`LocusCoeruleus.arouse`) is now added to arousal before its sigmoid, scaled by
+  `locus_coeruleus.arousal` (one in a new brain; zero in a life that gains it, which feels what it
+  did). The appraisal shapes arousal around the burst, and a silenced locus coeruleus takes the
+  burst away. On round four's brain, untrained, `surprise` goes from 0.56 to 0.72, arousal
+  following the error in 71% of the pairs.
+
+**The world model.** The diagnosis said its predictions spread about twice as far as the next
+moment's predictable part. A ridge readout of the trace fitted to round four's lived stretches
+shows how much that matters off the rooms it was fitted in: on the bench it scores −0.37 with
+little shrinkage (λ 0.01) and −0.01 with enough (λ 100). The trained predictor, continued online
+on the same stretches and scored on the bench:
+
+| Continued online on round four's stretches | Bench R² |
+|---|---|
+| smooth L1, as trained | −0.14 |
+| half the squared error | −0.11 |
+| squared, reading the moment as perceived (the pons) | −0.04 |
+| squared, its weights decayed 10 | −0.05 |
+| squared, the pons, decayed 10 | **+0.06** |
+| smooth L1, the pons, decayed 10 | +0.04 |
+| squared, the pons, decayed 3 or 30 | +0.03, −0.01 |
+
+So three changes were made (the first two were taken back, below):
+
+- **The pons** (tried). What the cerebellum reads was the trace and the moment as the workspace
+  perceived it: the cortico-pontine line (Schmahmann & Pandya 1997), which the connectome lists
+  as existing anatomy (workspace → cerebellum) though it did not exist. A zero `Linear`
+  (`cerebellum.pons`, a rank-128 pair in a wide brain) reading the workspace without its graph,
+  so the world error taught the pons what to take from the moment and not how the moment is
+  perceived (the squared error's pull on perception is what undid it at 900 rounds). Encode
+  handed it on as `cerebellum_input`, which every reader of the prediction already uses.
+- **Shrinkage** (tried). After each step the forward model's and the pons's weight matrices
+  shrank by ten times the step's learning rate, decoupled like AdamW's own decay (Loshchilov &
+  Hutter 2019), on top of it; biases were left, so it shrank toward the moment it expects on
+  average: ridge's shrinkage (Hoerl & Kennard 1970) for a forward model that must say what comes
+  next in rooms it has not lived in.
+- **The contrast's reach** (kept). It now trains the critic and what the cerebellum read, through the
+  predictor with its weights held (`WORLD_CONTRAST_REACH = "context"`), and not the predictor's
+  weights. Fine-tuned, the reach alone did not show (with the other round five changes: as it was
+  −0.17, the critic alone −0.23, this −0.25, no contrast −0.15; round five's first fine-tunes gave
+  −0.22 and −0.12 for the first and last): one run's noise is as large. It is kept for the
+  principle, so the prediction is shaped by the error it is graded by, and a test holds it.
+
+The squared error itself was not brought back: on frozen inputs it is worth 0.01 to 0.03 beside
+these, and trained from scratch it pulled on perception.
+
+**Trained from scratch, with the decay (900 rounds, seed 0, 2,341 s on a shared machine).** The
+self got better and the world model got much worse (the bench as round four had it, without the
+anatomy's state carried):
+
+| Probe | 900, round four | 900, round five with the decay | Chance |
+|---|---|---|---|
+| `predict` | −0.14 | −1.99 | 0.00 |
+| `surprise` | 0.56 | 0.59 | 0.50 |
+| `hear` | **0.75** | **0.94** | 0.12 |
+| `see` | **0.31** | **0.91** (the visual cortex's own job) | 0.06 |
+| `read` | 0.00 | 0.17 | 0.08 |
+| `monitor` | **0.76** | **0.84** | 0.50 |
+| `feel` | **0.25** | **0.91** (the insula's own job again) | 0.06 |
+| `gain` | 0.12 | **0.34** | 0.06 |
+
+What the frozen inputs left out is what the predictor does to what it reads. With its weights held
+small, the world error's gradient through it into the trace and the perception behind it is small
+too, and the moment as the EMA copy perceives it stopped being made by the scene: on the bench it
+varies a tenth as much (variance 4.7 where round four's is 46.6) and carries the frames and the
+voices (`see` 0.91). Its next moment is then barely predictable even where it lived: the forward
+model refitted online on 150 rounds of its own lived stretches, every decay from 0 to 10 and
+either loss, scores −0.02 to −0.10 on held-out stretches; and the bench's rooms sit 3.7 from the
+mean of the rooms it lived in, against a variance of 4.7, so a forward model that has learned that
+mean misses every new room by more than the moment moves (−1.99; +0.01 with that offset taken
+out). The best that anything did there was the running mean of the being's own day so far
+(+0.08): the moment of a room it has not lived in follows from what this room has been, which a
+forward model fitted to six rooms does not learn. The error then barely tells another room's
+moment from the one that came (51%), so `surprise` has nothing to follow, and a silenced locus
+coeruleus costs it nothing (0.59 either way).
+
+**Without the decay (the pons and the rest kept).** The moment varies as it did (variance 43.7 on
+the bench) and the decay's gift to the self went with it: `feel` 0.16, `monitor` 0.66, `hear`
+0.69 (`see` stayed high, 0.84). `predict` −0.68 (with the bench carrying the anatomy's state,
+−1.10): the forward model's mean is 5.1 from the bench's mean moment (round four's was 1.9),
+and with that offset taken out it scores −0.09. The pons learned a use (its weights' norm
+2.6), and what it reads, the workspace's readout, holds the memory's and the self's tokens beside
+the moment: on the bench they may sit away from where they were in the rooms it lived in (but the
+brain kept without the pons, below, is further off still). Its error told another room's moment
+from the one that came in 57% of the pairs over the day; `surprise`
+was 0.69 with the bench carrying (above chance), but a silenced locus coeruleus lowered it only to
+0.59 (q 1.0), and a silenced cerebellum raised it to 0.84: a prediction that never changes finds
+another room's moment the more unexpected more often than this forward model does. The running
+mean of the being's own day scores +0.16 here, and a fifth of the present beside four fifths of
+that mean +0.17.
+
+The decay and the pons were taken back.
+
+**What round five keeps, trained from scratch** (the surprise chain, the contrast's reach and the
+bench carrying the anatomy's state; 900 rounds, seed 0, 1,345 s single-threaded; the matrix is
+[`img/lesions-900.json`](img/lesions-900.json), [lesions.md](lesions.md#results-after-round-five-the-seventh-round)
+has the table). `surprise` is 0.72 (0.56 to 0.88: above chance), and arousal follows the error
+wherever the error follows the unexpected; a silenced locus coeruleus takes it to 0.56 (a deficit
+of 0.71, but on 32 pairs q is 1.0: not yet a job the study can count). `hear` 0.81, `see` 0.66,
+`read` 0.75 and `monitor` 0.87, every one above round four's (0.75, 0.31, 0.00, 0.76), and ten
+parts have a job of their own where round four had six. The world model did not get its job:
+`predict` −0.38 (−0.99 with the bench as before; round four's −0.35 and −0.14), and its error tells
+another room's moment from the one that came in 52% of the pairs over the day. As in every round
+five brain, its mean prediction sits far from the bench's mean moment (6.5, the moment's mean
+norm 5.8; round four's 1.9); with that offset taken out it scores −0.12 (round four's −0.07).
+Why its mean drifted further from the rooms it had not lived in than round four's did is not
+known: the changes it shares with the two brains above are the self-loop's own surprise, the
+locus coeruleus's drive of arousal (which reaches the senses' gain and exploration, so what it
+lives and how it sees) and the contrast no longer reaching the predictor. One seed each.
+
+**Left.** The next moment of a room the being has not lived in follows from what that room has
+been: on every round five brain the running mean of its own day so far scores +0.08 to +0.16 on
+the bench, and a fifth of the present beside four fifths of that mean up to +0.17, where a forward
+model fitted to six rooms predicts their mean. A forward model that reads a slow trace of the
+moment as perceived in this place (or is a residual on it) would carry that without having to
+learn six rooms' worth of it; and the anterior cingulate's control, carried over a day, drifts
+(lesions.md, round five), so a probe of a whole day measures that loop beyond the three moments
+it is ever trained over.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
@@ -388,12 +528,18 @@ is open.
   and compensation. *Psychol Sci* 4:385-390.
 - Geirhos R, Jacobsen J-H, Michaelis C, et al. (2020) Shortcut learning in deep neural networks.
   *Nat Mach Intell* 2:665-673.
+- Hoerl AE, Kennard RW (1970) Ridge regression: biased estimation for nonorthogonal problems.
+  *Technometrics* 12:55-67.
 - Kendall A, Gal Y, Cipolla R (2018) Multi-task learning using uncertainty to weigh losses for
   scene geometry and semantics. *CVPR*.
+- Loshchilov I, Hutter F (2019) Decoupled weight decay regularization. *ICLR*.
 - Murphy AH (1973) A new vector partition of the probability score. *J Appl Meteorol*
   12:595-600.
 - Reynolds JNJ, Hyland BI, Wickens JR (2001) A cellular mechanism of reward-related learning.
   *Nature* 413:67-70.
+- Sara SJ (2009) The locus coeruleus and noradrenergic modulation of cognition. *Nat Rev Neurosci*
+  10:211-223.
+- Schmahmann JD, Pandya DN (1997) The cerebrocerebellar system. *Int Rev Neurobiol* 41:31-60.
 - Schultz W, Dayan P, Montague PR (1997) A neural substrate of prediction and reward. *Science*
   275:1593-1599.
 - Sutton RS, Barto AG (2018) *Reinforcement Learning: An Introduction*, 2nd ed. MIT Press.

@@ -225,9 +225,13 @@ class AffectCore(nn.Module):
         self.temperature_head = nn.Sequential(nn.Linear(outlet, 1), nn.Softplus())
 
     def forward(
-        self, memory: torch.Tensor, appraisal: torch.Tensor
+        self, memory: torch.Tensor, appraisal: torch.Tensor,
+        arousal_drive: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
-        """``memory`` ``[B, memory_dim]``, ``appraisal`` ``[B, 4]``."""
+        """``memory`` ``[B, memory_dim]``, ``appraisal`` ``[B, 4]``. ``arousal_drive`` ``[B]``:
+        the locus coeruleus's burst (``LocusCoeruleus.arouse``), added to arousal before its
+        sigmoid, so what the trunk makes of the moment shapes arousal around it; None: arousal
+        is the trunk's alone, as it was."""
         if appraisal.shape[-1] != len(APPRAISALS):
             raise ValueError(
                 f"expected {len(APPRAISALS)} appraisal variables {APPRAISALS}, "
@@ -235,7 +239,12 @@ class AffectCore(nn.Module):
             )
         hidden = self.trunk(torch.cat([memory, appraisal.to(memory.dtype)], dim=-1))
         valence = self.valence_head(hidden).squeeze(-1)
-        arousal = self.arousal_head(hidden).squeeze(-1)
+        # The head's linear layer, then its sigmoid (``arousal_head``'s two), with the drive
+        # between them: the same arousal as before when there is none.
+        logit = self.arousal_head[0](hidden).squeeze(-1)
+        if arousal_drive is not None:
+            logit = logit + arousal_drive.to(logit.dtype).reshape(logit.shape)
+        arousal = self.arousal_head[1](logit)
         # Everything the affect *does*, it does through valence and arousal.
         felt = torch.cat([hidden, valence.unsqueeze(-1), arousal.unsqueeze(-1)], dim=-1)
         out = {
@@ -262,8 +271,10 @@ class AffectCore(nn.Module):
         goal_congruence: torch.Tensor,
         certainty: torch.Tensor,
         control: torch.Tensor,
+        arousal_drive: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
-        """Convenience wrapper taking the appraisal variables by name."""
+        """Convenience wrapper taking the appraisal variables by name (and the locus
+        coeruleus's drive of arousal, ``forward``'s)."""
         appraisal = torch.stack(
             [
                 novelty.reshape(-1),
@@ -273,7 +284,7 @@ class AffectCore(nn.Module):
             ],
             dim=-1,
         )
-        out = self(memory, appraisal)
+        out = self(memory, appraisal, arousal_drive)
         out["appraisal"] = appraisal
         return out
 

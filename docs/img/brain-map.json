@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5068539910,
-  "trainable": 5068539910,
-  "grown": 1126819302,
+  "parameters": 5068539911,
+  "trainable": 5068539911,
+  "grown": 1126819303,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -4193,11 +4193,11 @@
    "band": "relay",
    "does": "surprise: arousal's anchor, gain on the workspace, exploration",
    "uncatalogued": false,
-   "parameters": 525,
-   "grown": 525,
+   "parameters": 526,
+   "grown": 526,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 525,
+   "trainable": 526,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4212,6 +4212,12 @@
     },
     {
      "name": "integration",
+     "shape": [],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "arousal",
      "shape": [],
      "parameters": 1,
      "status": "grown"
@@ -4254,6 +4260,14 @@
     },
     {
      "path": "integration",
+     "type": "Parameter",
+     "shape": [],
+     "describe": "",
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "path": "arousal",
      "type": "Parameter",
      "shape": [],
      "describe": "",
@@ -10148,6 +10162,25 @@
    "from": "locus_coeruleus",
    "to": "amygdala",
    "via": "Amygdala.appraise",
+   "arg": "arousal_drive",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "locus_coeruleus",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
    "arg": "novelty",
    "delayed": false,
    "return": false,
@@ -13266,6 +13299,13 @@
    }
   },
   {
+   "region": "locus_coeruleus",
+   "via": "LocusCoeruleus.arouse",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
    "region": "amygdala",
    "via": "Amygdala.appraise",
    "outputs": {
@@ -13901,6 +13941,7 @@
    "hippocampus->amygdala|Amygdala.appraise|memory|0|0": [
     40
    ],
+   "locus_coeruleus->amygdala|Amygdala.appraise|arousal_drive|0|0": [],
    "locus_coeruleus->amygdala|Amygdala.appraise|novelty|0|0": [],
    "vta->amygdala|Amygdala.appraise|goal_congruence|0|0": [],
    "anterior_cingulate->amygdala|Amygdala.appraise|certainty|0|0": [],

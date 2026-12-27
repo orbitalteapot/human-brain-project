@@ -442,7 +442,7 @@ class Bench:
     def replay(self) -> Dict[str, Any]:
         """The lived day again through the brain as it is now, every being at once, with what a
         life carries from moment to moment (memory, the felt state, the last prediction, the
-        episodes written, the narrative): per tick, what each probe reads."""
+        anatomy's state, the episodes written, the narrative): per tick, what each probe reads."""
         return self.cached("replay", self._replay)
 
     def _replay(self) -> Dict[str, Any]:
@@ -457,9 +457,10 @@ class Bench:
         brain, count = self.brain, self.count
         memory = brain.initial_memory(count, self.device).to(self.dtype)
         felt = InteroceptiveState().to_tensor(count, self.device, self.dtype)
-        prediction, store, state = None, None, None
+        prediction, store, state, previous = None, None, None, None
         record: Dict[str, List[Any]] = {k: [] for k in (
             "workspace", "target", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
+            "previous_in",
             "arousal", "target_logits", "verb_logits", "speak_logit", "action_logits", "valid",
             "other_valence", "mood", "mood_mask",
             "agency", "agency_other", "moved", "self_prediction", "felt_next", "foresight", "body")}
@@ -474,8 +475,12 @@ class Bench:
             record["felt"].append(felt)
             record["store_in"].append(store)
             record["state_in"].append(state)
+            record["previous_in"].append(previous)
+            # The anatomy's state carried too (``previous``: the last choice that gates the relay,
+            # the control, the self cortex's own, what the connectome's pathways read), as the
+            # life and training carry it (docs/lesions.md, round five).
             out = self.think(dict(inputs, interoception=felt), memory=memory, episodic_store=store,
-                             narrative_state=state, previous_prediction=prediction)
+                             narrative_state=state, previous_prediction=prediction, previous=previous)
             record["workspace"].append(out["workspace"].float())
             record["target"].append(self._target(inputs))
             record["predicted"].append(out["predicted_next"].float())
@@ -516,6 +521,7 @@ class Bench:
             record["moved"].append(((masks_t * (changes_t.abs().sum(-1) > 1e-3)).sum(-1)
                                     + (bodies_t.abs().sum(-1) > 1e-3).float()) > 0)
             memory, felt, prediction = out["memory"], out["interoception_next"], out["predicted_next"]
+            previous = out.get("sources")
             if (tick + 1) % self.episode == 0:
                 episode = brain.hippocampus.summarize(memory)
                 episodes.append(episode.float())
@@ -1223,7 +1229,8 @@ def probe_surprise(bench: Bench) -> Dict[str, Any]:
             other = [bench.lived[(b + 3) % count][min(nxt + 5, bench.ticks - 1)] for b in range(count)]
             carried = dict(memory=record["memory"][nxt], episodic_store=record["store_in"][nxt],
                            narrative_state=record["state_in"][nxt],
-                           previous_prediction=record["prediction_in"][nxt])
+                           previous_prediction=record["prediction_in"][nxt],
+                           previous=record["previous_in"][nxt])
             felt = record["felt"][nxt]
             surprised = bench.think(dict(bench.inputs(other), interoception=felt), **carried)
             usual = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)
@@ -1235,7 +1242,7 @@ def probe_surprise(bench: Bench) -> Dict[str, Any]:
                 levels = []
                 for out in (surprised, usual):
                     then = bench.think(dict(following, interoception=out["interoception_next"]),
-                                       memory=out["memory"])
+                                       memory=out["memory"], previous=out.get("sources"))
                     level = then.get("noradrenaline")
                     levels.append(None if level is None else level.float().reshape(-1).tolist())
                 if levels[0] is not None and levels[1] is not None:

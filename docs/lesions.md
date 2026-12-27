@@ -285,6 +285,76 @@ moment from the one that came in 71% of the pairs over the day on round four's b
 which compares arousal (it reads the memory beside the surprise) and the noradrenaline after it,
 stands at 0.56.
 
+**The bench is to carry what a life carries.** Its replay passes each moment's memory, felt state,
+prediction, episodes and narrative on to the next, but not the anatomy's state (`previous`, a
+moment's `sources`: the basal ganglia's last choice, which gates the thalamic relay, the anterior
+cingulate's control, what the self cortex made of itself, and whatever the connectome's pathways
+read). Training and the life pass it on (`Life.rollout`, `LifespanTrainer.step`), so every probe
+that reads the replay (and `surprise`, which branches from it) measured the brain in a state it
+never lives in: each moment relayed as if nothing had been chosen a moment before. That is a fault
+of the measurement, whichever way it moves the scores: on round four's brain carrying it moved
+`predict` from −0.14 to −0.32. The bench carries it from round five on, and round five's table
+gives the 900-round brain's probes both ways.
+
+## Results after round five (the seventh round)
+
+Round five gave the self-loop each moment's own surprise in training and made the locus
+coeruleus's burst drive arousal (`LocusCoeruleus.arouse`), stopped the world contrast reaching the
+forward model's weights, and made the bench carry the anatomy's state (above;
+[training.md](training.md#round-five-acted-on-the-surprise-chain-and-the-world-model)). A pons
+(the moment as perceived into what the cerebellum reads) and a stronger decay of the forward model
+were trained and taken back. The 900-round matrix is [`img/lesions-900.json`](img/lesions-900.json)
+(1,345 s of training single-threaded, one seed), on the bench that carries; the columns "as before"
+are the same brains on the bench without it (the intact probes only).
+
+| Probe | 900, round four | as before | 900, round five | as before | Chance |
+|---|---|---|---|---|---|
+| `predict` | −0.35 | −0.14 | −0.38 | −0.99 | 0.00 |
+| `surprise` | 0.31 | 0.56 | **0.72** | 0.69 | 0.50 |
+| `hear` | **0.75** | **0.75** | **0.81** | 0.81 | 0.12 |
+| `see` | **0.31** | **0.31** | **0.66** | 0.66 | 0.06 |
+| `read` | 0.00 | 0.00 | **0.75** | 0.75 | 0.08 |
+| `monitor` | **0.76** | **0.76** | **0.87** | 0.87 | 0.50 |
+| `feel` | | **0.25** | **0.47** | | 0.06 |
+| `gain` | | 0.12 | **0.28** | | 0.06 |
+
+What silencing costs (the bench that carries; round four's matrix was without it):
+
+| Lesion | Probe | Round four | Round five |
+|---|---|---|---|
+| locus coeruleus | `surprise` | 0.56 → 0.44 (q 0.57) | 0.72 → 0.56 (deficit 0.71, q 1.0) |
+| cerebellum | `surprise` | 0.56 → 0.69 | 0.72 → 0.78 |
+| cerebellum | `predict` | −0.14 → −0.16 | −0.38 → −0.27 |
+
+**Own jobs at 900 rounds**: the visual cortex (`see`), the auditory cortex (`hear`), **the language
+cortex (`read`)**, **the insula (`feel`)**, **the anterior cingulate (`monitor`)**, the parietal
+cortex (`agency`), the temporoparietal junction (`empathy`), the hypothalamus (`drive`), the basal
+ganglia (`choose`) and the motor cortex (`act`): ten, where round four had six.
+
+**Noradrenaline** has a probe above chance for the first time: arousal now rises at the
+unexpected wherever the world model's error does (it is the locus coeruleus's burst), and
+noradrenaline the moment after follows the same error. Silenced, the locus coeruleus takes the
+probe back to 0.56, a deficit of 0.71; but on 32 pairs (two moments of eight beings' days, both
+halves) the drop is within what chance moves it by (q 1.0), so it is not yet a job the study
+counts. More pairs would say whether it is one.
+
+**The cerebellum** has none, and is further from one than in round four: `predict` −0.38, and
+silencing it (a prediction that never changes) scores better, on `predict` and on `surprise`
+alike. On the bench as before its mean prediction sits 6.5 from the bench's mean moment (round
+four's 1.9); with that offset taken out it scores −0.12, round four's −0.07. The best simple
+prediction of the next moment of a room it has not lived in is the running mean of its own day
+there (+0.14 on this brain): what that room has been, which a forward model fitted to six rooms
+does not carry ([training.md](training.md#round-five-acted-on-the-surprise-chain-and-the-world-model),
+"Left").
+
+**Carrying the anatomy's state** moves the scores both ways. On a whole day, the anterior
+cingulate's control, carried moment to moment, drives the world model's predictions toward zero
+(with the pons and the decay their size fell from 8 to 1.5 by the day's end; carrying only the
+choice or the self leaves them as they were): the life and training restart what they carry every
+stretch of three moments, so that loop is never trained longer than three. On this brain the
+smaller predictions miss the bench's mean by less (`predict` −0.38 against −0.99); on round
+four's, more (−0.35 against −0.14), and its `surprise` fell to 0.31.
+
 ## Results after round four (the sixth round)
 
 Round four gave the striatum the moment's words (the workspace's word tokens, `BasalGanglia.

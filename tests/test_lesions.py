@@ -503,6 +503,29 @@ def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict
     assert not torch.allclose(record["target"][1], record["workspace"][1], atol=1e-3)
 
 
+def test_the_replay_carries_the_anatomys_state_as_a_life_does(made):
+    """Each moment of the replay is begun from the anatomy's state the last one left (``previous``,
+    its ``sources``: the choice that gates the relay, the control, the self cortex's own), as the
+    life and training begin it; the first from none."""
+    brain, narrative, cfg, _ = made
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=4)
+    given, left = [], []
+    think = bench.think
+
+    def spy(inputs, **kwargs):
+        given.append(kwargs.get("previous"))
+        out = think(inputs, **kwargs)
+        left.append(out.get("sources"))
+        return out
+    bench.think = spy
+    with torch.no_grad():
+        record = bench.replay()
+    assert given[0] is None and record["previous_in"][0] is None
+    assert left[0] and any(key.startswith("anatomy.") for key in left[0])
+    for tick in range(1, bench.ticks):
+        assert given[tick] is left[tick - 1] and record["previous_in"][tick] is left[tick - 1]
+
+
 def test_the_memory_battery_also_measures_the_brains_own_hippocampus(made):
     """The life-memory battery runs no part of the brain, so no lesion could touch it; beside it,
     reported apart, the hippocampus recalls episodes the brain lived. Its recall silenced, that

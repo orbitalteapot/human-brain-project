@@ -240,11 +240,13 @@ class SelfSystem(nn.Module):
         certainty: torch.Tensor,
         control: torch.Tensor,
     ) -> Dict[str, torch.Tensor]:
-        """The amygdala's appraisal to affect, keeping the appraisal for the forecast objective,
-        with the locus coeruleus's exploration temperature beside it."""
+        """The amygdala's appraisal to affect, keeping the appraisal for the forecast objective:
+        arousal around the locus coeruleus's burst at the novelty (its phasic response, which
+        ``novelty`` is), and its exploration temperature beside it."""
         out = self.amygdala.appraise(
             memory, novelty=novelty, goal_congruence=goal_congruence,
             certainty=certainty, control=control,
+            arousal_drive=self.locus_coeruleus.arouse(novelty),
         )
         out["temperature"] = self.locus_coeruleus.explore(out["felt"])
         return out

@@ -3,7 +3,8 @@
 Predicts what is about to happen — the next workspace state, and the short-horizon
 dynamics of object slots. Two things elsewhere in the brain are built directly on that
 prediction error: curiosity, which rewards the rate at which it falls, and event
-segmentation, which closes an episode when it spikes.
+segmentation, which closes an episode when it spikes, and arousal rises with it (the locus
+coeruleus's burst).
 
 The slot predictor looks several windows ahead rather than one. Slot identity is carried
 across frames, so consecutive slots are nearly identical by construction; a one-step
@@ -60,10 +61,11 @@ class Cerebellum(nn.Module):
         )
         # Contrastive predictive coding's critic (van den Oord, Li & Vinyals 2018: the ``W_k``
         # of its score): the prediction mapped into the space the next moment is told apart in
-        # (``LifespanTrainer._world_contrast``). Its gradient still reaches the prediction through
-        # it: in a lived step of round four's 900-round brain, three times the world term's on the
-        # world-model head (docs/training.md, round five). Used in
-        # training only; drawn from a generator of its own, so every other weight is as it was.
+        # (``LifespanTrainer._world_contrast``). Its gradient reaches what the forward model read,
+        # through the forward model with its weights held, and not those weights: reaching them
+        # (three times the world term's on its head in round four's brain) it spread the
+        # predictions too far (docs/training.md, round five). Used in training only; drawn from a
+        # generator of its own, so every other weight is as it was.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xC9C) % 2**63)
             from ..nn import projection_head
