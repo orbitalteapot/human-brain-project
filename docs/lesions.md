@@ -231,6 +231,25 @@ Three choices in this table need a reason:
     900-round brain `learning` 0.10 and `learning_stability` 0.63, both above chance, and with the
     VTA silenced −0.55 and 0.03; on round six's, 0.08 (not above chance) and 0.64, with the VTA
     silenced −12.1 and 0.15 (the VTA's own job).
+- **Round six (the world model) made the bench hand the brain the moment as its life does (post
+  hoc: a change made after seeing a pilot's bench).** Its rationale and rule were written here and
+  committed before the changed bench was first run, and are reported whatever they show.
+  - *Rationale.* `Brain.moment` grades the last prediction against this moment as the world model
+    is trained to predict it: perceived through `target_regions`, the slow EMA copy, in training,
+    in a life (`Life.rollout` hands it the trainer's) and in a conversation (`InteractionSession`
+    hands it the life's). The bench never handed it one, so every replayed moment was perceived
+    through the brain's own modules, which only the bench does. From round six the cerebellum also
+    takes that moment into its trace of the place (the anatomy's state the bench already carries),
+    which makes the gap matter more: on a 300-round brain of this round's code the moment as the
+    bench let it perceive it sat 10.9 from the EMA copy's (whose norm is 8.6); on 900-round brains
+    0.5 to 1.3 (norm 8.7 to 9.0). `predict` and `surprise`'s targets were always the EMA copy's.
+  - *The change.* `Bench.think` passes the bench's EMA copy (`Bench.target`, the life's) as
+    `target_regions`, as the life does. Nothing else: the same items, the same targets, the same
+    scores, chance and statistics; `probe_predict` still asks whether the cerebellum's prediction
+    of the next moment beats one that never changes. A bench without an EMA copy, or a brain whose
+    senses are borrowed, perceives as before.
+  - *Reported both ways.* The round's baseline and final brains are given on the bench as it was
+    and as it is now (their intact probes), whatever they show.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
