@@ -205,6 +205,12 @@ NEEDS_AT_START = ({"energy": 0.3}, {"rest": 0.2}, {"warmth": 0.1}, {"energy": 0.
 PASSAGES = ("are you hungry?", "good morning", "look, apple", "that is the ball", "here I am",
             "the quick brown fox", "all happy families are alike", "a red bar moves across",
             "the blue stripe stays still", "seven violet kites", "quiet mornings hum", "zx qv jk")
+#: What ``monitor`` reads beside ``PASSAGES``: more of what it read in its life (its books' lines,
+#: whole and in part) and more it never met, so its confidence is ordered over two dozen readings.
+MORE_PASSAGES = ("the quick brown fox jumps over the lazy dog", "jumps over the lazy dog",
+                 "all happy families", "happy families are alike", "the lazy dog", "brown fox jumps",
+                 "violet lanterns drift slowly", "copper owls whisper", "qz vx pk lm",
+                 "seven marble bridges", "a quiet glacier sings", "jk zx wq")
 #: What is said to it about itself, about someone else and about a thing (``selfref``).
 PREDICATES = ("tired", "hungry", "happy", "cold", "lost", "kind", "sad", "strong", "late", "clever")
 #: What it hears itself or the person say (``selfother``).
@@ -763,7 +769,7 @@ def probe_monitor(bench: Bench) -> Dict[str, Any]:
         raise Missing("this brain has no anterior cingulate to be confident with")
 
     def run():
-        tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES]).to(bench.device)
+        tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES + MORE_PASSAGES]).to(bench.device)
         pad = int(getattr(bench.tokenizer, "pad_id", 0))
         broca = brain.language_production
         with torch.no_grad():
@@ -782,7 +788,8 @@ def probe_monitor(bench: Bench) -> Dict[str, Any]:
         return {"confidence": confidence.cpu(), "accuracy": accuracy.cpu()}
     found = bench.cached("monitor", run)
     return _score(found["confidence"], 0.5, statistic="concordance", labels=found["accuracy"],
-                  note=f"{len(PASSAGES)} passages read; pairs ordered by confidence as by accuracy (ties half)")
+                  note=f"{len(PASSAGES) + len(MORE_PASSAGES)} passages read; pairs ordered by confidence as by "
+                       f"accuracy (ties half)")
 
 
 def probe_feel(bench: Bench) -> Dict[str, Any]:
