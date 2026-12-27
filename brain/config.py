@@ -368,8 +368,9 @@ class Config:
     # coding): a world model that predicts the average moment pays for it.
     world_contrast_weight: float = 0.25
     # Saying how it is, in words, from the default mode's write into speech alone, against its
-    # true state (``LifespanTrainer._self_report``, ``brain/selfhood/report.py``).
-    self_report_weight: float = 1.0
+    # true state (``LifespanTrainer._self_report``, ``brain/selfhood/report.py``). At 1.0 it made
+    # 0.09-0.54 of the whole update (norm 3.5-7.6): 0.2 keeps it a part, not the whole.
+    self_report_weight: float = 0.2
     # The anterior cingulate's confidence scored by the Brier score (``LifespanTrainer.
     # _confidence_brier``): calibrated and resolved at once, so higher for its better answers.
     confidence_brier_weight: float = 0.10
