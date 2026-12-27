@@ -189,9 +189,13 @@ def words(last: Optional[torch.Tensor], beings: Sequence, episodic, rng: random.
 ROOM = 4
 
 
-def quiet(tokens: torch.Tensor, pad: int) -> List[bool]:
-    """Per row of ``tokens`` ``[B, L]``: whether it heard nothing this moment."""
-    return [bool(row.eq(pad).all()) for row in tokens]
+def quiet(tokens: torch.Tensor, pad: int, brought: Optional[Dict[int, str]] = None) -> List[bool]:
+    """Per row of ``tokens`` ``[B, L]``: whether it heard nothing this moment, neither said to it
+    nor brought by its own mind (``brought``: ``words``' rows). A situation comes only to a quiet
+    one, so it never takes the place of the page it chose to read, the advice it asked for or the
+    episode it replayed."""
+    brought = brought or {}
+    return [bool(row.eq(pad).all()) and index not in brought for index, row in enumerate(tokens)]
 
 
 def rewrite(tokens: torch.Tensor, said: Dict[int, str], tokenizer) -> torch.Tensor:

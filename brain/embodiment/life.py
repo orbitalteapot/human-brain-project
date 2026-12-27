@@ -932,7 +932,8 @@ class Life:
             # and the situation this moment brings, if any, as it hears it
             said = epistemic.words(chose, self.beings, getattr(trainer, "episodic", None), mind)
             situations = epistemic.situation(mind, self.beings,
-                                             epistemic.quiet(tokens, int(getattr(trainer.tokenizer, "pad_id", 0))))
+                                             epistemic.quiet(tokens, int(getattr(trainer.tokenizer, "pad_id", 0)),
+                                                             brought=said))
             said.update(epistemic.heard(situations))
             if said:
                 tokens = epistemic.rewrite(tokens, said, trainer.tokenizer)

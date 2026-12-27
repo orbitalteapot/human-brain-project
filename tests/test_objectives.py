@@ -543,6 +543,26 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     assert "policy" in seen[-1][0]
 
 
+def test_a_situation_never_takes_the_place_of_what_its_mind_brought():
+    import random
+
+    from brain.embodiment import epistemic
+    from brain.regions.basal_ganglia import ACTIONS
+
+    cfg = tiny()
+    life = life_for(trainer_for(cfg), count=3)
+    chose = torch.tensor([ACTIONS.index("read"), ACTIONS.index("report"), ACTIONS.index("report")])
+    said = epistemic.words(chose, life.beings, None, random.Random(0))
+    heard = torch.zeros(3, cfg.text_tokens, dtype=torch.long)
+    heard[2, 0] = 5                                     # someone spoke to the third
+    silent = epistemic.quiet(heard, 0, brought=said)
+    # The page it chose to read is what it hears; only the second heard nothing at all.
+    assert silent == [False, True, False]
+    situations = epistemic.situation(random.Random(1), life.beings, silent)
+    said.update(epistemic.heard(situations))
+    assert said[0] in epistemic.PAGES and situations[0] is None and situations[2] is None
+
+
 # ------------------------------------------------------------------ confidence in its own reading
 def test_the_cingulate_is_scored_on_how_much_of_its_own_reading_was_right(text_dir):
     from brain.selfhood.metacognition import prediction_evidence
