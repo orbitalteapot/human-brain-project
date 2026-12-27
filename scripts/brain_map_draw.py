@@ -963,6 +963,12 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
         dict(name="basal_ganglia", x=24, w=300, title="Choosing · basal ganglia", kind=m.kind("basal_ganglia"),
              lines=[(f"action head: MLP {M} → {M // 2} → {len(actions)} · value head: {M} → {M // 4} → 1", "ink"),
                     (f"{len(actions)} actions: " + ", ".join(actions), "ink2"),
+                    *([(f"in: the {dims(m.shape('prefrontal_cortex', 'basal_ganglia')[:1])} options the body "
+                        f"could aim at, from the workspace, {dims(m.shape('prefrontal_cortex', 'basal_ganglia'))}; "
+                        f"out: a value for each, to the motor cortex", "in",
+                        [pair("prefrontal_cortex", "basal_ganglia"), pair("basal_ganglia", "motor_cortex")])]
+                      if m.has("prefrontal_cortex", "basal_ganglia") and m.has("basal_ganglia", "motor_cortex")
+                      else []),
                     m.status_line("basal_ganglia")]),
         dict(name="inquiry", x=352, w=140, title="Inquiry", kind=m.kind("inquiry"),
              lines=[("its most uncertain slot → a question prompt and its worth", "ink2"),
@@ -986,6 +992,9 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                      f"a critic of its own", "ink"),
                     (f"in: which body it is in, {dims(m.shape('world', 'motor_cortex', 'scene_build'))} numbers", "in",
                      [pair("world", "motor_cortex")]),
+                    *([(f"in: choosing's value for each of its {dims(m.shape('basal_ganglia', 'motor_cortex'))} "
+                        f"aims (the striatum's)", "in", [pair("basal_ganglia", "motor_cortex")])]
+                      if m.has("basal_ganglia", "motor_cortex") else []),
                     m.status_line("motor_cortex")]),
     ]
     inst = {o["name"]: o for o in data["off_spark"]}

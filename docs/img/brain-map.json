@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5058155686,
-  "trainable": 5058155686,
-  "grown": 1116435078,
+  "parameters": 5060883878,
+  "trainable": 5060883878,
+  "grown": 1119163270,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -1888,11 +1888,11 @@
    "band": "workspace",
    "does": "attends over every stream as tokens; CLS is the readout",
    "uncatalogued": false,
-   "parameters": 949211008,
-   "grown": 33701888,
+   "parameters": 950790016,
+   "grown": 35280896,
    "inherited": 915509120,
    "frozen": 0,
-   "trainable": 949211008,
+   "trainable": 950790016,
    "status": "mixed",
    "where": "Spark",
    "stacks": [
@@ -2292,6 +2292,84 @@
      ],
      "parameters": 2048,
      "status": "grown"
+    },
+    {
+     "name": "readout_heads.slots.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.slots.1.weight",
+     "shape": [
+      2048,
+      128
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.slots.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.audio.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.audio.1.weight",
+     "shape": [
+      2048,
+      128
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.audio.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.text.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.text.1.weight",
+     "shape": [
+      2048,
+      128
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.text.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -2321,6 +2399,13 @@
      "type": "LayerNorm",
      "describe": "LayerNorm 2048",
      "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "readout_heads",
+     "type": "ModuleDict",
+     "describe": "3 \u00d7 (MLP 2048 \u2192 128 \u2192 2048)",
+     "parameters": 1579008,
      "status": "grown"
     },
     {
@@ -2679,11 +2764,11 @@
    "band": "choosing",
    "does": "the policy over its eight actions, and their value",
    "uncatalogued": false,
-   "parameters": 5961481,
-   "grown": 5961481,
+   "parameters": 6584329,
+   "grown": 6584329,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 5961481,
+   "trainable": 6584329,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -2755,6 +2840,40 @@
      ],
      "parameters": 1,
      "status": "grown"
+    },
+    {
+     "name": "option_query.weight",
+     "shape": [
+      128,
+      2816
+     ],
+     "parameters": 360448,
+     "status": "grown"
+    },
+    {
+     "name": "option_query.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "option_key.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "option_key.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -2770,6 +2889,20 @@
      "type": "Sequential",
      "describe": "MLP 2816 \u2192 704 \u2192 1",
      "parameters": 1983873,
+     "status": "grown"
+    },
+    {
+     "path": "option_query",
+     "type": "Linear",
+     "describe": "Linear 2816 \u2192 128",
+     "parameters": 360576,
+     "status": "grown"
+    },
+    {
+     "path": "option_key",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 128",
+     "parameters": 262272,
      "status": "grown"
     }
    ]
@@ -3993,11 +4126,11 @@
    "band": "self",
    "does": "predicts the next workspace; its error is surprise",
    "uncatalogued": false,
-   "parameters": 208482551,
-   "grown": 208482551,
+   "parameters": 209008887,
+   "grown": 209008887,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 208482551,
+   "trainable": 209008887,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4205,6 +4338,32 @@
      "status": "grown"
     },
     {
+     "name": "contrast.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "contrast.1.weight",
+     "shape": [
+      2048,
+      128
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "contrast.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
      "name": "efference.null",
      "shape": [
       2816
@@ -4353,6 +4512,13 @@
      "type": "ModuleList",
      "describe": "2 \u00d7 (MLP 2048 \u2192 4096 \u2192 2048)",
      "parameters": 33566720,
+     "status": "grown"
+    },
+    {
+     "path": "contrast",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 128 \u2192 2048",
+     "parameters": 526336,
      "status": "grown"
     },
     {
@@ -8541,6 +8707,159 @@
    ]
   },
   {
+   "from": "anterior_cingulate",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "default_mode",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "vta",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "arg": "options",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     17,
+     2048
+    ],
+    "2": [
+     17,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "world",
    "to": "lexicon",
    "via": "Embedding (embedding)",
@@ -9598,6 +9917,31 @@
    },
    "batched": true,
    "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.striatal_values",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    18
+   ],
+   "shapes": {
+    "1": [
+     18
+    ],
+    "2": [
+     18
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
    "moments": [
     1,
     2
@@ -12058,6 +12402,15 @@
    }
   },
   {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.option_values",
+   "outputs": {
+    "out": [
+     17
+    ]
+   }
+  },
+  {
    "region": "lexicon",
    "via": "Embedding (embedding)",
    "outputs": {
@@ -12660,6 +13013,25 @@
    "hippocampus->hypothalamus|Hypothalamus.regulate|memory|0|0": [
     40
    ],
+   "anterior_cingulate->basal_ganglia|BasalGanglia.option_values|state|0|0": [
+    40
+   ],
+   "default_mode->basal_ganglia|BasalGanglia.option_values|state|0|0": [
+    40
+   ],
+   "hippocampus->basal_ganglia|BasalGanglia.option_values|state|0|0": [
+    40
+   ],
+   "hypothalamus->basal_ganglia|BasalGanglia.option_values|state|0|0": [
+    40
+   ],
+   "vta->basal_ganglia|BasalGanglia.option_values|state|0|0": [
+    40
+   ],
+   "prefrontal_cortex->basal_ganglia|BasalGanglia.option_values|options|0|0": [
+    10,
+    48
+   ],
    "world->lexicon|Embedding (embedding)|input|0|0": [
     9,
     32
@@ -12784,6 +13156,9 @@
    ],
    "scene_cortex->motor_cortex|MotorCortex.act|outputs.scene_thing_mask|0|0": [
     9
+   ],
+   "basal_ganglia->motor_cortex|MotorCortex.act|outputs.striatal_values|0|0": [
+    11
    ],
    "motor_cortex->action|action|choice.raw|0|0": [
     5
