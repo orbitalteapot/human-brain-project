@@ -2381,10 +2381,19 @@ class LifespanTrainer:
 
         stored = checkpoint.get("config") or {}
         try:
-            old = config_from_stored(stored)
-            return assemble.merge_optimizer_states(
-                [(_with_pathways(layout_before(assemble.layout(old), checkpoint["model"]), checkpoint),
-                  checkpoint["optimizer"])], self._group_names)
+            # The names it saved its moments under, where it saved them and they fit: a layout
+            # rebuilt from its config is read against its model, and a change of senses has
+            # already dropped the lost senses' tensors from that (their parameters added since
+            # an older brain, ``ADDED_SINCE``, then looked never made, and the groups came up
+            # short).
+            saved = checkpoint.get("optimizer_names")
+            groups = checkpoint["optimizer"].get("param_groups") or []
+            if saved and [len(g) for g in saved] == [len(g.get("params") or []) for g in groups]:
+                names = [list(g) for g in saved]
+            else:
+                old = config_from_stored(stored)
+                names = _with_pathways(layout_before(assemble.layout(old), checkpoint["model"]), checkpoint)
+            return assemble.merge_optimizer_states([(names, checkpoint["optimizer"])], self._group_names)
         except Exception as error:      # never crash a load over moments
             print(f"Optimizer moments not carried across the change of senses ({error}); "
                   f"they start fresh.")
