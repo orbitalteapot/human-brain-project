@@ -229,6 +229,71 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Round six: saying how it is
+
+Round six took the report apart ([training.md](training.md#round-six-saying-how-it-is)) and
+changed how it is read, what it is spoken from and what it is trained on; the `selfreport` probe
+now asks whether it is unsure against how sure it usually is, and "i am certain" is the opposite
+of "i am unsure" ([the probes](#the-probes), committed before it was run). The 900-round matrix is
+one seed, 1,147 s of training, 2.05M parameters, in the study's output (`img/lesions-900.json` is
+still round five's). Round five's two halves were each trained on their own code (the world
+model's is `img/lesions-900.json`, the striatum's is in the study's output); this round began from
+the two merged, and a brain of the merged code alone was trained the same way (900 rounds, seed 0,
+2,912 s on a busier machine; its intact probes only, with round five's `selfreport`).
+
+| Probe | 900, round five (world model) | 900, round five (striatum) | 900, the merged code | 900, round six | Chance |
+|---|---|---|---|---|---|
+| `selfreport` | 0.60 | **0.68** | 0.65 | 0.61 | 0.50 |
+| `feel` | **0.47** | **0.66** | **0.81** | **0.75** | 0.06 |
+| `selfmodel` | **0.61** | **0.53** | **0.53** | **0.62** | 0.12 |
+| `selfref` | 0.60 | 0.00 | 0.00 | 0.00 | 0.50 |
+| `selfother` | **1.00** | **1.00** | **1.00** | **1.00** | 0.50 |
+| `agency` | **0.78** | **0.78** | **0.78** | **0.82** | 0.50 |
+| `empathy` | **0.50** | **0.40** | **0.47** | **0.32** | 0.00 |
+| `monitor` | **0.87** | 0.66 | **0.91** | **0.92** | 0.50 |
+| `hear` | **0.81** | **0.94** | **1.00** | **0.94** | 0.12 |
+| `see` | **0.66** | **0.28** | **0.41** | **0.25** | 0.06 |
+| `read` | **0.75** | 0.21 | **0.33** | 0.17 | 0.08 |
+| `surprise` | **0.72** | **0.72** | 0.31 | 0.25 | 0.50 |
+| `predict` | −0.38 | −0.06 | −0.21 | −0.06 | 0.00 |
+
+**Saying how it is did not come.** `selfreport` is 0.61 (0.45 to 0.77), as in round five (0.60),
+and no lesion of its parts counts: silencing the default mode, the insula or Broca's area costs
+0.11 (q 1.0), the self cortex nothing. On 96 felt states of the probe's kind it says it is
+hungry with an AUC of 0.72 (round five 0.55; the merged code 0.42), tired 0.46 (0.65; 0.80), unsure
+0.47 and glad 1.00 (the merged code: unsure, as before, 0.53; glad 1.00). Held
+at its mean, the write into speech costs hunger (0.61) and nothing else; the default mode's read of
+the felt state held, tired rises to 0.64 and glad falls to 0.86: the new token carries how glad it
+is, and the wrong way for how tired. On its own training moments (40 lived steps, nothing
+learned) the same brain says it is hungry at 0.88, and at 0.95 in felt states drawn from its life;
+unsure at 0.77 and 0.57; glad at 1.00. What it learned holds in the states it has lived and not in
+the probe's, whose channels range over all of their values each on its own; and how sure it
+usually is had risen to 0.76 by the end, so 89% of the probe's states were "unsure".
+
+**Being unsure is now true in a sensible share of what it says.** In the lived stretches of a
+300-round training on round five's code it was true in 98% of the reports (hunger 14%, tired 19%,
+glad 52%); on this round's code 74% of the reports, the drawn and rehearsed states with them
+(hunger 13%, tired 12%, glad 48%), and in the 900-round brain's lived moments 65% (41% of the
+drawn states, which come from earlier in a life whose confidence rose).
+
+How hungry and how tired it is are read very differently by brains that differ in little: 0.42
+and 0.80 on the merged code, 0.72 and 0.46 here, 0.55 and 0.65 on round five's. One seed of each
+cannot tell what this round changed in them from how a training happens to fall.
+
+**The rest.** Against the merged code: `monitor` (0.92 and 0.91), `selfmodel` (0.62 and 0.53) and
+`agency` (0.82 and 0.78) as good or better; `hear` (0.94 and 1.00), `feel` (0.75 and 0.81) a little
+lower; `see` (0.25 and 0.41), `read` (0.17 and 0.33) and `empathy` (0.32 and 0.47) lower by 0.15
+each, within their intervals (`see` 0.12 to 0.41 here, 0.25 to 0.56 there) but all one way; and
+both are well below round five's world-model half (0.66, 0.75), so most of that fall came with the
+merge. `surprise` is below chance in both (0.25 and 0.31, 32 pairs): silencing the cerebellum
+lifts it to 0.81 here (q 0.01), so the world model's error finds the moment that came more
+unexpected than another room's. Nothing this round changed touches the world model, arousal or the
+locus coeruleus, but the cue-conflict moment the readout of the senses is trained in now carries
+felt states drawn from its life, and that was not ablated. Own jobs: the auditory cortex, the
+insula, the anterior cingulate, the parietal cortex, the temporoparietal junction, the
+hypothalamus, the basal ganglia and the motor cortex (eight; round five's world-model half ten,
+with the visual cortex and the language cortex).
+
 ## Results after round five (the seventh round)
 
 Round five gave the striatum an attention over which words it heard, as they enter the

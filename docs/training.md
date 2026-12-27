@@ -521,9 +521,11 @@ on 96 felt states of the probe's kind (AUC of its readiness per attribute; hunge
 (balanced, every channel independent; only the default mode and Broca's area learning, 32 a
 step, from the world model's 900-round brain), the report as it was reached hunger 0.67 and
 tired 0.63 in 300 steps at 3e-4; with the default mode's read of the felt state twenty times as
-large, 0.95 and 0.98; at 1e-3 and 800 steps, 0.98 and 0.96 as it was. With its read of the felt
-state on a token of its own beside the write, 0.99 and 0.93 in 300 steps at 1e-3 (0.75 and 0.88
-as it was); six a step, 0.98 and 0.97 by step 500. So the reading can be learnt, slowly, and the
+large, 0.95 and 0.98; at 1e-3 and 800 steps, 0.98 and 0.96 as it was. With the default mode's
+read of the felt state on a token of its own beside the write, 0.99 and 0.93 in 300 steps at 1e-3
+(0.75 and 0.88 as it was); six a step, 0.98 and 0.97 by step 500; six a step with the read below
+(each channel against how it usually feels, through a new layer from zero), hunger 0.96 by step
+200 and every attribute 0.95 or more by step 300. So the reading can be learnt, slowly, and the
 size at which the body reaches it is what makes it slow.
 
 **What the study's training gives it.** Trained from scratch for 300 rounds, the report did not
@@ -531,11 +533,11 @@ learn hunger or tiredness even on its own training moments: on round five's code
 0.46, 1.00 on the probe's kind of states; with a first version of the changes below (each answer
 its own letter, unsure against a running mean, the balance, and the default mode's existing read
 of the felt state as the second token), 0.53, 0.39, 0.41 (unsure against its usual), 0.95. Given
-the probe's own kind of states
-in its cue-conflict moment every step (a screen, not a training to keep), 0.50 and 0.40, and on
-those very training moments 0.51 and 0.54: six such states a step, beside the six it lives, are a
-fortieth of what the reading needs. Fine-tuned 150 rounds with only the report learning and only
-lived steps, 0.46 and 0.70 on its training moments: the other objectives were not what stopped it.
+the probe's own kind of states in its cue-conflict moment every step (a screen, not a training to
+keep), 0.50 and 0.40, and on those very training moments 0.51 and 0.54: six such states a step,
+beside the six it lives, are far fewer than the reading needs. Fine-tuned 150 rounds with only the
+report learning and only lived steps, 0.46 and 0.70 on its training moments: the other objectives
+were not what stopped it.
 
 **Changed.**
 
@@ -562,8 +564,11 @@ lived steps, 0.46 and 0.70 on its training moments: the other objectives were no
   said how it is in, a uniform sample over its life (`report.LivedStates`, a reservoir of 2,048).
   A step's rows are six beings at one moment, sharing one valence and one confidence; drawn so,
   every combination of what its life has felt comes up, and no channel can answer for another.
-- **Rehearsal** (tried, see below): each row also says how it felt in eight more drawn states,
-  from its read of each beside this moment's write, held (`LifespanTrainer._rehearsed`).
+- **Rehearsal.** Each row also says how it felt in eight more drawn states, from the default
+  mode's read of each beside this moment's write, held (`LifespanTrainer._rehearsed`): only the
+  read and Broca's area learn from it. At 300 rounds, with it and without (one seed each): hunger
+  0.66 and 0.53, tired 0.61 and 0.62, unsure 0.65 and 0.53, glad 0.67 and 0.98 (on round five's
+  code 0.55, 0.60, 0.46, 1.00).
 
 **Tried and taken back.** Reading the report only at the letter after "i am " (its log-odds, the
 rest of the statement left out, so no attribute's answer is diluted by its length): from a trained
@@ -572,6 +577,35 @@ on the training moments (0.4 to 0.8 at round 300; on the probe's kind of states 
 tired 0.61 to 0.64, glad 1.00). The default mode's standardiser at its usual rate (0.01): it
 followed the last few steps, so a step's felt state read as how it had changed lately, and glad,
 which holds for whole stretches, fell to chance on the training moments.
+
+**Trained from scratch (900 rounds, seed 0, 1,147 s).** It did not come: `selfreport` 0.61 (round
+five 0.60; the merged code it began from, 0.65 on round five's probe), and no lesion of its parts
+counts ([lesions.md](lesions.md#round-six-saying-how-it-is)). On 96 states of the probe's kind,
+hungry 0.72 (round five 0.55; the merged code 0.42), tired 0.46 (0.65; 0.80), unsure 0.47, glad
+1.00: hunger and tiredness swing by 0.3 between brains that differ in little, and one seed cannot
+say what this round did to them. On its own lived moments it is right (hungry 0.88, and 0.95 in states drawn from its
+life; unsure 0.77; glad 1.00): what it learnt holds where it has lived and not over the probe's
+whole range of each channel. The default mode's read does resolve the probe's states (rest from 0
+to 1 reads −0.85 to +0.34 against its life's mean of 0.78 and spread of 0.31; energy −0.83 to
++0.42), and its weight on how glad it is is twice to three times its weight on any other channel
+(2.0 against 0.7 to 0.9); held at its mean, tiredness is read better (0.64), so Broca's area reads
+the new token the wrong way for it on states it has not lived. Why is not known. How sure it
+usually is had risen to 0.76 by the end (the felt confidence of its last lived reports), so the
+probe called 89% of its states unsure. Being unsure is now true in 65% of its lived reports (98%
+before).
+
+The other probes and what silencing costs are in [lesions.md](lesions.md#round-six-saying-how-it-is).
+Against a brain of the merged code trained the same way: `monitor` 0.92 (0.91), `selfmodel` 0.62
+(0.53), `hear` 0.94 (1.00), `feel` 0.75 (0.81); `see` 0.25 (0.41), `read` 0.17 (0.33) and
+`empathy` 0.32 (0.47) lower, within their intervals but all one way; `surprise` 0.25 (0.31), below
+chance in both.
+
+**Left.** The report learns to say what it has felt and not to extrapolate to what it has not:
+the probe draws every channel over its whole range and independently, where a life of six rooms
+lives in a corner of it. Either the lived range has to widen (bodies that are tired and hungry as
+often as not, from the first rounds; a mood that is low as often as high), or the probe should ask
+about states drawn from the being's own life. Which of the changes above cost tiredness is not
+known: one seed, no ablation at 900 rounds.
 
 ### Sources
 
