@@ -696,7 +696,7 @@ class Brain(nn.Module):
             interoception = self.insula.carry(interoception)
         dopamine = self.vta.level(interoception)
         noradrenaline = self.locus_coeruleus.level(interoception)
-        acetylcholine = self.basal_forebrain.level(interoception)
+        acetylcholine = self.basal_forebrain.level(interoception, self.basal_forebrain.uncertainty(seen))
         # <<< anatomy
 
         # The thalamus relays the interoceptive state, not a zero vector. When no
@@ -770,7 +770,9 @@ class Brain(nn.Module):
         bias = self.anterior_cingulate.bias_workspace(carried.get("control"))
         modulation = dict(stream_gain=streams, stream_names=tuple(self.locus_coeruleus.streams),
                           control_gain=None if bias is None else bias[0],
-                          control_shift=None if bias is None else bias[1])
+                          control_shift=None if bias is None else bias[1],
+                          readout_gain=self.locus_coeruleus.readout_gain(noradrenaline, dtype),
+                          sense_mix=self.basal_forebrain.readout_precision(acetylcholine, dtype))
         # <<< anatomy
 
         # A sense the brain was made without hands the workspace no stream at all.

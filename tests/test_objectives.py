@@ -403,3 +403,46 @@ def test_an_objective_scale_can_keep_one_objective_alone():
     assert float(trainer.objective_total(terms)) == 5.0
     trainer.objective_scale = {"imitation": 0.5}
     assert float(trainer.objective_total(terms)) == 8.5
+
+
+# ------------------------------------------------------------------ the nuclei's gains
+def test_a_gain_before_the_workspace_is_normalised_away_and_one_on_its_readout_is_not():
+    cfg = tiny("text,hearing,vision,scene")
+    torch.manual_seed(0)
+    workspace = Brain(cfg).prefrontal_cortex.eval()
+    g = torch.Generator().manual_seed(1)
+    args = dict(slots=torch.randn(2, 3, cfg.model_dim, generator=g),
+                audio_frames=torch.randn(2, 5, cfg.model_dim, generator=g),
+                text_tokens=torch.randn(2, 4, cfg.model_dim, generator=g),
+                sensor=torch.randn(2, cfg.model_dim, generator=g), brainstem=torch.randn(2, cfg.model_dim, generator=g))
+    names = ("slots", "audio", "text", "sensor", "brainstem", "cls")
+    with torch.no_grad():
+        plain = workspace(**args)["latent"]
+        # Noradrenaline's old gain: the slots' tokens scaled on the way in, which the stack's
+        # per-token norm undoes (one layer here: the readout does not move).
+        scaled = workspace(**args, stream_gain=torch.tensor([[3.0, 1, 1, 1, 1, 1]] * 2), stream_names=names)["latent"]
+        assert torch.allclose(plain, scaled, atol=1e-5)
+        # Its gain now, on what the workspace made of the moment, and acetylcholine's weight of
+        # the senses in the readout: they move it, and at their identity they leave it exactly.
+        same = workspace(**args, readout_gain=torch.ones(2), sense_mix={"slots": torch.zeros(2)})["latent"]
+        assert torch.equal(plain, same)
+        gained = workspace(**args, readout_gain=torch.tensor([1.5, 1.5]))["latent"]
+        mixed = workspace(**args, sense_mix={"slots": torch.tensor([0.5, 0.5])})["latent"]
+        assert (gained - plain).abs().max() > 1e-2 and (mixed - plain).abs().max() > 1e-2
+
+
+def test_acetylcholine_follows_how_unsteady_sight_is():
+    from brain.regions.neuromodulators import BasalForebrain
+    from brain.selfhood import InteroceptiveState
+
+    nucleus = BasalForebrain(("vision", "hearing", "interoception")).train()
+    for _ in range(200):                                   # its baseline: ordinary steadiness
+        nucleus.uncertainty({"slot_instability": torch.full((4, 3), 0.1)})
+    nucleus.eval()
+    felt = InteroceptiveState().to_tensor(2)
+    steady = nucleus.level(felt, nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.1)}))
+    noisy = nucleus.level(felt, nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.5)}))
+    assert torch.all(noisy > steady)
+    assert nucleus.level(felt) is not None and nucleus.uncertainty(None) is None
+    mix = nucleus.readout_precision(noisy, torch.float32)
+    assert set(mix) == {"slots", "audio"} and all(torch.all(v == 0) for v in mix.values())   # zero at first

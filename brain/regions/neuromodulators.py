@@ -151,6 +151,9 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         self.register_buffer("surprise_mean", torch.tensor(0.0, dtype=torch.float32))
         self.register_buffer("surprise_var", torch.tensor(1.0, dtype=torch.float32))
         self.gain = nn.Parameter(torch.zeros(len(self.streams)))
+        # Adaptive gain where it survives the workspace's norm: on how much the workspace's own
+        # integration of the moment moves its readout (``readout_gain``); zero, a gain of one.
+        self.integration = nn.Parameter(torch.zeros(()))
 
     @torch.no_grad()
     def phasic(self, surprise: torch.Tensor) -> torch.Tensor:
@@ -178,6 +181,16 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         valence and arousal), centred on 1.0: neutral affect leaves choosing as it was."""
         return 1.0 + self.temperature(felt).squeeze(-1) - 0.6931472
 
+    def readout_gain(self, noradrenaline: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
+        """Noradrenaline's gain on the workspace's contribution to its readout, ``[B]``: ``1 +
+        integration x NE`` (one at first; None without it). The readout is the CLS token as it
+        entered plus what the workspace made of the moment, times this: adaptive gain on the
+        integration itself (Aston-Jones & Cohen 2005; Servan-Schreiber, Printz & Cohen 1990), after
+        the workspace's per-token norm, where a scale before it is normalised away."""
+        if noradrenaline is None:
+            return None
+        return 1.0 + self.integration.to(dtype) * noradrenaline.to(dtype)
+
     def stream_gains(self, noradrenaline: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """Noradrenaline's gain on each of the workspace's streams (``streams``, in their order),
         ``[B, len(streams)]``: ``1 + gain x NE`` (the identity at first); None without it. The
@@ -187,8 +200,14 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         return 1.0 + self.gain.to(dtype) * noradrenaline.to(dtype).unsqueeze(-1)
 
 
-class BasalForebrain(nn.Module):
-    """Acetylcholine: expected uncertainty, as the precision of what the thalamus relays."""
+class BasalForebrain(Float32Scales, nn.Module):
+    """Acetylcholine: expected uncertainty — how unsure it knew itself to be, and how unsteady
+    what it sees is now — as the precision of the senses: at the relay, and in the workspace's
+    readout."""
+
+    SCALES = ("uncertainty_mean", "uncertainty_var")
+    #: The workspace's streams of the senses whose weight in its readout it sets (``readout_mix``).
+    SENSES = ("slots", "audio")
 
     #: What its gain acts on at the relay: vision's slots, hearing's frames, the relayed
     #: interoceptive token (``Thalamus.RELAYED``).
@@ -196,12 +215,53 @@ class BasalForebrain(nn.Module):
         super().__init__()
         self.relayed = tuple(relayed)
         self.gain = nn.Parameter(torch.zeros(len(self.relayed)))
+        # The senses' weight in what the workspace reads out, under acetylcholine (zero at first:
+        # the readout as it was), and the running baseline of how unsteady sight is.
+        self.readout_mix = nn.Parameter(torch.zeros(len(self.SENSES)))
+        self.register_buffer("uncertainty_mean", torch.tensor(0.0, dtype=torch.float32))
+        self.register_buffer("uncertainty_var", torch.tensor(1.0, dtype=torch.float32))
 
-    def level(self, felt: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+    def uncertainty(self, seen: Optional[dict]) -> Optional[torch.Tensor]:
+        """How unsteady what it sees is this moment, ``[B]`` float32: its slots' instability across
+        the window's frames (noise, a blur, a moving scene make it high), against this being's own
+        running baseline (learnt only while training), as a z-score. None without sight."""
+        instability = None if not seen else seen.get("slot_instability")
+        if instability is None:
+            return None
+        value = instability.detach().float().reshape(instability.shape[0], -1).mean(-1)
+        with torch.no_grad():
+            if self.training:
+                level = float(value.mean())
+                delta = level - float(self.uncertainty_mean)
+                self.uncertainty_mean.add_(0.01 * delta)
+                self.uncertainty_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
+        mean = self.uncertainty_mean.to(value.device)
+        return (value - mean) / self.uncertainty_var.to(value.device).sqrt()
+
+    def level(self, felt: Optional[torch.Tensor], unsteady: Optional[torch.Tensor] = None
+              ) -> Optional[torch.Tensor]:
         """Acetylcholine at the start of a moment, ``[B]`` in [-1, 1]: how unsure it knew itself
-        to be (1 - its felt confidence, centred). None without a felt state."""
+        to be (1 - its felt confidence, centred) and, with sight, how unsteady what it sees is
+        (``uncertainty``'s z-score, squashed): expected uncertainty that varies with the stimulus
+        (Yu & Dayan 2005). None without a felt state."""
         confidence = _channel(felt, "confidence")
-        return None if confidence is None else (1.0 - 2.0 * confidence).clamp(-1.0, 1.0)
+        if confidence is None:
+            return None
+        level = 1.0 - 2.0 * confidence
+        if unsteady is not None and unsteady.shape == level.shape:
+            level = level + torch.tanh(unsteady.to(level.device))
+        return level.clamp(-1.0, 1.0)
+
+    def readout_precision(self, acetylcholine: Optional[torch.Tensor], dtype: torch.dtype
+                          ) -> Optional[dict]:
+        """``{stream: [B]}``: how much of each sense's tokens, as the workspace made them, joins its
+        readout (``readout_mix x ACh``; zero at first): the precision of the senses relative to
+        what the workspace integrated, after its norm (Feldman & Friston 2010 on attention as
+        precision; Hasselmo 2006). None without acetylcholine."""
+        if acetylcholine is None:
+            return None
+        return {name: self.readout_mix[index].to(dtype) * acetylcholine.to(dtype)
+                for index, name in enumerate(self.SENSES)}
 
     def precision(self, acetylcholine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """``[B, len(relayed)]``: each relayed stream's gain ``1 + gain x ACh``; None without ACh."""

@@ -139,6 +139,8 @@ class PrefrontalCortex(nn.Module):
         stream_names: Tuple[str, ...] = (),                         # anatomy
         control_gain: Optional[torch.Tensor] = None,                # anatomy
         control_shift: Optional[torch.Tensor] = None,               # anatomy
+        readout_gain: Optional[torch.Tensor] = None,                # anatomy
+        sense_mix: Optional[Dict[str, torch.Tensor]] = None,        # anatomy
     ) -> Dict[str, torch.Tensor]:
         """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
 
@@ -158,7 +160,13 @@ class PrefrontalCortex(nn.Module):
         Before the stack reads the sequence (anatomy, ``Brain.encode``): ``stream_gain``
         ``[B, len(stream_names)]``, noradrenaline's gain on each of the ``stream_names`` streams
         (the locus coeruleus's); ``control_gain`` and ``control_shift`` ``[B, D]``, the anterior
-        cingulate's control on every channel. None: the sequence as it is."""
+        cingulate's control on every channel. None: the sequence as it is.
+
+        After the stack, on its readout (where a gain survives the stack's per-token norm):
+        ``readout_gain`` ``[B]``, noradrenaline's gain on what the workspace made of the moment (the
+        readout is the CLS token as it entered plus that, times the gain); ``sense_mix`` ``{stream:
+        [B]}``, acetylcholine's weight of each sense's tokens, as the workspace made them, added to
+        the readout. None: the readout as it was."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -217,4 +225,12 @@ class PrefrontalCortex(nn.Module):
         # The CLS token is the readout. Mean-pooling here would undo the whole point of
         # keeping the structure separate in the first place.
         cls = spans["cls"][0]
-        return {"latent": self.norm(encoded[:, cls]), "tokens": encoded, "spans": spans}
+        state = encoded[:, cls]
+        # >>> anatomy: the nuclei's gains where they survive the norm (zero changes at first)
+        if readout_gain is not None:
+            state = state + (readout_gain.to(state.dtype) - 1.0).unsqueeze(-1) * (state - tokens[:, cls])
+        for name, weight in (sense_mix or {}).items():
+            if name in spans and weight is not None:
+                state = state + weight.to(state.dtype).unsqueeze(-1) * encoded[:, slice(*spans[name])].mean(1)
+        # <<< anatomy
+        return {"latent": self.norm(state), "tokens": encoded, "spans": spans}
