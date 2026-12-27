@@ -111,8 +111,8 @@ moments, varying one stream and holding the rest still.
 | `selfreport` | saying truly how it is: for 16 felt states in a quiet moment, is it readier to say "i am hungry" (tired, unsure, glad) than the opposite in the states where it is so, spoken by Broca's area from the default mode's write into speech alone (default mode; the self's cortex) | concordance of that readiness, standardized within each attribute, with its being so | 0.5 |
 | `continuity` | which life it is living: its narrative halfway matched to its narrative at the end (narrative; autobiographical) | identification | 1/8 |
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
-| `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean (dopamine) | the error gone | 0 |
-| `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment, the share of its value's movement made in the first twenty steps | 0.5 |
+| `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean; **its stretch rebuilt in round six (post hoc), see below**: kitchens where the bodies go for things, scored on the moments they do (dopamine) | per moment a body goes for something, the error gone | 0 |
+| `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment a body goes for something, the share of its value's movement made in the first twenty steps | 0.5 |
 | `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
@@ -171,6 +171,38 @@ Three choices in this table need a reason:
   - *Its first run* ([round five](#results-after-round-five-the-seventh-round)): exactly 0.50
     under every lesion. Not a result about the VTA: no body in the stretch goes for anything, so
     no value moves.
+- **Round six rebuilt the stretch both learning probes learn from (post hoc: a change made after
+  seeing round five's null result).** In round five's stretch (two fed beings in social rooms and
+  two hungry ones in kitchens, three ticks) the body's own aim was "nothing" at all twelve
+  moments, and the striatum's value of nothing is a constant zero: `learning` scored exactly
+  0.00 and `learning_stability` exactly 0.50 intact and under every lesion, and `learning`'s
+  0.00 in every round before was the same. The stretch, the items and the scoring below were
+  written down and committed before either probe was run on them, and are reported whatever they
+  show.
+  - *Rationale.* What the striatum's value learning can show needs values that can move: moments
+    at which the body goes for something. A hungry body goes for food it can see (a body with
+    none in view searches, aiming at nothing), and a fed one sometimes does too, so a stretch of
+    hungry and fed bodies each with food in view gives values of the same thing whose returns
+    differ by need: what the values have to learn. The values of nothing are left out: they are
+    not learnt, and every one of them would score as if nothing were learnt.
+  - *The stretch.* Eight kitchens (`FakeWorld.feeding`, seeds 510 to 517, rendered when the brain
+    sees), one body each, standing where it joins (the middle of the room, facing north) with an
+    apple placed 1.8 m ahead of it; the first, third, fifth and seventh hungry (energy 0.25), the
+    others fed; the caregiver guiding as in training (half the moments); eight ticks. It is lived
+    once, by the brain as it is the first time either probe runs (the study runs the intact brain
+    first), and kept: every lesion learns from the same stretch, so the items are the same moments
+    under every lesion (round five's was lived again under each lesion). Checked before this was
+    written, without running either probe: on round five's 900-round brain 36 of the 64 moments
+    have the body's own aim on a thing.
+  - *Items.* The moments at which the body's own aim (the motor cortex's target, the option whose
+    value the striatum's objective learns: `world["target"]`) is not "nothing". None: the probes
+    are missing on that brain.
+  - *`learning`'s score.* As before on these items: per item, the squared error of the value's
+    difference from the items' mean value against the return's difference from the items' mean
+    return (the returns as first measured), before learning minus after 20 steps at 0.05. Chance 0.
+  - *`learning_stability`'s score.* As before on these items: per item, |v20 − v0| / (|v20 − v0| +
+    |v40 − v20|) over 40 steps at 0.3, 0.5 where it did not move, 0 where it is no longer a finite
+    number. Chance 0.5.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
