@@ -539,11 +539,13 @@ class LifespanTrainer:
     def objective_total(self, terms: Dict[str, torch.Tensor]) -> torch.Tensor:
         """The loss a step optimizes: its named, weighted objectives summed, each times its
         ``objective_scale`` (1 unless set: the objective audit's fork-run ablation sets one to 0,
-        ``brain/eval/objectives.py``)."""
+        ``brain/eval/objectives.py``). ``"*"`` in it scales every objective it does not name."""
         scale = self.objective_scale
+        default = scale.get("*")
         total = None
         for name, value in terms.items():
-            weighted = value * float(scale[name]) if name in scale else value
+            factor = scale[name] if name in scale else default
+            weighted = value * float(factor) if factor is not None else value
             total = weighted if total is None else total + weighted
         if total is None:
             return torch.zeros((), device=self.device)

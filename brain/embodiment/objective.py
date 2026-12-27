@@ -120,6 +120,7 @@ def _striatum(trainer, states, world, returns: torch.Tensor, metrics: Dict[str, 
     # teaching signal, shifting every value alike, could not lower.
     trainer.striatal_values_error = ((returns.detach().float() - returns.detach().float().mean())
                                      - (values.detach() - values.detach().mean())).pow(2)
+    trainer.striatal_taken = (values.detach(), returns.detach().float())
     metrics["striatum_error"] = float(trainer.striatal_error.mean())
     metrics["dopamine_teaching"] = float(error.detach().abs().mean())
     return -(error.detach() * values).mean()

@@ -53,8 +53,8 @@ selfother      its own words from another's, same words     nearest-centroid, le
 selfref        statements about itself moving its self-     larger self response      0.5
                state more than the same about another       than to the other
                (default-mode self network; self cortex)
-selfmodel      its own coming felt state, predicted by its  R² against the mean       0
-               self-model (default mode; self cortex)
+selfmodel      its own coming felt state, predicted by its  identification among     1/N
+               self-model (default mode; self cortex)       the beings
 continuity     which life it is living, its narrative       identification            1/N
                half way and at the end (narrative;
                autobiographical)
@@ -1043,19 +1043,18 @@ def probe_selfother(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
-    """Its model of itself: over the lived day, the default mode's prediction of its own coming felt
-    state (``self_prediction``) against the felt state the moment then had (``interoception_next``),
-    as R² against the mean (what a self-model that says the same every moment gets), per moment."""
+    """Its model of itself: at each tick of the lived day, the default mode's prediction of each
+    being's coming felt state (``self_prediction``) matched to the felt state each then had
+    (``interoception_next``), among the beings' (identification, each set centred on its own mean:
+    a self-model that says the same for everyone, or is off by the same for everyone, is matched
+    by chance). Most of the felt state's channels are the same for every being at a tick; what
+    tells them apart is each one's body and sense of disturbance."""
     record = bench.replay()
     if not record["self_prediction"]:
         raise Missing("this brain has no default mode's self-model")
-    predicted = torch.cat(record["self_prediction"])
-    actual = torch.cat(record["felt_next"])
-    mean = actual.mean(0, keepdim=True)
-    base = ((actual - mean) ** 2).sum(-1)
-    error = ((actual - predicted) ** 2).sum(-1)
-    values = (base - error) / base.mean().clamp_min(1e-12)
-    return _score(values, 0.0, unit="R²", note="per moment: the error the mean would make, less its own")
+    credits = [identification(p, a) for p, a in zip(record["self_prediction"], record["felt_next"])]
+    return _score(np.concatenate(credits), 1.0 / bench.count,
+                  note=f"{bench.count} beings at each of {bench.ticks} ticks")
 
 
 def probe_surprise(bench: Bench) -> Dict[str, Any]:
@@ -1085,15 +1084,30 @@ def probe_surprise(bench: Bench) -> Dict[str, Any]:
     return _score(bench.cached("surprise", run), 0.5, note="per being, two moments of its day")
 
 
+#: The striatum's learning rate in ``probe_learning`` (plain gradient steps).
+VALUE_RATE = 0.05
+
+
+class _Indifferent:
+    """A curiosity that finds no progress anywhere (``probe_learning``: returns of the body's reward
+    alone)."""
+
+    def observe(self, name: str, error: float) -> float:
+        """No progress, whatever the error."""
+        return 0.0
+
+
 def probe_learning(bench: Bench) -> Dict[str, Any]:
     """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
     two of them hungry in a kitchen), and the striatum's values of what each body went for against
     the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
-    after ``learning_steps`` steps of learning from that stretch (the trainer's own world step,
-    every objective, at the learning rate without warm-up). The error is taken on the values'
-    differences from their mean over the stretch, so a constant teaching signal, which can shift
-    every value alike, cannot lower it: what is learned is which is worth more. Per moment, the
-    error gone (dopamine: its error is the teaching signal)."""
+    after ``learning_steps`` steps of learning from that stretch (the trainer's own world step at
+    the learning rate without warm-up, with only the striatum's objective counted and only the
+    striatum learning: a fresh optimizer's first steps on every objective move everything, and
+    what is asked is what the values learn). The error is taken on the values' differences from their mean over the
+    stretch, so a constant teaching signal, which can shift every value alike, cannot lower it:
+    what is learned is which is worth more. Per moment, the error gone (dopamine: its error is
+    the teaching signal)."""
     import copy
 
     from ..curriculum import Curriculum
@@ -1103,9 +1117,26 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
 
     bench.need_body()
     brain, cfg = bench.brain, bench.cfg
+    # The striatum's own synapses learn (corticostriatal plasticity, gated by dopamine: Reynolds,
+    # Hyland & Wickens 2001); everything else is held (``Bench.score`` puts back which tensors
+    # take gradient), so what changes the values is what the striatum learned, not a fresh
+    # optimizer's first steps through the whole brain.
+    for name, parameter in brain.named_parameters():
+        if not name.startswith("basal_ganglia."):
+            parameter.requires_grad_(False)
     trainer = LifespanTrainer(brain, cfg, bench.device, total_steps=100, curriculum=Curriculum(cfg))
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    # Plain gradient steps (``VALUE_RATE``): a fresh Adam's first steps are a learning rate's
+    # worth on every weight whatever its gradient, which overshoots values already near what they
+    # learn toward; a gradient step moves each as far as its error asks.
+    trainer.optimizer = torch.optim.SGD([p for p in brain.parameters() if p.requires_grad], lr=VALUE_RATE)
     trainer.scheduler = torch.optim.lr_scheduler.LambdaLR(trainer.optimizer, lambda step: 1.0)
+    trainer._trainable = [p for p in brain.parameters() if p.requires_grad]
+    trainer.objective_scale = {"*": 0.0, "striatum": 1.0}
+    # What the stretch was worth is the body's reward alone here: curiosity's progress is the
+    # derivative of its errors over the steps, so it would move what the values learn toward
+    # from one step to the next on the same stretch.
+    trainer._embodied_curiosity = _Indifferent()
     worlds = [FakeWorld(seed=500 + i, render=bench.sees, chatter=0.3, person_moves=0.2) for i in range(2)]
     worlds += [FakeWorld.feeding(seed=510 + i, render=bench.sees) for i in range(2)]
     life = Life(trainer, worlds, guidance=0.5)
@@ -1113,27 +1144,33 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
         being.world.set_body(being.name, energy=0.25)
     held = life.rollout()
 
-    def error() -> Optional[torch.Tensor]:
+    def taken() -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
+        """The striatum's values of what each body went for on the held stretch, and the returns."""
         optimize = trainer._optimize
 
         def measure_only(loss):
             trainer.optimizer.zero_grad(set_to_none=True)
             return 0.0
         trainer._optimize = measure_only
-        trainer.striatal_values_error = None
+        trainer.striatal_taken = None
         try:
             trainer.step("world", copy.copy(held))
         finally:
             trainer._optimize = optimize
-        return getattr(trainer, "striatal_values_error", None)
+        return getattr(trainer, "striatal_taken", None)
 
-    before = error()
-    if before is None:
+    def error(values: torch.Tensor, returns: torch.Tensor) -> torch.Tensor:
+        return ((returns - returns.mean()) - (values - values.mean())).pow(2)
+
+    first = taken()
+    if first is None:
         raise Missing("this brain's striatum gives no values of what its body goes for")
     for _ in range(bench.learning_steps):
         trainer.step("world", copy.copy(held))
-    after = error()
-    values = (before - after).reshape(-1).tolist()
+    later = taken()
+    # Both against the returns as they were first measured: the step's own returns move a little
+    # (curiosity's progress is the being's, and changes as it learns).
+    values = (error(*first) - error(later[0], first[1])).reshape(-1).tolist()
     return _score(values, 0.0, unit="squared error",
                   note=f"{bench.learning_steps} lived steps; the striatum's error on its values' differences")
 

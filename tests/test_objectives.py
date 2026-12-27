@@ -393,3 +393,13 @@ def test_a_rooms_person_can_be_low_or_cheerful_moody_and_quick_to_settle():
     everyone.answered()
     everyone.answered()
     assert everyone.valence == pytest.approx(0.10)     # by default every answer lifts, as it did
+
+
+def test_an_objective_scale_can_keep_one_objective_alone():
+    trainer = trainer_for(tiny())
+    terms = {"world": torch.tensor(2.0), "imitation": torch.tensor(3.0), "striatum": torch.tensor(5.0)}
+    assert float(trainer.objective_total(terms)) == 10.0
+    trainer.objective_scale = {"*": 0.0, "striatum": 1.0}
+    assert float(trainer.objective_total(terms)) == 5.0
+    trainer.objective_scale = {"imitation": 0.5}
+    assert float(trainer.objective_total(terms)) == 8.5
