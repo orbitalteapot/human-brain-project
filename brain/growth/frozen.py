@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .partial import PARTIAL, NightPlan, Rotation, plan_night
+from .partial import ACROSS, PARTIAL, REST, WHOLE, NightPlan, Rotation, plan_night, trained
 
 
 def frozen_of(trainer) -> Optional["Frozen"]:
@@ -199,16 +199,54 @@ def plan_tonight(cfg, device, checkpoint=None, *, life_copy: bool = True, batch:
     from .budget import measure_config
 
     rotation = Rotation.beside(checkpoint) if checkpoint is not None else None
-    plan = None
-    for rows in fewer_rows(batch):
-        budget = measure_config(cfg, device, batch=rows, life_copy=life_copy, cap_gb=cap_gb, memory=memory,
-                                optimizer=optimizer)
-        start = rotation.start(budget.layers) if rotation is not None else 0
-        plan = plan_night(budget, start=start, where=where,
-                          language_start=rotation.language_next() if rotation is not None else 0)
-        if plan.trains:
-            if rows < int(batch):
-                plan = dataclasses.replace(plan, rows=rows, reason=f"{plan.reason} (at {rows} "
-                                           f"row{'s' if rows != 1 else ''} a step: {batch} do not fit)")
-            return plan
+
+    def planned(memory) -> NightPlan:
+        plan = None
+        for rows in fewer_rows(batch):
+            budget = measure_config(cfg, device, batch=rows, life_copy=life_copy, cap_gb=cap_gb, memory=memory,
+                                    optimizer=optimizer)
+            start = rotation.start(budget.layers) if rotation is not None else 0
+            plan = plan_night(budget, start=start, where=where,
+                              language_start=rotation.language_next() if rotation is not None else 0)
+            if plan.trains:
+                if rows < int(batch):
+                    plan = dataclasses.replace(plan, rows=rows, reason=f"{plan.reason} (at {rows} "
+                                               f"row{'s' if rows != 1 else ''} a step: {batch} do not fit)")
+                return plan
+        return plan
+    plan = planned(memory)
+    advisor = advisor_share(memory)
+    if plan.mode in (WHOLE, ACROSS) or advisor <= 0:
+        return plan
+    # Where the advisor's memory keeps the night from training what it could, it yields for the
+    # night (brain/night_teacher.py): planned again without it, taken where that trains more.
+    if memory is not None and memory.get("planned"):
+        without = dict(memory, neighbours={k: v for k, v in (memory.get("neighbours") or {}).items()
+                                           if "advisor" not in k})
+        alternative = planned(without)
+    else:
+        from .budget import yielding
+
+        with yielding(advisor):
+            alternative = planned(None)
+    if trained(alternative) > trained(plan):
+        return dataclasses.replace(alternative, advisor_yields=True,
+                                   reason=f"{alternative.reason}; the advisor yields its memory tonight "
+                                          f"({advisor:.1f} GB), as with it resident the night would "
+                                          f"{'rest' if plan.mode == REST else 'train less'}")
     return plan
+
+
+def advisor_share(memory: Optional[dict] = None) -> float:
+    """GB of this machine's RAM the advisor gives back by yielding for a night: a described machine's
+    neighbours that are the advisor's, else what ``./hbp up`` said (``HBP_ADVISOR_NIGHT_GB``)."""
+    import os
+
+    from ..night_teacher import ADVISOR_NIGHT_ENV
+
+    if memory is not None and memory.get("planned"):
+        return sum(float(v) for k, v in (memory.get("neighbours") or {}).items() if "advisor" in k) / 1e9
+    try:
+        return max(float(os.environ.get(ADVISOR_NIGHT_ENV) or 0.0), 0.0)
+    except ValueError:
+        return 0.0

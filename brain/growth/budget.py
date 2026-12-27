@@ -224,8 +224,34 @@ def neighbours(memory: Optional[Dict[str, object]] = None, environ=None,
         except ValueError:
             return out
         out = {k: v for k, v in out.items() if not k.startswith("containers")}
-        out["other processes and containers (HBP_NEIGHBOURS_GB)"] = share
+        if YIELDED:
+            # The advisor yields its memory tonight (brain/night_teacher.py): its share is free.
+            out["other processes and containers, the advisor yielding (HBP_NEIGHBOURS_GB)"] = \
+                max(share - YIELDED, 0.0)
+        else:
+            out["other processes and containers (HBP_NEIGHBOURS_GB)"] = share
     return out
+
+
+#: Bytes of the neighbours the advisor gives back while it yields (``yielding``).
+YIELDED = 0.0
+
+
+class yielding:
+    """While inside, the budget counts the neighbours less ``gb`` (the advisor's share, yielded for
+    a night: ``frozen.plan_tonight``)."""
+
+    def __init__(self, gb: float):
+        self.gb = max(float(gb), 0.0) * GB
+
+    def __enter__(self):
+        global YIELDED
+        self.before, YIELDED = YIELDED, self.gb
+        return self
+
+    def __exit__(self, *_):
+        global YIELDED
+        YIELDED = self.before
 
 
 # ------------------------------------------------------------------ the brain

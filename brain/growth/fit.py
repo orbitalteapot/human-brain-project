@@ -1218,7 +1218,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
 
     from .budget import NIGHT_BATCH, StageRoom, core_budget, measure_config, planned_memory
     from .frozen import fewer_rows
-    from .partial import ACROSS, WHOLE, plan_night
+    from .partial import ACROSS, WHOLE, plan_night, trained
 
     host = path in ("offload", "cpu")
     if host:
@@ -1247,17 +1247,35 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
         budget = core_budget(alone, rooms, shape["layers"], shape["hidden"] or alone.hidden,
                              shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
-    if not plan.trains and not shards:
+    def fewer_rows_plan(memory, plan, alone, budget):
         # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
         for rows in fewer_rows(NIGHT_BATCH)[1:]:
             fewer = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
                                    teacher_gb=0.0 if host else _local_teacher_gb(preset, core), batch=rows)
             tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start)
             if tried.trains:
-                alone = budget = fewer
-                plan = dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
-                                                           f"a step: {NIGHT_BATCH} do not fit)")
-                break
+                return (dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
+                                                            f"a step: {NIGHT_BATCH} do not fit)"), fewer, fewer)
+        return plan, alone, budget
+    if not plan.trains and not shards:
+        plan, alone, budget = fewer_rows_plan(memory, plan, alone, budget)
+    yielded = {k: v for k, v in neighbours.items() if "advisor" in k}
+    if host and yielded and not shards and plan.mode not in (WHOLE, ACROSS):
+        # The advisor yields its memory for the night where that trains more (brain/night_teacher.py):
+        # by day it is all there; by night, those nights, it is not.
+        night_memory = planned_memory(core.name, core.memory, gpu=False, unified=False,
+                                      neighbours={k: v for k, v in neighbours.items() if k not in yielded})
+        without = measure_config(cfg, memory=night_memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
+                                 teacher_gb=0.0, shape={})
+        other = plan_night(without, start=start, where=where or f"{core.name} alone", language_start=language_start)
+        other, without_alone, without_budget = (fewer_rows_plan(night_memory, other, without, without)
+                                                if not other.trains else (other, without, without))
+        if trained(other) > trained(plan):
+            plan = dc.replace(other, advisor_yields=True,
+                              reason=f"{other.reason}; the advisor yields its memory these nights "
+                                     f"({sum(yielded.values()) / GB:.1f} GB), as with it resident the night would "
+                                     f"{'rest' if plan.mode == 'rest' else 'train less'}")
+            alone, budget = without_alone, without_budget
     from ..day_learning import planned_bytes
 
     day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower(),
@@ -1527,7 +1545,10 @@ def _night_words(row: Dict[str, object]) -> str:
         language = (f" and {len(night['language'])} of its {night['language_total']} language layers"
                     if night.get("language_total") else "")
         every = max(int(night.get("every") or 0), int(night.get("language_every") or 0))
-        return f"{len(night['layers'])} of its {night['total']} layers{language} a night, all in {every}"
+        return (f"{len(night['layers'])} of its {night['total']} layers{language} a night, all in {every}"
+                + (", the advisor yielding" if night.get("advisor_yields") else ""))
+    if night.get("advisor_yields"):
+        return "whole, the advisor yielding"
     if night["mode"] == "rest":
         return "rests: not one layer fits"
     return "whole, across the core shards" if night["mode"] == "across" else "whole"
@@ -1753,6 +1774,10 @@ def brain_lines(brain: Optional[Dict[str, object]]) -> List[str]:
     else:
         out.append(f"  its nights: {night['words']}")
     out.append(f"    ({night['reason']})")
+    if night.get("advisor_yields"):
+        out.append("  its advisor yields its memory on these nights: after the evening's last consults it lets "
+                   "its model go, consults say it is asleep tonight, the night's teacher is the teacher host's "
+                   "alone, and it is back before the being wakes")
     grow = brain.get("grow")
     if night["mode"] not in ("whole", "across"):
         out.append("  room to grow: none while its nights cannot train it whole (growth waits)")

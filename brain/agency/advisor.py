@@ -71,6 +71,14 @@ TEMPERATURE, TOP_P = 0.4, 0.9
 NAME = "advisor"
 
 
+
+def _asleep() -> str:
+    """Why the advisor is asleep tonight ("" when it is not): it yielded its memory to the night's
+    training (``night_teacher.advisor_asleep``)."""
+    from ..night_teacher import advisor_asleep
+
+    return advisor_asleep()
+
 class AdvisorUnavailable(RuntimeError):
     """Its server did not answer, or answered something unusable: the words say why."""
 
@@ -208,11 +216,15 @@ class Advisor:
 
     @property
     def available(self) -> bool:
-        """Whether its policy may consult it now: not answering, and not failed lately."""
-        return not self.busy and self.clock() - self.failed_at >= RETRY_SECONDS
+        """Whether its policy may consult it now: not answering, not failed lately, and not asleep
+        (a night it yields its memory to the night's training: ``brain/night_teacher.py``)."""
+        return not self.busy and self.clock() - self.failed_at >= RETRY_SECONDS and not _asleep()
 
     def unavailable_reason(self) -> str:
         """Why it may not be consulted now, in words ("" when it may)."""
+        asleep = _asleep()
+        if asleep:
+            return asleep
         if self.busy:
             return "it is still answering the last question"
         if self.clock() - self.failed_at < RETRY_SECONDS:

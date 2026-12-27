@@ -469,7 +469,8 @@ def test_compose_runs_the_advisor_pinned_and_alone_with_the_life(tmp_path, monke
     assert command[command.index("--threads") + 1] == "6" and "--no-webui" in command
     assert command[command.index("--reasoning") + 1] == "off"
     assert not any(word.startswith(("--tools", "--mcp", "--api")) for word in command)
-    assert service["volumes"] == {"/srv/hbp/models": {"source": "models", "read_only": True}}   # its model, read-only
+    assert service["volumes"] == {"/srv/hbp/models": {"source": "models", "read_only": True},    # its model, read-only
+                                  "/run/hbp-advisor": {"source": "advisor-yield", "read_only": True}}   # the life's word
     assert "advisor" in deployed["services"]["life"]["networks"]               # the life reaches it there
     networks = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text())["networks"]
     assert networks["advisor"]["internal"] is True                             # no route out

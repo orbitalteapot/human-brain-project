@@ -284,6 +284,9 @@ class NightPlan:
     language_total: int = 0
     language_start: int = 0
     rows: int = 0
+    #: The advisor yields its memory tonight (``frozen.plan_tonight``, ``brain/night_teacher.py``):
+    #: with it resident the night would rest, or train less than it can.
+    advisor_yields: bool = False
 
     @property
     def trains(self) -> bool:
@@ -341,12 +344,13 @@ class NightPlan:
         """The night's report line: ``trained 3 of 8 layers (layers 2..4); the rest on the
         next nights`` after a partial night, ``rested: <why>`` after a night that trained
         nothing, and nothing after a night that trained the whole brain."""
+        yielded = "; the advisor yielded its memory for it" if self.advisor_yields else ""
         if self.mode == PARTIAL:
             return (f"trained {len(self.layers)} of {self.total} layers ({layer_words(self.layers)})"
-                    f"{self._language_words()}; the rest on the next nights")
+                    f"{self._language_words()}; the rest on the next nights{yielded}")
         if self.mode == REST:
             return f"rested: {self.reason}"
-        return ""
+        return yielded[2:]
 
     def as_dict(self) -> Dict[str, object]:
         """The plan, JSON-ready (``from_dict`` reads it back), with its report line."""
@@ -369,6 +373,16 @@ class NightPlan:
 def _is_core(budget) -> bool:
     """Whether ``budget`` is the machines' (``budget.CoreBudget``), not one machine's."""
     return hasattr(budget, "spark") and hasattr(budget, "stages_used")
+
+
+def trained(plan: NightPlan) -> float:
+    """How much of the brain ``plan`` trains, to compare two plans: the whole brain most, then the
+    layers it trains, a rest least."""
+    if plan.mode in (WHOLE, ACROSS):
+        return float("inf")
+    if plan.mode == REST:
+        return -1.0
+    return float(len(plan.layers) + len(plan.language) + (plan.language_total == 0) * 0.5)
 
 
 def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", language_start: int = 0) -> NightPlan:

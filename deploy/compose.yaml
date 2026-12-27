@@ -645,7 +645,10 @@ services:
     user: "10014:10014"
     cpu_shares: 256
     # Until ./hbp fetch has made (and verified) its model, it waits for it rather than failing.
-    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; exec /app/llama-server --model \"$$0\" \"$$@\""]
+    # It yields its memory for a night where the life says so (/run/hbp-advisor/yield: a night that
+    # would otherwise rest, or train less, brain/night_teacher.py): its server stops while the file is
+    # there and starts again once the life takes it away, before the being wakes.
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; pid=; trap 'kill $$pid 2>/dev/null; exit 0' TERM INT; while true; do while [ -f /run/hbp-advisor/yield ]; do sleep 10; done; /app/llama-server --model \"$$0\" \"$$@\" & pid=$$!; while kill -0 $$pid 2>/dev/null; do if [ -f /run/hbp-advisor/yield ]; then echo 'yielding its memory for the night'; kill $$pid; wait $$pid; break; fi; sleep 5; done; [ -f /run/hbp-advisor/yield ] || { wait $$pid; exit $$?; }; done"]
     command:
       - "${HBP_ADVISOR_MODEL:-/srv/hbp/models/advisor/Qwen3.5-35B-A3B-Q4_K_M.gguf}"
       - "--alias"
@@ -667,12 +670,13 @@ services:
       HOME: /tmp
     volumes:
       - models:/srv/hbp/models:ro
+      - advisor-yield:/run/hbp-advisor:ro
     networks:
       advisor:
         aliases: [advisor]
     stop_grace_period: 10s
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HBP_ADVISOR_PORT:-8090}/health"]
+      test: ["CMD", "sh", "-c", "[ -f /run/hbp-advisor/yield ] || curl -fsS http://127.0.0.1:${HBP_ADVISOR_PORT:-8090}/health"]
       interval: 60s
       timeout: 10s
       start_period: 10m
@@ -696,7 +700,10 @@ services:
     tmpfs: ["/tmp:size=64m"]
     user: "10014:10014"
     cpu_shares: 256
-    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; exec /app/llama-server --model \"$$0\" \"$$@\""]
+    # It yields its memory for a night where the life says so (/run/hbp-advisor/yield: a night that
+    # would otherwise rest, or train less, brain/night_teacher.py): its server stops while the file is
+    # there and starts again once the life takes it away, before the being wakes.
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; pid=; trap 'kill $$pid 2>/dev/null; exit 0' TERM INT; while true; do while [ -f /run/hbp-advisor/yield ]; do sleep 10; done; /app/llama-server --model \"$$0\" \"$$@\" & pid=$$!; while kill -0 $$pid 2>/dev/null; do if [ -f /run/hbp-advisor/yield ]; then echo 'yielding its memory for the night'; kill $$pid; wait $$pid; break; fi; sleep 5; done; [ -f /run/hbp-advisor/yield ] || { wait $$pid; exit $$?; }; done"]
     command:
       - "${HBP_ADVISOR_MODEL:-/srv/hbp/models/advisor/Qwen3.5-35B-A3B-Q4_K_M.gguf}"
       - "--host"
@@ -717,12 +724,13 @@ services:
       HOME: /tmp
     volumes:
       - models:/srv/hbp/models:ro
+      - advisor-yield:/run/hbp-advisor:ro
     networks:
       advisor:
         aliases: [night-teacher]
     stop_grace_period: 10s
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HBP_NIGHT_TEACHER_PORT:-8091}/health"]
+      test: ["CMD", "sh", "-c", "[ -f /run/hbp-advisor/yield ] || curl -fsS http://127.0.0.1:${HBP_NIGHT_TEACHER_PORT:-8091}/health"]
       interval: 60s
       timeout: 10s
       start_period: 10m
@@ -1036,6 +1044,8 @@ volumes:
   code-writer-state:
   code-writer-config:
   models:
+  # The life's word to its advisor's servers that they yield their memory for a night.
+  advisor-yield:
   world-home:
   world-assets:
   people-home:

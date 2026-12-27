@@ -357,7 +357,7 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
     assert row["night"]["language_total"] == 28                       # speech's 24 and reading's 4
     # With 144 GB the night trains part of the workspace in turn, each layer with the self cortex's
     # layer paired with it, beside its whole language; with the advisor whole beside it (by night
-    # too: it is consulted at night as well) its language takes turns too.
+    # too: it is consulted at night as well) it would train less, so the advisor yields those nights.
     roomier = fit.parse_spec(OWNER.replace("128gb", "144gb"))
     more = {k: v for k, v in fit._where(fit.request([roomier, laptop], fit.place([roomier, laptop]))).items()
             if k != "roles"}
@@ -366,7 +366,9 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
     beside = fit._count(fit.new_life("spark-donor"), "spark-donor", roomier, [], roles, "8bit", True, **more)
     assert partial["night"]["mode"] == "partial" and 0 < len(partial["night"]["layers"]) < 16
     assert not partial["night"]["language_total"]                     # its language trains whole
-    assert beside["lives"] and beside["night"]["mode"] == "partial" and beside["night"]["language_total"] == 28
+    # (With its advisor whole beside it the night would train less: the advisor yields those nights.)
+    assert beside["lives"] and beside["night"]["mode"] == "partial" and beside["night"]["advisor_yields"]
+    assert len(beside["night"]["layers"]) == len(partial["night"]["layers"])
     assert row["speed"]["how"].startswith("estimated") and row["speed"]["moment"] > speed.TICK_SECONDS
     small = fit._count(fit.new_life("small-donor"), "small-donor", owner, [], [], "8bit", True, **where)
     assert small["fits"] and small["language"] and small["speed"]["moment"] < row["speed"]["moment"]

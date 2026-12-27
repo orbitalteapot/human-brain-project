@@ -59,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.58B, Qwen3.5-0.8B's layers, its self cortex 12 of them) | yes, as a 0.8B model does | 3.4 s a moment (3.45 with the self cortex, counted) | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.17-0.21 s: about real time** | whole: ~10,800-13,400 windows offloaded, ~780-1,560 on the CPU |
-| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | in 128 GB with its advisor whole beside it, its nights rest: not one layer fits, even with its language's layers taking turns at one row a step; without the advisor beside it, 6 of its 16 workspace layers and 5 of its 28 language layers a night in turn; with 144 GB and the advisor, 2 and 3 (the senses on the laptop): `./hbp fit` says how many |
+| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | in 128 GB its advisor yields its memory at night (beside it not one layer would fit): 6 of its 16 workspace layers and 5 of its 28 language layers a night in turn, the advisor asleep until morning; with 144 GB, 6 workspace layers a night beside its whole language, the advisor yielding too (beside it, 2 and 3) (the senses on the laptop): `./hbp fit` says how many |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -107,8 +107,9 @@ stream. The infancy is where a rented GPU pays most: ten times the 1080's.
 **Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
 day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
 time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B
-model), at a third of real time, but in 128 GB beside its advisor its nights rest (with 144 GB
-they train part of its workspace and self cortex, and of its language, in turn). **A donor
+model), at a third of real time, and in 128 GB its nights train part of its workspace and self
+cortex, and of its language, in turn, its advisor yielding its memory those nights (asleep until
+morning). **A donor
 is chosen once, at birth**: a living brain can grow (`./hbp grow`, as RAM allows: `./hbp fit`
 says what 256 GB would hold) but it keeps the donor it was born with. Choose before step 6.
 

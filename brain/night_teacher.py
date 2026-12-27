@@ -44,9 +44,12 @@ keeps that unless the owner prefers this one (``FIRST_ENV``). Never saved into t
 
 from __future__ import annotations
 
+import json
 import os
 import statistics
+import time
 from collections import deque
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional, Sequence
 
@@ -78,6 +81,13 @@ RESTING = ("senses",)
 #: A teacher host by night lets its model go this long after the last request (the worker's
 #: ``--release-after``), should the morning's word not reach it.
 RELEASE_AFTER = 900
+#: The advisor yields for a night (``advisor_yields``): where the life says so to its server and the
+#: night teacher's (deploy/compose.advisor.yaml: a volume the life writes and they read), and how much
+#: of the machine's RAM it gives back then (``./hbp up``: its weights and working memory).
+CONTROL_ENV = "HBP_ADVISOR_CONTROL"
+CONTROL = "/run/hbp-advisor"
+YIELD_FILE = "yield"
+ADVISOR_NIGHT_ENV = "HBP_ADVISOR_NIGHT_GB"
 
 
 def choose(teacher_card: Optional[Dict[str, object]], advisor: Optional[Dict[str, object]],
@@ -358,13 +368,14 @@ def _answering(teacher) -> bool:
         return False
 
 
-def attach(trainer, log: Callable[[str], None] = print) -> Optional[Tonight]:
+def attach(trainer, log: Callable[[str], None] = print, advisor: bool = True) -> Optional[Tonight]:
     """Tonight's teachers where the plan places them, for a night without a teacher of its own that
     answers (or ``FIRST_ENV``): a teacher host by night (``HOST_ENV``) and the advisor's model
-    (``ADDRESS_ENV``, governed), together where both are (``Choir``): the trainer's teacher for this
-    process only. Returns what tonight has (``Tonight``), or None (nothing placed or answering)."""
+    (``ADDRESS_ENV``, governed; not on a night the advisor yields its memory, ``advisor`` False),
+    together where both are (``Choir``): the trainer's teacher for this process only. Returns what
+    tonight has (``Tonight``), or None (nothing placed or answering)."""
     host_name = os.environ.get(HOST_ENV, "").strip()
-    name = os.environ.get(ADDRESS_ENV, "").strip()
+    name = os.environ.get(ADDRESS_ENV, "").strip() if advisor else ""
     if not (name or host_name):
         return None
     own = getattr(trainer, "teacher", None)
@@ -430,3 +441,47 @@ def wake_senses(features, tonight: Optional[Tonight], log: Callable[[str], None]
             log(f"[night teacher] the teacher host was not asked to let go ({error})")
     features.wake()
     return True
+
+
+# ------------------------------------------------------------------ the advisor yields for a night
+def _control() -> Path:
+    return Path(os.environ.get(CONTROL_ENV) or CONTROL) / YIELD_FILE
+
+
+def advisor_yields(why: str, log: Callable[[str], None] = print) -> bool:
+    """Tonight the advisor yields its memory to the night's training (``NightPlan.advisor_yields``:
+    with it resident the night would rest, or train less than it can): its server and the night
+    teacher's let their model go until ``advisor_back`` (their entrypoints watch for the file this
+    writes), and a consult meanwhile says it is asleep tonight (``advisor_asleep``). Whether it was
+    told (a machine without the advisor's control folder: not)."""
+    path = _control()
+    if not path.parent.is_dir():
+        return False
+    try:
+        path.write_text(json.dumps({"why": str(why), "since": time.time()}), encoding="utf-8")
+    except OSError as error:
+        log(f"[advisor] could not tell the advisor to yield ({error}); tonight's plan counts it gone")
+        return False
+    log(f"[advisor] it yields its memory to tonight's training: {why}")
+    return True
+
+
+def advisor_back(log: Callable[[str], None] = print) -> bool:
+    """Before it wakes: the advisor's server (and the night teacher's) start again. Whether it had
+    yielded."""
+    path = _control()
+    if not path.exists():
+        return False
+    try:
+        path.unlink()
+    except OSError as error:
+        log(f"[advisor] could not call the advisor back ({error})")
+        return False
+    log("[advisor] back for the day")
+    return True
+
+
+def advisor_asleep() -> str:
+    """Why the advisor cannot be consulted tonight ("" when it can): it yielded its memory."""
+    return ("it is asleep tonight: it gave its memory to the night's training, and is back by morning"
+            if _control().exists() else "")

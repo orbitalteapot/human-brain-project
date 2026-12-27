@@ -296,7 +296,8 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
     ``HBP_CARD_RESERVE_GB``, what each part placed on a card the brain borrows by night declares
     it needs there (the world's figure, ``brain.machines.WORLD_GB`` at the quality it runs at,
     medium), by the card's name inside the life's container (``cuda:N``, its cards in
-    nvidia-smi's order: ``brain_cards``). Empty elsewhere."""
+    nvidia-smi's order: ``brain_cards``); and ``HBP_ADVISOR_NIGHT_GB``, the advisor's share of those
+    neighbours, which it gives back on a night it yields (``brain/night_teacher.py``). Empty elsewhere."""
     here = placed_here(plan, names)
     brain = here.get("brain") or {}
     if brain.get("mode") not in ("offload", "cpu"):
@@ -305,7 +306,12 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
 
     others = [part for part, entry in here.items() if part != "brain" and entry is not None]
     on_cpu = [part for part in others if str((here[part] or {}).get("card", "")) == "cpu"]
-    out = {"HBP_NEIGHBOURS_GB": f"{sum(_host_neighbours(others, on_cpu).values()) / 1e9:.1f}"}
+    beside = _host_neighbours(others, on_cpu)
+    out = {"HBP_NEIGHBOURS_GB": f"{sum(beside.values()) / 1e9:.1f}"}
+    advisor = sum(v for k, v in beside.items() if "advisor" in k)
+    if advisor:
+        # What the advisor gives back on a night it yields its memory (brain/night_teacher.py).
+        out["HBP_ADVISOR_NIGHT_GB"] = f"{advisor / 1e9:.1f}"
     if brain.get("mode") != "offload":
         return out
     cards = brain_cards(brain)

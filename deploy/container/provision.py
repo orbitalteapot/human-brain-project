@@ -189,6 +189,8 @@ def spark() -> None:
         as_user(SELFCHANGE, SELFCHANGE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
     if os.path.ismount("/run/hbp-gate"):
         root_dir(Path("/run/hbp-gate"), GATE, GATE, 0o755)
+    if os.path.ismount("/run/hbp-advisor"):     # the life's word that its advisor yields for a night
+        root_dir(Path("/run/hbp-advisor"), LIFE, LIFE, 0o755)
     if os.path.ismount("/run/hbp-robot"):       # the robot role's socket: the owner's to serve
         owner = int(os.environ.get("HBP_OWNER_UID") or 0)
         root_dir(Path("/run/hbp-robot"), owner, owner, 0o755)

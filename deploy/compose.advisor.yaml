@@ -2,7 +2,14 @@
 # plan puts the advisor on this machine (the advisor service itself is compose.yaml's, profile
 # advisor). The life joins the advisor's own network, internal, which holds the life and its
 # advisor alone: the one way the life reaches it, and nothing else reaches either through it.
+# The life also tells its advisor (and the night teacher on its model) when to yield their memory for
+# a night (brain/night_teacher.py: /run/hbp-advisor/yield, a folder of the life's they read).
 services:
   life:
     networks:
       advisor: {}
+    volumes:
+      - advisor-yield:/run/hbp-advisor
+  provision-spark:
+    volumes:
+      - advisor-yield:/run/hbp-advisor

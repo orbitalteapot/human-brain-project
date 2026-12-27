@@ -938,6 +938,14 @@ class Living:
         if getattr(self.plan, "rows", 0):
             rows = int(self.plan.rows)          # fewer rows a step fit tonight (brain/growth/frozen.py)
         self._night_rows = rows
+        # >>> the advisor yields for the night where its memory would keep the night from training
+        # what it could (brain/night_teacher.py): the evening's consults are over; it is back by morning
+        self._advisor_yielded = False
+        if getattr(self.plan, "advisor_yields", False):
+            from brain.night_teacher import advisor_yields
+
+            self._advisor_yielded = advisor_yields(self.plan.reason)
+        # <<< the advisor yields
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
         trainer = None
@@ -960,7 +968,7 @@ class Living:
             self._offload_to(trainer.model)               # the night's layers on the card first
             from brain.night_teacher import attach        # the advisor's model on what is free, governed
 
-            self._night_teacher = attach(trainer)
+            self._night_teacher = attach(trainer, advisor=not getattr(self.plan, "advisor_yields", False))
         # >>> continuity of self (brain/eval/continuity_of_self.py): the battery as the night
         # begins (here, in the night's thread, before its first phase) and as it ends (_woke), and
         # around every growth step (tune): what an ordinary night changes is what a growth step
@@ -1077,12 +1085,14 @@ class Living:
 
     def _wake_senses(self) -> None:
         """Its senses back before it wakes (``brain/night_teacher.py``): the teacher host by night lets
-        its model go first, then the feature hosts serve its encoders again. Nothing if they did not rest."""
+        its model go first, then the feature hosts serve its encoders again; and the advisor, where it
+        yielded its memory for the night, is called back. Nothing of either if it did not happen."""
         features = getattr(self, "features", None)
-        if features is not None:
-            from brain.night_teacher import wake_senses
+        from brain.night_teacher import advisor_back, wake_senses
 
+        if features is not None:
             wake_senses(features, getattr(self, "_night_teacher", None))
+        advisor_back()
 
     # >>> research ------------------------------------------------------- the night
     def _night_begins(self):
@@ -1170,6 +1180,8 @@ class Living:
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
                        # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
                        teacher=tonight.report() if (tonight := getattr(self, "_night_teacher", None)) else None,
+                       # the advisor yielded its memory to tonight's training (brain/night_teacher.py)
+                       advisor_yielded=True if getattr(self, "_advisor_yielded", False) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:

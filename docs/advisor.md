@@ -149,6 +149,19 @@ brain in RAM, or one with ~22 GB of RAM to spare beside the life, runs it. On a 
 advisor stays home, and the life on the rented machine has none (a consult there finds no
 advisor).
 
+### It yields its memory for a night, where the night needs it
+
+A brain always trains at night. Where the advisor's mapped model would keep the night from training
+what it could (the night would rest, or train fewer layers), the advisor yields for that night:
+after the evening's last consults the life writes `/run/hbp-advisor/yield` (a folder of the life's,
+`deploy/compose.advisor.yaml`), and the advisor's server and the night teacher's stop while it is
+there (their entrypoints watch for it), so the kernel can give their pages to the night's training.
+A consult meanwhile says it is asleep tonight, as when it is down; the night's teacher is the
+teacher host's alone. Before the being wakes the life takes the file away and both start again.
+Only then: where the night fits with the advisor resident (small-donor on the owner's PC), nothing
+changes. `./hbp fit` says on which brains' nights it happens, the night's plan says why, and the
+night's report says when it did (`advisor_yielded`).
+
 ### Its model as the being's teacher at night
 
 Its model also teaches the being's reading at night, by default, where no teacher host is placed
