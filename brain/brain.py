@@ -211,7 +211,9 @@ class Brain(nn.Module):
 
         self.temporoparietal = TemporoparietalJunction(cfg.model_dim, embodied=modalities.embodied(cfg),
                                                        born=born_width(cfg))
-        self.basal_forebrain = BasalForebrain(Thalamus.RELAYED)
+        self.basal_forebrain = BasalForebrain(Thalamus.RELAYED,
+                                              sensing=modalities.sees(cfg) or modalities.hears(cfg),
+                                              seeing=modalities.sees(cfg))
         self.self_cortex = SelfCortex(cfg, queries=self.insula.num_tokens)
         self.default_mode = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS))
         # <<< anatomy

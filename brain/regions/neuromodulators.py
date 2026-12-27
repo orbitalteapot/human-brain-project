@@ -58,10 +58,10 @@ class Float32Scales:
     SCALES: Tuple[str, ...] = ()
 
     def _apply(self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True):
-        before = {name: self._buffers[name] for name in self.SCALES}
+        before = {name: self._buffers.get(name) for name in self.SCALES}
         super()._apply(fn, recurse)
         for name, original in before.items():
-            moved = self._buffers[name]
+            moved = self._buffers.get(name)
             if original is not None and moved is not None and moved.dtype != torch.float32:
                 self._buffers[name] = original.to(device=moved.device, dtype=torch.float32)
         return self
@@ -211,22 +211,29 @@ class BasalForebrain(Float32Scales, nn.Module):
 
     #: What its gain acts on at the relay: vision's slots, hearing's frames, the relayed
     #: interoceptive token (``Thalamus.RELAYED``).
-    def __init__(self, relayed: Sequence[str]):
+    def __init__(self, relayed: Sequence[str], sensing: bool = True, seeing: bool = True):
         super().__init__()
         self.relayed = tuple(relayed)
         self.gain = nn.Parameter(torch.zeros(len(self.relayed)))
         # The senses' weight in what the workspace reads out, under acetylcholine (zero at first:
-        # the readout as it was), and the running baseline of how unsteady sight is.
-        self.readout_mix = nn.Parameter(torch.zeros(len(self.SENSES)))
-        self.register_buffer("uncertainty_mean", torch.tensor(0.0, dtype=torch.float32))
-        self.register_buffer("uncertainty_var", torch.tensor(1.0, dtype=torch.float32))
+        # the readout as it was), and the running baseline of how unsteady sight is. A brain with
+        # neither sight nor hearing (``sensing`` False) has no sense to weigh, and one without
+        # sight (``seeing`` False) nothing unsteady to see: none of either.
+        if sensing:
+            self.readout_mix = nn.Parameter(torch.zeros(len(self.SENSES)))
+        else:
+            self.register_parameter("readout_mix", None)
+        self.seeing = seeing
+        if seeing:
+            self.register_buffer("uncertainty_mean", torch.tensor(0.0, dtype=torch.float32))
+            self.register_buffer("uncertainty_var", torch.tensor(1.0, dtype=torch.float32))
 
     def uncertainty(self, seen: Optional[dict]) -> Optional[torch.Tensor]:
         """How unsteady what it sees is this moment, ``[B]`` float32: its slots' instability across
         the window's frames (noise, a blur, a moving scene make it high), against this being's own
         running baseline (learnt only while training), as a z-score. None without sight."""
         instability = None if not seen else seen.get("slot_instability")
-        if instability is None:
+        if instability is None or not self.seeing:
             return None
         value = instability.detach().float().reshape(instability.shape[0], -1).mean(-1)
         with torch.no_grad():
@@ -257,8 +264,8 @@ class BasalForebrain(Float32Scales, nn.Module):
         """``{stream: [B]}``: how much of each sense's tokens, as the workspace made them, joins its
         readout (``readout_mix x ACh``; zero at first): the precision of the senses relative to
         what the workspace integrated, after its norm (Feldman & Friston 2010 on attention as
-        precision; Hasselmo 2006). None without acetylcholine."""
-        if acetylcholine is None:
+        precision; Hasselmo 2006). None without acetylcholine, or without a sense to weigh."""
+        if acetylcholine is None or self.readout_mix is None:
             return None
         return {name: self.readout_mix[index].to(dtype) * acetylcholine.to(dtype)
                 for index, name in enumerate(self.SENSES)}
