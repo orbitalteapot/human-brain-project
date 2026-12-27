@@ -806,19 +806,37 @@ class LifespanTrainer:
         system = self.model.self_system
         return {
             "buffers": {k: v.detach().clone() for k, v in system.named_buffers()},
+            # and the running scales a forward pass moves while training (``RunningStandardiser``:
+            # the striatum's of the words it hears, the introspection's)
+            "scales": {name: {k: v.detach().clone() for k, v in module.named_buffers()}
+                       for name, module in self._running_scales()},
             "self_system": copy.deepcopy(system.state()),
             "last_appraisal": getattr(system, "_last_appraisal", None),
             "correctness": copy.deepcopy(self.correctness.state()),
             "competence": copy.deepcopy(self.self_model.competence),
         }
 
+    def _running_scales(self):
+        """``(name, module)`` for every ``RunningStandardiser`` in the brain: its running mean and
+        spread move in every forward pass while training."""
+        from .selfhood.introspection import RunningStandardiser
+
+        return [(name, module) for name, module in self.model.named_modules()
+                if isinstance(module, RunningStandardiser)]
+
     def _restore_life(self, saved: dict) -> None:
+        """Put back what ``_life_snapshot`` saved: the being as it was before an abandoned step."""
         system = self.model.self_system
         for name, value in system.named_buffers():
             if name in saved["buffers"]:
                 value.copy_(saved["buffers"][name])
         system.load_state(saved["self_system"])
         system._last_appraisal = saved["last_appraisal"]
+        scales = saved.get("scales", {})
+        for name, module in self._running_scales():
+            for key, value in module.named_buffers():
+                if key in scales.get(name, {}):
+                    value.copy_(scales[name][key])
         self.correctness.load_state(saved["correctness"])
         self.self_model.competence = saved["competence"]
 
