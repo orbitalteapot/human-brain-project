@@ -629,3 +629,20 @@ def test_familiarity_is_measured_or_zero(tiny_brain, tiny_cfg):
         trainer.episodic.write(_torch.randn(tiny_cfg.model_dim))
     value = trainer._familiarity(current)
     assert 0.0 <= value <= 1.0
+
+
+def test_two_beings_in_one_batch_feel_their_own_surprise(tiny_brain):
+    """Each row of a batch is its own being's moment: one that met the unexpected feels more
+    surprised than one that did not, where the batch's mean left both at the same surprise; a
+    batch of one feels what the mean always gave it."""
+    from brain.selfhood.interoception import CHANNEL_INDEX
+
+    brain = tiny_brain.eval()
+    memory = torch.zeros(2, brain.cfg.memory_dim)
+    for _ in range(40):                                       # past the warm-up, its usual surprise
+        brain.self_system.observe(memory, surprise=torch.tensor([1.0, 1.2]))
+    felt = brain.self_system.observe(memory, surprise=torch.tensor([0.9, 4.0]))["tensor"]
+    surprise = felt[:, CHANNEL_INDEX["surprise"]]
+    assert float(surprise[1]) > float(surprise[0]) + 0.2
+    alone = brain.self_system.observe(memory[:1], surprise=torch.tensor([4.0]))
+    assert abs(float(alone["tensor"][0, CHANNEL_INDEX["surprise"]]) - alone["state"].surprise) < 1e-6

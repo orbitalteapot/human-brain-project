@@ -354,7 +354,8 @@ class SelfSystem(nn.Module):
             embodiment=embodiment,
             disturbance=float(disturbance.mean()),
         )
-        tensor = self.insula.felt_state(state, disturbance, batch, device, memory.dtype)
+        tensor = self.insula.felt_state(state, disturbance, batch, device, memory.dtype,
+                                        surprise=self.insula.monitor.rows("surprise", normalized_surprise))
 
         previous, self._last_appraisal = self._last_appraisal, affect["appraisal"].detach()
         moment = moment or {}

@@ -321,6 +321,16 @@ class InteroceptiveMonitor:
         self._previous_surprise: Optional[float] = None
         self.since_boundary = 0
 
+    def rows(self, name: str, values: "torch.Tensor") -> Optional["torch.Tensor"]:
+        """``values`` ``[B]`` scaled against channel ``name``'s running mean and spread as
+        ``_normalize`` does, row by row, the statistics left as they are; None before they mean
+        anything (the warm-up)."""
+        mean, second = self._mean.get(name), self._second.get(name)
+        if mean is None or self.steps < self.warmup:
+            return None
+        variance = max(second - mean ** 2, 1e-8)
+        return 0.5 * (1.0 + torch.tanh((values.float() - mean) / math.sqrt(variance) / 2.0))
+
     def _normalize(self, name: str, value: float) -> float:
         """``value`` scaled against channel ``name``'s running mean and spread and squashed to [0, 1]
         (0.5 is ordinary), after the running statistics take it in. 0.5 until the warm-up is over,

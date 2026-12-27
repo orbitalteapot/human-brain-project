@@ -54,16 +54,22 @@ class Insula(nn.Module):
         """The felt state ``[B, channels]`` as feeling tokens ``[B, num_tokens, model_dim]``."""
         return self.encoder(state)
 
-    def felt_state(self, state, disturbance: torch.Tensor, batch: int, device, dtype) -> torch.Tensor:
+    def felt_state(self, state, disturbance: torch.Tensor, batch: int, device, dtype,
+                   surprise: Optional[torch.Tensor] = None) -> torch.Tensor:
         """The felt state the next moment perceives, ``[batch, channels]``: the monitor's
         reading of this one (``state``, an ``InteroceptiveState``), the sense that something is off
         per row (``disturbance``: each row of a batch feels its own, since moments are perturbed
-        row by row), every other channel the batch's."""
+        row by row), and, given, how surprised each row was (``surprise``, normalized as the
+        monitor's is: each being of a batch met its own moment, and the batch's mean left every
+        row at the same surprise, so noradrenaline, read from it, could not rise after a
+        surprise); every other channel the batch's."""
         from ..selfhood.interoception import CHANNEL_INDEX
 
         tensor = state.to_tensor(batch, device, dtype)
         if disturbance.numel() == batch:
             tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(device, dtype)
+        if surprise is not None and surprise.numel() == batch:
+            tensor[:, CHANNEL_INDEX["surprise"]] = surprise.reshape(-1).clamp(0.0, 1.0).to(device, dtype)
         return tensor
 
     def carry(self, state: torch.Tensor) -> torch.Tensor:
