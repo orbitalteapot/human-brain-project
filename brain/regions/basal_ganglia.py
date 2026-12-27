@@ -91,11 +91,11 @@ class BasalGanglia(nn.Module):
         self.value_head = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
         )
-        # The words of the moment, from the language cortex (the temporal cortex's projection to
-        # the striatum: Yeterian & Van Hoesen 1978; Haber 2003): what the policy over its mind
-        # chooses from had barely carried what it heard, so a question, a page held out or a
-        # puzzle could not decide what it did. Zero at first (a life from before chooses as it
-        # did), on a generator of its own.
+        # The words of the moment, as the workspace holds them (the cortex's projection to the
+        # striatum, Haber 2003; the language areas' among it, Yeterian & Van Hoesen 1978): what
+        # the policy over its mind chooses from had barely carried what it heard, so a question,
+        # a page held out or a puzzle could not decide what it did. Zero at first (a life from
+        # before chooses as it did), on a generator of its own.
         with torch.random.fork_rng(devices=[]):
             self.from_words = nn.Linear(cfg.model_dim, dim)
         nn.init.zeros_(self.from_words.weight)
@@ -131,8 +131,8 @@ class BasalGanglia(nn.Module):
         # <<< the body's choice
 
     def words(self, latent: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
-        """``[B, memory_dim]``: the striatum's input from the language cortex's reading of the
-        moment's words (``latent`` ``[B, model_dim]``); None without words."""
+        """``[B, memory_dim]``: the striatum's input from the moment's words as the workspace holds
+        them (``latent`` ``[B, model_dim]``: its word tokens' mean); None without words."""
         if latent is None:
             return None
         return self.from_words(latent.to(self.from_words.weight.dtype))
