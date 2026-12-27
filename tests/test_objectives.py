@@ -261,6 +261,55 @@ def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
     assert felt.shape[0] == 4 and float(felt[:, CHANNEL_INDEX["energy"]].min()) >= 0.0 and len(lived) == 4
 
 
+def test_the_world_contrast_reaches_what_the_cerebellum_read_and_not_its_predictor():
+    """In a lived step the contrast is one of the step's terms; its gradient reaches the critic and
+    what the cerebellum read (the memory, through the predictor with its weights held), and none
+    reaches the predictor's own weights: the prediction is shaped by the error it is graded by."""
+    trainer = trainer_for(tiny())
+    assert trainer.WORLD_CONTRAST_REACH == "context"
+    cerebellum = trainer.model.cerebellum
+    head = cerebellum.predictor_parameters()
+    critic = list(cerebellum.contrast.parameters())
+    memory = list(trainer.model.hippocampus.parameters())
+    found = {}
+
+    def take(loss):
+        contrast = trainer.objective_terms["world_contrast"]
+        world = trainer.objective_terms["world"]
+        for name, params in (("head", head), ("critic", critic), ("memory", memory)):
+            grads = torch.autograd.grad(contrast, params, retain_graph=True, allow_unused=True)
+            found[name] = sum(0.0 if g is None else float(g.abs().sum()) for g in grads)
+        grads = torch.autograd.grad(world, head, retain_graph=True, allow_unused=True)
+        found["world on head"] = sum(0.0 if g is None else float(g.abs().sum()) for g in grads)
+        trainer.optimizer.zero_grad(set_to_none=True)
+        return 0.0
+    trainer._optimize = take
+    life_for(trainer, count=3).step()
+    assert found["head"] == 0.0
+    assert found["critic"] > 0 and found["memory"] > 0 and found["world on head"] > 0
+
+
+def test_the_forward_model_shrinks_toward_its_bias_after_each_step():
+    """After each optimizer step the forward model's weight matrices and the pons's shrink by the
+    learning rate times ``Cerebellum.DECAY``; its biases, and every other weight, are left."""
+    trainer = trainer_for(tiny())
+    cerebellum = trainer.model.cerebellum
+    with torch.no_grad():
+        cerebellum.pons.weight.fill_(0.5)
+    shrinking = {id(p) for p in cerebellum.shrinking()}
+    assert id(cerebellum.pons.weight) in shrinking
+    assert all(p.ndim > 1 for p in cerebellum.shrinking())
+    assert {id(p) for p in cerebellum.passive_world_model.parameters() if p.ndim > 1} <= shrinking
+    before = {n: p.detach().clone() for n, p in trainer.model.named_parameters()}
+    rate = trainer.optimizer.param_groups[0]["lr"] * cerebellum.DECAY
+    trainer._shrink_forward_model()
+    for name, p in trainer.model.named_parameters():
+        if id(p) in shrinking:
+            assert torch.allclose(p, before[name] * (1.0 - rate)), name
+        else:
+            assert torch.equal(p, before[name]), name
+
+
 def test_the_readout_heads_and_the_striatums_values_all_learn():
     cfg = tiny("text,hearing,vision,scene")
     trainer = trainer_for(cfg)

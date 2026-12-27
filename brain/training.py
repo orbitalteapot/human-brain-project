@@ -619,10 +619,24 @@ class LifespanTrainer:
             # lowered its scale): nothing was learned, so the schedule, the slow copy and
             # the count of steps stay where they are.
             return float(norm)
+        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
         return float(norm)
+
+    @torch.no_grad()
+    def _shrink_forward_model(self) -> None:
+        """The cerebellum's forward model shrinks toward its bias after each step, ``Cerebellum.DECAY``
+        times this step's learning rate beyond the optimizer's own decay (decoupled, as AdamW's):
+        ridge regression's shrinkage, for a forward model that has to say what comes next in rooms
+        it has not lived in (docs/training.md, round five)."""
+        cerebellum = getattr(self.model, "cerebellum", None)
+        if cerebellum is None or not hasattr(cerebellum, "shrinking"):
+            return
+        rate = float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY)
+        for weight in cerebellum.shrinking():
+            weight.mul_(1.0 - min(rate, 1.0))
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
                         elsewhere: Optional[Dict[str, float]] = None) -> float:
@@ -649,6 +663,7 @@ class LifespanTrainer:
                 if param.grad is not None:
                     param.grad.mul_(coefficient)
         self.optimizer.step()
+        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -677,6 +692,7 @@ class LifespanTrainer:
                     param.grad.mul_(coefficient)
         rates = [group["lr"] for group in self.optimizer.param_groups]
         self.optimizer.step()
+        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -1262,7 +1278,7 @@ class LifespanTrainer:
         # window i + 1), and its predictions with the moments they were for: filled as the
         # windows are perceived.
         surprise = torch.zeros(batch_size, length, device=self.device)
-        predictions, nexts = [], []
+        predictions, contexts, nexts = [], [], []
 
         if remote:
             self.regions.begin(batch, length)
@@ -1337,6 +1353,7 @@ class LifespanTrainer:
                     accumulate("world", F.smooth_l1_loss(predicted, target))
                     surprise[:, index - 1] = self.model.cerebellum.surprise(predicted, target).detach()
                     predictions.append(predicted)
+                    contexts.append(context)
                     nexts.append(target)
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
@@ -1571,7 +1588,8 @@ class LifespanTrainer:
             term("world", self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1))
             if predictions:
                 term("world_contrast", self.cfg.world_contrast_weight
-                     * self._world_contrast(torch.cat(predictions), torch.cat(nexts)))
+                     * self._world_contrast(torch.cat(predictions), torch.cat(nexts),
+                                            torch.cat(contexts)))
             readout = self._readout_senses(states, unseens, audio_present, text_present,
                                            words=grounding_gate > 0.0, crossed=crossed)
             if readout is not None:
@@ -1713,16 +1731,25 @@ class LifespanTrainer:
             **(self.regions.metrics() if remote and self.regions is not None else {}),
         }
 
-    def _world_contrast(self, predicted: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    def _world_contrast(self, predicted: torch.Tensor, target: torch.Tensor,
+                        context: Optional[torch.Tensor] = None) -> torch.Tensor:
         """The world model's prediction against the next moment it was for, among the other next
         moments of the step and past ones (``world_queue``): contrastive predictive coding (van den
         Oord, Li & Vinyals 2018), on unit vectors, so predicting the average moment wins nothing.
         The prediction is scored through the cerebellum's critic (``Cerebellum.contrast``, CPC's
-        ``W_k``); the contrast's gradient still reaches the prediction through it (docs/training.md,
-        round five).
-        The target takes no gradient. (A variance term on the predictions, VICReg's, was tried
+        ``W_k``). How far its gradient reaches is ``WORLD_CONTRAST_REACH``: into the critic and what
+        the cerebellum read (``context``, through the predictor with its weights held,
+        ``_held_prediction``), not the predictor's own weights. Reaching them (three times the
+        world term's gradient on its head), it rewarded predictions that tell moments apart, and
+        they spread too far; the prediction is shaped by the error it is graded by alone
+        (docs/training.md, round five). The target takes no gradient. (A variance term on the predictions, VICReg's, was tried
         beside it and left out: spread that does not follow the moment only adds to the error.)"""
         target = target.detach()
+        reach = self.WORLD_CONTRAST_REACH
+        if reach == "critic":
+            predicted = predicted.detach()
+        elif reach == "context" and context is not None:
+            predicted = self._held_prediction(context)
         critic = getattr(self.model.cerebellum, "contrast", None)
         scored = critic(predicted) if critic is not None else predicted
         contrast = contrastive_loss(scored, target, self.WORLD_TEMPERATURE, self.world_queue.negatives())
@@ -1731,6 +1758,24 @@ class LifespanTrainer:
 
     #: The world model's and the readout's contrastive temperature.
     WORLD_TEMPERATURE = 0.1
+    #: How far the world contrast's gradient reaches: ``"prediction"`` (through the critic into the
+    #: predictor and on to what it read), ``"context"`` (into what the cerebellum read, through
+    #: the predictor with its weights held), ``"critic"`` (the critic alone).
+    WORLD_CONTRAST_REACH = "context"
+
+    def _held_prediction(self, context: torch.Tensor) -> torch.Tensor:
+        """The world model's prediction from ``context`` with the predictor's weights held: the
+        gradient passes through it to what it read, and none reaches the weights
+        (``Cerebellum.predict_next_passive``, its residual blocks then its head)."""
+        cerebellum = self.model.cerebellum
+
+        def held(module: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
+            weights = {name: p.detach() for name, p in module.named_parameters()}
+            return torch.func.functional_call(module, weights, (x,))
+
+        for block in cerebellum.forward_model:
+            context = context + held(block, context)
+        return held(cerebellum.passive_world_model, context)
 
     def _foresight(self, states, felt_in, batch) -> Optional[torch.Tensor]:
         """Its foresight (``DefaultMode.foresee``): from what the default mode knew of itself at a

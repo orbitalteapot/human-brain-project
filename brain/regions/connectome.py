@@ -726,10 +726,13 @@ class Wiring:
         return x
 
     def finish(self, brain, output: Dict[str, torch.Tensor], *, seen, heard, reading,
-               narrative, self_tokens, new_memory, choice_input, unavailable=()) -> None:
+               narrative, self_tokens, new_memory, choice_input, unavailable=(),
+               cerebellum_reads: Optional[torch.Tensor] = None) -> None:
         """The inputs read outside ``encode`` (prediction, speaking, choosing), and this
-        moment's sources for the next."""
-        cerebellum = self.into("cerebellum", new_memory) if self.wants("cerebellum") else new_memory
+        moment's sources for the next. ``cerebellum_reads``: what the cerebellum reads before
+        the pathways into it (``Cerebellum.reads``; None: the memory)."""
+        reads = new_memory if cerebellum_reads is None else cerebellum_reads
+        cerebellum = self.into("cerebellum", reads) if self.wants("cerebellum") else reads
         if cerebellum is not new_memory:
             output["cerebellum_input"] = cerebellum
         latent = output["memory_latent"]

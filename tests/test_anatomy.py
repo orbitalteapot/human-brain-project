@@ -255,6 +255,34 @@ def test_the_self_cortex_is_trained_by_its_own_signal_from_the_first_step(tiny_m
         assert any(p.grad is not None and float(p.grad.abs().sum()) > 0 for p in layer.parameters())
 
 
+def test_the_cerebellum_reads_the_moment_through_the_pons(tiny_map):
+    """The pons starts at zero, so what the cerebellum reads is the memory to the last bit; the
+    world model's error teaches it (its weights take gradient) and does not reach the moment as
+    perceived through it (the workspace is read without its graph)."""
+    from brain.checkpoint import QUIET_FOR_A_LIFE
+
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).train()
+    assert "cerebellum.pons.weight" in dict(brain.named_parameters())
+    assert "cerebellum.pons.weight".startswith(ADDED_SINCE) and "cerebellum.pons.weight".startswith(QUIET_FOR_A_LIFE)
+    assert torch.count_nonzero(brain.cerebellum.pons.weight) == 0
+    out = brain.moment(**_inputs(tiny_map))
+    assert torch.equal(out["cerebellum_input"], out["memory"])
+    again = brain.moment(previous_prediction=out["predicted_next"], memory=out["memory"],
+                         **{k: v for k, v in _inputs(tiny_map, seed=3).items() if k != "memory"})
+    pons = brain.cerebellum.pons.weight
+    workspace = out["workspace"]
+    grads = torch.autograd.grad(again["prediction_error"].sum(), [pons, workspace], allow_unused=True,
+                                retain_graph=True)
+    assert grads[0] is not None and float(grads[0].abs().sum()) > 0
+    with torch.no_grad():
+        pons.normal_()
+    memory = out["memory"].detach()
+    reads = brain.cerebellum.reads(memory, workspace)
+    (into_workspace,) = torch.autograd.grad(reads.sum(), [workspace], allow_unused=True)
+    assert into_workspace is None and not torch.equal(reads, memory)
+
+
 def test_the_day_groups_are_the_predictor_and_the_critic_alone(tiny_map):
     brain = Brain(tiny_map)
     groups = brain.day_learning_groups()

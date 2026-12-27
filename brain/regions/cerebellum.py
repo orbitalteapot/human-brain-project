@@ -3,7 +3,13 @@
 Predicts what is about to happen — the next workspace state, and the short-horizon
 dynamics of object slots. Two things elsewhere in the brain are built directly on that
 prediction error: curiosity, which rewards the rate at which it falls, and event
-segmentation, which closes an episode when it spikes.
+segmentation, which closes an episode when it spikes, and arousal rises with it (the locus
+coeruleus's burst).
+
+What the forward model reads (``reads``) is the hippocampus's trace and, through the pons, the
+moment as the workspace perceived it: the cortico-pontine line (Schmahmann & Pandya 1997), which
+carries the cerebral cortex's state to the cerebellum. The trace alone is a poor basis for the
+next moment (docs/training.md, round five).
 
 The slot predictor looks several windows ahead rather than one. Slot identity is carried
 across frames, so consecutive slots are nearly identical by construction; a one-step
@@ -60,20 +66,51 @@ class Cerebellum(nn.Module):
         )
         # Contrastive predictive coding's critic (van den Oord, Li & Vinyals 2018: the ``W_k``
         # of its score): the prediction mapped into the space the next moment is told apart in
-        # (``LifespanTrainer._world_contrast``). Its gradient still reaches the prediction through
-        # it: in a lived step of round four's 900-round brain, three times the world term's on the
-        # world-model head (docs/training.md, round five). Used in
-        # training only; drawn from a generator of its own, so every other weight is as it was.
+        # (``LifespanTrainer._world_contrast``). Its gradient reaches what the forward model read,
+        # through the forward model with its weights held, and not those weights: reaching them
+        # (three times the world term's on its head in round four's brain) it spread the
+        # predictions too far (docs/training.md, round five). Used in training only; drawn from a
+        # generator of its own, so every other weight is as it was.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xC9C) % 2**63)
             from ..nn import projection_head
 
             self.contrast = projection_head(dim)
+        # The pons: the moment as perceived (the workspace's readout) into what the forward model
+        # reads, beside the trace. Zero, so a brain computes what it did until it learns a use for
+        # it; drawn from a generator of its own all the same, so every other weight is as it was.
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0x9055) % 2**63)
+            self.pons = nn.Linear(dim, cfg.memory_dim, bias=False)
+        nn.init.zeros_(self.pons.weight)
+
+    #: How strongly the forward model's weight matrices (and the pons's) shrink, per unit of the
+    #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_forward_model``).
+    #: The next moment barely follows from this one, and a forward model fitted to the stretches
+    #: it lived without it overreached in rooms it had not seen: its predictions spread about
+    #: twice as far as the next moment's predictable part, and scored below the mean (as a ridge
+    #: readout with too little shrinkage does: docs/training.md, round five).
+    DECAY = 10.0
 
     def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
         for block in self.forward_model:
             memory = memory + block(memory)
         return memory
+
+    def reads(self, memory: torch.Tensor, perceived: torch.Tensor) -> torch.Tensor:
+        """What the forward model reads, ``[batch, memory_dim]``: ``memory`` and, through the pons,
+        ``perceived`` (the workspace's readout of this moment, ``[batch, model_dim]``). The moment
+        is read without its graph: the world model's error teaches the pons what to take from it,
+        not how the moment is perceived."""
+        weight = self.pons.weight
+        return memory + self.pons(perceived.detach().to(weight.dtype)).to(memory.dtype)
+
+    def shrinking(self) -> list:
+        """The weight matrices ``DECAY`` shrinks: the forward model's (its residual blocks and its
+        head) and the pons's. Biases and norms are left, so it shrinks toward its bias, the moment
+        it expects on average."""
+        modules = (self.forward_model, self.passive_world_model, self.pons)
+        return [p for module in modules for p in module.parameters() if p.ndim > 1]
 
     def predict_next_passive(self, memory: torch.Tensor) -> torch.Tensor:
         """The predicted next workspace state ``(batch, model_dim)`` from ``memory`` ``(batch,
