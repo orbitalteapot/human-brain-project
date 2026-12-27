@@ -100,11 +100,15 @@ class BasalGanglia(nn.Module):
         if modalities.embodied(cfg):
             from ..config import born_width
 
-            self.scale_width = born_width(cfg)     # the values' scale, at the width it was born at
+            from ..nn import HEAD_RANK
+
+            # Compared in a space of the born width, or of ``HEAD_RANK`` in a wider brain; its
+            # scale is that space's, at the width it was born at.
+            self.scale_width = min(born_width(cfg), HEAD_RANK)
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed((torch.initial_seed() + 0xB61) % 2**63)
-                self.option_query = nn.Linear(dim, cfg.model_dim)
-                self.option_key = nn.Linear(cfg.model_dim, cfg.model_dim)
+                self.option_query = nn.Linear(dim, self.scale_width)
+                self.option_key = nn.Linear(cfg.model_dim, self.scale_width)
         # <<< the body's choice
 
     @property

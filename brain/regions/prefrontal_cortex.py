@@ -114,7 +114,9 @@ class PrefrontalCortex(nn.Module):
             (("audio",) if modalities.hears(cfg) else ()) + ("text",)
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0x5E) % 2**63)
-            self.readout_heads = nn.ModuleDict({stream: nn.Linear(dim, dim) for stream in senses})
+            from ..nn import projection_head
+
+            self.readout_heads = nn.ModuleDict({stream: projection_head(dim) for stream in senses})
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:
         index = self.STREAMS.index(stream)

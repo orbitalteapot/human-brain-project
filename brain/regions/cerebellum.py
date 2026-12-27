@@ -65,7 +65,9 @@ class Cerebellum(nn.Module):
         # training only; drawn from a generator of its own, so every other weight is as it was.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xC9C) % 2**63)
-            self.contrast = nn.Linear(dim, dim)
+            from ..nn import projection_head
+
+            self.contrast = projection_head(dim)
 
     def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
         for block in self.forward_model:
