@@ -490,7 +490,8 @@ def test_the_pcs_budget_counts_what_shares_its_ram_with_the_brain(monkeypatch):
     assert alone.for_state - beside.for_state == float(env["HBP_NEIGHBOURS_GB"]) * 1e9
     # A brain on the CPU alone is told the same; a Spark's life (its brain resident) is not.
     cpu_only = dict(OWNERS_PLAN, brain={"machine": "owner", "mode": "cpu", "card": "cpu"})
-    assert set(placement.life_memory_env(cpu_only, {"owner"})) == {"HBP_NEIGHBOURS_GB"}
+    # What the advisor gives back on a night it yields (docs/advisor.md) is said beside it.
+    assert set(placement.life_memory_env(cpu_only, {"owner"})) == {"HBP_NEIGHBOURS_GB", "HBP_ADVISOR_NIGHT_GB"}
     spark = dict(OWNERS_PLAN, brain={"machine": "owner", "mode": "resident", "card": "0"})
     assert placement.life_memory_env(spark, {"owner"}) == {}
 
