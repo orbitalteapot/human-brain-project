@@ -385,6 +385,9 @@ class Config:
     # next words it got right (``LifespanTrainer._reading_confidence``): answers whose
     # correctness varies with what it knows, where the film's are wrong alike.
     reading_confidence_weight: float = 0.5
+    # Its foresight: the change in its felt state over the next dozen moments, scored when they
+    # come (``LifespanTrainer._foresight``).
+    foresight_weight: float = 0.5
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the

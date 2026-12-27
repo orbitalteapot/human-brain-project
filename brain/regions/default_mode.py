@@ -63,7 +63,10 @@ def _live(layer: nn.Linear) -> nn.Linear:
 class DefaultMode(nn.Module):
     """The self-model and the self cortex's projections out."""
 
-    def __init__(self, model_dim: int, memory_dim: int, channels: int):
+    #: How many moments ahead its foresight looks.
+    FORESIGHT = 12
+
+    def __init__(self, model_dim: int, memory_dim: int, channels: int, embodied: bool = True):
         super().__init__()
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xD3F) % 2**63)
@@ -86,6 +89,16 @@ class DefaultMode(nn.Module):
             # from the workspace's feeling tokens, where how hungry or tired it is was faint
             # (a held-out linear read of hunger from it, 0.66 AUC, of valence 0.99).
             self.interoceptive = _live(nn.Linear(channels, model_dim))
+        # Its foresight: the change in each channel of its felt state over the next ``FORESIGHT``
+        # moments (hunger rising, tiredness building), from what it knows of itself now. Scored
+        # when that moment comes (``LifespanTrainer._foresight``); only a brain with a body lives
+        # the moments to score it on. On a generator of its own.
+        if embodied:
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed((torch.initial_seed() + 0xF02E) % 2**63)
+                self.foresee = nn.Linear(model_dim, channels)
+        else:
+            self.foresee = None
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:
@@ -120,6 +133,9 @@ class DefaultMode(nn.Module):
         speech = self.to_speech(readout) if feeling is None else self.to_speech(readout) + feeling
         return {
             "prediction": self.predict(known),
+            # what it knows of itself now, kept until the moment its foresight is about comes
+            "known": known,
+            "foresight": None if self.foresee is None else self.foresee(known),
             "workspace": self.to_workspace(tokens) * gain[:, None, None],
             "choice": self.to_choice(known) * gain[:, None],
             "speech": speech * gain[:, None],

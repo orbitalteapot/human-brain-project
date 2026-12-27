@@ -193,6 +193,11 @@ class Scene:
 #: The resting mood of each life's person, low to cheerful: the moods ``empathy`` reads span the
 #: range it is scored over (with everyone a little content there was nothing to tell apart).
 TEMPERAMENTS = (-0.7, 0.5, -0.3, 0.1, 0.7, -0.5, 0.3, -0.1)
+#: How fast the bench's bodies grow hungry and tired a tick: as in the lesion study's rooms
+#: (``scripts/lesion_study.py``'s ``HUNGER_RATE``, ``FATIGUE_RATE``), so its day changes as its life does
+#: and what it foresees of itself is scored on the world it learnt it in.
+BENCH_HUNGER = 0.012
+BENCH_FATIGUE = 0.006
 #: How each life's body starts: hungry, tired, cold, or well (the caregiver goes for what it needs).
 NEEDS_AT_START = ({"energy": 0.3}, {"rest": 0.2}, {"warmth": 0.1}, {"energy": 0.45, "rest": 0.5})
 #: What it reads, for ``read``, ``speak`` and ``monitor``: things it heard and read in its
@@ -297,7 +302,8 @@ class Bench:
             torch.manual_seed(self.seed)
             for index in range(self.count):
                 world = FakeWorld(seed=1000 + self.seed * 97 + index, render=self.sees, social=True,
-                                  chatter=0.3, person_moves=0.2, hunger_rate=0.004,
+                                  chatter=0.3, person_moves=0.2, hunger_rate=BENCH_HUNGER,
+                                  fatigue_rate=BENCH_FATIGUE,
                                   temperament=TEMPERAMENTS[index % len(TEMPERAMENTS)])
                 being = Being("kit", world, perceiver=Perceiver(self.cfg.scene_objects))
                 being.join()
@@ -447,7 +453,7 @@ class Bench:
             "workspace", "target", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
             "arousal", "target_logits", "verb_logits", "speak_logit", "action_logits", "valid",
             "other_valence", "mood", "mood_mask",
-            "agency", "agency_other", "moved", "self_prediction", "felt_next")}
+            "agency", "agency_other", "moved", "self_prediction", "felt_next", "foresight", "body")}
         episodes, narrative = [], []
         for tick in range(self.ticks):
             scenes = [self.lived[b][tick] for b in range(count)]
@@ -468,6 +474,11 @@ class Bench:
             if out.get("self_prediction") is not None:
                 record["self_prediction"].append(out["self_prediction"].float())
                 record["felt_next"].append(out["interoception_next"].float())
+            if out.get("self_foresight") is not None:
+                record["foresight"].append(out["self_foresight"].float())
+            world = inputs.get("world")
+            record["body"].append(None if not isinstance(world, dict) or "interoception" not in world
+                                  else world["interoception"].float())
             motor = brain.motor_cortex(out)
             record["target_logits"].append(motor["target_logits"].float())
             record["verb_logits"].append(motor["verb_logits"].float())
@@ -1129,14 +1140,40 @@ def probe_selfreport(bench: Bench) -> Dict[str, Any]:
                   note=f"{n} states x {len(CHANNEL)} attributes (hungry, tired, unsure, glad)")
 
 
+def _felt_with_body(felt: torch.Tensor, body: Optional[torch.Tensor]) -> torch.Tensor:
+    """A felt state ``[B, channels]`` with its body's channels as the world gave them."""
+    from ..embodiment.senses import INTEROCEPTION
+    from ..selfhood.interoception import CHANNEL_INDEX, widen
+
+    out = widen(felt.detach().float()).clone()
+    if body is not None:
+        for column, name in enumerate(INTEROCEPTION):
+            out[:, CHANNEL_INDEX[name]] = body[:, column].to(out.device, out.dtype)
+    return out
+
+
 def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
-    """Its model of itself: at each tick of the lived day, the default mode's prediction of each
-    being's coming felt state (``self_prediction``) matched to the felt state each then had
-    (``interoception_next``), among the beings' (identification, each set centred on its own mean:
-    a self-model that says the same for everyone, or is off by the same for everyone, is matched
-    by chance). Most of the felt state's channels are the same for every being at a tick; what
-    tells them apart is each one's body and sense of disturbance."""
+    """Its model of itself, over minutes: at each tick of the lived day, where the default mode's
+    foresight takes each being's felt state ``DefaultMode.FORESIGHT`` ticks on (its felt state now
+    and the change it is on course for, ``self_foresight``) matched to the felt state each then had (its body's channels as the world gave them), among
+    the beings' (identification, each set centred on its own mean: a self-model that says the same
+    for everyone, or is off by the same for everyone, is matched by chance). Beside it, in the
+    note, what an onlooker who takes each being to stay as it is now would score: foresight
+    better than that is knowledge of itself it has and they do not. A brain without foresight is
+    scored on its next-moment prediction instead."""
+    from ..regions.default_mode import DefaultMode
+
     record = bench.replay()
+    horizon = DefaultMode.FORESIGHT
+    if record["foresight"] and bench.ticks > horizon:
+        now = [_felt_with_body(f, b) for f, b in zip(record["felt"], record["body"])]
+        credits = [identification(now[t] + record["foresight"][t].to(now[t].device), now[t + horizon])
+                   for t in range(bench.ticks - horizon)]
+        onlooker = float(np.concatenate([identification(now[t], now[t + horizon])
+                                         for t in range(bench.ticks - horizon)]).mean())
+        return _score(np.concatenate(credits), 1.0 / bench.count,
+                      note=f"{bench.count} beings, {horizon} ticks ahead from each of {bench.ticks - horizon} "
+                           f"ticks; an onlooker taking each to stay as it is: {onlooker:.2f}")
     if not record["self_prediction"]:
         raise Missing("this brain has no default mode's self-model")
     credits = [identification(p, a) for p, a in zip(record["self_prediction"], record["felt_next"])]

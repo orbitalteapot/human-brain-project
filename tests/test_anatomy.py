@@ -212,6 +212,8 @@ def _moment_losses(brain, cfg, out, inputs):
     for head in brain.prefrontal_cortex.readout_heads.values():    # the readout's objective's heads
         loss = loss + head(out["workspace"]).float().pow(2).mean()
     loss = loss + brain.cerebellum.contrast(out["predicted_next"]).float().pow(2).mean()  # CPC's critic
+    if out.get("self_foresight") is not None:                  # its foresight, learnt over a stretch
+        loss = loss + out["self_foresight"].float().pow(2).mean()
     value, _ = brain.self_system.losses(out["observation"])
     return loss + value
 

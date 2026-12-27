@@ -1537,6 +1537,9 @@ class LifespanTrainer:
                                            words=grounding_gate > 0.0, crossed=crossed)
             if readout is not None:
                 term("readout_senses", self.cfg.readout_senses_weight * readout)
+            foresight = self._foresight(states, felt_in, batch)
+            if foresight is not None:
+                term("self.foresight", self.cfg.foresight_weight * foresight)
             report = self._self_report(states, felt_in, batch, crossed)
             if report is not None:
                 term("self_report", self.cfg.self_report_weight * report)
@@ -1685,6 +1688,54 @@ class LifespanTrainer:
 
     #: The world model's and the readout's contrastive temperature.
     WORLD_TEMPERATURE = 0.1
+
+    def _foresight(self, states, felt_in, batch) -> Optional[torch.Tensor]:
+        """Its foresight (``DefaultMode.foresee``): from what the default mode knew of itself at a
+        moment of a lived stretch, the change in each channel of its felt state (its body's channels
+        as the world gave them) over the next ``FORESIGHT`` moments. What it knew is kept, per life,
+        until that moment comes in a later stretch, and scored then (only the foresight learns from
+        a kept one: what it knew is kept detached). Until any has come due — a life's first dozen
+        moments — the change it is on course for at the rate it went to the stretch's end stands in
+        (from what it knew, kept detached the same).
+        Over minutes its hunger rises and its tiredness builds from what it did, which it knows and
+        an onlooker seeing it now does not (the lesion study's ``selfmodel``). None without a world
+        or a foresight."""
+        from collections import deque
+
+        world = batch.get("world") if isinstance(batch, dict) else None
+        foresee = getattr(getattr(self.model, "default_mode", None), "foresee", None)
+        if (foresee is None or world is None or "interoception" not in world or len(states) < 2
+                or any(f is None for f in felt_in) or states[0].get("self_foresight") is None):
+            return None
+        from .eval.lesion_probes import _felt_with_body
+        from .regions.default_mode import DefaultMode
+
+        horizon, last = DefaultMode.FORESIGHT, len(states) - 1
+        truths = [_felt_with_body(felt_in[i], world["interoception"][:, i]) for i in range(len(states))]
+        streams, chunks = batch.get("stream"), batch.get("chunk")
+        kept = self.__dict__.setdefault("_foreseen", {})
+        guesses, changes = [], []
+        if streams is not None and chunks is not None:
+            for index, state in enumerate(states):
+                known = state["self_known"].detach()
+                for row, stream in enumerate(streams):
+                    tick = int(chunks[row]) * len(states) + index
+                    queue = kept.setdefault(stream, deque())
+                    while queue and queue[0][0] < tick - horizon:
+                        queue.popleft()                               # a gap: it never came due
+                    if queue and queue[0][0] == tick - horizon:
+                        _, then_known, then_felt = queue.popleft()
+                        guesses.append(foresee(then_known.to(known.device, foresee.weight.dtype)))
+                        changes.append(truths[index][row] - then_felt.to(truths[index].device))
+                    queue.append((tick, known[row].cpu(), truths[index][row].cpu()))
+        if guesses:
+            return F.mse_loss(torch.stack(guesses).float(), torch.stack(changes).float())
+        losses = []
+        for index in range(last):
+            change = (truths[last] - truths[index]) * (horizon / float(last - index))
+            guess = foresee(states[index]["self_known"].detach().to(foresee.weight.dtype)).float()
+            losses.append(F.mse_loss(guess, change.to(guess.device)))
+        return torch.stack(losses).mean()
 
     def _self_report(self, states, felt_in, batch, crossed=None) -> Optional[torch.Tensor]:
         """Saying how it is (``brain/selfhood/report.py``): at the last window each row says each

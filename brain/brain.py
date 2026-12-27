@@ -219,7 +219,8 @@ class Brain(nn.Module):
                                               sensing=modalities.sees(cfg) or modalities.hears(cfg),
                                               seeing=modalities.sees(cfg))
         self.self_cortex = SelfCortex(cfg, queries=self.insula.num_tokens)
-        self.default_mode = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS))
+        self.default_mode = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS),
+                                        embodied=modalities.embodied(cfg))
         # <<< anatomy
         # >>> width: a brain grown wider than it was born computes what it did (brain/nn.py)
         from .nn import born_norms
@@ -955,6 +956,8 @@ class Brain(nn.Module):
         output["felt"] = selfhood["felt"]
         output["self_cortex"] = selfhood["cortex"]["readout"]
         output["self_prediction"] = default_mode["prediction"]
+        output["self_foresight"] = default_mode["foresight"]
+        output["self_known"] = default_mode["known"]
         output["default_mode_gain"] = default_mode["gain"]
         output["control_state"] = selfhood["control"]["control"]
         output["conflict"] = selfhood["control"]["conflict"]
