@@ -203,6 +203,10 @@ Three choices in this table need a reason:
   - *`learning_stability`'s score.* As before on these items: per item, |v20 − v0| / (|v20 − v0| +
     |v40 − v20|) over 40 steps at 0.3, 0.5 where it did not move, 0 where it is no longer a finite
     number. Chance 0.5.
+  - *Its first runs* ([round six](#results-after-round-six-the-eighth-round)): on round five's
+    900-round brain `learning` 0.10 and `learning_stability` 0.63, both above chance, and with the
+    VTA silenced −0.55 and 0.03; on round six's, 0.08 (not above chance) and 0.64, with the VTA
+    silenced −12.1 and 0.15 (the VTA's own job).
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -236,6 +240,83 @@ The findings use these thresholds, set in `lesions.py`:
 | **smeared** | several parts each cost the same job |
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
+
+## Results after round six (the eighth round)
+
+Round six set out to make the striatum's choice follow what it hears
+([training.md](training.md#round-six-the-choice-follows-what-it-hears): a lived choice scored under
+the distribution it was drawn from; the striatum's attention over the language cortex's word
+tokens, each against its sentence, read without teaching the language cortex) and rebuilt the
+stretch both learning probes learn from (above, its rule committed before it ran). Two 900-round
+matrices, one seed each, 2.05M parameters (none added): the round's code (1,501 s of training),
+and the commit before its last, where the striatum's line taught the language cortex (1,730 s).
+Neither is in `img/`.
+
+| Probe | 900, round five | 900, round six, taught line | 900, round six | Chance |
+|---|---|---|---|---|
+| `see` | **0.28** | **0.25** | **0.22** | 0.06 |
+| `hear` | **0.94** | **0.38** | **0.69** | 0.12 |
+| `read` | 0.21 | 0.25 | **0.29** | 0.08 |
+| `predict` | −0.06 | −0.70 | −0.52 | 0.00 |
+| `choose` | **1.00** | **1.00** | **0.88** | 0.06 |
+| `drive` | **0.05** | **0.03** | **0.02** | 0.00 |
+| `act` | **0.76** | **0.79** | **0.80** | 0.23 |
+| `feel` | **0.66** | 0.12 | **0.56** | 0.06 |
+| `salience` | 0.44 | 0.12 | **0.81** | 0.50 |
+| `monitor` | 0.66 | **0.82** | **0.75** | 0.50 |
+| `empathy` | **0.40** | **0.48** | **0.46** | 0.00 |
+| `selfother` | **1.00** | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.00 | 0.60 | 0.80 | 0.50 |
+| `selfmodel` | **0.53** | **0.45** | **0.55** | 0.12 |
+| `selfreport` | **0.68** | 0.51 | **0.71** | 0.50 |
+| `continuity` | 0.00 | 0.19 | 0.31 | 0.12 |
+| `agency` | **0.78** | **0.83** | **0.79** | 0.50 |
+| `learning` | 0.00 | 0.03 | 0.08 | 0.00 |
+| `learning_stability` | 0.50 | **0.85** | **0.64** | 0.50 |
+| `surprise` | **0.72** | 0.59 | 0.44 | 0.50 |
+| `gain` | **0.22** | 0.06 | 0.16 | 0.06 |
+
+**Own jobs at 900 rounds, the round's code**: the VTA (`learning_stability`, deficit 3.57:
+dopamine's first job in the study), the auditory cortex (`hear`), the insula (`feel`), the parietal
+cortex (`agency`), the temporoparietal junction (`empathy`), the basal ganglia (`choose`), the
+motor cortex (`act`). Round five's, less the hypothalamus (`drive` 0.02; silenced −0.00, deficit
+1.06, q 0.13), plus the VTA. With the taught line hearing and feeling were lost (0.38 and 0.12)
+and only the VTA, the parietal cortex, the junction, the basal ganglia and the motor cortex had
+jobs. Against round five's matrix: reading (0.29), the cingulate's monitor (0.75; silenced 0.50,
+deficit 1.00, q 0.32 on 24 items), the felt state's salience (0.81), the self-model (0.55) and the
+report (0.71) are above chance and no lower; hearing (0.69) and seeing (0.22) are lower, and
+noradrenaline's rise after the unexpected (0.44), the gain in noise (0.16) and the prediction
+(−0.52) are at chance, the last three round 5c's to take apart.
+
+**Hearing and feeling are swamped by the scene.** In every matrix silencing the scene cortex lifts
+them: on the round's brain `feel` 0.56 to 0.97 and `see` 0.22 to 0.69 (`hear` stays 0.69); with
+the taught line `hear` 0.38 to 1.00 and `feel` 0.12 to 0.91; on round five's `hear` 0.94 to 1.00
+and `feel` 0.66 to 1.00. The scene's tokens drown what the senses and the felt state bring the
+workspace. Silencing the basal ganglia moves none of them: the striatum's input does not reach
+perception as it runs. What lowered them with the taught line was the training of the language
+cortex by the policy (54% of its gradient in a lived step).
+
+**The choice over its mind** ([training.md](training.md#round-six-the-choice-follows-what-it-hears)
+has all three runs). With the taught line, on seed 0 a page is read (1.000; at most 0.632 in the
+other three situations) and "where did you leave it?" brings a replay (0.93; the puzzle 0.915), and
+on seed 1 a question brings asking (0.43; at most 0.002) and a puzzle thinking (1.000; at most
+0.068); silencing the word attention takes it away. On the round's code (seed 0) every situation
+went over to thinking (1.00): its word attention tells the four apart at 1.00, so what is missing is
+how the choice is learnt, not what it hears. `choose` (0.88) asks only that the choice follow the
+situation the moment is in, which a spread choice in moments with nothing heard still does.
+
+**Value learning: dopamine keeps it in bounds.** On the rebuilt stretch (eight kitchens; 45 of its
+64 moments with the body's own aim on a thing on both of this round's brains) the striatum's values
+move. `learning_stability` is 0.64 [0.57, 0.71] intact on the round's brain (0.85 with the taught
+line): the learning slows as its error closes. With the VTA silenced (its teaching signal a
+constant) it is 0.15 (0.07): the values run on, or past any number; with the basal ganglia
+silenced 0.50, nothing moves. `learning` is 0.08 [−0.02, 0.19] intact, not above chance; with the
+VTA silenced the error on which is worth more grows (−12.1; −0.33 with the taught line), but no
+deficit is counted below chance. On round five's 900-round brain, measured on the same stretch
+with round five's code (the probe's commit), both are above chance: `learning` 0.10 [0.05, 0.15]
+(VTA silenced −0.55, drop 0.66, paired permutation p 0.0002) and `learning_stability` 0.63 [0.61,
+0.66] (VTA silenced 0.03, p 0.0002), on 38 items. Round four's sweep (the learning running away
+with the VTA silenced) was about this, on a stretch where something moved.
 
 ## Results after round five (the seventh round)
 

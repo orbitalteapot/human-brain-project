@@ -369,7 +369,7 @@ Round five's striatum received which of the four situations it heard, and chose 
 four. Round six took that apart on round five's code: trained again from scratch (seed 0) with
 every lived moment recorded (its situation, the distribution its choice was drawn from, what it
 was paid, the distribution the loss scored and every gradient reaching the policy), and on the
-900-round brain's frozen inputs. Three things stood in the way, one after the other.
+900-round brain's frozen inputs. What stood in the way, one thing behind the other:
 
 | Found | Done |
 |---|---|
@@ -391,6 +391,65 @@ answer, and asking drawn at 0.02 there, asking was paid twice in 300 rounds.
 film's step without its policy term (its argmax credited with the step's learning progress, which
 moved the action every situation favoured): three situations leaned right at rounds 200 to 275,
 and at round 300 the page went over to replaying (0.92). Neither was a clear gain on one seed.
+
+**The language cortex was being rewritten by the policy.** Reading Wernicke's area's tokens with
+their graph, the policy over its mind made 54% of the language cortex's gradient in a lived step
+and 46% in a film's (where its argmax is credited, not drawn). On two 900-round seeds trained so,
+hearing was 0.38 and 0.56 and feeling 0.12 and 0.19, below every earlier round (round five 0.94
+and 0.66; silencing the scene cortex lifted both to 0.9 to 1.0 in every run: the scene's tokens
+swamp what the senses bring the workspace). **The striatum now reads the words without teaching
+the language cortex** (its tokens reach it detached: what the striatum learns from its choices is
+learnt at its own synapses). Trained so (seed 0, 1,501 s), hearing is 0.69 and feeling 0.56
+([lesions.md](lesions.md#results-after-round-six-the-eighth-round)). On a 300-round pilot of this
+code the policy followed three situations by round 225: a page 0.82 to 0.97 (the other three at
+most 0.29), a memory 0.97 to 1.00 (at most 0.02), a puzzle 0.61 to 0.98 (at most 0.34).
+
+**At 900 rounds** the choice follows what it hears in some runs and not in others. On the bench's
+eight scenes, the probability of each situation's right action when it hears that situation, and
+in brackets the most it has in any of the other three:
+
+| Situation (its action) | Round five | Round six, taught line, seed 0 | taught line, seed 1 | Round six (seed 0) |
+|---|---|---|---|---|
+| a question (ask) | 0.02 (0.02) | 0.007 (0.012) | **0.43** (0.002) | 0.000 (0.000) |
+| a page (read) | 0.08 (0.08) | **1.000** (0.632) | 1.000 (0.998) | 0.000 (0.000) |
+| "where did you leave it?" (replay) | 0.21 (0.22) | **0.93** (0.915) | 0.000 (0.066) | 0.000 (0.000) |
+| a puzzle (think) | 0.51 (0.51) | 0.008 (0.006) | **1.000** (0.068) | 0.996 (1.000) |
+
+By the letter of the round's test (the right action likelier in its own situation than in each of
+the other three) the two runs of the taught line pass three of four: the first a page decisively,
+a memory by 0.011 (a puzzle brings a replay too) and the puzzle by 0.002 at under 1%; the second a
+question and a puzzle decisively and a page by 0.001 (a memory brings reading too). The final
+code's run passes none:
+every situation went over to thinking (1.00; with nothing heard the choice is spread, thinking
+0.26). Silencing the word attention takes away what there is: in the first run the page's lead
+(0.42 against up to 0.44) and most of the memory's (0.34 against 0.28 to 0.29, the rest carried by
+round four's route on the workspace's tokens as they leave its stack); in the second, every
+situation chooses alike (thinking 0.75). Silencing the VTA changes nothing at four decimals: it
+teaches the policy, and the policy reads the striatum's input.
+
+**What is left is how it learns, not what it hears.** In the final run the word attention tells
+the four apart at 1.00 (nearest centroid, one left out; its spread 9.96 between situations, 0.34
+within). In every run some situation went over to another's action and stayed: the puzzle to
+replaying (0.91) in the first, the memory to reading (1.00) in the second, everything to thinking
+in the third. In the first run's lived stretches after round 900 thinking is drawn at 0 to 17% of
+the puzzles and every replay there is paid less than expected (advantage −0.15), so the gradient
+points back; but a policy gradient moves an action in proportion to how often it is drawn, the
+critic soon expects nothing of a situation it fails, and the learning rate is at its floor. What
+pays in one situation is pushed up wherever the situations' input is alike, and an action rarely
+drawn in its own situation has nothing to bring it back but the entropy bonus. The question was
+learnt in one run of three: one moment in fifty, with someone in view, and asking is paid once or
+twice in a few hundred rounds. Values of each action of mind, learnt from what each choice earned
+as the striatum learns its values of the body's options, would keep an action's worth where it is
+not drawn; that is for the next round.
+
+**Found, not changed.** The body's efference copy for the default mode's foresight
+(`training.executed_verbs`, round four) is the caregiver's verb wherever a caregiver offered one,
+not where its action was carried out: `world["guided"]` says a guide was offered (always, in a
+life with guidance), `world["own"]` which action was sent. In a three-being stretch of six ticks
+it gave the caregiver's verb at all 12 moments where the being's own, different verb was carried
+out. The striatum's values of the body's options learn the value of its own aim even where the
+caregiver's was carried out, while their docstring says "its own or the caregiver's". Both bear on
+other rounds' probes (the self-model, the body's aim) and were left for them.
 
 ### Sources
 
