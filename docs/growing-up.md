@@ -23,8 +23,9 @@ senses are upgraded without forgetting faces. The open questions for the owner a
   every region, the self cortex, the lexicon, the stores, the optimizer's moments, the slow target
   and the offload units, checked through `Brain.moment` to compute what it did (below, "The
   residual width"). A `small-donor` life can reach `spark-donor`'s width (2,048) and `spark-max`'s
-  (2,560). Two dimensions of those presets still have no path: the hippocampus's recurrent width
-  (`memory_dim`) and spark-max's DeltaNet value heads.
+  (2,560), and the last two dimensions grow the same way (`brain/growth/dimensions.py`): the
+  memory's width (`memory_dim`) and the DeltaNet layers' value heads, so it can reach every
+  dimension of spark-max.
 - **A bigger donor's knowledge cannot be grafted** without replacing the being; it reaches it by
   **distillation** from a larger teacher of the same vocabulary family at night and on trips. The
   teacher is chosen by the memory the hardware gives it, up to Qwen3.5-27B, and the home advisor
@@ -49,12 +50,12 @@ remembers, and what is missing. "Grows today" means a function-preserving operat
 | Workspace feed-forward width | 3,584 (the donor's) | 6,144 | 9,216 | `widen`: new units copy an existing unit's inputs, their outputs start at zero; Adam's moments carried | to 4x the block's default; the donor's own widths are reachable |
 | Self cortex depth and width | 12 | 16 | 16 | `deepen_self`, `widen_self` (the rewiring) | — |
 | Attention heads (full attention) | 8, 2 KV | 8, 2 KV | 16, 4 KV | grown with the width at the same head size, key/value heads in proportion, each old query head on its old key/value head; the new heads' values start at zero | the donor's hybrid layers keep their heads (their head size is the donor's) |
-| Gated DeltaNet heads | 16 K, 16 V | 16 K, 16 V | 16 K, 32 V | none | value heads added with zero output weights and their own decay; spark-max only |
+| Gated DeltaNet heads | 16 K, 16 V | 16 K, 16 V | 16 K, 32 V | `dimensions.grow_heads`: a value head added after each old one (every old head keeps its key head), its value and gate rows random, its convolution, beta and decay its neighbour's, its output columns zero; `Brain.moment` checked | — |
 | **Language knowledge** (donor size) | 0.8B's layers | 2B's | 4B's | cannot be grafted onto a living brain: the layers *are* its language and its self | distillation from a larger teacher of the family (below) |
 | Vocabulary | the family's chat vocabulary (`hf:Qwen/Qwen3.5-9B`), 248,077 tokens + its `<|vision|>` | the same | the same | **one vocabulary for life**: read on huggingface.co, every Qwen3.5 repository's `vocab.json` and `merges.txt` are the same files; every chat model's `tokenizer.json` is one file | the lexicon's *width* follows `model_dim` (below). -Base models lack 4 added tokens (`<think>`, `</think>`, `<tool_response>`, `</tool_response>`), so the strict check refuses a -Base teacher for a chat-vocabulary brain |
 | Episodic capacity | 250,000 | 1,000,000 | 500,000 | `grow_memory`: every episode kept and found as before | — |
 | Episode vectors' width | `model_dim` | | | zero-padded with the width: the ring widens on its first wider write, the archive and the life memory's older folders are searched padded; recall is by cosine, so they are found exactly as before | — |
-| Memory GRU width `memory_dim` | 1,408 | 2,816 | 3,456 | none | the hippocampus's recurrent state widened (new units start at zero; the GRU's candidate rows at zero keep them there) |
+| Memory GRU width `memory_dim` | 1,408 | 2,816 | 3,456 | `dimensions.grow_memory`: the width's operation on the memory (new units at zero in every gate, readers' new columns small and random, concatenations by their segments); `Brain.moment` checked; the carried state padded | — |
 | Narrative (the trainer's `NarrativeCortex`: GRU and a LayerNorm at `model_dim`) | | | | widened with the width, its LayerNorm on its born channels (`nn.GrownLayerNorm`) | — |
 | People: who they are, their words, their views | | | | independent of the brain's weights; kept by every growth step | — |
 | People: each person's token in the brain's space (`PeopleMemory.vectors`, `model_dim`) | | | | zero-padded with the width; a narrower token is padded where it is read | — |
@@ -102,11 +103,12 @@ function-preserving, and is judged by the continuity battery against its own ord
    episodes and the self cortex and the workspace to 16 layers, one step a night within the budget,
    each judged by the battery. Its grown attention keeps its head size and doubles its heads; the
    donor's hybrid layers keep theirs. *Keeps*: everything above, its widened channels starting
-   silent; the knowledge of the 2B comes by distillation, not inheritance. Not reached yet: the
-   2B's feed-forward width (6,144: the nights' own growth widens it a step at a time, `widen`) and
-   the hippocampus's recurrent width (`memory_dim`, no path yet).
-5. **`spark-max`**: width 2,048 -> 2,560 (`./hbp grow --to spark-max`), the teacher Qwen3.5-27B
-   on the 32 GB GPU PC, DINOv2-L. DeltaNet value heads 16 -> 32 have no path yet.
+   silent; the knowledge of the 2B comes by distillation, not inheritance. Its memory grows to
+   2,816 wide the next night (`memory_width`). The 2B's feed-forward width (6,144) the nights' own
+   growth widens a step at a time (`widen`).
+5. **`spark-max`**: width 2,048 -> 2,560, memory 2,816 -> 3,456, DeltaNet value heads 16 -> 32
+   (`./hbp grow --to spark-max`: one step a night each, each judged by the battery), the teacher
+   Qwen3.5-27B on the 32 GB GPU PC, DINOv2-L.
 6. **Beyond**: core shards (`./hbp add --roles core`) take workspace layers; rented GPUs take its
    training stretches with a teacher of their own (below); a width of 4,096 (the 9B's) is the same
    operation again.
@@ -256,10 +258,19 @@ order, chosen by `./hbp fit` and shown there (under the machine that runs it) an
 Machines section:
 
 1. the **teacher host** on a card (a GPU PC's), where fit placed one;
-2. else the **advisor's model on a card of the advisor's machine** with room for its layers beside
+2. else a **teacher host by night on the card the senses hold by day** (a card whose only part is
+   the senses' encoders, Turing or newer): once the day is relived the senses rest (every feature
+   host lets its encoders go and frees the card), and the teacher worker on that machine hosts the
+   largest of the family that card holds then, in 4-bit, through the distributed layer the feature
+   host already uses (an enrolled device with its own join code, TLS-PSK: no new network). In the
+   morning the life asks it to let the model go (`release_models`; idle for 15 minutes, it lets go
+   itself), then the senses come back, before the morning's battery and before it wakes. Beside
+   it the advisor's model keeps teaching as its limit allows (3 or 4 below): each step asks the
+   advisor where its limit allows, the host otherwise;
+3. else the **advisor's model on a card of the advisor's machine** with room for its layers beside
    what it holds by day and never a card the night's own training takes (llama.cpp with
    `--cpu-moe`: 3.3 GB of a card, its experts in RAM, mapped from the same file as the advisor's);
-3. else the **advisor's model on that machine's CPU**, with the advisor's threads (half the cores).
+4. else the **advisor's model on that machine's CPU**, with the advisor's threads (half the cores).
 
 It runs as the `night-teacher` service (`deploy/compose.yaml`: a second llama.cpp server on the
 advisor's GGUF, `--embeddings --pooling none`, pinned image, no tools, on the advisor's own
@@ -281,9 +292,12 @@ that costs a fifth of a step, at 18%. Each night's report (the research record, 
 Nights section) says how often it was asked, how often the limit held it back, and what it cost.
 
 **On the owner's machines** (`owner=cpu:128gb+1080+1070`, the laptop's 2060), `./hbp fit` places
-it on the PC's CPU, 6 threads: the 1080 trains, the 1070 is the night's too (the world rests), and
-no card of the PC has 3.3 GB free. The laptop's 2060 is idle at night but holds the senses' models
-(3.9 of 5.8 GB), and the life reaches model servers only on its own machine (open questions).
+**Qwen3.5-2B in 4-bit on the laptop's 2060 by night** (4.7 GB with a request, in the card's 5.8
+usable beside the resting host's CUDA context; the 4B needs 6.1 GB and does not fit), and beside
+it the advisor's model on the PC's CPU, 6 threads: the 1080 trains, the 1070 is the night's too
+(the world rests), and no card of the PC has 3.3 GB free. The laptop's teacher worker needs its
+own join code (`./hbp setup gpu --teacher-join CODE` on the laptop); `./hbp place teacher` and
+`./hbp place night-teacher` change either part.
 
 ## Upgraded senses without forgetting faces and voices
 
@@ -362,21 +376,24 @@ through `Brain.moment` on real moments, the brain rebuilt from its config identi
 widened, trained, its new channels learning, and the undo exact. On the battery the width is a
 function-preserving step like `deepen`.
 
-**Not covered yet**: the hippocampus's recurrent width (`memory_dim`) and the donor's hybrid
-layers' heads (their head size is the donor's), so spark-max's DeltaNet value heads (16 -> 32) and
-the presets' `memory_dim` are not reached by growth.
+**The last two dimensions** (`brain/growth/dimensions.py`, `tests/test_growing_up_dimensions.py`).
+*The memory's width* grows by the same operation, a reference brain at the wider memory giving
+every shape: the GRU's new units start at zero in every gate (so they stay zero), every map that
+writes memory gets zero rows, every map that reads it small random columns, a head's hidden width
+that follows the memory's gains silent units, a LayerNorm over it keeps its born statistics, and
+where memory is concatenated it is laid out by its segments (introspection [memory, workspace],
+affect [memory, appraisal], metacognition [memory, evidence, extra]). The life's carried memory is
+zero-padded where it is read. *The DeltaNet value heads*: each value head reads key head
+`i // (values / keys)`, so a value head added after each old one keeps every old head on its key
+head; a new head's value and gate rows are random, its convolution channels, beta and decay its
+neighbour's, its output columns zero. **Measured**: the map brain's memory 40 -> 168 and its value
+heads 4 -> 8 give the same `Brain.moment` outputs on real moments; made again from its config it
+is the same brain; a trainer grows with its slow copy and moments, trains, and gives it back
+exactly; the continuity battery keeps a wider memory with no drift; the owner's plan takes both
+steps (`memory_width`, `value_heads`) right after the width, and the living brain follows.
 
 ## Open questions for the owner
 
-1. **The hippocampus's width and spark-max's DeltaNet heads** have no growth path. Both can be
-   made function-preserving the same way (new units silent, read by small random columns); they
-   are the next growth operations if the being is to have every dimension of spark-max.
-2. **A GPU for the advisor's model at night.** On the owner's machines no card of the PC is free at
-   night (the 1080 and the 1070 both train), and the laptop's 2060 holds the senses' models (3.9 of
-   5.8 GB). Two ways to give it a card: unload the senses' encoders at bedtime (they are idle at
-   night) so the 2060 has room for a teacher; and reach a model server on another machine, which
-   the life's network does not allow today (the advisor's network has the life and itself alone).
-   The first is the smaller change; the second needs a decision on the house's network.
-3. **Version 1 participants agree again** before their next session (version 2 of the consent text
+1. **Version 1 participants agree again** before their next session (version 2 of the consent text
    adds voice clips and face crops, ticked apart). Nobody is registered yet if the being is born
    tomorrow; otherwise each needs `participants consent NAME --consent-version 2`.

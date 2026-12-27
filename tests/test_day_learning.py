@@ -650,3 +650,49 @@ def test_a_check_across_nights_allows_what_an_ordinary_day_changes(tmp_path):
     assert spanning["recall"] == nights["recall"] == battery.FLOOR        # no day changed it
     assert log.most_a_day()["choices"] == pytest.approx(0.006)
     assert any("an ordinary day: at most 0.006" in line for line in log.summary())
+
+
+# ------------------------------------------------------------------ its memory, planned and let go
+def test_by_night_it_rests_and_lets_its_tensors_go_and_the_morning_binds_them_again():
+    brain = _brain()
+    day = _trained(brain)
+    weights = {n: p.detach().clone() for n, p in brain.named_parameters()}
+    decision = day.night()
+    day.rest()
+    assert day.groups == {} and not day.predictions and not day.values and day.frozen
+    assert all(not r.rows for r in day.held.values()) and "night" in day.reasons
+    assert decision["kept"] and day.folded                         # what it kept stays, until saved
+    day.observe({})                                                # asleep: nothing is kept
+    assert not day.predictions and not day.due
+    for name, param in brain.named_parameters():
+        assert torch.equal(param, weights[name]), name             # the weights are the night's
+    day.morning(saved=True)
+    assert day.learning and not day.folded and set(day.groups) == {"cerebellum", "critic"}
+    assert all(size == 0.0 for size in day.size().values())
+
+
+def test_the_plans_count_it_by_its_groups_parameters():
+    import dataclasses as dc
+
+    from brain import day_learning
+    from brain.growth.budget import measure_config, planned_memory
+    from brain.hardware import life_plan
+
+    cfg = _cfg()
+    count = day_learning.parameters(_brain(cfg))
+    assert count == sum(p.numel() for ps in _brain(cfg).day_learning_groups().values() for p in ps) > 0
+    assert day_learning.state_bytes(count, "bf16") == 24 * count and day_learning.state_bytes(count, "fp32") == 20 * count
+    assert day_learning.buffer_bytes(cfg) == (32 + 512) * (2 * cfg.memory_dim + cfg.model_dim + 1) * 4
+    plan = life_plan(cfg)
+    assert plan["day_parameters"] == count
+    day_gb = day_learning.planned_bytes(cfg, count) / 1e9
+    assert plan["phases"]["day"]["parts"]["its day learner"] == pytest.approx(day_gb)
+    assert plan["phases"]["infancy"]["parts"]["its day learner"] == pytest.approx(day_gb)
+    assert plan["phases"]["night"]["parts"]["its day learner (resting)"] == pytest.approx(4 * count / 1e9)
+    memory = planned_memory("a card", 16 * 2**30, gpu=True, unified=False, neighbours={})
+    budget = measure_config(dc.replace(cfg, param_dtype="bf16"), memory=memory, life_copy=True)
+    assert budget.day_parameters == count
+    resting = [v for k, v in budget.resident.items() if k.startswith("the life's day learner, resting")]
+    assert resting == [4.0 * count]
+    assert not any(k.startswith("the life's day learner") for k in
+                   measure_config(cfg, memory=memory, life_copy=False).resident)

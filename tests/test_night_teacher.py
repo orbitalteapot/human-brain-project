@@ -94,12 +94,14 @@ ROOMY = "owner=cpu:128gb+1080ti+1070+1080+1080+1080+1080:12x2.7avx"
 def test_fit_places_it_on_a_card_with_room_first_else_the_advisors_cpu():
     from brain.growth import fit
 
-    owner, laptop = fit.parse_spec(OWNER), fit.parse_spec("laptop=2060")
-    placement = fit.place([owner, laptop])
-    # The 1080 trains, the 1070 is the night's too, the laptop's 2060 holds the senses: the CPU.
+    owner = fit.parse_spec(OWNER.replace("+1080+1070", "+1080+1070+1080"))
+    placement = fit.place([owner])
+    # The 1080 trains, the 1070 is the night's too, the other 1080 holds the senses (and cannot host a
+    # teacher: older than Turing): the CPU. (With the laptop's 2060, a teacher host by night there:
+    # tests/test_night_teacher_gpu.py.)
     assert placement.night_teacher == {"kind": "llama", "machine": "owner", "card": "cpu", "threads": 6,
                                        "why": placement.night_teacher["why"]}
-    lines = "\n".join(fit.placement_lines([owner, laptop], placement))
+    lines = "\n".join(fit.placement_lines([owner], placement))
     assert "by night, its teacher: the advisor's model on owner's CPU, 6 threads" in lines
     roomy = fit.parse_spec(ROOMY)
     placement = fit.place([roomy])

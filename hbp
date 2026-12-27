@@ -599,8 +599,10 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         # The hosts' join codes are files of their own (``write_joins``): only their digests here.
         "HBP_FEATURES_JOIN_DIGEST": join_digest(gpu.get("features_join")),
         "HBP_TEACHER_JOIN_DIGEST": join_digest(gpu.get("teacher_join")),
-        "HBP_TEACHER_ARGS": gpu.get("teacher_args") or (machines().teacher_args(gpu_card(cfg))
-                                                         if gpu.get("card") else ""),
+        "HBP_TEACHER_ARGS": gpu.get("teacher_args")
+        # A teacher by night on the card its senses hold by day (brain/night_teacher.py), as the plan says.
+        or placement_module().teacher_worker_args(cfg.get("placement") or {}, here_names(cfg))
+        or (machines().teacher_args(gpu_card(cfg)) if gpu.get("card") else ""),
         "HBP_ASR_ARGS": gpu.get("asr_args") or (machines().asr_args(gpu_card(cfg)) if gpu.get("card") else ""),
         "HBP_DEVICE": gpu.get("device") or ("cuda" if var == "gpu" else "cpu"),
         "HBP_LIBRARY": world.get("library") or "/nonexistent",
@@ -1752,14 +1754,21 @@ def night_teacher_settings(cfg: dict) -> Dict[str, object]:
 
 
 def night_teacher_env(cfg: dict) -> Dict[str, str]:
-    """The life's settings for its teacher by night (brain/night_teacher.py): where it is (the
-    advisor's model, its server on the advisor's network) and the limit ./hbp fit --measure set for
-    how much it may slow the night's training, or the owner's (spark setting night_teacher_limit)."""
+    """The life's settings for its teachers by night (brain/night_teacher.py): a teacher host by night
+    on the card its senses hold by day (asked through the distributed layer: any device hosting its
+    model) and that its senses rest for it; the advisor's model (its server on the advisor's network);
+    and the limit ./hbp fit --measure set for how much that may slow the night's training, or the
+    owner's (spark setting night_teacher_limit)."""
+    out: Dict[str, str] = {}
+    host = placement_module().night_host(cfg.get("placement") or {})
+    if host is not None and "spark" in roles_of(cfg):
+        out["HBP_NIGHT_TEACHER_HOST"] = f"remote:auto:{host['model']}"
+        out["HBP_NIGHT_SENSES_REST"] = "1"
     if not night_teacher_here(cfg):
-        return {}
+        return out
     plan = machines()
-    out = {"HBP_NIGHT_TEACHER": f"llama:http://night-teacher:{NIGHT_TEACHER_PORT}#"
-                                f"{plan.ADVISOR_DIR}/{plan.advisor_file()}"}
+    out["HBP_NIGHT_TEACHER"] = (f"llama:http://night-teacher:{NIGHT_TEACHER_PORT}#"
+                                f"{plan.ADVISOR_DIR}/{plan.advisor_file()}")
     limit = (cfg.get("spark") or {}).get("night_teacher_limit") or \
         ((cfg.get("placement") or {}).get("tuning") or {}).get("night_teacher_limit")
     if limit:

@@ -324,6 +324,12 @@ class Actor:
         if self.memory is None or self.memory.shape[0] != batch:
             self.memory = self.model.initial_memory(batch, device).to(cfg.torch_dtype)
             self.previous, self.felt, self.predicted = None, None, None
+        elif self.memory.shape[-1] < int(self.model.cfg.memory_dim):
+            # Its memory grew (brain/growth/dimensions.py): the carried state padded, a new stretch.
+            from ..interface.session import pad_memory
+
+            self.memory = pad_memory(self.memory, int(self.model.cfg.memory_dim))
+            self.previous, self.predicted = None, None
         age = torch.full((batch, 1), min(self.age_years / max(cfg.years, 1e-9), 1.0))
         felt = self.felt if self.felt is not None else \
             InteroceptiveState().to_tensor(batch, device, cfg.torch_dtype)

@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections import OrderedDict
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import torch
 
@@ -220,11 +220,36 @@ class HostFeatures:
         self.paused: Optional[float] = None
         self.pauses = 0
         self.memo = FrameMemo()
+        #: While the senses rest (``rest``): what the hosts served, and the fingerprints held.
+        self.resting: Optional[Tuple[Dict[str, dict], Dict[str, str]]] = None
 
     @property
     def specs(self) -> Dict[str, dict]:
         """The encoder specs the hosts are asked to serve."""
         return self.pool.specs
+
+    def rest(self) -> List[str]:
+        """Its senses rest (the being asleep, its day relived): every host lets its encoders go and
+        frees the card they held, for its teacher by night (``brain/night_teacher.py``), until
+        ``wake``. The fingerprints its senses were trained with are kept. Returns what stopped."""
+        if self.resting is not None:
+            return []
+        self.resting = (dict(self.pool.specs), dict(self.pool.reference))
+        stopped = self.respecify({})
+        self.log(f"[senses] resting for the night: the hosts let {', '.join(sorted(stopped)) or 'nothing'} go")
+        return stopped
+
+    def wake(self) -> List[str]:
+        """Its senses back (before it wakes): every host serves its encoders again, held to the
+        fingerprints they had. Returns what is served again."""
+        if self.resting is None:
+            return []
+        specs, reference = self.resting
+        self.resting = None
+        served = self.respecify(specs)
+        self.expect(reference, log=self.log)
+        self.log(f"[senses] awake: the hosts serve {', '.join(sorted(served)) or 'nothing'} again")
+        return served
 
     def available(self, modality: str) -> bool:
         """Whether a connected host serves ``modality`` now."""

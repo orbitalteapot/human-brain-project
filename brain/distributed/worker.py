@@ -331,6 +331,9 @@ class Worker:
                 # What the last request to each aux brain found (healthy or not).
                 extra["aux"] = self.aux.describe()
                 self.capabilities["aux"] = extra["aux"]
+            released = getattr(self.models, "release_idle", lambda: [])()
+            if released:
+                self.log(f"let go of {', '.join(released)}: no task asked for it lately")
             try:
                 connection.send("heartbeat", running=running,
                                 available=reason is None, reason=reason,

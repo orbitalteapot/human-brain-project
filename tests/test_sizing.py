@@ -85,7 +85,9 @@ def test_the_night_holds_the_living_brain_beside_its_trainer(plans):
 def test_without_the_8bit_optimizer_spark_donor_still_fits_and_spark_max_does_not():
     assert life_plan(new_life("spark-donor"), eight_bit=False)["fits"]
     bare = life_plan(new_life("spark-max"), eight_bit=False)
-    assert not bare["fits"] and bare["peak"][0].startswith("night")
+    # Its night and its infancy (where the day learner learns as by day) are both past the Spark.
+    assert not bare["fits"] and bare["peak"][0].startswith(("night", "infancy"))
+    assert bare["phases"]["night"]["total"] > 128 and bare["phases"]["infancy"]["total"] > 128
 
 
 def test_the_card_presets_fit_their_cards():

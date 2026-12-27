@@ -935,6 +935,9 @@ class Living:
         self.core = night_for(args, cfg, self.device, life_copy=True, batch=rows, checkpoint=args.checkpoint)
         self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=rows,
                                checkpoint=args.checkpoint)
+        if getattr(self.plan, "rows", 0):
+            rows = int(self.plan.rows)          # fewer rows a step fit tonight (brain/growth/frozen.py)
+        self._night_rows = rows
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
         trainer = None
@@ -1055,9 +1058,31 @@ class Living:
                 phases.update(waiting(f"tonight {self.plan.trains_words()}, and the accelerated days "
                                       f"train the whole brain", ["grow"]))
         # <<< life
+        # >>> night teacher: once the day is relived its senses rest, where the plan hosts a teacher by
+        # night on the card they hold (brain/night_teacher.py); they come back before it wakes (_woke)
+        features = getattr(self, "features", None)
+        if trainer is not None and features is not None:
+            from brain.night_teacher import rest_senses
+
+            def resting(run):
+                def phase(minutes):
+                    rest_senses(features)                # once: the hosts let their encoders go
+                    return run(minutes)
+                return phase
+            phases = {name: (run if name == "relive" else resting(run)) for name, run in phases.items()}
+        # <<< night teacher
         if self.research is not None:                                   # research
             phases = {name: self._recorded_phase(name, run) for name, run in phases.items()}
         return phases
+
+    def _wake_senses(self) -> None:
+        """Its senses back before it wakes (``brain/night_teacher.py``): the teacher host by night lets
+        its model go first, then the feature hosts serve its encoders again. Nothing if they did not rest."""
+        features = getattr(self, "features", None)
+        if features is not None:
+            from brain.night_teacher import wake_senses
+
+            wake_senses(features, getattr(self, "_night_teacher", None))
 
     # >>> research ------------------------------------------------------- the night
     def _night_begins(self):
@@ -1144,7 +1169,7 @@ class Living:
                        trained=getattr(report, "trained", "") or None,
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
                        # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
-                       teacher=governor.report() if (governor := getattr(self, "_night_teacher", None)) else None,
+                       teacher=tonight.report() if (tonight := getattr(self, "_night_teacher", None)) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -1196,6 +1221,7 @@ class Living:
         from brain.agency.night import remember_night
         from brain.checkpoint import load_compatible
 
+        self._wake_senses()                                             # night teacher: its senses back
         trainer = getattr(self, "trainer", None)
         core = getattr(self, "core", None)                              # core across machines
         if trainer is None:
@@ -1249,6 +1275,10 @@ class Living:
                                              stores=[getattr(self.session, "episodic", None)])
                     if grew:
                         print(f"[night] the living brain grew: {', '.join(grew)}")
+                        # What a moment carries to the next was made at the old shape: a new stretch.
+                        state = getattr(self.session, "state", None)
+                        if state is not None and hasattr(state, "sources"):
+                            state.sources = None
                     # <<< core
                 elif core is None or not core.across:
                     # >>> growth: a core that grew tonight gives the living brain its shape first
@@ -1259,6 +1289,10 @@ class Living:
                                   stores=[getattr(self.session, "episodic", None)])
                     if grew:
                         print(f"[night] the living brain grew: {', '.join(grew)}")
+                        # What a moment carries to the next was made at the old shape: a new stretch.
+                        state = getattr(self.session, "state", None)
+                        if state is not None and hasattr(state, "sources"):
+                            state.sources = None
                     # <<< growth
                     load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()
@@ -1346,6 +1380,7 @@ class Living:
             return
         with self.lock:
             self._day_decision = day.night()
+            day.rest()                          # its tensors let go: the night's trainer has the memory
         print(f"[night] day: {self._day_decision['summary']}")
 
     def _day_row(self) -> None:
@@ -1395,6 +1430,8 @@ class Living:
                 session.life.observe(obs)
         research, night_was = self.research, self.night.state          # research
         override = self.night.tick(obs)
+        if self.night.state != night_was and self.night.state in ("waking", "awake"):
+            self._wake_senses()             # night teacher: a night that ended without its morning too
         if research is not None and self.night.state != night_was:      # research
             self._night_moved(night_was, self.night.state)
         if research is not None:                                        # research: sessions
@@ -1777,7 +1814,8 @@ class Living:
         night = model is not self.model
         # By night its steps' rows (tuned by ./hbp fit --measure): the card that trains the language
         # head keeps room for that (brain/offload.py, head_training_bytes); by day nothing trains.
-        rows = max(int(getattr(self.args, "night_rows", 4) or 4), 1) if night else None
+        rows = max(int(getattr(self, "_night_rows", 0) or getattr(self.args, "night_rows", 4) or 4), 1) \
+            if night else None
         offload.retarget(compute.cards_of(self.compute, every_card=night), [], rows=rows)
         trainer = getattr(self, "trainer", None)
         if night and trainer is not None and trainer.model is model:

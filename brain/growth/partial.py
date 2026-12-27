@@ -17,9 +17,11 @@ across      the brain fits this Spark and the core shards that came: it trains a
 partial     only k of its L workspace layers can train beside the rest of the brain: those
             k train tonight, and the others are frozen for the whole night — their weights
             are there for every forward pass, but they get no gradients and their optimizer
-            moments are not on the device (``frozen.py`` keeps them, on disk)
-rest        not even one workspace layer can train beside what must stay resident:
-            nothing trains tonight, and it says why
+            moments are not on the device (``frozen.py`` keeps them, on disk). Where not one
+            fits beside its whole language, the language's layers take turns too
+rest        not one workspace or language layer can train beside what must stay resident,
+            even at one row a step (``frozen.fewer_rows``): nothing trains tonight, and it
+            says why
 ==========  ==============================================================================
 
 **What each part costs** (``Costs``, read from a ``budget.Budget``: the cost model growth
@@ -35,14 +37,18 @@ uses, at the bytes per parameter of the optimizer the trainer builds)::
        + L-k layers that are frozen     weights and slow copy only
 
 **What trains besides the workspace.** The rest of the brain — the readers, speech, memory,
-self, choosing, drives and the pathways between them — trains in full whenever anything
-trains. That is a choice, and these are its reasons: the night's text phases (consolidate,
-practice) train exactly those parts (a text step never passes through the workspace), so a
-night that froze them would barely train at all; they feed one another in every objective,
-with no stack of like layers that could take turns; and what outgrows a machine is the
-workspace — it is what grows (``ops.py``) — while the rest is the size the brain was born
-with. So when the rest of the brain and the frozen layers' weights leave no room for one
-workspace layer, the night rests: the brain is never trained in pieces smaller than that.
+self, choosing, drives and the pathways between them — trains in full whenever the machine
+holds it beside one workspace layer. The night's text phases (consolidate, practice) train
+exactly those parts (a text step never passes through the workspace), so a night that froze
+them would train less. But a brain must always train on the machine it lives on: where not
+one workspace layer fits beside the whole language (a grown workspace on one Spark, where its
+inherited speech and reading are most of what trains), the language's stacks of layers —
+speech's decoder, reading's encoder, the stacks of like layers outside the workspace
+(``budget.language_layers``) — take turns as the workspace's do, in a rotation of their own
+(``Costs.turns``: a workspace layer and a language layer in turn while they fit); the
+vocabulary, the heads and every region still train every night. Where even that does not fit
+at the night's rows a step, fewer rows are planned (``frozen.fewer_rows``). Only when not one
+layer fits at one row a step does the night rest.
 
 **Which layers.** By rotation (``rotation``): tonight's k layers follow on from where the
 last partial night stopped, wrapping round past the last layer, so over ``ceil(L / k)``
@@ -102,6 +108,12 @@ class Costs:
     device: str = ""
     optimizer: str = ""
     limited: bool = False
+    #: The language's stacks' layers (``budget.language_layers``: speech's decoder, reading's
+    #: encoder), and what one costs training and frozen (on average): part of ``rest`` while
+    #: they all train, taking turns too when not one workspace layer fits beside them (``turns``).
+    language: int = 0
+    language_trained: float = 0.0
+    language_frozen: float = 0.0
 
     def need(self, trained: int) -> float:
         """Bytes of training state when ``trained`` of the workspace's layers train and the
@@ -119,6 +131,41 @@ class Costs:
         """What must be there for anything to train: the rest of the brain training, and
         every workspace layer's weights and slow copy."""
         return self.need(0)
+
+    @property
+    def core(self) -> float:
+        """What trains whenever anything trains, the language's layers taking turns too: the rest
+        of the brain less its language stacks (the vocabulary, the heads, every region)."""
+        return max(self.rest - self.language * self.language_trained, 0.0)
+
+    def need_turns(self, trained: int, spoken: int) -> float:
+        """Bytes of training state when ``trained`` workspace layers and ``spoken`` of the language's
+        layers train, every other one frozen."""
+        trained = max(0, min(int(trained), self.layers))
+        spoken = max(0, min(int(spoken), self.language))
+        return (self.core + trained * self.trained_layer + (self.layers - trained) * self.frozen_layer
+                + spoken * self.language_trained + (self.language - spoken) * self.language_frozen)
+
+    def turns(self) -> Tuple[int, int]:
+        """When not one workspace layer can train beside the whole language: how many workspace
+        layers and how many of the language's layers can train, both taking turns, given one at a
+        time and in turn (a workspace layer first) while they fit. ``(0, 0)`` when not one does."""
+        if self.language <= 0 or self.need_turns(0, 0) > self.holds:
+            return (0, 0)
+        trained = spoken = 0
+        workspace_next = True
+        while trained < self.layers or spoken < self.language:
+            options = [w for w in ((True, False) if workspace_next else (False, True))
+                       if (trained < self.layers if w else spoken < self.language)]
+            for workspace in options:
+                more = (trained + 1, spoken) if workspace else (trained, spoken + 1)
+                if self.need_turns(*more) <= self.holds:
+                    trained, spoken = more
+                    break
+            else:
+                break
+            workspace_next = not workspace_next
+        return trained, spoken
 
     def trainable_layers(self) -> int:
         """How many workspace layers can train beside the rest of the brain: ``layers`` when
@@ -147,8 +194,16 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
     slack = 1.0 + float(getattr(budget, "slack", 0.0) or 0.0)
     per_layer = int(budget.per_layer) + int(getattr(budget, "paired_per_layer", 0) or 0)
     layers = int(getattr(budget, "layers", 0) or 0)
+    weight = float(getattr(budget, "weight_bytes", 2.0) or 2.0)
     trained = per_layer * float(budget.grown_bytes_per_parameter) * slack
-    frozen = per_layer * 2.0 * float(getattr(budget, "weight_bytes", 2.0) or 2.0) * slack
+    frozen = per_layer * 2.0 * weight * slack
+    # The language's layers: reading's mirrored by the slow copy (as a workspace layer), speech's not.
+    spoken = int(getattr(budget, "language_layers", 0) or 0)
+    mirrored = float(getattr(budget, "language_mirrored", 0) or 0)
+    plain = float(getattr(budget, "language_plain", 0) or 0)
+    grown = float(budget.grown_bytes_per_parameter)
+    language_trained = (mirrored * grown + plain * (grown - weight)) * slack / spoken if spoken else 0.0
+    language_frozen = (mirrored * 2.0 * weight + plain * weight) * slack / spoken if spoken else 0.0
     rest = max(float(budget.state) - layers * trained, 0.0)
     holds = float(budget.for_state)
     own = getattr(budget, "cap", None)
@@ -162,7 +217,8 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
         holds = min(holds, limit)
     return Costs(holds=max(holds, 0.0), rest=rest, trained_layer=trained, frozen_layer=frozen,
                  layers=layers, device=str(getattr(budget, "device", "")),
-                 optimizer=str(getattr(budget, "optimizer", "")), limited=limited)
+                 optimizer=str(getattr(budget, "optimizer", "")), limited=limited,
+                 language=spoken, language_trained=language_trained, language_frozen=language_frozen)
 
 
 # ------------------------------------------------------------------ which layers
@@ -211,7 +267,10 @@ class NightPlan:
     brain, none when it rests), how many it has (``total``), and why, in plain English
     (``reason``). ``need`` is what the whole brain's training state needs and ``holds``
     what the machine (or machines) hold for it, in bytes; ``start`` is where the rotation
-    stood."""
+    stood. Where the language's layers take turns too (``Costs.turns``), ``language`` are tonight's
+    (of ``language_total``, its rotation from ``language_start``); ``language_total`` 0: every one
+    trains. ``rows``: the rows a step the night trains at, where fewer than it asked for fit (0: as
+    asked)."""
 
     mode: str
     layers: Tuple[int, ...]
@@ -221,6 +280,10 @@ class NightPlan:
     holds: float = 0.0
     start: int = 0
     device: str = ""
+    language: Tuple[int, ...] = ()
+    language_total: int = 0
+    language_start: int = 0
+    rows: int = 0
 
     @property
     def trains(self) -> bool:
@@ -246,12 +309,32 @@ class NightPlan:
             return int(self.start)
         return (int(self.start) + len(self.layers)) % self.total
 
+    @property
+    def language_frozen(self) -> Tuple[int, ...]:
+        """The language's layers frozen tonight (none unless they take turns)."""
+        if not self.language_total:
+            return ()
+        mine = set(self.language)
+        return tuple(i for i in range(self.language_total) if i not in mine)
+
+    @property
+    def language_next(self) -> int:
+        """Where the language's rotation goes once tonight's training is saved."""
+        if self.mode != PARTIAL or not self.language_total:
+            return int(self.language_start)
+        return (int(self.language_start) + len(self.language)) % self.language_total
+
+    def _language_words(self) -> str:
+        return (f" and {len(self.language)} of its {self.language_total} language layers"
+                if self.language_total else "")
+
     def trains_words(self) -> str:
         """What trains tonight, in a few words: ``trains 3 of 8 workspace layers (layers
-        2..4)``, ``trains the whole brain``, ``rests``."""
+        2..4)`` (and how many of its language layers, when they take turns too), ``trains the
+        whole brain``, ``rests``."""
         if self.mode == PARTIAL:
             return (f"trains {len(self.layers)} of {self.total} workspace layers "
-                    f"({layer_words(self.layers)})")
+                    f"({layer_words(self.layers)}){self._language_words()}")
         return "rests" if self.mode == REST else "trains the whole brain"
 
     def line(self) -> str:
@@ -259,8 +342,8 @@ class NightPlan:
         next nights`` after a partial night, ``rested: <why>`` after a night that trained
         nothing, and nothing after a night that trained the whole brain."""
         if self.mode == PARTIAL:
-            return (f"trained {len(self.layers)} of {self.total} layers ({layer_words(self.layers)}); "
-                    f"the rest on the next nights")
+            return (f"trained {len(self.layers)} of {self.total} layers ({layer_words(self.layers)})"
+                    f"{self._language_words()}; the rest on the next nights")
         if self.mode == REST:
             return f"rested: {self.reason}"
         return ""
@@ -269,6 +352,7 @@ class NightPlan:
         """The plan, JSON-ready (``from_dict`` reads it back), with its report line."""
         out = asdict(self)
         out["layers"] = list(self.layers)
+        out["language"] = list(self.language)
         out["line"] = self.line()
         return out
 
@@ -278,6 +362,7 @@ class NightPlan:
         names = {f for f in cls.__dataclass_fields__}
         fields = {k: v for k, v in dict(data).items() if k in names}
         fields["layers"] = tuple(int(i) for i in fields.get("layers") or ())
+        fields["language"] = tuple(int(i) for i in fields.get("language") or ())
         return cls(**fields)
 
 
@@ -286,7 +371,7 @@ def _is_core(budget) -> bool:
     return hasattr(budget, "spark") and hasattr(budget, "stages_used")
 
 
-def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "") -> NightPlan:
+def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", language_start: int = 0) -> NightPlan:
     """How tonight trains, decided from ``budget`` measured at its start.
 
     ``budget`` is one of:
@@ -301,7 +386,9 @@ def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "") -> 
     On one machine: **whole** when the whole brain's training state fits; **partial** when
     some workspace layers can train beside the rest of the brain and every layer's weights
     and slow copy — as many as fit, chosen by ``rotation`` from ``start`` (``Rotation.start``
-    reads it beside the checkpoint); **rest** when not one can. ``absent`` says, in words,
+    reads it beside the checkpoint); else **partial** with the language's layers taking turns
+    too (``Costs.turns``: tonight's from ``language_start``, ``Rotation.language_next``), when
+    some workspace or language layers fit beside the rest; **rest** only when not one does. ``absent`` says, in words,
     what did not come tonight (``spark2 did not come``) and is told in the reason; ``where``
     names the machine in it (``this Spark`` across machines, ``this machine`` otherwise).
 
@@ -349,6 +436,18 @@ def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "") -> 
                   f"layers train ({layer_words(layers)}) beside the rest of the brain, and the "
                   f"other {total - count} stay as they are, frozen; they train on the next nights")
         return NightPlan(PARTIAL, layers, total, reason, **common)
+    trained, spoken = costs.turns()
+    if trained + spoken >= 1:
+        layers = rotation(start, trained, total)
+        speaking = rotation(language_start, spoken, costs.language)
+        reason = (f"its whole training state needs {_gb(costs.whole)} and {where} holds "
+                  f"{_gb(costs.holds)}{limit}{shards}; beside its whole language not one workspace layer "
+                  f"can train, so its language's layers take turns too: tonight {trained} of its {total} "
+                  f"workspace layers ({layer_words(layers)}) and {spoken} of its {costs.language} language "
+                  f"layers ({layer_words(speaking)}) train beside the rest of the brain, the others frozen; "
+                  f"they train on the next nights")
+        return NightPlan(PARTIAL, layers, total, reason, language=speaking, language_total=costs.language,
+                         language_start=int(language_start) % costs.language, **common)
     if costs.resident > costs.holds:
         inside = (f"the rest of the brain training and every workspace layer's weights and slow "
                   f"copy alone need {_gb(costs.resident)}")
@@ -399,6 +498,14 @@ class Rotation:
             following = 0
         return following % int(total) if int(total) > 0 else 0
 
+    def language_next(self) -> int:
+        """Where the language's rotation stands (``NightPlan.language_next``; ``plan_night`` wraps it
+        round its layers)."""
+        try:
+            return max(int(self.read().get("language_next", 0)), 0)
+        except (TypeError, ValueError):
+            return 0
+
     def saved(self, plan: NightPlan, when: Optional[float] = None) -> None:
         """A partial night's training was saved: the rotation moves on past its layers
         (``plan.next``), and the night is remembered. Any other plan changes nothing."""
@@ -409,6 +516,9 @@ class Rotation:
         history.append({"at": float(time.time() if when is None else when), "layers": list(plan.layers),
                         "total": int(plan.total)})
         data.update(next=int(plan.next), total=int(plan.total), nights=history)
+        if plan.language_total:
+            history[-1]["language"] = list(plan.language)
+            data.update(language_next=int(plan.language_next), language_total=int(plan.language_total))
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_name(self.path.name + ".tmp")

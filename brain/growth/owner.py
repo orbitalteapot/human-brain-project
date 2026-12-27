@@ -102,6 +102,8 @@ class Shape:
     grid: int = 0               # borrowed vision's scene grid, tokens a side (0: no such sight)
     width: int = 0              # the residual width, model_dim (0: not planned)
     self_layers: int = 0        # the self cortex's depth (0: not planned)
+    memory_width: int = 0       # the memory's width, memory_dim (0: not planned)
+    value_heads: int = 0        # the DeltaNet layers' value heads (0: not planned, or none)
 
     def at_least(self, other: "Shape") -> "Shape":
         """The larger of the two in every dimension: a plan's target never
@@ -109,7 +111,8 @@ class Shape:
         return Shape(max(self.layers, other.layers), max(self.hidden, other.hidden),
                      max(self.capacity, other.capacity), max(self.parameters, other.parameters),
                      max(self.grid, other.grid), max(self.width, other.width),
-                     max(self.self_layers, other.self_layers))
+                     max(self.self_layers, other.self_layers), max(self.memory_width, other.memory_width),
+                     max(self.value_heads, other.value_heads))
 
     def describe(self) -> str:
         """The shape in words for the owner."""
@@ -118,7 +121,9 @@ class Shape:
                 + (f", scene grid {self.grid}x{self.grid}" if self.grid else "")
                 + (f", width {self.width}" if self.width else "")
                 + (f", a self cortex of {self.self_layers} layers" if self.self_layers else "")
-                + (f", {self.parameters / 1e9:.2f}B trainable" if self.parameters else ""))
+                + (f", {self.parameters / 1e9:.2f}B trainable" if self.parameters else "")
+                + (f", a memory {self.memory_width} wide" if self.memory_width else "")
+                + (f", {self.value_heads} DeltaNet value heads" if self.value_heads else ""))
 
 
 def _grid(cfg) -> int:
@@ -134,7 +139,7 @@ def shape_of(cfg, budget: Budget) -> Shape:
     hidden = int(getattr(budget, "hidden", 0) or 0) or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) \
         or ops.default_hidden(cfg.model_dim)
     return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable,
-                 _grid(cfg), int(cfg.model_dim), _self_layers(cfg))
+                 _grid(cfg), int(cfg.model_dim), _self_layers(cfg), int(cfg.memory_dim), _value_heads(cfg))
 
 
 def _self_layers(cfg) -> int:
@@ -152,7 +157,26 @@ def preset_shape(name: str, cfg) -> Shape:
         raise ops.Refused(f"no preset {name!r}")
     want = apply_preset(Config(), name)
     return Shape(int(want.transformer_layers), 0, int(want.episodic_capacity), 0, 0,
-                 int(want.model_dim), _self_layers(want))
+                 int(want.model_dim), _self_layers(want), int(want.memory_dim), _value_heads(want, sized=True))
+
+
+def _value_heads(cfg, sized: bool = False) -> int:
+    """The DeltaNet layers' value heads of ``cfg``'s donor (``sized``: a preset's, counted from its
+    donor's recorded shape where it is not here), 0 without a donor's hybrid layers."""
+    from . import dimensions
+
+    if sized and not (getattr(cfg, "donor_shape", "") or "").strip():
+        from ..hardware import sized as counted
+
+        try:
+            with counted(cfg) as (cfg, _):
+                return dimensions.value_heads(cfg)[1]
+        except (dimensions.Refused, Exception):  # noqa: BLE001 — a preset without a donor
+            return 0
+    try:
+        return dimensions.value_heads(cfg)[1]
+    except dimensions.Refused:
+        return 0
 
 
 def sight_offer(cfg, budget) -> Dict[str, object]:
@@ -273,6 +297,10 @@ def steps_between(now: Shape, target: Shape) -> List[str]:
     out: List[str] = []
     if target.width and target.width > now.width:
         out.append("width")             # first: what grows after it grows at the new width
+    if target.memory_width and target.memory_width > now.memory_width:
+        out.append("memory_width")      # the memory's width (dimensions.py)
+    if now.value_heads and target.value_heads > now.value_heads:
+        out.append("value_heads")       # the DeltaNet layers' value heads (dimensions.py)
     if now.grid and target.grid > now.grid:
         out.append("sharpen")
     capacity = now.capacity
@@ -414,7 +442,7 @@ def _current(trainer) -> Shape:
         self_layers = 0
     return Shape(ops.layer_count(trainer.model), hidden, int(trainer.cfg.episodic_capacity),
                  sum(p.numel() for p in trainer._trainable), _grid(trainer.cfg), int(trainer.cfg.model_dim),
-                 self_layers)
+                 self_layers, int(trainer.cfg.memory_dim), _value_heads(trainer.cfg))
 
 
 def _take(trainer, kind: str, now: "Shape", target: "Shape", plan: "OwnerPlan", budget, stores,
@@ -434,6 +462,12 @@ def _take(trainer, kind: str, now: "Shape", target: "Shape", plan: "OwnerPlan", 
         return width.widen(trainer, int(target.width), budget=budget, stores=stores, seed=len(plan.done))
     if kind == "deepen_self":
         return ops.deepen(trainer, budget, part="self")
+    if kind in ("memory_width", "value_heads"):
+        from . import dimensions
+
+        if kind == "memory_width":
+            return dimensions.widen_memory(trainer, int(target.memory_width), budget=budget, seed=len(plan.done))
+        return dimensions.more_value_heads(trainer, int(target.value_heads), budget=budget, seed=len(plan.done))
     return ops.deepen(trainer, budget)
 
 
@@ -464,7 +498,8 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
     for _ in range(max(int(plan.per_night), 1)):
         now = _current(trainer)
         steps = steps_between(Shape(now.layers, now.hidden, now.capacity, grid=now.grid, width=now.width,
-                                    self_layers=now.self_layers), target)
+                                    self_layers=now.self_layers, memory_width=now.memory_width,
+                                    value_heads=now.value_heads), target)
         if not steps:
             plan.status = "reached"
             break

@@ -221,9 +221,10 @@ def roles(model: nn.Module) -> Dict[str, str]:
 
 
 def grow_module(module: nn.Module, reference: nn.Module, path: str, dim: int, width: int, seed: int,
-                ratio: float, role: str = "") -> List[Changed]:
+                ratio: float, role: str = "", layouts: Optional[Dict[str, Dict[int, Tuple]]] = None) -> List[Changed]:
     """Grow ``module``'s own tensors to ``reference``'s shapes (the module the wider config makes,
-    on the meta device), and its size attributes to ``reference``'s; returns what changed."""
+    on the meta device), and its size attributes to ``reference``'s; returns what changed.
+    ``layouts``: the concatenations of the dimension that grows (``LAYOUTS`` for the width)."""
     from ..nn import GrownLayerNorm, RMSNorm, ZeroCenteredRMSNorm
 
     changed: List[Changed] = []
@@ -237,7 +238,8 @@ def grow_module(module: nn.Module, reference: nn.Module, path: str, dim: int, wi
             if tuple(tensor.shape) == shape:
                 continue
             full = f"{path}.{name}" if path else name
-            layouts = next((v for k, v in LAYOUTS.items() if full.endswith(k)), None)
+            layouts_here = next((v for k, v in (LAYOUTS if layouts is None else layouts).items()
+                                 if full.endswith(k)), None)
             data = tensor.detach()
             restore = None
             fill = 0.0
@@ -257,7 +259,7 @@ def grow_module(module: nn.Module, reference: nn.Module, path: str, dim: int, wi
                 NORMS.setdefault("layer", {})[full.rsplit(".", 1)[0]] = int(getattr(module, "born", tensor.shape[-1]))
             elif name == "slot_log_sigma":
                 fill = -30.0                   # no noise in channels that must stay zero
-            grown, runs = place(data, shape, dim, width, fill, layouts)
+            grown, runs = place(data, shape, dim, width, fill, layouts_here)
             masks = new_mask(shape, runs, grown.device)
             generator = _generator(full, seed)
             heads = role == "heads" and name in ("weight", "in_proj_weight")
@@ -325,8 +327,9 @@ def _swiglu_down(module, path) -> bool:
 
 
 def grow_tree(model: nn.Module, reference: nn.Module, dim: int, width: int, seed: int = 0,
-              prefix: str = "") -> List[Changed]:
-    """Every module of ``model`` grown to its counterpart in ``reference`` (by name)."""
+              prefix: str = "", layouts: Optional[Dict[str, Dict[int, Tuple]]] = None) -> List[Changed]:
+    """Every module of ``model`` grown to its counterpart in ``reference`` (by name), the dimension
+    ``dim`` -> ``width`` laid out by ``layouts`` where it is concatenated (``LAYOUTS``: the width's)."""
     ratio = dim / width
     references = dict(reference.named_modules())
     parts = roles(model)
@@ -336,7 +339,7 @@ def grow_tree(model: nn.Module, reference: nn.Module, dim: int, width: int, seed
         if other is None:
             continue
         full = ".".join(p for p in (prefix.rstrip("."), path) if p)
-        changed += grow_module(module, other, full, dim, width, seed, ratio, parts.get(path, ""))
+        changed += grow_module(module, other, full, dim, width, seed, ratio, parts.get(path, ""), layouts)
     return changed
 
 
@@ -512,10 +515,11 @@ def configs_of(model: nn.Module, cfg) -> List[object]:
     return found
 
 
-def set_fields(configs: Sequence[object], source) -> None:
-    """``FIELDS`` of each config set to ``source``'s, in place (the modules see them at once)."""
+def set_fields(configs: Sequence[object], source, fields: Sequence[str] = FIELDS) -> None:
+    """``fields`` (the width's ``FIELDS``) of each config set to ``source``'s, in place (the modules
+    see them at once)."""
     for held in configs:
-        for field in FIELDS:
+        for field in fields:
             setattr(held, field, getattr(source, field))
 
 

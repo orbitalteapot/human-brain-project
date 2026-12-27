@@ -89,6 +89,8 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 NIGHT_KINDS = ("host", "llama", "")
 #: The night teacher's service, beside the advisor (deploy/compose.yaml).
 NIGHT_SERVICE = "night-teacher"
+#: A model's name as a plan holds it (``Qwen/Qwen3.5-2B``).
+MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 MAX_CARDS = 16
 
 
@@ -201,6 +203,10 @@ def check(plan: object) -> List[str]:
         elif teacher.get("threads") is not None and not (isinstance(teacher["threads"], int)
                                                          and 0 < teacher["threads"] <= 256):
             out.append("night_teacher: threads is a whole number of threads (1 or more)")
+        elif teacher.get("model") is not None and not MODEL.match(str(teacher["model"])):
+            out.append("night_teacher: model is a model's name (owner/name)")
+        elif teacher.get("beside") is not None and check({"roles": {}, "night_teacher": teacher["beside"]}):
+            out.extend(f"night_teacher beside: {w}" for w in check({"roles": {}, "night_teacher": teacher["beside"]}))
     return out
 
 
@@ -435,7 +441,16 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     night = placement.get("night_teacher") or {}
     if night.get("kind") in NIGHT_KINDS:
         # Its teacher by night (brain/night_teacher.py), a GPU first: on by default where it is placed.
-        plan["night_teacher"] = {k: night[k] for k in ("kind", "machine", "card", "threads") if night.get(k) is not None}
+        kept = ("kind", "machine", "card", "threads", "model", "quantize", "night_only")
+        plan["night_teacher"] = {k: night[k] for k in kept if night.get(k) is not None}
+        beside = night.get("beside") or {}
+        if beside.get("kind") == "llama":
+            plan["night_teacher"]["beside"] = {k: beside[k] for k in kept if beside.get(k) is not None}
+        if night.get("night_only") and roles.get("teacher") is None and night.get("machine"):
+            # The teacher worker by night on the card the senses hold by day.
+            roles["teacher"] = {"machine": str(night["machine"]), "card": str(night.get("card", "0")),
+                                "image": image(str(night["machine"]), str(night.get("card", "0"))),
+                                "night_only": True}
     tuned = result.get("tuning") or {}
     if tuned:
         # What ./hbp fit --measure found learns the most a second on the path chosen, and how much the
@@ -457,6 +472,7 @@ def set_night_teacher(plan: dict, machine: Optional[dict], card: Optional[int], 
     if machine is None:
         new["night_teacher"] = {"off": True}
         return new
+    current = plan.get("night_teacher") or {}
     if not advisor_machine:
         raise PlanError("the night teacher is the advisor's model, and no advisor is placed (./hbp place advisor ...)")
     if machine.get("name") != advisor_machine:
@@ -466,17 +482,56 @@ def set_night_teacher(plan: dict, machine: Optional[dict], card: Optional[int], 
     if why:
         raise PlanError(f"the night teacher cannot run on {target_words({'machine': machine['name'], 'card': card_word(card)})}: {why}")
     threads = int(((entries(plan).get("advisor") or {}).get("threads")) or 2)
-    new["night_teacher"] = {"kind": "llama", "machine": str(machine["name"]), "card": card_word(card), "threads": threads}
+    llama = {"kind": "llama", "machine": str(machine["name"]), "card": card_word(card), "threads": threads}
+    if current.get("kind") == "host" and current.get("night_only"):
+        new["night_teacher"] = dict(current, beside=llama)      # beside the teacher host by night
+    else:
+        new["night_teacher"] = llama
     return new
 
 
 def night_teacher_here(plan: dict, names: Set[str]) -> Optional[dict]:
-    """The night teacher's entry where the plan runs it on this machine as the advisor's model
-    (``kind`` llama), else None."""
+    """The night teacher's entry where the plan runs the advisor's model as its teacher by night on
+    this machine (``kind`` llama, or ``beside`` a teacher host by night), else None."""
     entry = plan.get("night_teacher") or {}
-    if entry.get("off") or entry.get("kind") != "llama" or entry.get("machine") not in names:
+    if entry.get("off"):
+        return None
+    if entry.get("kind") == "host":
+        entry = entry.get("beside") or {}
+    if entry.get("kind") != "llama" or entry.get("machine") not in names:
         return None
     return entry
+
+
+def night_host(plan: dict) -> Optional[dict]:
+    """The plan's teacher host by night (on a card whose senses rest then: ``brain/night_teacher.py``),
+    else None."""
+    entry = plan.get("night_teacher") or {}
+    if entry.get("off") or entry.get("kind") != "host" or not entry.get("night_only") or not entry.get("model"):
+        return None
+    return entry
+
+
+def teacher_worker_args(plan: dict, names: Set[str]) -> str:
+    """The teacher worker's options where the plan hosts a teacher by night on this machine
+    (deploy/container/entry.sh, ``HBP_TEACHER_ARGS``): its model on the card, let go when idle; "" else."""
+    entry = night_host(plan)
+    if entry is None or entry.get("machine") not in names:
+        return ""
+    return f"--gpu --models {entry['model']} --cpu 0.5 --release-after {_night_teacher().RELEASE_AFTER}"
+
+
+def _night_teacher():
+    """``brain/night_teacher.py`` (standard library at import), loaded as ``_plans`` loads machines."""
+    try:
+        from . import night_teacher
+    except ImportError:                       # ./hbp loads this file on its own
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("night_teacher", Path(__file__).with_name("night_teacher.py"))
+        night_teacher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(night_teacher)
+    return night_teacher
 
 
 # ------------------------------------------------------------------ changing it, one part at a time

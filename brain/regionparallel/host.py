@@ -450,8 +450,14 @@ class RegionHost:
         # An encoder no longer asked for (a grown scene grid's coarser one) is let go: two
         # copies of DINOv2 would hold the card twice.
         wanted = {key(spec) for spec in (header.get("encoders") or {}).values()}
-        for stale in [k for k in self._built if k not in wanted]:
-            del self._built[stale]
+        stale = [k for k in self._built if k not in wanted]
+        for old in stale:
+            del self._built[old]
+        if stale and self.device.type == "cuda":
+            # Let go of the card too (the senses resting at night: its teacher by night takes it).
+            torch.cuda.empty_cache()
+        if not wanted and stale:
+            self.log("region host: its encoders let go (its senses rest); the card is free until they are asked for")
         if self._feature_reader is None and not header.get("raw_only"):
             # >>> speaker: an encoder of raw input only (the speaker model) reads no
             # corpus, so a host without one still serves it. A coordinator that sends raw

@@ -114,7 +114,7 @@ def test_the_distributed_layer_imports_only_the_standard_library_and_itself():
 
 def test_no_task_kind_runs_supplied_code_or_commands():
     assert set(tasks.KINDS) == {"transcode", "vocab_count", "teacher_targets", "generate",
-                                "complete"}
+                                "complete", "release_models"}
     for name, kind in tasks.KINDS.items():
         assert not set(name.split("_")) & tasks.FORBIDDEN_WORDS
         source = inspect.getsource(kind.handler)

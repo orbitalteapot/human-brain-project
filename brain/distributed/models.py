@@ -140,16 +140,24 @@ def load_model(name: str, quantize: str, device: str) -> Hosted:
 
 class ModelHost:
     """The worker's models, by (name, quantization, placement), least recently used
-    first out once more than ``capacity`` are held."""
+    first out once more than ``capacity`` are held. ``idle_release`` seconds after the last
+    task asked for one (0: never) they are all let go (``release_idle``): a teacher hosted by
+    night on a card the senses hold by day frees it in the morning even if nobody says so;
+    the life says so first (``release``, the ``release_models`` task)."""
 
     def __init__(self, capacity: int = 2,
-                 loader: Optional[Callable[[str, str, str], Hosted]] = None):
+                 loader: Optional[Callable[[str, str, str], Hosted]] = None,
+                 idle_release: float = 0.0, clock: Callable[[], float] = time.monotonic):
         if capacity < 1:
             raise ValueError("capacity must be at least 1")
         self.capacity = capacity
         self._loader = loader or load_model
         self._models: "OrderedDict[Tuple[str, str, str], Hosted]" = OrderedDict()
         self._lock = threading.Lock()
+        self.idle_release = max(float(idle_release or 0.0), 0.0)
+        self.clock = clock
+        self.last_used = clock()
+        self.releases = 0
         #: Per model being asked for: its gate (one load at a time) and how many asks hold
         #: or wait on it. Dropped when the last of them is done, loaded or failed.
         self._loading: Dict[Tuple[str, str, str], list] = {}
@@ -174,6 +182,7 @@ class ModelHost:
         no ask holds or waits on it."""
         key = (name, quantize, device)
         with self._lock:
+            self.last_used = self.clock()
             found = self._models.get(key)
             if found is not None:
                 self._models.move_to_end(key)
@@ -198,6 +207,30 @@ class ModelHost:
                 gate[1] -= 1
                 if gate[1] == 0 and self._loading.get(key) is gate:
                     del self._loading[key]
+
+    def release(self) -> List[str]:
+        """Let every model go, and the card's memory with them (the morning: the senses take the
+        card back). Returns their names. A model asked for again is loaded again."""
+        with self._lock:
+            names = [key[0] for key in self._models]
+            self._models.clear()
+            if names:
+                self.releases += 1
+        if names and "torch" in sys.modules:
+            import gc
+
+            gc.collect()
+            torch = sys.modules["torch"]
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        return names
+
+    def release_idle(self) -> List[str]:
+        """``release`` when no task has asked for a model for ``idle_release`` seconds."""
+        with self._lock:
+            due = bool(self.idle_release and self._models and not self._loading
+                       and self.clock() - self.last_used >= self.idle_release)
+        return self.release() if due else []
 
 
 # --------------------------------------------------------------- wire format

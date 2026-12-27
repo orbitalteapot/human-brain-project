@@ -59,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.58B, Qwen3.5-0.8B's layers, its self cortex 12 of them) | yes, as a 0.8B model does | 3.4 s a moment (3.45 with the self cortex, counted) | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.17-0.21 s: about real time** | whole: ~10,800-13,400 windows offloaded, ~780-1,560 on the CPU |
-| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | its nights rest in 128 GB: with its self cortex (0.9B more) not one workspace layer and the self-cortex layer paired with it fits beside the rest of the brain by night; with 144 GB, 6 of its 16 a night in turn (with the senses on the laptop, its advisor not beside it): `./hbp fit` says how many |
+| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | in 128 GB with its advisor whole beside it, its nights rest: not one layer fits, even with its language's layers taking turns at one row a step; without the advisor beside it, 6 of its 16 workspace layers and 5 of its 28 language layers a night in turn; with 144 GB and the advisor, 2 and 3 (the senses on the laptop): `./hbp fit` says how many |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -107,8 +107,8 @@ stream. The infancy is where a rented GPU pays most: ten times the 1080's.
 **Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
 day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
 time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B
-model), at a third of real time, but in 128 GB its nights rest (with 144 GB they train part of
-its workspace, and of its self cortex, in turn). **A donor
+model), at a third of real time, but in 128 GB beside its advisor its nights rest (with 144 GB
+they train part of its workspace and self cortex, and of its language, in turn). **A donor
 is chosen once, at birth**: a living brain can grow (`./hbp grow`, as RAM allows: `./hbp fit`
 says what 256 GB would hold) but it keeps the donor it was born with. Choose before step 6.
 
@@ -123,13 +123,15 @@ keeps its days' frames compressed. A 4 h night relives part of a day (the table)
 kept for later nights and trips.
 
 **The PC's 128 GB, all of it together** (`./hbp fit`'s count, `small-donor`, the senses on the
-laptop): by day **67.6 GB**: the brain (~45 GB with its daily battery's fork and a moment's
-working memory), the speech recogniser (3.7 GB) and the household's models (3.4 GB) on the CPU,
-the containers and the world's process, and the advisor (22.4 GB); by night **95.7 GB**, the
-whole brain training with the advisor whole beside it: its weights (mapped from its file) stay
-resident by night too, for the being consults it at night as well. Without the laptop: 75.0 and
-103.0 GB. (Its self cortex, [brain-anatomy.md](brain-anatomy.md), is 2.0 GB of that by day and
-5.0 GB by night: 65.6, 90.7, 73.0 and 98.0 GB before it.)
+laptop): by day **68.1 GB**: the brain (~45 GB with its daily battery's fork and a moment's
+working memory), its day learner (0.4 GB: what learns by day, `brain/day_learning.py`,
+its float32 state and buffers), the speech recogniser (3.7 GB) and the household's models
+(3.4 GB) on the CPU, the containers and the world's process, and the advisor (22.4 GB); by night
+**96.2 GB**, the whole brain training with the advisor whole beside it: its weights (mapped from
+its file) stay resident by night too, for the being consults it at night as well. The day learner
+rests by night, holding at most the day's change it kept (0.1 GB) until the night's checkpoint
+holds it. Without the laptop: 75.5 and 103.6 GB. (Its self cortex,
+[brain-anatomy.md](brain-anatomy.md), is 2.0 GB of that by day and 5.0 GB by night.)
 
 ## 0. Before tomorrow: the machines' software
 
@@ -357,7 +359,7 @@ there is deleted when it is home.
 | the world's eyes are black, or `Using Device: llvmpipe` in `./hbp logs world` | the world's card has no graphics: its line in `compose.cards.yaml` must ask for `graphics` (./hbp writes it); `nvidia-smi` on the host must show the 1070 |
 | `CUDA out of memory` in `./hbp logs life` | nothing else may run on card 0 (the offload sizes what it keeps resident from the card's free memory when the life starts): `./hbp down && ./hbp up` |
 | the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep` (it prints no join code: those are redacted, and kept in `~/.config/hbp/joins`, a file for each host); `placement.json`'s `"pace": "lockstep"` |
-| its nights "rest" | not one workspace layer fits beside the rest in RAM: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
+| its nights "rest" | not one workspace or language layer fits beside the rest in RAM, even at one row a step: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
 | the speech recogniser takes too long | it is on the CPU: give it a card (the laptop's 2060 has no room beside the senses; a second laptop, or a trip) |
 | `./hbp check`: "advisor's model" red | `./hbp fetch` makes it (it says why a step failed: the disk, the download, the sample); its server waits for it meanwhile, and the being finds it unavailable |
 | the advisor's answers take long, or "did not answer" | `./hbp fit --measure` times it; its `"threads"` in `placement.json` (role `advisor`), then `./hbp up` ([advisor.md](advisor.md#where-it-runs-and-how-to-move-it)) |

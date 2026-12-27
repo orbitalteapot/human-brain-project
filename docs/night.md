@@ -274,8 +274,10 @@ which wait at it all day; the budget across the machines is measured from those 
 * **Part of it, on the Spark alone**, when even the shards that came cannot hold the brain
   but some of its workspace layers can train on the Spark beside the rest of it: those train
   tonight and the others are frozen, and the next nights train them in turn (below, "A brain
-  larger than its machines"). The shards that came are let go; nothing grows tonight.
-* **It waits**, when not even that: nothing trains tonight, each training phase says why
+  larger than its machines"); where not one fits beside its whole language, the language's
+  layers take turns too. The shards that came are let go; nothing grows tonight.
+* **It waits**, only when not one workspace or language layer fits even at one row a step:
+  nothing trains tonight, each training phase says why
   (`waits: its training state needs …; not one workspace layer can train …; spark2 did not
   come: nothing trains tonight`), and the research record has a `core` night row with the
   decision, the shards that came and the cut (and `plan`, below). The diary is still written.
@@ -354,14 +356,18 @@ Adam step count where it stopped: a layer's state is never reset by having been 
 slow copy keeps following it, as every night (towards weights that do not move).
 
 **What trains besides the workspace.** The rest of the brain — the readers, speech, memory,
-self, choosing, drives and the pathways between them — trains in full on a partial night.
-That is a choice: the night's text phases (consolidate, practice) train exactly those parts
-(a text step never passes through the workspace), so freezing them would leave a night that
-barely trains; they feed one another in every objective, with no stack of like layers that
-could take turns; and what outgrows a machine is the workspace, which is what grows, while
-the rest is the size the brain was born with. So when the rest of the brain and every layer's
-weights leave no room for one workspace layer to train, the night rests: the brain is never
-trained in pieces smaller than that.
+self, choosing, drives and the pathways between them — trains in full on a partial night
+whenever one workspace layer fits beside it: the night's text phases (consolidate, practice)
+train exactly those parts (a text step never passes through the workspace). But a brain
+always trains on the machine it lives on. Where not one workspace layer fits beside its whole
+language (a grown workspace on one Spark, or spark-donor in a 128 GB PC, where its inherited
+speech and reading are most of what trains), the language's stacks of like layers (speech's
+decoder, reading's encoder) take turns as well, in a rotation of their own kept beside the
+rotation of the workspace's (`language_next`): a workspace layer and a language layer in turn
+while they fit, the vocabulary, the heads and every region training every night. Where even
+that does not fit at the night's rows a step, the night plans fewer rows (down to one; the
+plan says so, and the night trains at them). Only when not one layer fits at one row does
+the night rest.
 
 **Growth waits** on a night that cannot train the whole brain: it does not fit, so it has no
 room to grow into. The tune phase's budget counts the whole brain (its room is none) and says

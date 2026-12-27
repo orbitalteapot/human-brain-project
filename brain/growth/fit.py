@@ -635,7 +635,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     if "people" not in placed:
         out.phones.append("people")            # on the phones, as before a card older than Turing serves them
     advisor_place(core, out)
-    night_teacher_place(core, out)
+    night_teacher_place(core, out, machines=counted)
     for m in pcs:
         hosts = [HOSTS[r] for r in out.roles.get(m.name, []) if r in HOSTS]
         world = "world" in out.roles.get(m.name, [])
@@ -749,7 +749,7 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         if len(out.brain_night) > 1:
             out.notes.append("by night and in its infancy (every being asleep, the world drawing nothing) the brain "
                              "takes the world's card too: its layers split across both (brain/offload.py)")
-    night_teacher_place(core, out, taken)
+    night_teacher_place(core, out, taken, machines=counted)
     for machine in counted:
         if machine is not core and not out.roles.get(machine.name):
             out.roles[machine.name] = []
@@ -836,12 +836,47 @@ def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str,
     out.advisor = entry
 
 
-def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None) -> None:
+def resting_cards(machines: Sequence[Machine], out: Placement) -> List[Dict[str, object]]:
+    """The cards free at night for a teacher host: a card whose parts are the senses' encoders alone
+    (``night_teacher.RESTING``: their host lets them go once the day is relived), of a GPU PC, never
+    one the night's own training takes, able to run the teacher (Turing or newer); each with the
+    largest of the family it holds then in 4-bit beside the resting host's CUDA context
+    (``teachers.largest_teacher``), when that is larger than the 0.8B a small brain is born from."""
+    from .. import night_teacher, teachers
+
+    out_cards: List[Dict[str, object]] = []
+    for m in machines:
+        if m.kind != "gpu" or not m.counted:
+            continue
+        by_card = dict(out.cards.get(m.name) or {})
+        if not by_card and m.cards and len(m.cards) == 1 and m.name in out.roles:
+            by_card = {"0": [r for r in out.roles[m.name] if r != "gateway"]}      # the card path
+        for index, parts in by_card.items():
+            key = f"{m.name}:{index}"
+            if not parts or not set(parts) <= set(night_teacher.RESTING) or key in (out.brain_night or []) \
+                    or key == out.brain_card or not str(index).isdigit() or int(index) >= len(m.cards):
+                continue
+            card = m.cards[int(index)]
+            if plans.refusal("teacher", card.capability):
+                continue
+            member = teachers.largest_teacher(card.memory / GB, plans.CUDA_CONTEXT_GB, "4bit",
+                                              headroom=plans.CARD_HEADROOM)
+            if member is None or member.parameters <= 1e9:
+                continue
+            out_cards.append({"machine": m.name, "index": int(index), "model": member.name,
+                              "gb": round(teachers.resident_gb(member, "4bit"), 1)})
+    return out_cards
+
+
+def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None,
+                        machines: Sequence[Machine] = ()) -> None:
     """Its teacher by night (``brain/night_teacher.py``), into ``out``, the owner's way: a GPU first.
-    The teacher host where a card was given it; else the advisor's model on a card of the advisor's
-    machine with room for its layers beside what it holds (``taken``: never a card the night's own
-    training takes, ``brain_card`` and ``brain_night``), its experts in RAM beside the advisor's own;
-    else that machine's CPU, with the advisor's threads. Never on a trip (the trip's own teacher)."""
+    The teacher host where a card was given it; else a teacher host by night on a card whose senses
+    rest then (``resting_cards``: the largest of the family it holds), the advisor's model beside it;
+    else the advisor's model on a card of the advisor's machine with room for its layers beside what
+    it holds (``taken``: never a card the night's own training takes, ``brain_card`` and
+    ``brain_night``), its experts in RAM beside the advisor's own; else that machine's CPU, with the
+    advisor's threads. Never on a trip (the trip's own teacher)."""
     from .. import night_teacher
 
     teacher = None
@@ -862,9 +897,11 @@ def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tupl
                     or plans.refusal("advisor", card.capability):
                 continue
             cards.append({"index": index, "free_gb": card.memory / GB * (1.0 - plans.CARD_HEADROOM) - used})
-    chosen = night_teacher.choose(teacher, out.advisor or None, cards, need, trip=out.trip)
-    if chosen.get("kind") == "llama" and chosen.get("card") != "cpu" and taken is not None:
-        index = int(chosen["card"])
+    chosen = night_teacher.choose(teacher, out.advisor or None, cards, need, trip=out.trip,
+                                  resting=[] if teacher else resting_cards(machines, out))
+    llama = chosen.get("beside") if chosen.get("kind") == "host" else chosen
+    if (llama or {}).get("kind") == "llama" and llama.get("card") != "cpu" and taken is not None:
+        index = int(llama["card"])
         taken[(core.name, index)] = taken.get((core.name, index), 0.0) + need
     out.night_teacher = chosen
 
@@ -1085,14 +1122,15 @@ def _optimizer(name: str) -> str:
     return "AdamW (fp32 state)" if name == "plain" else "AdamW8bit (bitsandbytes)"
 
 
-def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool) -> Tuple[float, str]:
+def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool,
+             day_bytes: float = 0.0) -> Tuple[float, str]:
     """Bytes the brain needs by day on the core, and what that counts. On the Spark the life's
-    plan's day (``hardware.life_plan``: the living brain, its working memory, the session's
-    store, a fork for the daily battery and the checkpoint it loads, the gate container, the
-    Spark's headroom). On a card: its reserve, the parts beside it, the living brain and a fork
-    for the daily battery (two copies of the weights) and the working memory of a moment (the
-    stores are in the host's memory). Without a GPU, the same in the machine's memory with the
-    session's store."""
+    plan's day (``hardware.life_plan``: the living brain, its day learner, its working memory, the
+    session's store, a fork for the daily battery and the checkpoint it loads, the gate container,
+    the Spark's headroom). On a card: its reserve, the parts beside it, the living brain, its day
+    learner (``day_bytes``: ``day_learning.planned_bytes``) and a fork for the daily battery (two
+    copies of the weights) and the working memory of a moment (the stores are in the host's
+    memory). Without a GPU, the same in the machine's memory with the session's store."""
     from .. import hardware
     from .budget import episodic_bytes, headroom, neighbours, on_the_spark
 
@@ -1101,10 +1139,11 @@ def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool) ->
         return float(plan["phases"]["day"]["total"]) * GB, "the life's plan's day on the Spark"
     weights = 2.0 if cfg.param_dtype == "bf16" else 4.0
     need = (headroom(memory) + sum(neighbours(memory).values()) + 2 * trainable * weights
-            + hardware.INFERENCE_GB * GB)
+            + hardware.INFERENCE_GB * GB + float(day_bytes))
     if not memory.get("gpu"):
         need += episodic_bytes(cfg, 1)
-    return need, "the living brain and a fork for the daily battery, a moment's working memory, the parts beside it"
+    return need, ("the living brain and a fork for the daily battery, its day learner, a moment's working memory, "
+                  "the parts beside it")
 
 
 #: What the parts beside the life take of a machine's RAM where it holds the brain there, in
@@ -1167,13 +1206,18 @@ def _speed(preset: Optional[str], cfg, path: str, core: Machine, card: Optional[
 
 def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str, object]], roles: Sequence[str],
            optimizer: str, life_copy: bool, start: int = 0, where: str = "", path: str = "",
-           card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = ()) -> Dict[str, object]:
+           card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = (),
+           language_start: int = 0) -> Dict[str, object]:
     """One brain on these machines: its budget on the core as the night measures it, across
-    the shards when there are any, how tonight trains (``plan_night``), its day, whether it
+    the shards when there are any, how tonight trains (``plan_night``; at fewer rows a step where
+    the night's four leave nothing room, as ``frozen.plan_tonight`` plans it), its day, whether it
     understands language, and, where the core holds it in RAM (``path`` ``offload`` or
     ``cpu``: in fp32, or the CPU's bf16, with plain AdamW, ``brain.compute.adapt``), its
     estimated speed there. Returns the row, with the budget under ``_budget``."""
-    from .budget import StageRoom, core_budget, measure_config, planned_memory
+    import dataclasses as dc
+
+    from .budget import NIGHT_BATCH, StageRoom, core_budget, measure_config, planned_memory
+    from .frozen import fewer_rows
     from .partial import ACROSS, WHOLE, plan_night
 
     host = path in ("offload", "cpu")
@@ -1202,8 +1246,22 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             rooms.append(StageRoom.of(machine.name, device, alone.optimizer, cfg.param_dtype))
         budget = core_budget(alone, rooms, shape["layers"], shape["hidden"] or alone.hidden,
                              shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
-    plan = plan_night(budget, start=start, where=where or f"{core.name} alone")
-    day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower())
+    plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
+    if not plan.trains and not shards:
+        # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
+        for rows in fewer_rows(NIGHT_BATCH)[1:]:
+            fewer = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
+                                   teacher_gb=0.0 if host else _local_teacher_gb(preset, core), batch=rows)
+            tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start)
+            if tried.trains:
+                alone = budget = fewer
+                plan = dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
+                                                           f"a step: {NIGHT_BATCH} do not fit)")
+                break
+    from ..day_learning import planned_bytes
+
+    day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower(),
+                               day_bytes=planned_bytes(cfg, alone.day_parameters))
     if host and "advisor" in roles:
         # Its weights are among the parts beside it, by day and by night (``_host_neighbours``).
         day_counts += "; the advisor's weights, mapped from its file (resident by day and by night)"
@@ -1227,7 +1285,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
            "spare_gb": _gb(budget.room if plan.mode == ACROSS else alone.for_state - alone.state),
            "holds_gb": _gb(budget.for_state),
            "night": dict(plan.as_dict(), need=_gb(plan.need), holds=_gb(plan.holds),
-                         words=plan.trains_words(), every=_every(plan)),
+                         words=plan.trains_words(), every=_every(plan), language_every=_every(plan, True)),
            "optimizer": alone.optimizer, "neighbours_gb": {k: _gb(v) for k, v in neighbours.items()},
            "day_counts": day_counts, "notes": list(alone.notes)}
     row["_budget"] = budget
@@ -1235,15 +1293,18 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     return row
 
 
-def _every(plan) -> int:
-    """In how many nights every workspace layer has trained once (1 for a whole night, 0 for
-    a night that rests)."""
+def _every(plan, language: bool = False) -> int:
+    """In how many nights every workspace layer (``language``: every language layer, when they take
+    turns too) has trained once (1 for a whole night, 0 for a night that rests)."""
     from .partial import PARTIAL, REST
 
     if plan.mode == REST:
         return 0
-    if plan.mode == PARTIAL and plan.layers:
-        return math.ceil(plan.total / len(plan.layers))
+    if plan.mode == PARTIAL:
+        total, tonight = (plan.language_total, plan.language) if language else (plan.total, plan.layers)
+        if total and tonight:
+            return math.ceil(total / len(tonight))
+        return 0 if total else 1
     return 1
 
 
@@ -1291,9 +1352,11 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     if cfg is None:
         return None
     layers = int(cfg.transformer_layers)
-    start = Rotation.beside(path).start(layers)
+    rotation = Rotation.beside(path)
+    start = rotation.start(layers)
     host = {k: v for k, v in (where or {}).items() if k != "roles"}
     row = _count(cfg, None, core, shards, roles, optimizer, life_copy, start=start,
+                 language_start=rotation.language_next(),
                  where=f"{core.name}" + (" and its core shards" if shards else " alone"), **host)
     out = _public(row)
     out["checkpoint"] = str(path)
@@ -1461,7 +1524,10 @@ def _night_words(row: Dict[str, object]) -> str:
     """How a row's night trains, in a few words."""
     night = row["night"]
     if night["mode"] == "partial":
-        return f"{len(night['layers'])} of its {night['total']} layers a night, all in {night['every']}"
+        language = (f" and {len(night['language'])} of its {night['language_total']} language layers"
+                    if night.get("language_total") else "")
+        every = max(int(night.get("every") or 0), int(night.get("language_every") or 0))
+        return f"{len(night['layers'])} of its {night['total']} layers{language} a night, all in {every}"
     if night["mode"] == "rest":
         return "rests: not one layer fits"
     return "whole, across the core shards" if night["mode"] == "across" else "whole"
@@ -1678,8 +1744,10 @@ def brain_lines(brain: Optional[Dict[str, object]]) -> List[str]:
         out.append(f"  by day: it needs {brain['day_gb']:.0f} GB and this has {brain['device_gb']:.0f}: it cannot "
                    f"live here; it waits, whole, for a machine that holds it")
     if night["mode"] == "partial":
-        out.append(f"  its nights: {night['words']} tonight; every layer trains once in {night['every']} nights, "
-                   f"the others frozen (their optimizer moments kept on disk)")
+        out.append(f"  its nights: {night['words']} tonight; every layer trains once in {night['every']} nights"
+                   + (f" (its language's in {night['language_every']})" if night.get("language_total") else "")
+                   + ", the others frozen (their optimizer moments kept on disk)"
+                   + (f", at {night['rows']} rows a step" if night.get("rows") else ""))
     elif night["mode"] == "rest":
         out.append("  its nights: it rests: nothing trains until the hardware is back")
     else:
