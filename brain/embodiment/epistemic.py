@@ -115,11 +115,30 @@ def words(last: Optional[torch.Tensor], beings: Sequence, episodic, rng: random.
     return out
 
 
+#: Fewest free tokens a moment's words must leave for what its mind brings to join them.
+ROOM = 4
+
+
+def quiet(tokens: torch.Tensor, pad: int) -> List[bool]:
+    """Per row of ``tokens`` ``[B, L]``: whether it heard nothing this moment."""
+    return [bool(row.eq(pad).all()) for row in tokens]
+
+
 def rewrite(tokens: torch.Tensor, said: Dict[int, str], tokenizer) -> torch.Tensor:
-    """``tokens`` ``[B, L]`` with each row of ``said`` replaced by its text, encoded the same way."""
+    """``tokens`` ``[B, L]`` with each row of ``said``'s text after the words the moment already
+    brought, encoded the same way: what its mind brings joins what it heard, never in its place
+    (a page in place of what Ada said took away the words its reading of her feelings, and its
+    readout, learn from). A row whose words leave fewer than ``ROOM`` tokens free gets nothing."""
     if not said:
         return tokens
     tokens = tokens.clone()
+    pad = int(getattr(tokenizer, "pad_id", 0))
     for row, text in said.items():
-        tokens[row] = tokenizer.encode(text).to(tokens.device, tokens.dtype)[: tokens.shape[1]]
+        used = int(tokens[row].ne(pad).sum())
+        free = tokens.shape[1] - used
+        if free < ROOM:
+            continue
+        added = tokenizer.encode(text if used == 0 else " " + text).to(tokens.device, tokens.dtype)
+        added = added[added.ne(pad)][:free]
+        tokens[row, used:used + added.numel()] = added
     return tokens
