@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5061520838,
-  "trainable": 5061520838,
-  "grown": 1119800230,
+  "parameters": 5067291398,
+  "trainable": 5067291398,
+  "grown": 1125570790,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -2764,11 +2764,11 @@
    "band": "choosing",
    "does": "the policy over its eight actions, and their value",
    "uncatalogued": false,
-   "parameters": 6594574,
-   "grown": 6594574,
+   "parameters": 12364558,
+   "grown": 12364558,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 6594574,
+   "trainable": 12364558,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -2842,6 +2842,23 @@
      "status": "grown"
     },
     {
+     "name": "from_words.weight",
+     "shape": [
+      2816,
+      2048
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "from_words.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
      "name": "option_query.weight",
      "shape": [
       128,
@@ -2906,6 +2923,13 @@
      "type": "Sequential",
      "describe": "MLP 2816 \u2192 704 \u2192 1",
      "parameters": 1983873,
+     "status": "grown"
+    },
+    {
+     "path": "from_words",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2816",
+     "parameters": 5769984,
      "status": "grown"
     },
     {
@@ -6133,11 +6157,11 @@
    "band": "self",
    "does": "the self-model; writes into the self tokens, choosing and speech",
    "uncatalogued": false,
-   "parameters": 14838576,
-   "grown": 14838576,
+   "parameters": 14839152,
+   "grown": 14839152,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 14838576,
+   "trainable": 14839152,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -6269,6 +6293,23 @@
      ],
      "parameters": 24,
      "status": "grown"
+    },
+    {
+     "name": "foresee_act.weight",
+     "shape": [
+      24,
+      23
+     ],
+     "parameters": 552,
+     "status": "grown"
+    },
+    {
+     "name": "foresee_act.bias",
+     "shape": [
+      24
+     ],
+     "parameters": 24,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -6319,6 +6360,13 @@
      "type": "Linear",
      "describe": "Linear 2048 \u2192 24",
      "parameters": 49176,
+     "status": "grown"
+    },
+    {
+     "path": "foresee_act",
+     "type": "Linear",
+     "describe": "Linear 23 \u2192 24",
+     "parameters": 576,
      "status": "grown"
     }
    ]
@@ -8837,6 +8885,31 @@
     ],
     "2": [
      24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.words",
+   "arg": "latent",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
     ]
    },
    "batched": true,
@@ -12804,6 +12877,15 @@
    }
   },
   {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.words",
+   "outputs": {
+    "out": [
+     2816
+    ]
+   }
+  },
+  {
    "region": "vta",
    "via": "VentralTegmental.invigorate",
    "outputs": {
@@ -13449,6 +13531,9 @@
    ],
    "world->hypothalamus|Hypothalamus.motivate|felt|0|0": [
     24
+   ],
+   "prefrontal_cortex->basal_ganglia|BasalGanglia.words|latent|0|0": [
+    48
    ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.forward|memory|0|0": [
     40
