@@ -577,7 +577,8 @@ def test_a_night_writes_its_phases_and_its_report_with_provenance(tmp_path, monk
     living._woke(report)
     living.close()
     night = [row["data"] for row in rows(tmp_path / "research", kinds=["night"])]
-    assert [n["phase"] for n in night] == ["begin", "relive", "report"]
+    # The day's learning is judged first (keep or drop: brain/day_learning.py), then the phases.
+    assert [n["phase"] for n in night] == ["begin", "day", "relive", "report"]
     final = night[-1]
     assert final["kept"] is True and final["saved"] is True
     assert final["provenance"]["checkpoint_fingerprint"]
@@ -612,8 +613,8 @@ def test_what_a_night_cut_short_or_left_behind_is_said_in_the_record(tmp_path, m
     assert all(torch.equal(v, before[k]) for k, v in living.model.state_dict().items())
     living.close()
     night = [row["data"] for row in rows(tmp_path / "research", kinds=["night"])]
-    assert [n["phase"] for n in night] == ["begin", "relive", "improve", "report"]
-    assert night[2]["cut_short"].startswith("its survey was cut short") and "cut_short" not in night[1]
+    assert [n["phase"] for n in night] == ["begin", "day", "relive", "improve", "report"]
+    assert night[3]["cut_short"].startswith("its survey was cut short") and "cut_short" not in night[2]
     final = night[-1]
     assert final["cut_short"] == ["improve", "tune"] and final["abandoned"] == "tune"
     assert final["saved"] is False
@@ -812,8 +813,8 @@ def test_run_life_keeps_one_record_from_infancy_into_real_time(tmp_path):
     capture.close()
     root = tmp_path / "research"
     assert verify(root).ok
-    night = next(row["data"] for row in rows(root, kinds=["night"]))
-    assert night["phase"] == "report" and night["accelerated"] is True and night["day"] == 1
+    night = next(row["data"] for row in rows(root, kinds=["night"]) if row["data"]["phase"] == "report")
+    assert night["accelerated"] is True and night["day"] == 1
     assert night["provenance"]["checkpoint_fingerprint"]
     assert {p["phase"] for p in night["phases"]} >= {"consolidate", "practice"}
     starts = [row["data"]["stage"] for row in rows(root, kinds=["life.start"])]
