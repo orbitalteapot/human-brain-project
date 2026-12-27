@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5061471662,
-  "trainable": 5061471662,
-  "grown": 1119751054,
+  "parameters": 5061520838,
+  "trainable": 5061520838,
+  "grown": 1119800230,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -6133,11 +6133,11 @@
    "band": "self",
    "does": "the self-model; writes into the self tokens, choosing and speech",
    "uncatalogued": false,
-   "parameters": 14789400,
-   "grown": 14789400,
+   "parameters": 14838576,
+   "grown": 14838576,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 14789400,
+   "trainable": 14838576,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -6252,6 +6252,23 @@
      ],
      "parameters": 2048,
      "status": "grown"
+    },
+    {
+     "name": "foresee.weight",
+     "shape": [
+      24,
+      2048
+     ],
+     "parameters": 49152,
+     "status": "grown"
+    },
+    {
+     "name": "foresee.bias",
+     "shape": [
+      24
+     ],
+     "parameters": 24,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -6295,6 +6312,13 @@
      "type": "Linear",
      "describe": "Linear 24 \u2192 2048",
      "parameters": 51200,
+     "status": "grown"
+    },
+    {
+     "path": "foresee",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 24",
+     "parameters": 49176,
      "status": "grown"
     }
    ]
@@ -12746,6 +12770,12 @@
    "via": "DefaultMode.forward",
    "outputs": {
     "prediction": [
+     24
+    ],
+    "known": [
+     2048
+    ],
+    "foresight": [
      24
     ],
     "workspace": [
