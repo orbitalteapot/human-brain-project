@@ -75,13 +75,25 @@ SITUATION_RATE = 1.0
 PAID = 0.5
 
 
+def _someone(being) -> bool:
+    """Whether someone is in view of ``being`` to answer it."""
+    observation = getattr(being, "observation", None)
+    return observation is not None and any(seen.kind == "person" and not seen.reflection
+                                           for seen in observation.seen)
+
+
 def situation(rng, beings: Sequence, silent: Optional[Sequence[bool]] = None) -> List[Optional[str]]:
     """Each being's situation this moment (``SITUATIONS``' keys), or None; only in a moment it
-    heard nothing else (``silent``), so its question never talks over what was said."""
+    heard nothing else (``silent``), so its question never talks over what was said. A question
+    only with someone in view: alone, nothing it hears asks it anything, and asking could not be
+    answered (a question that pays only sometimes, by who happens to be there, taught nothing:
+    asking stayed at 0.03)."""
     names = list(SITUATIONS)
     out = []
-    for row, _ in enumerate(beings):
+    for row, being in enumerate(beings):
         drawn = rng.choice(names) if rng.random() < SITUATION_RATE else None
+        if drawn == "question" and not _someone(being):
+            drawn = None
         out.append(drawn if silent is None or silent[row] else None)
     return out
 
@@ -100,10 +112,7 @@ def paid(situations: Sequence[Optional[str]], choice: torch.Tensor, beings: Sequ
         if name is None or ACTIONS[int(choice[row])] != SITUATIONS[name][1]:
             out.append(0.0)
             continue
-        observation = getattr(beings[row], "observation", None)
-        someone = observation is not None and any(seen.kind == "person" and not seen.reflection
-                                                  for seen in observation.seen)
-        if (name == "question" and not someone) or (name == "memory" and not kept):
+        if (name == "question" and not _someone(beings[row])) or (name == "memory" and not kept):
             out.append(0.0)
         else:
             out.append(PAID)
