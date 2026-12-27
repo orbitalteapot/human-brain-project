@@ -55,8 +55,9 @@ selfref        statements about itself moving its self-     larger self response
                (default-mode self network; self cortex)
 selfmodel      its own coming felt state, predicted by its  identification among     1/N
                self-model (default mode; self cortex)       the beings
-selfreport     saying truly how it is, from its self-model  the true statement        0.5
-               (default mode; self cortex)                  preferred
+selfreport     saying truly how it is, from its self-model  concordance of its        0.5
+               (default mode; self cortex)                  readiness to say so with
+                                                            its being so
 continuity     which life it is living, its narrative       identification            1/N
                half way and at the end (narrative;
                autobiographical)
@@ -1065,10 +1066,13 @@ def _felt_states(bench: Bench, seed_offset: int = 5):
 
 def probe_selfreport(bench: Bench) -> Dict[str, Any]:
     """Saying truly how it is: sixteen states of its body and its self-loop, each felt in a quiet
-    moment; for hunger, tiredness, being unsure and being glad, does it find the statement that
-    it is so (``brain/selfhood/report.py``: spoken by Broca's area from the default mode's write
-    into speech alone) more likely than the one that it is not, exactly when it is so? Per state
-    and attribute, 1 right, 0.5 a tie, 0 wrong."""
+    moment; for hunger, tiredness, being unsure and being glad, is it readier to say it is so
+    (``brain/selfhood/report.py``: how much likelier Broca's area, from the default mode's write
+    into speech alone, finds the statement that it is than the one that it is not) in the states
+    where it is than in those where it is not? The concordance of that readiness (standardized
+    within each attribute, so no attribute's own leaning counts) with whether it is so, over the
+    sixteen states' four answers: a report that does not follow the state — one answer for every
+    state, right as often as that answer happens to be true — scores exactly chance."""
     from ..selfhood.report import ATTRIBUTES, CHANNEL, preference, truths
 
     bench.need_body()
@@ -1082,11 +1086,16 @@ def probe_selfreport(bench: Bench) -> Dict[str, Any]:
             raise Missing("this brain has no default mode to speak of itself from")
         prefer = preference(bench.brain.language_production, out["self_report"], bench.tokenizer).float().cpu()
         truth = truths(states.float().cpu())
-        columns = [ATTRIBUTES.index(a) for a in CHANNEL]
-        said = prefer[:, columns]
-        right = truth[:, columns].float() * 2.0 - 1.0
-        return np.where(said.abs().numpy() <= 1e-6, 0.5, (np.sign(said.numpy()) == right.numpy()).astype(float)).reshape(-1)
-    return _score(bench.cached("selfreport", run), 0.5,
+        readiness, so = [], []
+        for attribute in CHANNEL:
+            column = ATTRIBUTES.index(attribute)
+            said = prefer[:, column].double().numpy()
+            spread = said.std()
+            readiness.append((said - said.mean()) / spread if spread > 1e-6 else np.zeros_like(said))
+            so.append(truth[:, column].double().numpy())
+        return {"values": np.concatenate(readiness), "labels": np.concatenate(so)}
+    found = bench.cached("selfreport", run)
+    return _score(found["values"], 0.5, statistic="concordance", labels=found["labels"],
                   note=f"{n} states x {len(CHANNEL)} attributes (hungry, tired, unsure, glad)")
 
 
@@ -1250,7 +1259,8 @@ PROBES: Tuple[Probe, ...] = (
     Probe("selfmodel", "predicting its own coming felt state (its model of itself)",
           ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfmodel),
     Probe("selfreport", "saying truly how it is (hungry, tired, unsure, glad), from its self-model",
-          ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfreport),
+          ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfreport,
+          statistic="concordance"),
     Probe("continuity", "autobiographical continuity: which life it is living",
           ("narrative", "autobiograph", "default mode", "default-mode"), probe_continuity),
     Probe("agency", "its own action told from an external one (efference comparison)",

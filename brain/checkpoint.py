@@ -398,6 +398,7 @@ def seed_self_cortex(model: nn.Module, state_dict: Dict[str, torch.Tensor],
 #: projections into the self tokens, choosing and speech, and the hypothalamus's pull on
 #: choosing and acting (docs/brain-anatomy.md).
 QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "default_mode.to_speech.",
+                    "default_mode.feeling.",
                     "hypothalamus.motivation.", "hypothalamus.to_motor.",
                     # the striatum's values of the body's options (zero: worth nothing to aim
                     # at more than anything else, until it learns; docs/training.md)

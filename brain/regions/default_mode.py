@@ -69,6 +69,13 @@ class DefaultMode(nn.Module):
             self.to_workspace = _live(nn.Linear(model_dim, model_dim))
             self.to_choice = _live(nn.Linear(model_dim, memory_dim))
             self.to_speech = _live(nn.Linear(model_dim, model_dim))
+        # The anterior insula's feeling read directly beside what the self cortex made of the
+        # moment (AI -> mPFC: Craig 2009; Menon & Uddin 2010): live in a new brain, as the
+        # projections out are; zero for a life that gains it (``checkpoint.QUIET_FOR_A_LIFE``), so
+        # it computes what it did. On a generator of its own: every other weight is as it was.
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0xD5E) % 2**63)
+            self.feeling = _live(nn.Linear(model_dim, model_dim))
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:
@@ -81,18 +88,28 @@ class DefaultMode(nn.Module):
         return ENGAGED_GAIN + (1.0 - ENGAGED_GAIN) * inward.clamp(0.0, 1.0)
 
     def forward(self, cortex: Dict[str, torch.Tensor], engaged: torch.Tensor,
-                thinking: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
-        """From the self cortex's ``tokens`` and ``readout``: ``prediction`` ``[B, channels]``,
-        ``workspace`` ``[B, Q, D]`` (for the next moment's self tokens), ``choice`` ``[B, M]``,
-        ``speech`` ``[B, D]``, and the ``gain`` they carry."""
+                thinking: Optional[torch.Tensor] = None,
+                felt: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
+        """From the self cortex's ``tokens`` and ``readout`` (and the anterior insula's ``felt``
+        vector ``[B, D]``, read beside it): ``prediction`` ``[B, channels]``, ``workspace`` ``[B, Q,
+        D]`` (for the next moment's self tokens), ``choice`` ``[B, M]``, ``speech`` ``[B, D]``, and the
+        ``gain`` they carry."""
         dtype = self.predict.weight.dtype
         tokens, readout = cortex["tokens"].to(dtype), cortex["readout"].to(dtype)
+        feeling = None
+        if felt is not None and getattr(self, "feeling", None) is not None:
+            feeling = self.feeling(felt.to(dtype))
+        # What it predicts of itself reads what it feels beside what the self cortex made of the
+        # moment; what it says of itself carries it too, as directly (the readout's own reading
+        # of the moment is large and steady, and a feeling mixed into it first would be a ripple).
+        known = readout if feeling is None else readout + feeling
         gain = self.gain(engaged, thinking).to(readout.device, dtype)
+        speech = self.to_speech(readout) if feeling is None else self.to_speech(readout) + feeling
         return {
-            "prediction": self.predict(readout),
+            "prediction": self.predict(known),
             "workspace": self.to_workspace(tokens) * gain[:, None, None],
-            "choice": self.to_choice(readout) * gain[:, None],
-            "speech": self.to_speech(readout) * gain[:, None],
+            "choice": self.to_choice(known) * gain[:, None],
+            "speech": speech * gain[:, None],
             "gain": gain,
         }
 

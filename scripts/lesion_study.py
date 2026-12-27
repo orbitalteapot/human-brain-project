@@ -45,7 +45,7 @@ import torch  # noqa: E402
 
 #: The tiny brain: the test suite's sizes (``tests/test_embodiment.py``'s ``tiny``), every
 #: sense the life has and a body, grown senses, a learning rate a few hundred CPU steps move.
-TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s, tiring 0.002) + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
+TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s; hunger 0.012, fatigue 0.006) + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
             transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
             text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
             num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
@@ -62,6 +62,12 @@ MOOD_NEWS = 120.0
 #: people): a room's day here is minutes long, and her bumps and let-downs pile up otherwise.
 MOOD_SPACING = 60.0
 MOOD_SETTLE = 30.0
+#: How fast the social rooms' bodies grow hungry and tired, per tick: at 0.004 and 0.0002 its body
+#: was hungry 0-11% of the time and never tired (the caregiver feeds it at 0.4 of hunger, puts
+#: it to bed at 0.7 of fatigue), so "I am hungry" and "I am tired" were nearly never true there;
+#: at these it is hungry 28-57% and tired 21-62% of the time.
+HUNGER_RATE = 0.012
+FATIGUE_RATE = 0.006
 #: Parts lesioned together as well as alone: two routes the map shows for one thing (the felt
 #: state reaches the workspace through the thalamic relay and the insula, which now relays it
 #: on (docs/brain-anatomy.md); the things in view through the eyes and through the scene).
@@ -182,10 +188,11 @@ def lessons(trainer, cfg, data: Dict[str, Path], step: Optional[Callable[[str, C
     # of four temperaments, low to cheerful, with moodier days than most (``TEMPERAMENTS``), and
     # being answered lifts them at most once a minute: with one mostly content Ada, delighted by
     # every answer, its reading of feelings learned one mood. Hunger rises and tiredness builds
-    # through a stretch (``fatigue_rate`` ten times the default), so how it is varies and follows
-    # from how it was: something for its self-model to predict and for it to say.
+    # through a stretch (``HUNGER_RATE``, ``FATIGUE_RATE``), so how it is varies and follows from
+    # how it was: something for its self-model to predict and for it to say.
     worlds = [FakeWorld(seed=i, render=True, chatter=0.3, person_moves=0.2, social=True,
-                        hunger_rate=0.004, fatigue_rate=0.002, temperament=TEMPERAMENTS[i], mood_news=MOOD_NEWS,
+                        hunger_rate=HUNGER_RATE, fatigue_rate=FATIGUE_RATE, temperament=TEMPERAMENTS[i],
+                        mood_news=MOOD_NEWS,
                         mood_spacing=MOOD_SPACING, mood_settle=MOOD_SETTLE)
               for i in range(4)]
     worlds += [FakeWorld.feeding(seed=10 + i, render=True) for i in range(2)]

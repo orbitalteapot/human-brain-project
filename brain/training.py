@@ -1683,7 +1683,7 @@ class LifespanTrainer:
     WORLD_TEMPERATURE = 0.1
 
     def _self_report(self, states, felt_in, batch) -> Optional[torch.Tensor]:
-        """Saying how it is (``brain/selfhood/report.py``): at the last window each row says one
+        """Saying how it is (``brain/selfhood/report.py``): at the last window each row says each
         thing about itself — hungry or not, tired or rested, unsure or sure, glad or sad, with
         someone or alone — spoken by Broca's area from the default mode's write into speech alone,
         scored against its true state: the felt state that window was perceived under, with its
@@ -1708,9 +1708,8 @@ class LifespanTrainer:
             who = world.get("who")
             company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
             available = None
-        generator = torch.Generator().manual_seed(int(self.steps))
         return report_loss(self.model.language_production, state, truths(felt, company), self.tokenizer,
-                           generator=generator, available=available)
+                           available=available)
 
     #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
     #: ``heard``), by the names a moment's outputs give them.

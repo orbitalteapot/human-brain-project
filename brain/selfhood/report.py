@@ -75,46 +75,56 @@ def _encoded(tokenizer, texts: Sequence[str], device) -> torch.Tensor:
     return tokens[:, :length]
 
 
-def _log_likelihood(speech, state: torch.Tensor, tokens: torch.Tensor, pad: int) -> torch.Tensor:
+def _log_likelihood(speech, state: torch.Tensor, tokens: torch.Tensor, pad: int,
+                    per_token: bool = False) -> torch.Tensor:
     """``[B]``: the log-probability Broca (``speech``) gives each row's ``tokens`` from ``state`` alone
-    (no workspace beside it), up to and with the first PAD (the end of the statement)."""
+    (no workspace beside it), up to and with the first PAD (the end of the statement); with
+    ``per_token``, its mean per token (so a longer statement is not less likely for its length)."""
     logits = speech(state, tokens, context=None)[:, : tokens.shape[1]].float()
     log_p = F.log_softmax(logits, dim=-1).gather(-1, tokens.unsqueeze(-1)).squeeze(-1)
     keep = (tokens.eq(pad).cumsum(dim=1) <= 1).float()
-    return (log_p * keep).sum(1)
+    total = (log_p * keep).sum(1)
+    return total / keep.sum(1).clamp_min(1.0) if per_token else total
 
 
 def report_loss(speech, state: torch.Tensor, truth: torch.Tensor, tokenizer,
-                generator: Optional[torch.Generator] = None,
                 available: Optional[Sequence[str]] = None) -> torch.Tensor:
-    """Each row says one thing about itself, an attribute drawn at random among ``available`` (all,
-    by default): the true statement's cross-entropy from ``state`` (the default mode's write into
-    speech), per token. ``truth`` ``[B, len(ATTRIBUTES)]`` from ``truths``."""
+    """Each row says every one of ``available`` (all, by default) about itself, from ``state`` (the
+    default mode's write into speech): the true statement's cross-entropy per token (saying it),
+    plus the true statement told from the false one — a two-way choice between their per-token
+    log-likelihoods (``preference``'s), which is where the state has to make the difference: the
+    words both share ("i am") carry most of the cross-entropy and none of the answer. ``truth``
+    ``[B, len(ATTRIBUTES)]`` from ``truths``."""
     rows = state.shape[0]
     names = list(available or ATTRIBUTES)
-    picks = torch.randint(len(names), (rows,), generator=generator)
-    texts = []
-    for row in range(rows):
-        attribute = names[int(picks[row])]
+    pad = int(getattr(tokenizer, "pad_id", 0))
+    said, told = [], []
+    for attribute in names:
         index = ATTRIBUTES.index(attribute)
         _, yes, no = STATEMENTS[index]
-        texts.append(yes if bool(truth[row, index]) else no)
-    tokens = _encoded(tokenizer, texts, state.device)
-    pad = int(getattr(tokenizer, "pad_id", 0))
-    keep = (tokens.eq(pad).cumsum(dim=1) <= 1).float()
-    return -_log_likelihood(speech, state, tokens, pad).sum() / keep.sum().clamp_min(1.0)
+        tokens = _encoded(tokenizer, [yes, no], state.device)
+        both = tokens.unsqueeze(0).expand(rows, -1, -1).reshape(rows * 2, -1)
+        per_token = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both, pad,
+                                    per_token=True).reshape(rows, 2)
+        true = truth[:, index].to(per_token.device).long()
+        rows_index = torch.arange(rows, device=per_token.device)
+        said.append(-per_token[rows_index, 1 - true])          # yes is column 0: true -> column 0
+        told.append(F.cross_entropy(per_token, 1 - true, reduction="none"))
+    return torch.cat(said).mean() + torch.cat(told).mean()
 
 
 def preference(speech, state: torch.Tensor, tokenizer) -> torch.Tensor:
-    """``[B, len(ATTRIBUTES)]``: for each attribute, how much more likely (log-probability, per
-    statement) it finds saying it is so than saying it is not, from ``state``."""
+    """``[B, len(ATTRIBUTES)]``: for each attribute, how much more likely (log-probability per token:
+    "i am not hungry" is not less likely for being longer) it finds saying it is so than saying it
+    is not, from ``state``."""
     rows = state.shape[0]
     pad = int(getattr(tokenizer, "pad_id", 0))
     out = []
     for _, yes, no in STATEMENTS:
         tokens = _encoded(tokenizer, [yes, no], state.device)
         both = tokens.unsqueeze(0).expand(rows, -1, -1)
-        said = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both.reshape(rows * 2, -1), pad)
+        said = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both.reshape(rows * 2, -1), pad,
+                               per_token=True)
         said = said.reshape(rows, 2)
         out.append(said[:, 0] - said[:, 1])
     return torch.stack(out, dim=-1)
