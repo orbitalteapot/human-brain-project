@@ -112,6 +112,7 @@ moments, varying one stream and holding the rest still.
 | `continuity` | which life it is living: its narrative halfway matched to its narrative at the end (narrative; autobiographical) | identification | 1/8 |
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
 | `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean (dopamine) | the error gone | 0 |
+| `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment, the share of its value's movement made in the first twenty steps | 0.5 |
 | `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
@@ -134,6 +135,39 @@ Three choices in this table need a reason:
   `learning`, `surprise` and `gain`
   belong to dopamine, noradrenaline and acetylcholine. A phrase an entry uses for another
   part's work ("the cerebellum's prediction") makes no home.
+- **`learning_stability` was added after round four's result (post hoc).** Round four found
+  that `learning` shows no job for dopamine: twenty steps leave the striatum's value error where
+  it was, intact or with the VTA silenced. A sweep run afterwards (a larger step, 0.3) found the
+  difference somewhere else: with the VTA silenced the value learning runs away (the error on
+  the values' differences −0.29 after 20 steps, −70 after 60), while intact it stays put
+  (−0.02). `learning` is kept as it was; this probe asks the other question, and because the
+  question was chosen after seeing that result, its rationale and its scoring rule were written
+  here and committed before it was first run, and are reported whatever they show.
+  - *Rationale.* The striatum learns its values from the VTA's teaching signal, what came less
+    what it expected (`VentralTegmental.teach`, the third factor of a three-factor rule). An
+    error closes on itself: as the values reach what follows, it shrinks, and the learning
+    slows and stops where the values are right. A teaching signal that is the same whatever
+    happened (a silenced VTA gives its mean, a constant) never closes: it moves the values as
+    far late as early, or farther. A striatum that does not learn does not move them at all.
+  - *Items and steps.* `learning`'s lived stretch (four beings, two of them hungry in a kitchen)
+    and its learning (only the striatum's synapses, only its own objective, plain gradient
+    steps), at a step of 0.3 (`STABILITY_RATE`) for 40 steps (`STABILITY_STEPS`). One item per
+    moment of the stretch: the striatum's value of what that body went for, taken at the start
+    (v0), after 20 steps (v20) and after 40 (v40), without learning while it is taken.
+  - *Score.* Per moment, the share of its value's movement made in the first half:
+    |v20 − v0| / (|v20 − v0| + |v40 − v20|); 0.5 where it did not move at all; 0 where a value
+    is no longer a finite number (it ran past any number). The probe's score is the mean over the
+    moments. **Chance is 0.5**: a teaching signal that is the same every moment moves the values
+    as far in the second half as in the first (to first order; farther, where the movement feeds
+    on itself), and a striatum that does not move them scores exactly 0.5. Above 0.5 the learning
+    slows as its error closes.
+  - *What it can and cannot show.* The VTA's teaching signal is a subtraction with no weights of
+    its own: a deficit here shows that the striatum learns only through the error the VTA hands
+    it, and that this error is what bounds the learning, not that the VTA learned anything. A
+    silenced basal ganglia gives constant values that do not move, so it scores chance too: the
+    striatum is where the learning happens. The step and the number of steps were chosen from
+    round four's sweep, on a brain trained on the same code before this round; the study's
+    numbers below come from a brain trained after it.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
