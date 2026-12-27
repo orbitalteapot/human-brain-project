@@ -91,9 +91,10 @@ class Cerebellum(nn.Module):
             self.contrast = projection_head(dim)
         # The place (docs/training.md, round six): the trace of the moment as perceived here is what
         # the prediction stands on (``place_gain``: one in a new brain, zero in a life that gains it,
-        # which predicts what it did until it learns to). Made without drawing on the random stream,
-        # so every weight above is as it was.
-        self.place_gain = nn.Parameter(torch.ones(()))
+        # which predicts what it did). Not learnt: fitted, it leant past the trace (1.1 at 900
+        # rounds) to keep up with how the moments drift while it trains, which no room it lives in
+        # does, and missed every room on the bench by as much (docs/training.md, round six).
+        self.register_buffer("place_gain", torch.ones(()))
         # The usual moment of the places it has lived in (a new place's trace begins from it), and
         # how many updates it has had: learnt in training (``observe``), kept with the brain.
         self.register_buffer("usual", torch.zeros(dim))
@@ -161,12 +162,12 @@ class Cerebellum(nn.Module):
         return self.slot_dynamics[steps - 1](slots)
 
     def predictor_parameters(self) -> list:
-        """The predictor of the next moment — the residual blocks, the world-model head and how much
-        it stands on the place — and nothing else: the group a small step by day trains from its
-        prediction error (``Brain.day_learning_groups``). The slot dynamics and a body's efference
-        model are not in it."""
+        """The predictor of the next moment — the residual blocks and the world-model head, its
+        correction on the trace of the place — and nothing else: the group a small step by day
+        trains from its prediction error (``Brain.day_learning_groups``). The slot dynamics and a
+        body's efference model are not in it."""
         return [p for module in (self.forward_model, self.passive_world_model)
-                for p in module.parameters()] + [self.place_gain]
+                for p in module.parameters()]
 
     @torch.no_grad()
     def observe(self, perceived: torch.Tensor) -> None:

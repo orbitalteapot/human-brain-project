@@ -361,6 +361,8 @@ def test_the_next_moment_is_predicted_from_the_trace_of_the_place():
     cfg = tiny()
     cerebellum = Brain(cfg).cerebellum
     dim = cfg.model_dim
+    # It stands on the place wholly, and does not learn to lean past it.
+    assert float(cerebellum.place_gain) == 1.0 and "place_gain" not in dict(cerebellum.named_parameters())
     cerebellum.usual.copy_(torch.full((dim,), 2.0))
     room = torch.full((3, dim), -1.0)
     trace, seen = cerebellum.place(None, None, room)                      # a new place

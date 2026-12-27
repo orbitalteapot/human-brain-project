@@ -424,7 +424,7 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     # did until it learns one
                     "locus_coeruleus.arousal",
                     # round six: how much the cerebellum's prediction stands on the trace of the
-                    # place: a life that gains it predicts what it did until it learns to
+                    # place (a buffer): a life that gains it predicts what it did
                     "cerebellum.place_gain")
 
 

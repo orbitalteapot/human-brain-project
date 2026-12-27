@@ -180,13 +180,13 @@ def tick_allowance(moment: float, stage: float) -> float:
 
 def day_parameters(cfg) -> float:
     """The day learning's parameters for ``cfg``'s brain (``Brain.day_learning_groups``),
-    counted from its shape without building it: the cerebellum's forward-model blocks,
-    world-model head and how much it stands on the place (one), and the basal ganglia's value head."""
+    counted from its shape without building it: the cerebellum's forward-model blocks and
+    world-model head, and the basal ganglia's value head."""
     memory, dim = int(cfg.memory_dim), int(cfg.model_dim)
     hidden = memory * max(int(getattr(cfg, "cerebellum_expansion", 4)), 1)
     blocks = int(getattr(cfg, "cerebellum_layers", 0)) * (2 * memory + memory * hidden + hidden + hidden * memory
                                                           + memory)
-    head = memory * memory + memory + memory * dim + dim + 1
+    head = memory * memory + memory + memory * dim + dim
     critic = memory * (memory // 4) + memory // 4 + memory // 4 + 1
     return float(blocks + head + critic)
 
