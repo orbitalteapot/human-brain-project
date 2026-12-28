@@ -643,7 +643,7 @@ def seeds(results: Sequence[Dict[str, Any]], names: Optional[Sequence[str]] = No
                     counted[(key, f"[{job}]")] = counted.get((key, f"[{job}]"), 0) + 1
         out.append(f"  {'as measured' if version is None else 'reading ' + version}:")
         for (key, job), many in sorted(counted.items(), key=lambda kv: (-kv[1], kv[0])):
-            out.append(f"    {key:24s} {job:22s} {many} of {len(results)}")
+            out.append(f"    {key:32s} {job:22s} {many} of {len(results)}")
     return out
 
 

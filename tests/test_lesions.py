@@ -523,6 +523,34 @@ def test_predict_and_surprise_count_their_items_and_keep_their_old_readings(made
     assert torch.allclose(again["memory"].float(), record["memory"][tick + 1].float(), atol=1e-6)
 
 
+def test_both_sides_of_a_surprise_pair_are_thought_from_the_same_state(made, monkeypatch):
+    """A moment thought moves the self-loop's running scales (``InteroceptiveMonitor``), against which
+    its felt surprise, and so its noradrenaline after, is read. A counterfactual that is the moment
+    that came itself must tie on every item: both sides thought from the same state, the moment that
+    came not taken from the replay (thought earlier, the scales elsewhere). Each day is replayed
+    from the state the probe began with, as the bench's own is."""
+    brain, narrative, cfg, _ = made
+    monitor = brain.self_system.monitor
+    saved = (monitor.steps, dict(monitor._mean), dict(monitor._second))
+    try:
+        # A self-loop past its warm-up, as a trained brain's is: its felt surprise moves with its scales.
+        monitor.steps = 10_000
+        monitor._mean["surprise"], monitor._second["surprise"] = 0.5, 0.5
+        bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=2)
+        monkeypatch.setattr(bench, "pairs", lambda number: (
+            [(b, t, b, t) for t in bench.surprise_ticks for b in range(bench.count)], 0))
+        score = bench.score(P.BY_NAME["surprise"])
+        assert len(score["values"]) == 2 * 2 * 4 and set(score["values"]) == {0.5}
+        # The days are replayed alike: a second day lived as the first predicts as the first.
+        again = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=2)
+        monkeypatch.setattr(again, "day", lambda number: again.lived)
+        with torch.no_grad():
+            days = again.days_out()["predict"]
+        assert torch.equal(days[0][0], days[1][0]) and torch.equal(days[0][1], days[1][1])
+    finally:
+        monitor.steps, monitor._mean, monitor._second = saved[0], saved[1], saved[2]
+
+
 def test_the_matrix_gives_a_changed_probe_s_old_reading_beside_the_new(made):
     """A probe changed after its results were seen keeps its old reading: the matrix gives it its own
     interval, cells (q from the matrix's Benjamini-Hochberg with its p in place of the new) and

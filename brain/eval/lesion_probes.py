@@ -627,10 +627,16 @@ class Bench:
         return self.cached("days", self._days_out)
 
     def _days_out(self) -> Dict[str, Any]:
-        """``days_out``'s work: each day replayed in turn (``replay_day``), read and let go."""
+        """``days_out``'s work: each day replayed in turn (``replay_day``), read and let go. Each day
+        is replayed from the brain as the probe began with it, as the bench's own day is: a moment
+        thought moves the self-loop's running scales, so a day replayed after another would begin
+        from a self-loop the first had moved."""
+        from .lesions import preserved
+
         out: Dict[str, Any] = {"predict": [], "surprise": [], "unmatched": 0, "pairs": 0}
         for number in range(self.days):
-            record = self.replay_day(number)
+            with preserved(self.brain, self.narrative):
+                record = self.replay_day(number)
             out["predict"].append(_next_moments(record))
             values, pairs, unmatched = _surprise_day(self, number, record)
             out["surprise"].append(values)
@@ -703,9 +709,19 @@ def _explained(predicted: torch.Tensor, actual: torch.Tensor) -> np.ndarray:
 
 def _surprise_day(bench: "Bench", number: int, record: Dict[str, Any]) -> Tuple[List[float], int, int]:
     """``surprise``'s items on day ``number`` from its replay ``record``: per pair, its arousal at the
-    counterfactual against at the moment that came (the replay's own moment), both begun from the
-    replay's carried state, and its noradrenaline at the moment after begun from what each left.
-    Returns the items, the pairs and the moments left without one."""
+    counterfactual against at the moment that came, both begun from the replay's carried state, and
+    its noradrenaline at the moment after begun from what each left. Every one of these moments is
+    thought from the brain as the probe began with it (``preserved``): a moment thought moves the
+    self-loop's running scales, against which its felt surprise is read, so the moment that came
+    as the replay thought it (24 moments earlier in the scales' life) is not the counterfactual's
+    twin. Returns the items, the pairs and the moments left without one."""
+    from .lesions import preserved
+
+    def thought(inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
+        """``Bench.think`` from the brain as the probe began with it, put back after."""
+        with preserved(bench.brain, bench.narrative):
+            return bench.think(inputs, **kwargs)
+
     day = bench.day(number)
     found, unmatched = bench.pairs(number)
     values: List[float] = []
@@ -719,17 +735,15 @@ def _surprise_day(bench: "Bench", number: int, record: Dict[str, Any]) -> Tuple[
         carried = dict(memory=record["memory"][tick], episodic_store=record["store_in"][tick],
                        narrative_state=record["state_in"][tick], previous_prediction=record["prediction_in"][tick],
                        previous=record["previous_in"][tick])
-        surprised = bench.think(dict(bench.inputs(scenes), interoception=record["felt"][tick]), **carried)
-        # The moment that came is the replay's own moment, begun from the same: its arousal, and what
-        # it left is what the replay carried into the next tick.
-        aroused = surprised["arousal"].float().reshape(-1)
-        values.extend(ordered(aroused[beings].tolist(), record["arousal"][tick][beings].tolist()))
+        surprised = thought(dict(bench.inputs(scenes), interoception=record["felt"][tick]), **carried)
+        came = thought(dict(bench.moment_inputs(number, tick), interoception=record["felt"][tick]), **carried)
+        values.extend(ordered(surprised["arousal"].float().reshape(-1)[beings].tolist(),
+                              came["arousal"].float().reshape(-1)[beings].tolist()))
         following = bench.moment_inputs(number, tick + 1)
-        left = ((surprised["interoception_next"], surprised["memory"], surprised.get("sources")),
-                (record["felt"][tick + 1], record["memory"][tick + 1], record["previous_in"][tick + 1]))
         levels = []
-        for felt, memory, previous in left:
-            then = bench.think(dict(following, interoception=felt), memory=memory, previous=previous)
+        for out in (surprised, came):
+            then = thought(dict(following, interoception=out["interoception_next"]), memory=out["memory"],
+                           previous=out.get("sources"))
             level = then.get("noradrenaline")
             levels.append(None if level is None else level.float().reshape(-1))
         if levels[0] is not None and levels[1] is not None:

@@ -330,6 +330,22 @@ Three choices in this table need a reason:
   - *What it costs.* About seven replays and 40 counterfactual moments of eight more per lesion: on
     this machine about 20 s on a lesion's 45 to 55 s. The matrix's run time is reported with its
     first runs.
+  - *Corrected after its first three runs (a fault in carrying out the rule, found in them; the rule
+    is as above).* "The moment that came is the replay's own moment (the same computation the old
+    probe made again)" was not so. Every moment thought moves the self-loop's running scales
+    (`InteroceptiveMonitor`: the running mean and spread its felt surprise is read against), and the
+    noradrenaline at the moment after is that felt surprise. The replay thought the moment that came
+    with the scales as they stood at that tick; the counterfactual was thought after the whole day
+    had moved them (on round six's baseline, seed 0, the running mean of surprise from 0.48 to 0.56
+    over one day), so the two halves of a pair began from different selves. Arousal was the same to
+    four decimals; the noradrenaline after a moment that came, thought again after the replay, was
+    −0.01 where the replay's was 0.14 (tick 5). Corrected so that both are begun from the same
+    state, all of it: the moment that came is thought again beside its counterfactual, and each of
+    the four moments of a pair is thought from the brain as the probe began with it (`preserved`);
+    and each day is replayed from that state too, as the bench's own day is (the seven others had
+    each begun from a self-loop the days before it had moved). The old reading is as it was (its two
+    moments thought one after the other, as before). The three runs with the fault (round six's
+    world-model brains and its baseline at seed 0) are reported in the results, beside the corrected.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
