@@ -288,3 +288,69 @@ def test_the_life_s_measured_round_trips_reach_status_and_fit(tmp_path, monkeypa
     (home / "machines.json").write_text(json.dumps({"gamer": {"roles": ["encoders"]}}))
     kept = hbp.remember_reports(home, rows)
     assert kept["gamer"]["latency"]["p95_ms"] == 30.0 and kept["gamer"]["latency"]["measured"] == 3
+
+
+# ------------------------------------------------------------------ the life's standby
+def test_where_a_life_keeps_its_standby_senses(monkeypatch):
+    """On where the brain is held in RAM (the owner's PC: its senses' host may be a laptop that leaves),
+    its day card tried first, then the CPU; off on a card or a Spark that trains the brain; a trip's
+    and the owner's word win. A card without room, or none, leaves the CPU."""
+    import types
+
+    from brain.regionparallel.launch import STANDBY_ENV, standby_device, standby_devices
+
+    monkeypatch.delenv(STANDBY_ENV, raising=False)
+
+    def args(**given):
+        return types.SimpleNamespace(**{"standby_senses": "auto", "compute": "auto", **given})
+
+    assert standby_devices(args()) == [] and standby_devices(types.SimpleNamespace()) == []
+    assert standby_devices(args(compute="cpu")) == ["cpu"]
+    assert standby_devices(args(compute="offload:cuda:0,cuda:1")) == ["cuda:0", "cpu"]
+    assert standby_devices(args(compute="offload", standby_senses="off")) == []
+    assert standby_devices(args(standby_senses="cuda:2")) == ["cuda:2", "cpu"]
+    monkeypatch.setenv(STANDBY_ENV, "cuda:1")                       # a trip's: its senses' card
+    assert standby_devices(args()) == ["cuda:1", "cpu"]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (0.5e9, 8e9))
+    spec = frozen.pretrained_specs()[frozen.VISION]
+    assert standby_device(["cuda:0", "cpu"], spec) == "cpu"           # half a GB free: not enough
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (3e9, 8e9))
+    monkeypatch.setattr("brain.machines.host_dtype", lambda device: torch.float32)
+    assert standby_device(["cuda:0", "cpu"], spec) == "cuda:0"         # DINOv2-B in fp32 and a margin
+    assert standby_device(["cuda:0", "cpu"], frozen.pretrained_specs()[frozen.HEARING]) == "cpu"   # Whisper: not
+
+
+def test_when_its_host_leaves_the_life_encodes_its_senses_itself_and_lets_them_go_at_rest():
+    """With a host serving, the standby builds nothing; when the host leaves, a live moment's frame is
+    encoded here at once (each encoder on the device the standby chose for it), never blind; when the
+    senses rest, what was built here goes, and is built again when next needed."""
+    chosen = []
+
+    def device(name, spec):
+        chosen.append(name)
+        return "cpu"
+
+    made = F.FeaturePool(_Server(), frozen.stand_in_specs(image_size=56), "/nonexistent", None,
+                         log=lambda line: None, tick=0.002, raw_only=True, local_device=device, fallback_after=0.0)
+    made.start()
+    try:
+        host = _Host(made, "laptop", 0.0)
+        before = frozen.constructed()
+        assert made.live(frozen.VISION, _frames(1), 2.0) is not None
+        assert made.local_shards == 0 and frozen.constructed() == before and not chosen
+        made._lost(host.worker, "taken away")
+        assert made.serving(frozen.VISION) and made.missing() == []
+        got = made.live(frozen.VISION, _frames(1, seed=3), 20.0)
+        assert got is not None and got["patches"].shape[1] == 1 and made.local_shards == 1
+        assert chosen == [frozen.VISION] and frozen.constructed() == before + 1
+        heard = made.live(frozen.HEARING, torch.randn(1, 32000) * 0.1, 20.0)
+        assert heard is not None and chosen == [frozen.VISION, frozen.HEARING]
+        made.respecify({})                                            # the senses rest for the night
+        assert not made._local["encoders"]
+        made.respecify(frozen.stand_in_specs(image_size=56))          # awake: built again when needed
+        assert made.live(frozen.VISION, _frames(1, seed=4), 20.0) is not None
+        assert chosen.count(frozen.VISION) == 2
+    finally:
+        made._stop.set()
+        made._wake.set()

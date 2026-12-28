@@ -209,13 +209,21 @@ def test_two_sparks_train_across_their_cable_and_grow_further(owners):
 
 
 def test_a_rented_h100_is_a_training_trip(owners):
+    """One H100: its teacher (at most 30% of the card) and the senses' encoders share it with the brain,
+    counted. One machine with two: the brain has the first card whole, and spark-max trains whole there."""
     machines, placement, sizes = answer(["cloud:h100-80gb"])
     assert placement.trip and placement.core == "cloud-h100-80gb"
     assert placement.roles["cloud-h100-80gb"] == ["trip"] and placement.roles["spark"] == []
     assert any("./hbp trip out" in note for note in placement.notes)
     table = rows(sizes)
-    assert table["spark-max"]["fits"] and table["spark-max"]["night"]["mode"] == "whole"
-    assert sizes["largest"] == "spark-max"
+    beside = table["spark-max"]["neighbours_gb"]
+    assert any("the trip's teacher" in k for k in beside) and any("senses" in k for k in beside)
+    _, two, both = answer(["cloud:h100-80gb*2"])
+    assert two.trip and two.cards["cloud-h100-80gb-x2"]["1"] == ["teacher", "senses"]
+    whole = rows(both)
+    assert whole["spark-max"]["fits"] and whole["spark-max"]["night"]["mode"] == "whole"
+    assert both["largest"] == "spark-max" and not whole["spark-max"]["neighbours_gb"]
+    assert whole["spark-max"]["spare_gb"] > table["spark-max"]["spare_gb"] + 20
 
 
 def test_cards_that_cannot_train_leave_no_core():
@@ -452,3 +460,132 @@ def test_a_one_card_pc_still_shares_its_card_as_before():
     pc = fit.parse_spec("pc=gpu:32gb:8.9")
     placed = fit.place([pc]).as_dict()
     assert not placed["cards"].get("pc") and {"world", "senses"} <= set(placed["on_core"])
+
+
+# ------------------------------------------------------------------ the senses, both ways, several cards
+def test_the_senses_are_counted_where_they_run():
+    """A live moment's senses (one new frame, a 2 s window of sound) on the old Xeon's CPU take most of a
+    second of it and come after their deadline; on the brain's own card the same card does both in turn;
+    on another machine's card the moment waits for them, at most the deadline, over the network."""
+    from brain.growth import speed
+
+    xeon = fit.parse_spec("xeon=cpu:128gb+1080+1070:12x2.7avx")
+    on_cpu = speed.senses_cost({"vision": "cpu", "hearing": "cpu"}, xeon.cpu)
+    assert 0.6 < on_cpu["seconds"] < 1.2 and on_cpu["adds"] == on_cpu["seconds"] and on_cpu["late"]
+    assert on_cpu["serial"] and on_cpu["precision"] == {"vision": "fp32", "hearing": "fp32"}
+    small = speed.senses_cost({"vision": "cpu", "hearing": "cpu"}, xeon.cpu, image_size=224)
+    assert small["each"]["vision"] < on_cpu["each"]["vision"] / 3 and small["each"]["hearing"] == on_cpu["each"]["hearing"]
+    pascal = fit._card_info(xeon.cards[0])
+    own = speed.senses_cost({"vision": "brain_card", "hearing": "brain_card"}, xeon.cpu, pascal)
+    assert own["precision"]["vision"] == "fp32" and own["adds"] == own["seconds"] < on_cpu["seconds"] / 5
+    laptop = fit._card_info(fit.parse_spec("2060").cards[0])
+    away = speed.senses_cost({"vision": "other", "hearing": "other"}, None, laptop)
+    assert away["precision"]["vision"] == "fp16" and not away["serial"]
+    assert away["adds"] == pytest.approx(away["seconds"] + speed.LAN_SECONDS, abs=1e-3)
+    assert away["adds"] <= speed.LIVE_DEADLINE and not away["late"]
+    slow = speed.senses_cost({"vision": "other", "hearing": "other"}, None, laptop, live_ms=400.0)
+    assert slow["adds"] == speed.LIVE_DEADLINE and slow["late"]
+    # Counted in a moment: the brain's own figure kept beside it; a night step waits for its features.
+    brain = speed.estimate_for("small-donor", None, "offload", xeon.cpu, dict(pascal), 0.0)
+    moment, night = brain.moment, brain.night_window
+    counted = speed.with_senses(brain, on_cpu)
+    assert counted.brain_moment == moment and counted.moment == pytest.approx(moment + on_cpu["adds"])
+    assert counted.night_window == pytest.approx(night + on_cpu["night"]) and counted.as_dict()["senses"]["late"]
+    assert speed.with_senses(speed.estimate_for("small-donor", None, "offload", xeon.cpu, dict(pascal), 0.0),
+                             away).night_window == pytest.approx(night + away["night"])
+    assert away["night"] < on_cpu["night"] / 10
+    # The placement says where they are, and that they are counted, and that a standby keeps them.
+    placed = fit.place([xeon])
+    site = fit.senses_site([xeon], placed)
+    assert site["sites"] == {"vision": "cpu", "hearing": "cpu"} and site["standby"]["on"]
+    assert any("counted in the speeds" in n for n in placed.notes) and any("standby" in n for n in placed.notes)
+    with_laptop = [xeon, fit.parse_spec("laptop=2060")]
+    moved = fit.place(with_laptop)
+    assert "senses" in moved.cards.get("laptop", {}).get("0", []), moved.cards
+    assert fit.senses_site(with_laptop, moved)["sites"]["vision"] == "other"
+
+
+def test_a_modern_card_with_ram_counts_both_ways_and_the_plan_follows_the_one_recommended():
+    """A 5090 in a PC with 128 GB: its card trains the brain, and its RAM could hold it with its heaviest
+    layers on that card. Both ways are placed and counted; a brain that understands language is
+    recommended over one grown from nothing, then the faster; the placement plan follows that way."""
+    from brain import placement as PL
+
+    gamer = fit.parse_spec("gamer=cpu:128gb+5090:16x4.5avx2")
+    placed = fit.place([gamer])
+    assert placed.path == "card" and set(placed.alternatives) == {"offload"}
+    offload = placed.alternatives["offload"]
+    assert offload["path"] == "offload" and offload["brain_card"] == "gamer:0"
+    # The world and the senses share the 5090 beside its layers; the heavy parts do not.
+    assert set(offload["cards"]["gamer"]["0"]) == {"brain", "world", "senses"}
+    request = json.loads(json.dumps(fit.request([gamer], placed)))
+    assert request["alternatives"]["offload"]["path"] == "offload"
+    assert request["alternatives"]["offload"]["brain_card"]["memory"] < gamer.cards[0].memory
+    # A cheap old card is the brain's alone: nothing shares a 1080.
+    old = fit.place([fit.parse_spec("xeon=cpu:128gb+1080+1070:12x2.7avx")])
+    assert old.cards["xeon"]["0"] == ["brain"] and not old.alternatives
+
+    def way(preset, language, moment):
+        row = {"preset": preset, "trainable_b": 1.0, "language": language, "fits": True, "lives": True,
+               "language_words": "yes" if language else "no", "night": {"mode": "whole"}, "trainable": 1,
+               "speed": {"moment": moment}}
+        return {"rows": [row], "recommended": preset, "largest": preset, "language_fits": language}
+
+    chosen, why = fit.choose_path({"card": way("32gb", False, 0.03), "offload": way("spark-donor", True, 0.3)})
+    assert chosen == "offload" and "understands language" in why
+    chosen, why = fit.choose_path({"card": way("small-donor", True, 0.05), "offload": way("spark-donor", True, 0.3)})
+    assert chosen == "card" and "faster" in why
+    nothing = {"rows": [], "recommended": None, "largest": None, "language_fits": False}
+    assert fit.choose_path({"card": nothing, "offload": way("small-donor", True, 0.5)})[0] == "offload"
+    result = {"machines": [gamer.as_dict()], "placement": placed.as_dict(), "sizes": {"chosen_path": "offload"}}
+    plan = PL.from_fit(result, "spark-donor")
+    assert plan["brain"]["mode"] == "offload" and plan["brain"]["card"] == "0" and plan["pace"] == "lockstep"
+    assert plan["roles"]["world"]["card"] == "0" and plan["roles"]["asr"]["card"] == "cpu"
+    assert fit.chosen_placement(result)["path"] == "offload"
+    result["sizes"]["chosen_path"] = "card"
+    assert PL.from_fit(result, "32gb")["brain"]["mode"] == "resident" and fit.chosen_placement(result)["path"] == "card"
+    assert PL.from_fit(result, "small-donor", "offload")["brain"]["mode"] == "offload"     # the owner's --path
+
+
+def test_both_ways_counted_on_a_5090_the_language_brain_held_in_ram_is_recommended(monkeypatch):
+    """Counted: on the 5090 resident, nothing that understands language fits whole beside its parts (a
+    grown 24gb does); in its 128 GB of RAM, its layers on the card, small-donor does, at about real
+    time. So fit recommends the RAM, says why, and says what the card alone would hold."""
+    monkeypatch.setattr(fit, "presets", lambda kind: ["small-donor", "24gb"])
+    gamer = fit.parse_spec("gamer=cpu:128gb+5090:16x4.5avx2")
+    placed = fit.place([gamer])
+    sized = fit.sizes(json.loads(json.dumps(fit.request([gamer], placed))))
+    assert sized["chosen_path"] == "offload" and sized["path"] == "offload"
+    assert sized["recommended"] == "small-donor" and "understands language" in sized["path_why"]
+    assert sized["paths"]["card"]["recommended"]["preset"] == "24gb"
+    assert not sized["paths"]["card"]["recommended"]["language"] and not rows(sized)["small-donor"]["path"] == "card"
+    row = rows(sized)["small-donor"]
+    assert row["fits"] and row["speed"]["senses"]["sites"] == {"vision": "brain_card", "hearing": "brain_card"}
+    assert row["speed"]["moment"] > row["speed"]["brain_moment"] and row["speed"]["moment"] < 0.4
+    result = {"schema": fit.SCHEMA, "machines": [gamer.as_dict()], "placement": placed.as_dict(), "sizes": sized}
+    text = "\n".join(fit.result_lines(result))
+    assert "Counted both ways" in text and "in RAM, its heaviest layers on its card" in text
+    assert "trained by the CPU; its heaviest layers computed on card 0 (GeForce RTX 5090)" in text
+
+
+def test_a_rented_machine_of_several_cards_gives_the_brain_its_first_card_whole():
+    """cloud:h100-80gb*2 is one machine with two H100s: the brain has the first whole, the teacher and
+    the senses the second (a third: the senses their own). On one card they share the brain's. Two
+    rented machines of one card each do not train one brain: said plainly."""
+    one, two, three = (fit.parse_spec(f"cloud:h100-80gb{'' if n == 1 else f'*{n}'}") for n in (1, 2, 3))
+    assert [len(m.cards) for m in (one, two, three)] == [1, 2, 3] and two.name == "cloud-h100-80gb-x2"
+    with pytest.raises(ValueError):
+        fit.parse_spec("cloud:h100-80gb*0")
+    placed = {n: fit.place([m]) for n, m in ((1, one), (2, two), (3, three))}
+    assert placed[2].cards["cloud-h100-80gb-x2"] == {"0": ["brain"], "1": ["teacher", "senses"]}
+    assert placed[3].cards["cloud-h100-80gb-x3"]["2"] == ["senses"]
+    assert any("card 0 whole" in note for note in placed[2].notes)
+    assert any("shares it with its teacher" in note for note in placed[1].notes)
+    assert any("a third card adds little" in note for note in placed[3].notes)
+    sites = {n: fit.senses_site([m], placed[n])["sites"]["vision"] for n, m in ((1, one), (2, two))}
+    assert sites == {1: "brain_card", 2: "card"}
+    cfg = dataclasses.replace(fit.new_life("small-donor"))
+    beside = fit._trip_neighbours(cfg, one)
+    assert sum(beside.values()) > 0.3 * one.card.memory and not fit._trip_neighbours(cfg, two)
+    apart = fit.place([fit.parse_spec("a=cloud:h100-80gb"), fit.parse_spec("b=cloud:h100-80gb")])
+    assert any("no fast link joins two rented machines" in note for note in apart.notes)

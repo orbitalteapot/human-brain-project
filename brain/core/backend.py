@@ -127,12 +127,40 @@ class CoreSpec:
             raise ValueError(f"unknown preset {self.preset!r}; try {sorted(CORE_PRESETS)}")
 
 
+#: Where an open core asked for at ``auto`` loads, when this variable names a device (``cuda:1``):
+#: on a rented machine of several cards, the trip's teacher on a card of its own, so the brain has
+#: card 0 whole (``brain/trip.py`` ``trip_teacher``). Unset, ``auto`` is as before: the GPU, or
+#: across the GPUs as ``accelerate`` spreads a model too large for one.
+OPEN_CORE_DEVICE = "HBP_OPEN_CORE_DEVICE"
+
+
 def resolve_device(request: str = "auto") -> torch.device:
     """``request`` as a device; ``"auto"`` is the GPU when there is one, else
     the CPU."""
     if request != "auto":
         return torch.device(request)
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def open_core_device(request: str = "auto") -> str:
+    """The device an open core asked for at ``request`` loads on: ``request`` itself unless it is
+    ``auto`` and ``OPEN_CORE_DEVICE`` names a card this machine has (an index past its cards is
+    said and ignored); else ``auto``."""
+    import os
+
+    named = (os.environ.get(OPEN_CORE_DEVICE) or "").strip()
+    if request != "auto" or not named:
+        return request
+    try:
+        wanted = torch.device(named)
+    except RuntimeError:
+        print(f"{OPEN_CORE_DEVICE}={named!r} is not a device: the open core loads as auto")
+        return request
+    if wanted.type == "cuda" and (not torch.cuda.is_available()
+                                  or (wanted.index or 0) >= torch.cuda.device_count()):
+        print(f"{OPEN_CORE_DEVICE}={named}: this machine has no such card; the open core loads as auto")
+        return request
+    return named
 
 
 class Core(nn.Module):
@@ -458,6 +486,10 @@ class OpenCore(Core):
             kwargs["device_map"] = "auto"
         elif spec.device != "cpu":
             kwargs["device_map"] = "auto"
+        where = open_core_device(spec.device)
+        if spec.device == "auto" and where not in ("auto", "cpu"):
+            # The whole model on that one card (a trip's teacher on its own), not spread by accelerate.
+            kwargs["device_map"] = {"": where}
 
         from ..hub import cached
 

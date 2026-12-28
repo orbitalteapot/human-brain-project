@@ -547,13 +547,26 @@ class Budget:
 
 # ------------------------------------------------------------------ measuring
 def _teacher_bytes(trainer) -> float:
+    """What the trainer's teacher holds on the trainer's own device, bytes: none of a teacher on a
+    card of its own (a trip's on a machine of several cards: ``brain/trip.py`` ``trip_teacher``)."""
+    import torch
     import torch.nn as nn
 
     core = getattr(getattr(trainer, "teacher", None), "core", None)
     if not isinstance(core, nn.Module):
         return 0.0
-    return float(sum(p.numel() * p.element_size() for p in core.parameters())
-                 + sum(b.numel() * b.element_size() for b in core.buffers()))
+    device = torch.device(getattr(trainer, "device", None) or "cpu")
+    index = device.index
+    if device.type == "cuda" and index is None and torch.cuda.is_available():
+        index = torch.cuda.current_device()
+
+    def here(tensor) -> bool:
+        if tensor.device.type != device.type:
+            return False
+        return device.type != "cuda" or (tensor.device.index or 0) == (index or 0)
+
+    return float(sum(p.numel() * p.element_size() for p in core.parameters() if here(p))
+                 + sum(b.numel() * b.element_size() for b in core.buffers() if here(b)))
 
 
 def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, shape: Dict[str, int],

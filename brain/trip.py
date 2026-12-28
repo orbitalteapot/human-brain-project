@@ -1259,38 +1259,74 @@ def infancy(host: str, command: Sequence[str], record=None,
 
 #: The share of the rented machine's largest GPU a teacher of its own may take on a trip
 #: (``--teacher auto``); the rest is the brain's, and ``teacher_max_gb`` holds the teacher to it
-#: (one that would not fit is refused with a reason, never given the brain's memory).
+#: (one that would not fit is refused with a reason, never given the brain's memory). On a machine
+#: of several cards the teacher has a card of its own (``trip_cards``), less ``CARD_HEADROOM`` and
+#: what the senses take there.
 TEACHER_SHARE = 0.3
+CARD_HEADROOM = 0.10
+#: The senses' frozen encoders in fp16 on a rented card, with their CUDA context, GB (DINOv2-B,
+#: Whisper's encoder, the speaker model: ``brain/machines.py``'s 16 GB plan; an estimate).
+SENSES_GB = 4.0
+
+
+def trip_cards(count: int) -> Dict[int, List[str]]:
+    """What each of a rented machine's ``count`` cards holds on a trip (one machine: its cards share
+    its own fast link). Card 0 is the brain's, ``cuda`` as the life names it; with one card the
+    teacher (``TEACHER_SHARE`` of it at most) and the senses' encoders (their standby in the life:
+    ``brain/regionparallel/launch.py``) share it; with two, both go to card 1 and the brain has card
+    0 whole; with three, the senses have card 2. A fourth and more hold nothing: the brain itself
+    trains on one card."""
+    if count <= 1:
+        return {0: ["brain", "teacher", "senses"]}
+    if count == 2:
+        return {0: ["brain"], 1: ["teacher", "senses"]}
+    return {0: ["brain"], 1: ["teacher"], 2: ["senses"], **{i: [] for i in range(3, int(count))}}
+
+
+def card_sizes() -> List[float]:
+    """This machine's cards' memory, GB, by index as torch numbers them; [] without torch or a GPU."""
+    try:
+        import torch
+
+        return [torch.cuda.get_device_properties(i).total_memory / 1e9 for i in range(torch.cuda.device_count())]
+    except Exception:  # noqa: BLE001 — no torch, no GPU: no cards
+        return []
 
 
 def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
-                 gpu_gb: Optional[float] = None) -> Tuple[Dict[str, str], str]:
+                 gpu_gb: Optional[float] = None, cards: Optional[Sequence[float]] = None
+                 ) -> Tuple[Dict[str, str], str]:
     """The environment that gives the life on the rented machine a teacher there
     (``HBP_TEACHER_HERE``: read by ``LifespanTrainer`` in every process the trip starts, never
     written into its config, so the teacher it has at home is the one it comes home with), and
     what was chosen in words. Its teacher at home is on a GPU PC of the house, out of reach on a
     trip, so without one its nights there would read without distillation. ``choice``: ``auto``
-    (the largest of the family that fits ``share`` of the machine's largest GPU, measured there
-    unless ``gpu_gb`` says: ``brain/teachers.py``, ``largest_teacher``; the family's chat models
-    share the brain's vocabulary), ``home`` (none: its own setting), or a model of the family."""
+    (the largest of the family that fits its room: ``brain/teachers.py``, ``largest_teacher``; the
+    family's chat models share the brain's vocabulary), ``home`` (none: its own setting), or a
+    model of the family. Its room: on a machine of one card ``share`` of it (``gpu_gb``, else the
+    largest measured there); of several (``cards``, GB each, else measured there), card 1 whole
+    less ``CARD_HEADROOM`` and the senses where they share it (``trip_cards``), and it loads there
+    (``brain/core/backend.py`` ``OPEN_CORE_DEVICE``), leaving the brain card 0 whole."""
     from brain import teachers
+    from brain.core.backend import OPEN_CORE_DEVICE
     from brain.training import TEACHER_HERE, TEACHER_HERE_GB
 
     if choice in ("home", "none", ""):
         return {}, "its own setting (its teacher at home is out of reach)"
-    if gpu_gb is None:
-        try:
-            import torch
-
-            gpu_gb = max((torch.cuda.get_device_properties(i).total_memory / 1e9
-                          for i in range(torch.cuda.device_count())), default=0.0)
-        except Exception:  # noqa: BLE001 — no torch, no GPU: no teacher here
-            gpu_gb = 0.0
-    room = float(gpu_gb or 0.0) * share
+    sizes = [float(c) for c in (cards if cards is not None else ([gpu_gb] if gpu_gb is not None else card_sizes()))]
+    own = len(sizes) >= 2
+    if own:
+        beside = SENSES_GB if "senses" in trip_cards(len(sizes))[1] else 0.0
+        room = max(sizes[1] * (1.0 - CARD_HEADROOM) - beside, 0.0)
+        where = f"card 1 of its own ({sizes[1]:.0f} GB{', the senses beside it' if beside else ''})"
+    else:
+        room = max(sizes, default=0.0) * share
+        where = f"at most {room:.1f} GB of its largest GPU"
     if choice == "auto":
         chosen = teachers.largest_teacher(room, headroom=0.0)
         if chosen is None:
-            return {}, f"none fits {room:.1f} GB ({share:.0%} of its largest GPU, {gpu_gb or 0:.0f} GB)"
+            return {}, (f"none fits {room:.1f} GB" + (f" ({share:.0%} of its largest GPU, {max(sizes, default=0):.0f} GB)"
+                                                       if not own else f" of {where}"))
         name = chosen.name
     else:
         if teachers.member(choice) is None:
@@ -1300,7 +1336,42 @@ def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
     env = {TEACHER_HERE: name}
     if room > 0:
         env[TEACHER_HERE_GB] = f"{room:.1f}"
-    return env, f"{name} in 4-bit beside it, at most {room:.1f} GB of its largest GPU"
+    if own:
+        env[OPEN_CORE_DEVICE] = "cuda:1"
+        return env, f"{name} in 4-bit on {where}, at most {room:.1f} GB: the brain has card 0 whole"
+    return env, f"{name} in 4-bit beside it, {where}"
+
+
+def trip_senses(cards: Optional[Sequence[float]] = None) -> Tuple[Dict[str, str], str]:
+    """The environment that gives the life on the rented machine its senses there: its feature hosts
+    are at home, out of reach, so the life encodes them itself (its standby,
+    ``brain/regionparallel/launch.py`` ``STANDBY_ENV``), on the card ``trip_cards`` gives them (card 0,
+    the brain's, on a machine of one card), else its CPU; and what that is in words."""
+    from brain.regionparallel.launch import STANDBY_ENV
+
+    count = len(cards if cards is not None else card_sizes())
+    if not count:
+        return {STANDBY_ENV: "cpu"}, "the senses' encoders on its CPU (no GPU here)"
+    index = next(i for i, parts in trip_cards(count).items() if "senses" in parts)
+    return ({STANDBY_ENV: f"cuda:{index}"},
+            f"the senses' encoders on card {index}" + (" beside the brain" if index == 0 else ", off the brain's card"))
+
+
+def said_cards(teacher: str = "auto", cards: Optional[Sequence[float]] = None,
+               log: Callable[[str], None] = print) -> Dict[str, str]:
+    """The rented machine's cards put to work for every process the trip starts (``trip_cards``): its
+    teacher (``trip_teacher``) and its senses (``trip_senses``) in this process's environment, each
+    said; returns what was set. ``cards``: each card's GB (measured here when not given)."""
+    sizes = list(cards) if cards is not None else card_sizes()
+    taught, said = trip_teacher(teacher, cards=sizes or None)
+    sensed, felt = trip_senses(sizes)
+    os.environ.update(taught)
+    os.environ.update(sensed)
+    log(f"[trip] {len(sizes)} card(s) here: " + "; ".join(
+        f"card {i}: {', '.join(parts) or 'nothing'}" for i, parts in sorted(trip_cards(len(sizes) or 1).items())))
+    log(f"[trip] its teacher there: {said}")
+    log(f"[trip] its senses there: {felt}")
+    return {**taught, **sensed}
 
 
 def night_command(checkpoint: str = CHECKPOINT, state: str = STATE, journal: str = JOURNAL,
@@ -1411,9 +1482,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from brain.research.recorder import open_writer, writer_socket
 
             record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
-            taught, said = trip_teacher(args.teacher)
-            os.environ.update(taught)                    # every night.py it starts reads it
-            print(f"[trip] its teacher there: {said}", flush=True)
+            said_cards(args.teacher, log=lambda line: print(line, flush=True))   # every night.py reads them
             try:
                 rounds = stretch(args.host, _until(args.until), night_command(more=args.more), record=record,
                                  window=Window.parse(args.window))
@@ -1427,9 +1496,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from brain.research.recorder import open_writer, writer_socket
 
             record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
-            taught, said = trip_teacher(args.teacher)
-            os.environ.update(taught)                    # run_life.py reads it
-            print(f"[trip] its teacher there: {said}", flush=True)
+            said_cards(args.teacher, log=lambda line: print(line, flush=True))     # run_life.py reads them
             try:
                 code = infancy(args.host, infancy_command(args.days, os.environ.get("LIFE_ARGS", ""),
                                                           more=args.more), record=record)

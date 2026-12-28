@@ -226,7 +226,8 @@ class FeaturePool:
     ``slots_per_host`` the average shards in flight per host; ``straggler`` how many times
     the typical shard time a shard may take before an idle host is also sent it;
     ``max_attempts`` the refusals after which a shard fails; ``local_device`` lets this
-    machine encode a shard no host serves after ``fallback_after`` seconds;
+    machine encode a shard no host serves after ``fallback_after`` seconds (a device, or a
+    function of the encoder's name and spec giving its device: a life's standby);
     ``reference_digests`` the fingerprints the hosts' encoders must match (else the first
     host's is the reference); ``devices`` limits which hosts are used; ``raw_only`` is a
     life's pool, which never sends corpus windows. One scheduler thread (``_loop``) sends
@@ -389,6 +390,12 @@ class FeaturePool:
                 for name in changed:
                     worker.encoders.pop(name, None)
                 worker.ready = bool(worker.encoders)
+        with self._here:
+            # This machine's own encoders of what changed go too: built again for the new spec when
+            # next needed, and their memory (a card's) given back meanwhile, as the senses rest.
+            dropped = [n for n in changed if self._local and self._local["encoders"].pop(n, None) is not None]
+        if dropped and torch.cuda.is_available():
+            torch.cuda.empty_cache()
         for worker in workers:
             serve = {e: s for e, s in self.specs.items() if can_hold(worker.session.capabilities, s)[0]}
             try:
@@ -889,16 +896,24 @@ class FeaturePool:
         try:
             with self._here:
                 if self._local is None:
-                    self._local = {"encoders": {}, "reader": MediaReader(self.media_root,
-                                                                         self.cfg)}
+                    self._local = {"encoders": {}, "reader": None}   # the corpus only when a window asks
                 local = self._local
+                if shard.done:
+                    return                       # answered meanwhile, or a live moment's that expired
                 if shard.encoder not in local["encoders"]:
-                    local["encoders"][shard.encoder] = build_encoder(
-                        self.specs[shard.encoder], self.local_device)
+                    spec = self.specs[shard.encoder]
+                    # A life's standby chooses each encoder's device when it is first needed
+                    # (brain/regionparallel/launch.py ``standby_device``): a card with room, else the CPU.
+                    device = self.local_device(shard.encoder, spec) if callable(self.local_device) \
+                        else self.local_device
+                    local["encoders"][shard.encoder] = build_encoder(spec, device)
+                    self._say_once(f"built:{shard.encoder}", f"  {shard.encoder} encoder built here on {device}")
                 encoder = local["encoders"][shard.encoder]
                 if shard.payload is not None:
                     shard.result = encoder.raw(wire.unpack(*shard.payload)["input"])
                 else:
+                    if local["reader"] is None:
+                        local["reader"] = MediaReader(self.media_root, self.cfg)
                     windows = local["reader"].read(shard.path, shard.bytes, shard.start,
                                                    shard.count, encoder.modality)
                     shard.result = encoder(windows)
