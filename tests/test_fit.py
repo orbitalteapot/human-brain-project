@@ -521,6 +521,10 @@ def test_a_modern_card_with_ram_counts_both_ways_and_the_plan_follows_the_one_re
     request = json.loads(json.dumps(fit.request([gamer], placed)))
     assert request["alternatives"]["offload"]["path"] == "offload"
     assert request["alternatives"]["offload"]["brain_card"]["memory"] < gamer.cards[0].memory
+    assert offload["advisor"] and "advisor" not in offload["unplaced"]                 # 128 GB: room beside it
+    # In 64 GB held in RAM the brain needs the advisor's 22 GB: that way leaves it out, and says so.
+    small = fit.place([fit.parse_spec("gamer=cpu:64gb+5080:16x4.5avx2")])
+    assert "advisor" in small.alternatives["offload"]["unplaced"] and small.advisor
     # A cheap old card is the brain's alone: nothing shares a 1080.
     old = fit.place([fit.parse_spec("xeon=cpu:128gb+1080+1070:12x2.7avx")])
     assert old.cards["xeon"]["0"] == ["brain"] and not old.alternatives
