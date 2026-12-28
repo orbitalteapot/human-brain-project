@@ -260,6 +260,10 @@ class DockerMain(DockerSource):
         for name in sorted(self.door.connections if self.door is not None else {}):
             if name == handover.machine:
                 continue
+            if "main" not in ((self.door.hellos.get(name) or {}).get("can") or []):
+                out[name] = (f"its agent is older than this one: on {name}, git pull and ./hbp up, and it finds the new "
+                             f"main machine by itself")
+                continue
             said = self.door.tell(name, {"name": handover.machine, "address": handover.address, "port": self.agents_port,
                                          "id": handover.id})
             out[name] = "told" if said.get("ok") else str(said.get("why") or "not told")

@@ -620,10 +620,10 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
     except Exception as error:  # noqa: BLE001 — a machine not told finds it by itself
         handover.told = {"*": f"not told ({type(error).__name__}: {error}): each finds it by its announcements"}
     reached = [n for n, w in handover.told.items() if w == "told"]
+    others = "; ".join(f"{n}: {w}" for n, w in handover.told.items() if w != "told")
     step("switch", True, (f"told the new address: {', '.join(reached)}" if reached else "no other machine's agent was "
-                          "connected to tell") + (f"; the rest find it by its announcements ("
-                                                  f"{', '.join(n for n in handover.told if n not in reached)})"
-                                                  if len(reached) < len(handover.told) else ""))
+                          "connected to tell") + (f"; not told: {others}" if others else "")
+         + "; a machine off now finds it by its announcements when it starts")
     try:
         destination.ask("discard", {"volumes": volumes, "staging_only": True, "id": handover.id, "main": True})
     except Exception:  # noqa: BLE001 — its staging is a copy: removed by hand if need be

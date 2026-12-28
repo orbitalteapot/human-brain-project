@@ -575,6 +575,8 @@ def test_an_announcement_is_believed_only_under_this_machines_own_key_fresh_and_
     assert hearing.check(R.announcement(key, "laptop", 47477, now=now - 120), "192.168.1.20", now=now) is None
     assert hearing.check(R.announcement(key, "laptop", 47477, now=now + 120), "192.168.1.20", now=now) is None
     assert hearing.rejected["stale"] == 2
+    assert hearing.check(R.announcement(key, "laptop", 47477, now=now, host="100.64.3.4"), "x", now=now)[0] == \
+        "100.64.3.4"                                                          # the shared space some homes use
     for where in ("8.8.8.8", "127.0.0.1", "169.254.1.1"):                   # never off the home network, nor loopback
         assert hearing.check(R.announcement(key, "laptop", 47477, now=now, host=where), "192.168.1.20", now=now) is None
     # A datagram changed on the way, or with a field more, or too long: dropped.
@@ -887,7 +889,10 @@ def test_a_full_backup_brings_every_machines_key_back_on_a_new_machine(tmp_path,
         os.chmod(home / name, 0o600)
     monkeypatch.setattr(hbp, "in_night", lambda cfg, now: False)
     _run(tmp_path, monkeypatch, "backup", "--set-folder", str(tmp_path / "usb"))
-    _run(tmp_path, monkeypatch, "backup", "--folder")
+    _, ran = _run(tmp_path, monkeypatch, "backup", "--folder")
+    words = [" ".join(c) for c in ran]
+    stop = next(i for i, w in enumerate(words) if w.endswith(" stop"))
+    assert words[stop + 1].endswith(" start door")                          # the console follows it meanwhile
     made = next((tmp_path / "usb").iterdir())
     (made / "record.tar").write_bytes(b"")
     with tarfile.open(made / "settings.tar", "a") as tar:                    # a hostile archive's extra members
@@ -1073,3 +1078,22 @@ def test_the_houses_clock_is_read_on_this_python(monkeypatch):
     monkeypatch.delitem(sys.modules, "hbp_locale", raising=False)
     now = hbp.house_now()
     assert now.tzinfo is not None and abs(now.timestamp() - time.time()) < 5
+
+
+def test_a_machine_whose_agent_is_too_old_to_follow_is_not_told_and_is_said_so(tmp_path, monkeypatch):
+    source, landing, handover, _ = _pair_of_mains(tmp_path, monkeypatch)
+    told = []
+
+    class Door:
+        connections = {"gamer": object(), "old": object(), "new": object()}
+        hellos = {"gamer": {"can": list(AG.CAN)}, "old": {"can": []}, "new": {"can": list(AG.CAN)}}
+
+        def tell(self, name, main):
+            told.append((name, main))
+            return {"ok": True}
+
+    source.door = Door()
+    handover.there = {"address": "192.168.1.20", "name": "gamer"}
+    said = source.tell(handover)
+    assert said["new"] == "told" and "git pull and ./hbp up" in said["old"] and "gamer" not in said
+    assert told == [("new", {"name": "gamer", "address": "192.168.1.20", "port": AG.PORT, "id": handover.id})]

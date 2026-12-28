@@ -100,15 +100,20 @@ def announcement(agent_key: bytes, name: str, port: int, host: str = "", now: Op
     return json.dumps(fields, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
+#: The shared address space (RFC 6598) some home networks use, which Python does not count as private.
+SHARED = ipaddress.ip_network("100.64.0.0/10")
+
+
 def home_address(text: object) -> bool:
-    """Whether ``text`` is an address on a home network: a private one, never loopback, link-local,
-    multicast or unspecified (what an announcement or a ``main`` frame may name)."""
+    """Whether ``text`` is an address on a home network: a private one (or the shared space some use), never
+    loopback, link-local, multicast or unspecified (what an announcement or a ``main`` frame may name)."""
     try:
         address = ipaddress.ip_address(str(text).strip("[]").split("%", 1)[0])
     except ValueError:
         return False
-    return address.is_private and not (address.is_loopback or address.is_link_local or address.is_multicast
-                                       or address.is_unspecified)
+    shared = address.version == 4 and address in SHARED
+    return (address.is_private or shared) and not (address.is_loopback or address.is_link_local
+                                                   or address.is_multicast or address.is_unspecified)
 
 
 class Hearing:

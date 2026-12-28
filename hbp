@@ -5604,7 +5604,7 @@ def cmd_backup(args) -> int:
     uid, gid = cfg["owner"]["uid"], cfg["owner"]["gid"]
     services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
                              check=False).split()
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    stop_for_restore(cfg, home, docker)                  # the door kept: the console follows it
     try:
         image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
         for volume in backup_volumes(cfg):
@@ -5708,8 +5708,9 @@ def mark_restored(home: Path, what: str, when: str) -> None:
 
 
 def stop_for_restore(cfg: dict, home: Path, docker: Docker) -> None:
-    """Every container here stopped before its volumes are replaced, then the door started again (it holds
-    nothing, and the console's page and the machines' agents come in through it), the life not."""
+    """Every container here stopped before its volumes are read whole or replaced (a full backup, a restore),
+    then the door started again (it holds nothing, and the console's page and the machines' agents come in
+    through it), the life not."""
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
     if "spark" in roles_of(cfg) and cfg.get("console", True):
         docker.run([*compose(cfg, home, role_profiles(cfg)), "start", "door"], check=False)
