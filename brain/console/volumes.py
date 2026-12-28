@@ -10,6 +10,13 @@ checkpoint loaded with torch), swapped into the part's own volume only when that
 started with ``./hbp up``, and, should anything fail, its staging discarded and the part stopped
 there again (its volumes kept: nothing here deletes a volume that may hold what was lived).
 
+A handover of the main role (``handover.py``) uses both, and more: ``DockerMain`` is the main machine
+that hands it over (its settings packed by the owner's own process, the other machines told, this
+machine stepping down to an ordinary one of the house); ``DockerLanding`` takes it on the new machine
+(the life's image built there first where it is missing, the settings checked and taken by
+``handover.SettingsLanding``, put back on a failure, and its own agent retired once the console's
+manager runs there).
+
 Both act through ``./hbp`` (``H``: the module, with its settings, compose and images), standard
 library only, as the owner.
 """
@@ -21,6 +28,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -137,6 +146,169 @@ class DockerSource(MV.Source):
         return self._record(step, data)
 
 
+class DockerMain(DockerSource):
+    """The main machine handing the main role over (``handover.py``): a move's source for the life's volumes,
+    and the handover's own steps, by the owner's own process (the settings never enter a container).
+    ``door``: the agents' link (``agent.Door``); ``name``: this machine's name in the plan."""
+
+    def __init__(self, H, cfg: dict, home: Path, record, door, name: str):
+        from .agent import PORT
+
+        super().__init__(H, cfg, home, record)
+        self.door, self.name = door, name
+        #: The agents' port on the new main machine's door (``agent.PORT``), told to every machine.
+        self.agents_port = PORT
+        self._own_key = b""
+        self._gateway: Optional[Tuple[str, bytes]] = None
+
+    def problems(self, handover) -> List[str]:
+        """Why this machine cannot hand the main role over now: the life not here, a part wired to this
+        machine (a core shard's cable, a robot body), the agents' link not running, the new machine's agent
+        not connected or too old to take it, or the new machine this one."""
+        out: List[str] = []
+        if "spark" not in self.H.roles_of(self.cfg) or "brain" in moved_away(self.home):
+            out.append("the life is not on this machine: the main role is handed over from where it lives")
+        shards = list((self.cfg.get("spark") or {}).get("core_shards") or [])
+        if shards:
+            out.append(f"{', '.join(shards)} {'are core shards' if len(shards) > 1 else 'is a core shard'}, wired to this "
+                       f"machine by its own cable: remove {'them' if len(shards) > 1 else 'it'} from the house first "
+                       f"(Machines), then cable and add {'them' if len(shards) > 1 else 'it'} to the new main machine")
+        if self.H.lives_in_robot(self.cfg):
+            out.append("the life lives in its robot body, wired to this machine: ./hbp body house first")
+        if handover.machine == self.name:
+            out.append(f"{self.name} is the main machine already")
+        if self.door is None:
+            out.append("the agents' link is not running here (it needs Python 3.13 or newer)")
+        elif handover.machine not in self.door.connections:
+            out.append(f"{handover.machine}'s agent is not connected (./hbp up on it starts it)")
+        elif "handover" not in ((self.door.hellos.get(handover.machine) or {}).get("can") or []):
+            out.append(f"{handover.machine}'s agent is older than this machine's and cannot take the main role (on it: "
+                       f"git pull, then ./hbp up)")
+        return out
+
+    def _state(self, ident: str) -> Path:
+        """Where this machine keeps a handover's own files (``handover/ID``, 0700)."""
+        folder = self.home / "handover" / ident
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder.parent, 0o700)
+        os.chmod(folder, 0o700)
+        return folder
+
+    def bundle(self, folder: Path, handover) -> Dict[str, object]:
+        """The management packed by the owner's own process (``handover.pack_settings``): the settings folder,
+        ``handover.json`` (``handover.main_sections``), a new key for this machine's own agent there, and where
+        the gateway ran beside the life, a new key between it and the new main machine (each kept here too,
+        owner-only, for the step down)."""
+        import secrets as _secrets
+
+        from . import handover as HO
+        from .agent import _private
+
+        cfg = dict(self.H.load(self.home), _moved=moved_away(self.home))
+        address, _ = self.H.home_address(cfg)
+        state = self._state(handover.id)
+        self._own_key = os.urandom(32)
+        _private(state / "own.key", self._own_key)
+        extra: Dict[str, bytes] = {f"agents/{self.name}.key": self._own_key}
+        roles = self.H.roles_of(cfg)
+        if "gateway" in roles:
+            self._gateway = ("hbp-spark-" + _secrets.token_hex(4), _secrets.token_bytes(32))
+            text = json.dumps({"identity": self._gateway[0], "key": self._gateway[1].hex()}) + "\n"
+            extra[self.H.GATEWAY_KEY] = text.encode()
+            _private(state / "gateway.key", text.encode())
+        after = [r for r in roles if r != "spark"]
+        hosts = self.H.gpu_hosts(cfg) if "gpu" in after else []
+        adds = [*(["encoders"] if "features" in hosts else []), *(["teacher"] if "teacher" in hosts else []),
+                *(["asr"] if "asr" in hosts else []), *(["gateway"] if "gateway" in after else [])]
+        entry = HO.old_entry(adds, self.H.machine_resources(), address or self.name)
+        sections = HO.main_sections(cfg, handover.there, self.name, address or self.name, self.H.load_machines(self.home),
+                                    entry, handover.plan)
+        extra[HO.HANDOVER] = json.dumps(sections, indent=1, sort_keys=True).encode()
+        _private(state / "handover.json", json.dumps({"id": handover.id, "machine": handover.machine,
+                                                      "there": handover.there, "from": self.name}).encode())
+        return HO.pack_settings(self.home, Path(folder) / f"{HO.SETTINGS}.tar", extra)
+
+    def abandon(self, handover) -> None:
+        """A handover that failed: the keys made for it and its notes here removed (never used); its folder too
+        when nothing else is in it."""
+        folder = self.home / "handover" / handover.id
+        for name in ("own.key", "gateway.key", "handover.json"):
+            (folder / name).unlink(missing_ok=True)
+        for path in (folder, folder.parent):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+        self._own_key, self._gateway = b"", None
+
+    def commit(self, handover) -> None:
+        """The life runs there: never started here again (``mark_moved``, here and beside its data), and this
+        machine knows the main one is there (``main.json``)."""
+        from . import rediscover as R
+
+        mark_moved(self.home, "brain", handover.machine, handover.id)
+        try:
+            self.mark_moved("brain", handover.machine, handover.id)
+        finally:
+            R.set_main(self.home, name=handover.machine, address=handover.address, here=False, id=handover.id,
+                       since=time.strftime("%Y-%m-%dT%H:%M:%S"), t=time.time(), self=self.name, **{"from": self.name})
+
+    def tell(self, handover) -> Dict[str, str]:
+        """Every other machine whose agent is connected here: told the new main machine's address (its agent
+        goes there with its own key); each one's answer, ``told`` or why not."""
+        out: Dict[str, str] = {}
+        for name in sorted(self.door.connections if self.door is not None else {}):
+            if name == handover.machine:
+                continue
+            said = self.door.tell(name, {"name": handover.machine, "address": handover.address, "port": self.agents_port,
+                                         "id": handover.id})
+            out[name] = "told" if said.get("ok") else str(said.get("why") or "not told")
+        return out
+
+    def step_down(self, handover) -> List[str]:
+        """This machine an ordinary one of the house (``handover.py``, step 10): what only the main machine
+        holds set aside in ``handover/ID/before`` (the agents' keys and what they reported, the console token,
+        the machines' list), its hbp.json without the main role (``handover.step_down``), the gateway's new
+        key where it runs here, and its own agent paired with the new main machine. What changed, in words."""
+        from . import handover as HO
+        from .agent import _private
+
+        state = self._state(handover.id)
+        key = self._own_key or (state / "own.key").read_bytes()
+        before = state / "before"
+        before.mkdir(exist_ok=True)
+        os.chmod(before, 0o700)
+        for name in ("agents", "console-token", "machines.json", "hbp.json", P.FILE):
+            path = self.home / name
+            if name in ("agents", "console-token") and path.exists() and not (before / name).exists():
+                os.rename(path, before / name)       # at once: the door here writes no agent's status after it
+            elif path.is_file():
+                shutil.copy2(path, before / name)
+        cfg = self.H.load(self.home)
+        gateway = self._gateway
+        if gateway is None and (state / "gateway.key").exists():
+            said = json.loads((state / "gateway.key").read_text())
+            gateway = (str(said["identity"]), bytes.fromhex(said["key"]))
+        new = HO.step_down(cfg, handover.address, gateway is not None)
+        self.H.save(new, self.home)
+        if gateway is not None and "gateway" in new["roles"]:
+            self.H.write_gateway_key(self.home, *gateway)
+        _private(self.home / "agent" / "key", key)
+        _private(self.home / "agent" / "agent.json", json.dumps({
+            "name": self.name, "address": handover.address, "port": self.agents_port, "main": handover.machine,
+            "joined": time.strftime("%Y-%m-%dT%H:%M:%S"), "followed": {"from": "", "to": handover.address,
+                                                                    "id": handover.id, "t": time.time()}},
+            indent=1).encode())
+        mine = {"roles": [r for r in new["roles"] if r != "anchors"], "spark": f"{handover.address}:47475",
+                "added": time.strftime("%Y-%m-%dT%H:%M:%S"), "was_main_until": handover.id}
+        self.H.save_machines(self.home, {"this": mine})
+        (state / "own.key").unlink(missing_ok=True)
+        return [f"roles: {', '.join(new['roles']) or 'none'}", f"its agent is paired with {handover.machine}",
+                "the agents' keys, the console token and the machines' list set aside here (handover/"
+                f"{handover.id}/before)"] + (["its gateway answers the new main machine alone, with a new key"]
+                                              if gateway is not None and "gateway" in new["roles"] else [])
+
+
 #: Where the destination keeps its plan as it was before a move's start (``DockerLanding.start``).
 PLAN_BEFORE = "plan-before.json"
 #: The copies a move landed here that do not live here (``held``): the part's containers never start.
@@ -173,8 +345,13 @@ class DockerLanding:
     """The destination's side of a move, for its agent (the module docstring): ``step`` answers each."""
 
     def __init__(self, H, home: Path):
+        from .handover import SettingsLanding
+
         self.H, self.home = H, Path(home)
         self.incoming = self.home / "move" / "incoming"
+        self.settings = SettingsLanding(self.home)
+        #: Set once a handover is done here: the agent stops itself after its answer (``retire``).
+        self.retiring = False
 
     def _cfg(self) -> dict:
         """This machine's settings, read now."""
@@ -209,7 +386,9 @@ class DockerLanding:
         """One step (``move.py``'s), by name; any other is refused, and so is a step that names a volume
         a move does not carry (``move.VOLUMES``), before it acts."""
         handlers = {"check": self.check, "receive": self.receive, "land": self.land, "verify": self.verify,
-                    "swap": self.swap, "start": self.start, "running": self.running, "discard": self.discard}
+                    "swap": self.swap, "start": self.start, "running": self.running, "discard": self.discard,
+                    "prepare": self.prepare, "settings_receive": self.settings.receive,
+                    "settings_verify": self.settings.verify, "settings_take": self.settings.take}
         if step not in handlers:
             return {"ok": False, "why": f"no move step {step[:40]!r}"}
         named = [*(data.get("manifests") or {}), *(data.get("volumes") or [])] if isinstance(data, dict) else [None]
@@ -218,16 +397,21 @@ class DockerLanding:
         if strange:
             return {"ok": False, "why": f"{', '.join(strange)}: not a volume a move carries"}
         try:
-            return handlers[step](data, body) if step == "receive" else handlers[step](data)
+            return handlers[step](data, body) if step in ("receive", "settings_receive") else handlers[step](data)
         except (OSError, ValueError, subprocess.SubprocessError, MV.MoveError) as error:
             return {"ok": False, "why": f"{type(error).__name__}: {error}"}
 
     def check(self, data: Dict[str, object]) -> Dict[str, object]:
-        """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has."""
+        """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has. For a handover
+        (``main``) the role comes with it: this machine's address on the home network, its variant and its
+        roles are said instead, so the main machine's settings can be made for it."""
         cfg = self._cfg()
         role = str(data.get("role"))
         need = {"brain": "spark", "world": "world"}.get(role)
-        if need is None or need not in self.H.roles_of(cfg):
+        main = bool(data.get("main")) and role == "brain"
+        if main and "spark" in self.H.roles_of(cfg):
+            return {"ok": False, "why": "it is set up for the life already: a handover goes to a machine that is not"}
+        if not main and (need is None or need not in self.H.roles_of(cfg)):
             # Set up without provisioning: ./hbp setup (without --no-build) and ./hbp up fill the part's
             # volumes with their own tokens and clone, and a move lands only in empty ones.
             return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} --no-build "
@@ -240,7 +424,45 @@ class DockerLanding:
         self.incoming.mkdir(parents=True, exist_ok=True)
         os.chmod(self.incoming, 0o700)
         free = shutil.disk_usage(self.incoming).free
-        return {"ok": True, "free_gb": round(free / 1e9, 1)}
+        out: Dict[str, object] = {"ok": True, "free_gb": round(free / 1e9, 1)}
+        if main:
+            address, why = self.H.home_address(cfg)
+            if not address:
+                return {"ok": False, "why": why}
+            out.update(address=address, variant=self.H.variant(cfg), roles=self.H.roles_of(cfg))
+        return out
+
+    def prepare(self, data: Dict[str, object]) -> Dict[str, object]:
+        """A handover's first ask here, while the life still runs on the main machine: the image it will run
+        from here (``hbp:TAG``), built now where it is missing (``./hbp build --role spark``, with this machine's
+        settings and the plan with the life here, in a folder of its own: nothing of this machine's own changes)."""
+        tag = str(data.get("image") or "")
+        if not tag or not all(c.isalnum() or c in "-_." for c in tag):
+            return {"ok": False, "why": "no image named"}
+        if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode == 0:
+            return {"ok": True, "built": False}
+        from .agent import _private
+
+        plan = data.get("plan")
+        if not isinstance(plan, dict) or P.check(plan):
+            return {"ok": False, "why": "the plan sent is not one"}
+        scratch = self.home / "handover" / "prepare"
+        shutil.rmtree(scratch, ignore_errors=True)
+        scratch.mkdir(parents=True)
+        os.chmod(scratch, 0o700)
+        try:
+            cfg = json.loads((self.home / "hbp.json").read_text())
+            cfg["roles"] = [*[r for r in cfg.get("roles") or [] if r != "spark"], "spark"]
+            _private(scratch / "hbp.json", json.dumps(cfg).encode())
+            P.save(scratch, plan, by="a handover's image, built ahead")
+            done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "build", "--role", "spark"],
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=6 * 3600,
+                                  env=dict(os.environ, HBP_HOME=str(scratch)))
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode != 0:
+            return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:] or f"hbp:{tag} was not built"}
+        return {"ok": True, "built": True}
 
     def receive(self, data: Dict[str, object], body: bytes) -> Dict[str, object]:
         """A piece of a volume's tar, at its offset; the last answers the whole tar's digest."""
@@ -329,6 +551,13 @@ class DockerLanding:
         the plan with the part here, kept as this machine's copy; the copy it had is set aside, for
         ``discard`` to put back should the move fail after)."""
         role = str(data.get("role"))
+        if data.get("main"):
+            # A handover: the settings took the main role (``settings_take``: the plan, the life's settings).
+            done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "up"], capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=3 * 3600, env=dict(os.environ, HBP_HOME=str(self.home)))
+            if done.returncode != 0:
+                return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:]}
+            return {"ok": True}
         kept = held(self.home).get(role)
         if kept and kept.get("id") != data.get("id"):
             return {"ok": False, "why": f"a copy of the {role} another move landed here is kept, never started "
@@ -373,6 +602,8 @@ class DockerLanding:
         left). After a failed start, the part stopped here first and this machine's plan put back as it
         was before the move (``start`` set it aside), so no later ``./hbp up`` here starts the copy it
         kept; its volumes here are kept. After a move that is done (``staging_only``), the plan stays."""
+        if data.get("main"):
+            return self._discard_main(data)
         cfg = self._cfg()
         before = self.home / "move" / PLAN_BEFORE
         role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
@@ -403,6 +634,47 @@ class DockerLanding:
             subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, str(volume), True)], capture_output=True)
         shutil.rmtree(self.incoming, ignore_errors=True)
         return {"ok": True}
+
+    def _discard_main(self, data: Dict[str, object]) -> Dict[str, object]:
+        """A handover's end here. Done (``staging_only``): the staging and the settings' tar go, the life's copy
+        is its own, and this machine's agent retires once it has answered (the console's manager runs here
+        now). Failed: the life's containers stopped here, this machine's own settings put back as they were
+        (``SettingsLanding.put_back``), the console's manager stopped again if it began, and ``./hbp up`` so
+        that its own parts run as before; the life's copy kept, never started (``held``)."""
+        cfg = self._cfg()
+        volumes = [str(v) for v in data.get("volumes") or []]
+        if data.get("staging_only"):
+            for volume in volumes:
+                if self._ours(cfg, volume, data.get("id")):
+                    _in_image(self.H, cfg, [f"{self._volume(cfg, volume)}:/v"], ["-c", f"rm -f /v/{MV.MARK}"], entry="sh")
+                subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, volume, True)], capture_output=True)
+            shutil.rmtree(self.incoming, ignore_errors=True)
+            self.settings.settle(data)
+            self.retiring = True
+            return {"ok": True}
+        services = _services(self.H, cfg, "brain")
+        if services:
+            subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
+                           capture_output=True, text=True, timeout=900)
+        if data.get("id") and any(self._ours(cfg, v, data.get("id")) for v in volumes):
+            _set_held(self.home, "brain", {"id": data.get("id"), "why": "a handover that did not finish landed it"})
+        said = self.settings.put_back(data)
+        from .commands import retire_console
+
+        retire_console(agent=False)                       # its manager, if ./hbp up began it
+        subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "up"], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=3600, env=dict(os.environ, HBP_HOME=str(self.home)))
+        for volume in volumes:
+            subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, volume, True)], capture_output=True)
+        shutil.rmtree(self.incoming, ignore_errors=True)
+        return {"ok": True, **said}
+
+    def retire(self) -> None:
+        """This machine's agent stops for good (its unit disabled), a moment after its last answer: the main
+        role is here now, and the console's manager with it."""
+        from .commands import retire_console
+
+        threading.Timer(2.0, retire_console, kwargs={"agent": True}).start()
 
 
 #: The moves begun here that put a copy in place there and did not finish (``pending``).

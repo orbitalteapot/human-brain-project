@@ -1,10 +1,12 @@
-"""``python -m brain.distributed pair | worker | coordinator | status | revoke``.
+"""``python -m brain.distributed pair | worker | coordinator | status | revoke | code | beacon-key``.
 
     # on the coordinator (the machine that trains):
     python -m brain.distributed pair --name pc-32gb          # prints a join code
     python -m brain.distributed coordinator                  # accepts paired workers
     python -m brain.distributed status                       # every device, what it does
     python -m brain.distributed revoke pc-32gb               # cuts it off
+    python -m brain.distributed code pc-32gb --address spark:47475   # an enrolled device's code again (JSON)
+    python -m brain.distributed beacon-key                   # the beacon key, for the owner's announcer (JSON)
 
     # on the device, as its owner:
     python -m brain.distributed worker --join CODE --cpu 0.5 --hours 22:00-07:00
@@ -79,6 +81,28 @@ def cmd_revoke(args) -> int:
         return 1
     print(f"Revoked {device.name} ({device.id}). A running coordinator refuses it from "
           f"now on and drops its connection within a second.")
+    return 0
+
+
+def cmd_code(args) -> int:
+    """``code``: an enrolled, unrevoked device's join code again, addressed to ``--address`` (the same device,
+    secret and beacon key), as one JSON line (``{"join": CODE}``): what ``./hbp agent code`` reads for the
+    console's manager, which sends it over that machine's own link to a GPU host placed there. Exit status 1,
+    and the reason, for a device that is not enrolled or is revoked."""
+    registry = _registry(args)
+    try:
+        code = registry.join_code(args.name, args.address)
+    except (KeyError, ValueError) as error:
+        print(json.dumps({"join": "", "why": str(error.args[0] if error.args else error)}))
+        return 1
+    print(json.dumps({"join": code}))
+    return 0
+
+
+def cmd_beacon_key(args) -> int:
+    """``beacon-key``: the registry's beacon key (made the first time), as one JSON line (``{"beacon_key": HEX}``):
+    what ``./hbp up`` keeps for the console's manager, which sends the coordinator's beacon on the home network."""
+    print(json.dumps({"beacon_key": _registry(args).beacon_key.hex()}))
     return 0
 
 
@@ -253,6 +277,14 @@ def build_parser() -> argparse.ArgumentParser:
     revoke = commands.add_parser("revoke", help="cut a device off")
     revoke.add_argument("name")
     revoke.set_defaults(run=cmd_revoke)
+
+    code = commands.add_parser("code", help="an enrolled device's join code again, as JSON")
+    code.add_argument("name")
+    code.add_argument("--address", default=None, help="host:port the code names")
+    code.set_defaults(run=cmd_code)
+
+    beacon = commands.add_parser("beacon-key", help="the beacon key, as JSON")
+    beacon.set_defaults(run=cmd_beacon_key)
 
     status = commands.add_parser("status", help="every device and what it is doing")
     status.add_argument("--json", action="store_true")

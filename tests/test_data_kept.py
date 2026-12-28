@@ -437,7 +437,7 @@ if delete and not files and not dry and os.path.isdir(dst):
     for h, _, fs in os.walk(dst):
         for f in fs:
             rel = os.path.relpath(os.path.join(h, f), dst)
-            if not os.path.exists(os.path.join(src, rel)):
+            if not os.path.exists(os.path.join(src, rel)) and not excluded(rel):     # rsync's: what it excludes stays
                 os.unlink(os.path.join(h, f))
                 print("*deleting   " + rel)
 '''
@@ -738,13 +738,19 @@ def test_hbp_restores_a_chosen_night_settings_first_on_a_new_machine(tmp_path, m
     fills = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "--network" in c and "host" in c]
     assert [c[c.index("-v") + 1].split(":")[0] for c in fills] == ["hbp_life-home", "hbp_record", "hbp_record-home"]
     script = fills[0][-1]
-    assert script.split(" && ")[0].endswith("find /v -mindepth 1 -delete") and "--fake-super" in script
+    # The volume emptied by rsync's --delete, but for the keys a night never holds (the devices' registry): those
+    # stay as they are here, so no device is paired again.
+    assert "--exclude=/.brain/" in script and "find /v" not in script and "--fake-super" in script
     # What the container would run, here: the night of the 5th's brain comes back, not the newest.
     restored = tmp_path / "restored"
-    restored.mkdir()
-    fetch = script.split(" && ", 1)[1].replace(" /v/", f" {restored}/")
+    (restored / ".brain").mkdir(parents=True)
+    (restored / ".brain" / "devices.json").write_text('{"devices": "kept here"}')
+    (restored / "lived-since.txt").write_text("gone with the restore")
+    fetch = script.split("; ", 1)[1].replace(" /v/", f" {restored}/")
     assert subprocess.run(["sh", "-c", fetch]).returncode == 0
     assert (restored / "human-brain-project" / "checkpoints" / "life.pt").read_bytes() == states["2027-01-05"]
+    assert (restored / ".brain" / "devices.json").read_text() == '{"devices": "kept here"}'
+    assert not (restored / "lived-since.txt").exists()
     assert shlex.quote(f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}/2027-01-05/life-home/") in script
 
 

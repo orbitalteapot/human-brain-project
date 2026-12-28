@@ -263,19 +263,21 @@ def target_words(entry: Optional[dict]) -> str:
 
 def names_here(address: str = "", home: Optional[Path] = None) -> Set[str]:
     """The names this machine goes by in a plan: this, here, its host name, the address its
-    settings give it, and the name its machine agent was paired under (``agent/agent.json``)."""
+    settings give it, the name its machine agent was paired under (``agent/agent.json``), and the
+    one it took the main role under (``main.json``'s ``self``: its agent's, which the plan kept)."""
     import socket
 
     names = {"this", "here", socket.gethostname().split(".")[0].lower()}
     if address:
         names.add(address.split(".")[0].lower())
     if home is not None:
-        try:
-            named = json.loads((Path(home) / "agent" / "agent.json").read_text()).get("name")
-            if named:
-                names.add(str(named).lower())
-        except (OSError, ValueError, AttributeError):
-            pass
+        for file, key in (("agent/agent.json", "name"), ("main.json", "self")):
+            try:
+                named = json.loads((Path(home) / file).read_text()).get(key)
+                if named:
+                    names.add(str(named).lower())
+            except (OSError, ValueError, AttributeError):
+                pass
     return names
 
 

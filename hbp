@@ -45,6 +45,7 @@ import datetime as dt
 import ipaddress
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -2810,6 +2811,9 @@ def cmd_up(args) -> int:
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
+    if "spark" in roles_of(cfg) and not docker.dry:
+        (home / RESTORED).unlink(missing_ok=True)               # a restore's: the life lives on from it now
+    refresh_device_beacon(cfg, home, docker)                    # the devices hear the coordinator's beacon
     say_after_up(cfg, home)
     say_visit(cfg, home)
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
@@ -2831,7 +2835,11 @@ def remove_moved_away(cfg: dict, docker: Docker) -> List[str]:
     here = {s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())}
     gone: List[str] = []
     ids: List[str] = []
-    for service in STATELESS_SERVICES:
+    services = list(STATELESS_SERVICES)
+    if "spark" not in roles_of(cfg) and "brain" in console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())):
+        # This machine handed the main role over (./hbp main): the life's containers and the door go; its volumes stay.
+        services += [s for s in placement_module().SERVICES["brain"] if s not in services]
+    for service in services:
         if service in here:
             continue
         found = docker.output(["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={cfg['project']}",
@@ -3178,7 +3186,7 @@ def fit_here(fit, resources: Optional[dict] = None):
     """This machine as it probes itself (``machine_resources``: nvidia-smi, /proc/meminfo and
     /proc/cpuinfo), or as ``resources`` says, named as it is called on the network."""
     resources = machine_resources() if resources is None else resources
-    name = str(resources.get("host") or socket.gethostname()).split(".")[0] or "this"
+    name = own_name(hbp_home()) or str(resources.get("host") or socket.gethostname()).split(".")[0] or "this"
     return fit.from_resources(name, resources, source="here")
 
 
@@ -5490,9 +5498,94 @@ def schedule_backup(args) -> int:
     return 0
 
 
+#: A full backup's folder, as ./hbp backup DIR names it (DIR/hbp-YYYY-MM-DD, a second the same day -HHMMSS).
+FULL_BACKUP = re.compile(r"^hbp-\d{4}-\d{2}-\d{2}(-\d{6})?$")
+
+
+def backup_folder(cfg: dict) -> str:
+    """Where full backups go (``backup.folder``: ./hbp backup --set-folder PATH), "" where none is set."""
+    return str((cfg.get("backup") or {}).get("folder") or "").strip()
+
+
+def full_backups(folder: str) -> List[dict]:
+    """The full backups in ``folder`` (``FULL_BACKUP``), oldest first: each one's name, when it was made, its
+    size, its volumes, and whether it holds the settings with their keys (``settings.tar``)."""
+    root = Path(folder).expanduser() if folder else None
+    out: List[dict] = []
+    if root is None or not root.is_dir():
+        return out
+    for path in sorted(root.iterdir()):
+        if not FULL_BACKUP.match(path.name) or not path.is_dir() or path.is_symlink():
+            continue
+        tars = sorted(p for p in path.glob("*.tar") if p.is_file())
+        if not tars:
+            continue
+        out.append({"name": path.name, "t": max(p.stat().st_mtime for p in tars),
+                    "bytes": sum(p.stat().st_size for p in tars),
+                    "volumes": [p.stem for p in tars if p.name != "settings.tar"],
+                    "settings": (path / "settings.tar").is_file()})
+    return sorted(out, key=lambda b: b["t"])
+
+
+def backup_list(cfg: dict, home: Path) -> dict:
+    """``./hbp backup --list --json``: where the backups go and which there are, for the console: the nightly
+    backup's machine, its nights as its last run found them, and when the last good one was; the folder for
+    full backups (keys included) and the ones in it; what a restore of each needs."""
+    B = backup_module()
+    status = B.read_status(home / BACKUP_STATE)
+    folder = backup_folder(cfg)
+    return {"nightly": {"to": (cfg.get("backup") or {}).get("to") or "", "at": (cfg.get("backup") or {}).get("at"),
+                        "keep": (cfg.get("backup") or {}).get("keep"), "nights": list(status.get("nights") or []),
+                        "last_good": status.get("last_good"), "last_try": status.get("last_try"),
+                        "keys": False},
+            "folder": {"path": folder, "backups": full_backups(folder), "keys": True,
+                       "reachable": bool(folder) and Path(folder).expanduser().is_dir()},
+            "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None}
+
+
+def set_backup_folder(cfg: dict, home: Path, folder: str) -> int:
+    """``./hbp backup --set-folder PATH``: where full backups go from now (an absolute folder of the owner's, made
+    0700 when it is not there; "" for none)."""
+    folder = folder.strip()
+    if folder and (not folder.startswith("/") or ".." in Path(folder).parts):
+        raise SystemExit(f"{folder}: an absolute folder (a disk of yours, a NAS mounted here), without ..")
+    if folder:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+    cfg["backup"]["folder"] = folder
+    save(cfg, home)
+    print(f"Full backups go to {folder} from now (./hbp backup --folder, or Back up into the folder on the console)."
+          if folder else "No folder for full backups any more (the ones there stay).")
+    return 0
+
+
 def cmd_backup(args) -> int:
-    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9); or the
-    nightly backup's schedule (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9), or into the folder set
+    for them (``--folder``; ``--set-folder PATH``); what there is (``--list``); or the nightly backup's schedule
+    (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    if args.list or args.set_folder is not None:
+        cfg, home, docker = prepared(args)
+        if args.set_folder is not None:
+            return set_backup_folder(cfg, home, args.set_folder)
+        listed = backup_list(cfg, home)
+        if args.json:
+            print(json.dumps(listed, default=str))
+            return 0
+        print(f"Nightly: {listed['nightly']['to'] or 'not set'}; {len(listed['nightly']['nights'])} nights there (no keys: "
+              f"restored on a new machine, every machine is paired again).")
+        print(f"Full backups (keys included): {listed['folder']['path'] or 'no folder set (--set-folder PATH)'}")
+        for found in listed["folder"]["backups"]:
+            print(f"  {found['name']}  {found['bytes'] / 1e9:.1f} GB  {', '.join(found['volumes'])}"
+                  + ("  + settings and keys" if found["settings"] else ""))
+        return 0
+    if args.folder:
+        cfg = load(hbp_home())
+        if not backup_folder(cfg):
+            raise SystemExit("No folder for full backups: ./hbp backup --set-folder PATH first (a disk of yours).")
+        if in_night(cfg, house_now()) and "spark" in roles_of(cfg):
+            raise SystemExit(f"It is {house_now():%H:%M} on the house's clock, inside the life's night: a full backup "
+                             f"stops the life, so it waits for a quiet moment, after the night.")
+        args.dir = backup_folder(cfg)
     if (args.schedule or args.now or args.dir) and (hbp_home() / "hbp.json").exists():
         # The life moved: its copy kept here is never backed up as the life (its nights are there now).
         cfg, home, docker = prepared(args)
@@ -5526,14 +5619,26 @@ def cmd_backup(args) -> int:
     finally:
         if services:
             docker.run([*compose(cfg, home, role_profiles(cfg)), "start", *services], check=False)
-    print(f"Backed up to {target}. It holds people's words and names, the tokens and the anchor key: keep it "
-          f"encrypted, at home; a withdrawal does not reach it (docs/operations.md, section 9).")
+    print(f"Backed up to {target}. It holds people's words and names, the tokens, the machines' keys and the anchor "
+          f"key: keep it encrypted, at home; a withdrawal does not reach it (docs/operations.md, section 9). Restored "
+          f"on a new machine, every machine of the house finds it again by itself (docs/setup.md).")
     return 0
 
 
+#: What of a backup's settings folder a restore on a new machine leaves out: that machine's own (its moves,
+#: its agent, its handovers, the files ./hbp writes again from hbp.json), as a handover does
+#: (brain/console/handover.py STAYS, but hbp.json, the machines' list and the plan, which come back here).
+RESTORE_SKIPS = ("move", "agent", "handover", "live", "joins", "compose.env", "life.env", "door.conf", "compose.cards.yaml",
+                 "web-gateway.toml", "code-writer.toml", "code-relay.toml", "caches-life.env", "caches-host.env",
+                 "caches-asr.env")
+
+
 def restore_settings(source: Path, home: Path) -> bool:
-    """The backup's settings and tokens (settings.tar) into ``home``, when it has none (a new
-    machine after a lost disk): the owner's files only, never through a link. True if done."""
+    """The backup's settings folder (settings.tar) into ``home``, when it has none (a new machine after a lost
+    disk): every file of the owner's, the folders' too (the agents' keys, the backup's key, the console's log,
+    the trip's), never through a link, never outside it, but this machine's own (``RESTORE_SKIPS``). The
+    other machines keep the keys they were paired with and find this one by its announcements
+    (brain/console/rediscover.py): none is paired again. True if done."""
     archive = source / "settings.tar"
     if (home / "hbp.json").exists() or not archive.is_file():
         return False
@@ -5542,22 +5647,91 @@ def restore_settings(source: Path, home: Path) -> bool:
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
             name = member.name[len("hbp/"):] if member.name.startswith("hbp/") else ""
-            if not member.isfile() or not name or "/" in name or name in (".", ".."):
+            parts = Path(name).parts
+            if not member.isfile() or not name or Path(name).is_absolute() or ".." in parts or "." in parts or \
+                    parts[0] in RESTORE_SKIPS:
                 continue                                 # its own folder's files, nothing else
-            text = tar.extractfile(member).read().decode("utf-8", errors="replace")
-            write_private(home / name, text, 0o644 if member.mode & 0o044 == 0o044 else 0o600)
+            path = home.joinpath(*parts)
+            folders = [f for f in reversed(path.parents) if home in f.parents]
+            if any(f.is_symlink() for f in folders) or path.is_symlink():
+                continue
+            for folder in folders:
+                folder.mkdir(exist_ok=True)
+                os.chmod(folder, 0o700)
+            _write_bytes(path, tar.extractfile(member).read(), 0o644 if member.mode & 0o044 == 0o044 else 0o600)
     return (home / "hbp.json").exists()
 
 
+def _write_bytes(path: Path, data: bytes, mode: int = 0o600) -> Path:
+    """``write_private`` for bytes: a file of the owner's, written whole, never through a link."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return path
+
+
+def restored_here(cfg: dict, home: Path) -> List[str]:
+    """After a restore on a new machine: the settings' address for this machine (``spark.address``) made this
+    machine's own where the backup's does not name it (the devices' codes and the console's page are made from
+    it), and its own name in the plan kept (``main.json``: the backup's machine's, which the plan names). What
+    changed, in words."""
+    changed: List[str] = []
+    given = cfg["spark"].get("address") or ""
+    mine = {a for a in (source_address(ROUTE_PROBE, 9) or "",) if a}
+    found = set(addresses_of_quietly(given))
+    if "spark" in roles_of(cfg) and mine and not (found & mine):
+        cfg["spark"]["address"] = sorted(mine)[0]
+        save(cfg, home)
+        changed.append(f"this machine's address: {cfg['spark']['address']} (the backup's was {given or 'unset'})")
+    plan = load_placement(home)
+    named = str((plan.get("brain") or {}).get("machine") or "")
+    if named and named.split(".")[0].lower() not in here_names(cfg):
+        set_main = console_module("rediscover").set_main
+        set_main(home, name=named, self=named, here=True, since=dt.datetime.now().isoformat(timespec="seconds"),
+                 restored=True)
+        changed.append(f"this machine is {named} in the plan (the backup's main machine)")
+    return changed
+
+
+#: In the settings after a restore, until ./hbp up starts the life again: what was restored and when (the
+#: console says what is still to do before it starts: the withdrawals made since, again).
+RESTORED = "restored.json"
+
+
+def mark_restored(home: Path, what: str, when: str) -> None:
+    """Keep that the life was restored from ``what`` (made ``when``) until ``./hbp up`` starts it (``RESTORED``)."""
+    write_private(home / RESTORED, json.dumps({"from": what, "made": when, "at": dt.datetime.now().isoformat(
+        timespec="seconds"), "t": time.time()}) + "\n")
+
+
+def stop_for_restore(cfg: dict, home: Path, docker: Docker) -> None:
+    """Every container here stopped before its volumes are replaced, then the door started again (it holds
+    nothing, and the console's page and the machines' agents come in through it), the life not."""
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    if "spark" in roles_of(cfg) and cfg.get("console", True):
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "start", "door"], check=False)
+
+
 def cmd_restore(args) -> int:
-    """./hbp restore DIR: a backup's volumes back into this machine's, and first, on a machine
-    with no settings (a new disk), its settings and tokens. It refuses, before stopping anything, when
-    a volume already holds a life (unless --force). Then it stops the containers, makes each volume as
-    compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
-    root in a container with no network. It ends by saying what to do before ./hbp up: the
-    withdrawals made since the backup, again, and the anchors re-baselined."""
-    if args.source:
+    """./hbp restore DIR (or --backup NAME, from the folder set for full backups): a backup's volumes back into
+    this machine's, and first, on a machine with no settings (a new disk), its settings folder with its keys
+    (``restore_settings``). It refuses, before stopping anything, when a volume already holds a life (unless
+    --force). Then it stops the containers (the door started again), makes each volume as compose would (with
+    its labels, so ./hbp up takes it as its own) and fills it from its tar, as root in a container with no
+    network. It ends by saying what to do before ./hbp up: the withdrawals made since the backup, again, and
+    the anchors re-baselined."""
+    if args.source or (args.night and not args.dir and not args.backup):
         return restore_night(args)
+    if args.backup:
+        if not FULL_BACKUP.match(args.backup):
+            raise SystemExit(f"{args.backup}: a full backup's name (hbp-YYYY-MM-DD, ./hbp backup --list)")
+        folder = backup_folder(load(hbp_home()))
+        if not folder:
+            raise SystemExit("No folder for full backups is set: ./hbp restore DIR names one.")
+        args.dir = str(Path(folder) / args.backup)
     if not args.dir:
         raise SystemExit("./hbp restore DIR (what ./hbp backup DIR wrote), or ./hbp restore --from USER@HOST:PATH "
                          "--night YYYY-MM-DD (a night of the nightly backup)")
@@ -5565,9 +5739,15 @@ def cmd_restore(args) -> int:
     source = Path(args.dir).expanduser().resolve()
     if not source.is_dir() or not any(source.glob("*.tar")):
         raise SystemExit(f"No backup at {source}: give the folder ./hbp backup wrote (DIR/hbp-YYYY-MM-DD).")
-    if restore_settings(source, home):
-        print(f"Your settings and tokens are back in {home} (from the backup's settings.tar).")
+    fresh = restore_settings(source, home)
+    if fresh:
+        print(f"Your settings and tokens are back in {home}, every machine's key with them (from the backup's "
+              f"settings.tar): every machine of the house finds this one by itself once it is up, none is paired again.")
     cfg, home, docker = prepared(args)
+    if fresh:
+        for line in restored_here(cfg, home):
+            print(f"  {line}")
+        cfg, home, docker = prepared(args)
     refuse_moved(cfg, home, docker, "restored here", roles=("brain", "world"))   # it lives elsewhere now
     missing = missing_images(cfg, docker)
     if missing:
@@ -5584,7 +5764,7 @@ def cmd_restore(args) -> int:
     if taken:
         raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
                          f"them with the backup's (everything lived since the backup is lost).")
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    stop_for_restore(cfg, home, docker)
     for volume in volumes:
         name = f"{cfg['project']}_{volume}"
         # As compose makes it (its labels), so that ./hbp up takes it as its own on a new machine.
@@ -5595,6 +5775,9 @@ def cmd_restore(args) -> int:
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
+    if "spark" in roles_of(cfg):
+        mark_restored(home, source.name, dt.datetime.fromtimestamp(max(p.stat().st_mtime for p in source.glob("*.tar")))
+                      .isoformat(timespec="minutes"))
     print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
           f"(docs/operations.md, section 9). Then ./hbp up.")
     return 0
@@ -5619,6 +5802,9 @@ def restore_night(args) -> int:
     home = hbp_home()
     B = backup_module()
     cfg_now = load(home, required=False) if (home / "hbp.json").exists() else defaults()
+    args.source = args.source or (cfg_now.get("backup") or {}).get("to") or ""
+    if not args.source:
+        raise SystemExit("No nightly backup is set here: ./hbp restore --from USER@HOST:PATH --night YYYY-MM-DD")
     try:
         target = backup_target_of(cfg_now, home, args.source, interactive=not (home / BACKUP_STATE / B.KEY).is_file())
     except ValueError as error:
@@ -5634,12 +5820,16 @@ def restore_night(args) -> int:
         raise SystemExit(f"No night {args.night} at {args.source}; there: {', '.join(there[-10:])}"
                          + (f" (and {len(there) - 10} older)" if len(there) > 10 else ""))
     night = chosen[-1]
-    if not (home / "hbp.json").exists():
+    # Settings that came back from a night hold no key: said until a restore from it ends (``night_settings``).
+    night_settings = home / "settings-from-night.json"
+    fresh = not (home / "hbp.json").exists()
+    if fresh:
         home.mkdir(parents=True, exist_ok=True)
         os.chmod(home, 0o700)
         got = subprocess.run(target.rsync("-a", target.remote(f"{night}/settings") + "/", f"{home}/"))
         if got.returncode != 0 or not (home / "hbp.json").exists():
             raise SystemExit(f"The night {night}'s settings did not come back ({got.returncode}).")
+        write_private(night_settings, json.dumps({"night": night, "t": time.time()}) + "\n")
         print(f"Your settings are back in {home} (from the night {night}), without the keys and tokens: a backup "
               f"never holds them. {without_keys}.")
         target = backup_target_of(load(home), home, args.source)
@@ -5664,7 +5854,7 @@ def restore_night(args) -> int:
     if taken:
         raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
                          f"them with the night {night}'s (everything lived since is lost).")
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    stop_for_restore(cfg, home, docker)
     state = home / BACKUP_STATE
     inside = B.Target(target.user, target.host, target.path, port=target.port,
                       key="/state/key" if (state / B.KEY).is_file() else "", known_hosts="/tmp/known_hosts",
@@ -5673,19 +5863,40 @@ def restore_night(args) -> int:
         name = f"{cfg['project']}_{volume}"
         docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
                     "--label", f"com.docker.compose.volume={volume}", name], capture=True)
-        # As root (every file its owner back), straight from the backup machine, the volume emptied first.
+        # As root (every file its owner back), straight from the backup machine, the volume emptied first; but
+        # the keys a night never holds (the devices' registry, the record's tokens) are kept where they are here:
+        # rsync's --delete leaves what it excludes, so no machine and no device is paired again.
+        kept = night_keeps(B, volume)
         fetch = " ".join(shlex.quote(w) for w in inside.rsync("-aH", "--numeric-ids", "--delete",
+                                                             *[f"--exclude={k}" for k in kept],
                                                              inside.remote(f"{night}/{volume}") + "/", "/v/"))
+        empty = "" if kept else "find /v -mindepth 1 -delete && "
         docker.run(["docker", "run", "--rm", "--network", "host", "-v", f"{name}:/v",
                     *(["-v", f"{state}:/state:ro"] if state.is_dir() else []), "--user", "0:0",
                     "--entrypoint", "sh", image, "-c",
-                    f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; find /v -mindepth 1 -delete && {fetch}"])
+                    f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; {empty}{fetch}"])
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
-    print(f"Restored the night {night} from {args.source}: every volume it holds, each file with its owner, and no "
-          f"key nor token (a backup holds none). Before the life starts: run every withdrawal made since that night "
-          f"again{anchors} (docs/operations.md, section 9). Then ./hbp up: {without_keys}.")
+    if "spark" in roles_of(cfg):
+        mark_restored(home, f"the night of {night}", night.split(".")[0])
+    if fresh or night_settings.exists():
+        night_settings.unlink(missing_ok=True)
+        print(f"Restored the night {night} from {args.source}: every volume it holds, each file with its owner, and no "
+              f"key nor token (a night holds none). Before the life starts: run every withdrawal made since that night "
+              f"again{anchors} (docs/operations.md, section 9). Then ./hbp up: {without_keys}. (A full backup, ./hbp "
+              f"backup --folder, holds the keys: restored on a new machine, nothing is paired again.)")
+        return 0
+    print(f"Restored the night {night} from {args.source}: every volume it holds, each file with its owner; the keys "
+          f"and tokens here kept as they are, so no machine and no device is paired again. Before the life starts: "
+          f"run every withdrawal made since that night again{anchors} (docs/operations.md, section 9). Then ./hbp up.")
     return 0
+
+
+def night_keeps(B, volume: str) -> List[str]:
+    """What a restore of a night into ``volume`` keeps of the volume here (rsync's patterns from its top): the
+    keys and tokens a night never holds (``brain/backup.py`` ``SECRETS``), which this machine still has."""
+    head = f"/{volume}/"
+    return [pattern[len(head) - 1:] for pattern in B.SECRETS if pattern.startswith(head)]
 
 
 # ------------------------------------------------------------------ what the life keeps: backup and disk
@@ -5755,12 +5966,20 @@ trip_sleep = time.sleep
 
 
 def house_now() -> dt.datetime:
-    """The house's wall clock now (world/locale.json: Europe/Oslo, whatever this machine's zone)."""
+    """The house's wall clock now (world/locale.json: Europe/Oslo, whatever this machine's zone). Its module is
+    known by its name while it loads (its dataclasses look themselves up there, from Python 3.12 on)."""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("hbp_locale", str(LOCALE_SOURCE))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("hbp_locale")
+    if module is None:
+        spec = importlib.util.spec_from_file_location("hbp_locale", str(LOCALE_SOURCE))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["hbp_locale"] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop("hbp_locale", None)
+            raise
     return module.load_locale().now()
 
 
@@ -8016,6 +8235,132 @@ def cmd_moved(args) -> int:
     return 0
 
 
+def own_name(home: Path) -> str:
+    """This machine's name in the plan when it is not its host name: the one it took the main role under
+    (``main.json``'s ``self``), else the one its agent was paired under; "" otherwise."""
+    for path, key in ((home / "main.json", "self"), (home / "agent" / "agent.json", "name")):
+        try:
+            name = json.loads(path.read_text()).get(key)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if name and placement_module().NAME.match(str(name)):
+            return str(name)
+    return ""
+
+
+def refresh_device_beacon(cfg: dict, home: Path, docker: Docker) -> bool:
+    """On the main machine: the devices' beacon key read from the life's registry (as the life, with the image's
+    code: ``python -m brain.distributed beacon-key``) and kept beside the settings, owner-only
+    (``device-beacon.key``), so the console's manager sends the coordinator's beacon on the home network
+    (brain/console/rediscover.py). Whether it was read; nothing is said either way."""
+    if docker.dry or "spark" not in roles_of(cfg) or away(home):
+        return False
+    done = docker.run(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "beacon-key"],
+                                      cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    for line in reversed((done.stdout or "").splitlines()):
+        try:
+            key = str(json.loads(line).get("beacon_key") or "")
+        except (ValueError, AttributeError):
+            continue
+        if len(key) == 64 and all(c in "0123456789abcdef" for c in key):
+            write_private(home / "device-beacon.key", key + "\n")
+            return True
+    return False
+
+
+def cmd_remove(args) -> int:
+    """./hbp remove NAME, on the main machine: a machine taken out of the house, as the owner chose. Refused
+    while it holds the life or the world (they go elsewhere first, with what they keep: ./hbp move, or another
+    machine made the main one), and for the main machine itself. Its other parts are placed again as ./hbp fit
+    places them on the machines that stay (--parts fit), or nowhere until the owner places them (--parts
+    none); the plan saved (its agent applies the empty part it is left with: its hosts stop there). Then its
+    device is revoked in the life's registry (its GPU hosts' code stops working; the devices' beacon key turns),
+    its agent's key and what it reported are removed (its link is closed), and it leaves the machines' list
+    (and the core shards'). Its own data there is not touched."""
+    cfg, home, docker = prepared(args)
+    PM = placement_module()
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp remove NAME runs on the main machine (where the life, the plan and the keys are).")
+    name = args.name
+    if not PM.NAME.match(name or ""):
+        raise SystemExit(f"{name!r} is not a machine's name")
+    fit = fit_module()
+    here = fit_here(fit)
+    if name in (here.name, own_name(home), "this"):
+        raise SystemExit(f"{name} is the main machine: make another machine the main one first (./hbp main OTHER), "
+                         f"then remove it from there.")
+    listed = load_machines(home)
+    key = home / "agents" / f"{name}.key"
+    try:
+        plan = PM.load(home, strict=True)
+    except PM.PlanError as error:
+        raise SystemExit(str(error)) from None
+    where = PM.entries(plan or {})
+    if name not in listed and not key.exists() and not any(e.get("machine") == name for e in where.values()):
+        raise SystemExit(f"No machine called {name} in the house (./hbp status lists them).")
+    holds = [PM.WORDS[r] for r in PM.STATEFUL if (where.get(r) or {}).get("machine") == name]
+    if holds:
+        raise SystemExit(f"Not removed: {name} holds {' and '.join(holds)}. Move "
+                         f"{'them' if len(holds) > 1 else 'it'} to another machine first, with what "
+                         f"{'they keep' if len(holds) > 1 else 'it keeps'} (./hbp move world OTHER; for the life, "
+                         f"./hbp main OTHER makes another machine the main one), then remove {name}.")
+    parts = [r for r, e in where.items() if e.get("machine") == name]
+    new = json.loads(json.dumps(plan or {}))
+    placed: List[str] = []
+    if parts:
+        others = [m for m in fit_enrolled(cfg, home, docker, fit) if m.name != name]
+        listed_now = fit.inventory(here, others)
+        auto = PM.entries(PM.from_fit({"machines": [m.as_dict() for m in listed_now],
+                                      "placement": fit.place(listed_now).as_dict()},
+                                     (cfg.get("spark") or {}).get("preset") or ""))
+        for part in parts:
+            entry = auto.get(part) if args.parts == "fit" else None
+            if entry and entry.get("machine") != name:
+                new.setdefault("roles", {})[part] = entry
+                placed.append(f"{PM.WORDS[part]}: to {PM.target_words(entry)}")
+            else:
+                new.setdefault("roles", {})[part] = None
+                placed.append(f"{PM.WORDS[part]}: placed nowhere for now" + (" (no machine that stays runs it)"
+                                                                             if args.parts == "fit" else ""))
+    if name in (new.get("shards") or []):
+        new["shards"] = [s for s in new["shards"] if s != name]
+        placed.append("its core shard: gone from the plan")
+    print(f"Removing {name} from the house: " + ("; ".join(placed) if placed else "it runs no part") +
+          ". Its device and its agent's key stop working; its own data there is not touched.")
+    if not (args.yes or (tty() and confirm(f"Remove {name}?", False, False))):
+        print("Nothing removed (--yes removes it without asking).")
+        return 1
+    if parts or name in ((plan or {}).get("shards") or []):
+        placement_module().save(home, new, by=f"./hbp remove {name}")
+        cfg["placement"] = load_placement(home)
+        render(cfg, home, docker_subnets(docker))
+    revoked = docker.run(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "revoke", name],
+                                         cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    said = "revoked" if revoked.returncode == 0 else "not in the life's registry"
+    refresh_device_beacon(cfg, home, docker)
+    for path in (key, home / "agents" / f"{name}.json"):
+        path.unlink(missing_ok=True)
+    listed.pop(name, None)
+    save_machines(home, listed)
+    if name in (cfg["spark"].get("core_shards") or []):
+        cfg["spark"]["core_shards"] = [s for s in cfg["spark"]["core_shards"] if s != name]
+        save(cfg, home)
+    touched = [n for n in placement_module().machines_touched(placement_module().changes(plan or {}, new))
+               if n not in (name, here.name)]
+    print(f"Removed {name}: its device {said}, its agent's key gone (its link closes), off the machines' list."
+          + (f" Its parts now run on {', '.join(touched)} (their agents apply it)." if touched else "")
+          + f" On {name} itself, ./hbp down stops what still runs there; its data stays.")
+    if here.name in placement_module().machines_touched(placement_module().changes(plan or {}, new)):
+        print("Applying it here (./hbp up):")
+        return cmd_up(parser().parse_args(["up"] + (["--dry-run"] if getattr(args, "dry_run", False) else [])))
+    return 0
+
+
+def cmd_main(args) -> int:
+    """./hbp main MACHINE[:CARD]: the main role handed over to another machine (brain/console/commands.py, main)."""
+    return console_module("commands").main(sys.modules[__name__], args)
+
+
 def cmd_place(args) -> int:
     """./hbp place: the placement plan, shown or changed (brain/console/commands.py, place)."""
     return console_module("commands").place(sys.modules[__name__], args)
@@ -8195,9 +8540,28 @@ def parser() -> argparse.ArgumentParser:
     cs.set_defaults(func=cmd_console)
     ag = common(sub.add_parser("agent", help="a machine's agent for the console: pair NAME (the main machine), join "
                                              "CODE (that machine), serve, status"))
-    ag.add_argument("action", choices=["pair", "join", "serve", "status"])
-    ag.add_argument("value", nargs="?", default="", help="pair: the machine's name; join: its code")
+    ag.add_argument("action", choices=["pair", "join", "serve", "status", "code"])
+    ag.add_argument("value", nargs="?", default="", help="pair: the machine's name; join: its code; code: the machine "
+                                                         "whose device code the console sends with a part")
     ag.set_defaults(func=cmd_agent, docker=False)
+    mn = common(sub.add_parser("main", help="make another machine the main one: the life with all it keeps, and the "
+                                            "console with its keys (checked there before it starts; on any failure "
+                                            "everything stays here)"))
+    mn.add_argument("target", nargs="?", default="", help="MACHINE or MACHINE:CARD (the life's card there)")
+    mn.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="how the brain is held there")
+    mn.add_argument("--yes", action="store_true", help="hand it over without asking")
+    mn.add_argument("--step-down", action="store_true", help="after a handover from here whose last step did not end "
+                                                             "here: make this machine an ordinary one of the house")
+    mn.set_defaults(func=cmd_main, docker=False)
+    rm = common(sub.add_parser("remove", help="take a machine out of the house: its parts placed again, its device and "
+                                              "agent keys revoked, off the list (not the main machine, nor one that "
+                                              "holds the life or the world)"))
+    rm.add_argument("name", help="the machine's name")
+    rm.add_argument("--parts", choices=["fit", "none"], default="fit",
+                    help="its parts: where ./hbp fit places them on the machines that stay (fit), or nowhere until you "
+                         "place them (none)")
+    rm.add_argument("--yes", action="store_true", help="remove it without asking")
+    rm.set_defaults(func=cmd_remove)
     mv = common(sub.add_parser("move", help="the life or the world to another machine, with everything it keeps "
                                             "(checked there before it starts; on any failure it runs here again)"))
     mv.add_argument("role", choices=list(placement_module().STATEFUL), help="brain (the life, with all it keeps) or world")
@@ -8431,13 +8795,21 @@ anew). --without NAME, this, or all."""))
     bk.add_argument("--now", action="store_true", help="the nightly backup, now")
     bk.add_argument("--full", action="store_true", help="with --now: compare every file, not only tonight's")
     bk.add_argument("--yes", action="store_true", help="a host not found here now is taken all the same")
+    bk.add_argument("--folder", action="store_true", help="a full backup (keys included) into the folder set for them "
+                                                          "(--set-folder); not in the life's night")
+    bk.add_argument("--set-folder", default=None, metavar="PATH", help="where full backups go (an absolute folder of "
+                                                                       "yours: a disk, a NAS mounted here; '' for none)")
+    bk.add_argument("--list", action="store_true", help="where the backups go and which there are")
+    bk.add_argument("--json", action="store_true", help="--list as JSON (the console reads it)")
     bk.set_defaults(func=cmd_backup)
     rs = common(sub.add_parser("restore", help="volumes back from a backup folder, or from a night of the "
                                                "nightly backup (--from USER@HOST:PATH --night YYYY-MM-DD)"))
     rs.add_argument("dir", nargs="?", default="")
-    rs.add_argument("--from", dest="source", default="", help="the nightly backup's USER@HOST:PATH")
+    rs.add_argument("--from", dest="source", default="", help="the nightly backup's USER@HOST:PATH (default: the one "
+                                                                  "set here)")
     rs.add_argument("--night", default="", help="the night (YYYY-MM-DD; default the newest)")
-    rs.add_argument("--force", action="store_true")
+    rs.add_argument("--backup", default="", help="a full backup in the folder set for them, by its name (hbp-YYYY-MM-DD)")
+    rs.add_argument("--force", action="store_true", help="over a life that is here: everything lived since is lost")
     rs.set_defaults(func=cmd_restore)
     tr = common(sub.add_parser("trip", help="the whole life on a rented machine for a while, then home "
                                             "(docs/trips.md): out, status, home"))

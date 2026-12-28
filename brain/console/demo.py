@@ -8,8 +8,9 @@ action by saying what it would run (a move changes its own plan, so the page sho
 Two sets:
 
 * ``owner``: one PC with a 12-core Xeon at 2.7 GHz, 128 GB of RAM, a GTX 1080 and a GTX 1070,
-  the brain held in its RAM with its heaviest layers on the 1080 (the offload path), and a
-  laptop with an RTX 2060;
+  the brain held in its RAM with its heaviest layers on the 1080 (the offload path), a laptop
+  with an RTX 2060, and a gaming PC with an RTX 4090 and 128 GB of RAM, its agent connected,
+  running nothing yet (the one the main role can be handed to);
 * ``spark``: the full set docs/setup.md describes: a DGX Spark, a 32 GB GPU PC, a 16 GB world
   PC, the anchors' NAS.
 
@@ -18,6 +19,12 @@ machine for those machines (the Spark set's as they are; the owner's in fp32 wit
 the offload path's, scaled from the counts in RAM); the speeds, loads, backups and nights are
 made up to show the page, and the page says "Demo data" on every section. The console token of a
 demonstration is printed as it starts.
+
+What the page asks for "runs" as a story: a machine paired joins a few seconds later; the main role
+handed to another machine (``main``) goes step by step, then this page goes on as the new main
+machine's console, every other machine finding it again over the next seconds, one by one (one
+that was off, later); a machine removed leaves the set, its parts placed again; a restore says
+what it brought back and what is lost, and waits for Start.
 """
 
 from __future__ import annotations
@@ -121,6 +128,8 @@ def owner_set(now: float) -> Dict[str, object]:
                  source="here", cpu=xeon_cpu),
         _machine("laptop", "gpu", 16, [_card("GeForce RTX 2060", 6, "7.5")], reported=now - 140,
                  cpu={"model": "Intel Core i7", "cores": 6, "ghz": 2.6, "flops_per_cycle": 32}, roles=["encoders"]),
+        _machine("gamer", "gpu", 128, [_card("GeForce RTX 4090", 24, "8.9")], reported=now - 35,
+                 cpu={"model": "AMD Ryzen 9 7950X", "cores": 16, "ghz": 4.5, "flops_per_cycle": 32}, roles=["encoders"]),
     ]
     placement = {"core": "xeon", "trip": False, "shards": [], "path": "offload", "brain_card": "xeon:0",
                  "roles": {"xeon": ["life", "brain", "world", "asr", "people", "advisor", "gateway"], "laptop": ["senses"]},
@@ -179,6 +188,11 @@ def owner_set(now: float) -> Dict[str, object]:
                            ("life", "writer", "selfchange", "page", "door", "world", "people")],
               "fit_machines": machines, "fit_placement": placement,
               "reports": [{"name": "laptop", "connected": True, "t": now - 140, "load": load_l,
+                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}, "can": ["handover", "main", "setup"]},
+                          {"name": "gamer", "connected": True, "t": now - 35, "can": ["handover", "main", "setup"],
+                           "load": {"t": now - 35, "cpu": 0.05, "cores": 16, "ram_gib": 125.0, "ram_free_gib": 117.2,
+                                    "cards": [{"index": 0, "name": "GeForce RTX 4090", "used_gib": 0.6, "total_gib": 24.0,
+                                               "busy": 1.0, "temperature": 38.0}]},
                            "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}}],
               "plan": plan, "trip": {"history": [], "where": "home"}, "brain_gb": 52.4,
               "backup": {"to": "owner@nas.lan:/volume1/hbp", "nights": nights,
@@ -327,6 +341,20 @@ class DemoBackend(Backend):
             self.data["status"]["life"] = {"newborn": False, "growing": ""}
         #: Machines paired here, and when each joins (its owner running the one line there, in the story).
         self.joining: Dict[str, float] = {}
+        #: After a handover to another machine (``main``): which machine is the main one, and when each other
+        #: machine finds it again (one that was off, later).
+        self.main: Dict[str, object] = {}
+        self.returning: Dict[str, float] = {}
+        self.data["backups"] = {"nightly": {"to": self.data["status"].get("backup", {}).get("to") or "",
+                                            "nights": list((self.data["status"].get("backup") or {}).get("nights") or []),
+                                            "keys": False},
+                                "folder": {"path": "/mnt/usb-backup/hbp", "reachable": True, "keys": True,
+                                           "backups": [{"name": n, "t": time.time() - d * DAY, "bytes": b,
+                                                        "volumes": ["life-home", "record", "record-home"], "settings": True}
+                                                       for n, d, b in (("hbp-2026-12-06", 21, 351e9),
+                                                                       ("hbp-2026-12-13", 14, 372e9),
+                                                                       ("hbp-2026-12-20", 7, 398e9))]},
+                                "restored": None}
 
     def status(self) -> Dict[str, object]:
         """The set's status, its loads moving a little, as a living machine's do; a machine paired here joins
@@ -334,6 +362,16 @@ class DemoBackend(Backend):
         status = copy.deepcopy(self.data["status"])
         wobble = (time.time() % 60) / 600
         status["this"]["load"]["cpu"] = round(status["this"]["load"]["cpu"] + wobble, 3)
+        for report in status["reports"]:
+            at = self.returning.get(report["name"])
+            if at is not None:
+                # After a handover: each machine finds the new main one by itself, one after another.
+                report["connected"] = time.time() >= at
+                report["followed"] = {"t": at, "id": self.main.get("id"), "to": self.main.get("name")} \
+                    if time.time() >= at else {}
+        status["main"] = dict(self.main)
+        status["backup_folder"] = self.data["backups"]["folder"]["path"]
+        status["restored"] = self.data["backups"]["restored"]
         for name, at in self.joining.items():
             if time.time() >= at and name not in {m["name"] for m in status["fit_machines"]}:
                 status["fit_machines"].append(_machine(name, "gpu", 32, [_card("GeForce RTX 4070", 12, "8.9")],
@@ -372,6 +410,18 @@ class DemoBackend(Backend):
                  "c-20261225-0140  undone    measured worse the next night",
                  "c-20261224-0131  waiting   a change to how it reads a long page (waits for you)"]
         return {"ok": True, "lines": lines, "ids": ["c-20261224-0131", "c-20261225-0140", "c-20261226-0112"]}
+
+    def backups(self) -> Dict[str, object]:
+        """Where the set's backups go and which there are."""
+        return copy.deepcopy(self.data["backups"])
+
+    def main_info(self) -> Dict[str, object]:
+        """Which machine is the main one (after a handover in the story)."""
+        return dict(self.main)
+
+    def device_code(self, name: str) -> str:
+        """No codes in a demonstration."""
+        return ""
 
     def page_token(self) -> str:
         """The demonstration's page token (the life page it is shown with uses the same)."""
@@ -424,12 +474,121 @@ class DemoBackend(Backend):
             line("It reads what it has, sets up what it can run, fetches the models those need, starts, and connects "
                  "its agent. (In this demonstration it joins by itself in a few seconds.)")
             self.joining[words[1]] = time.time() + 8.0
+        elif words[:1] == ["main"]:
+            self._handover(words, line)
+        elif words[:1] == ["remove"]:
+            self._remove(words[1], line)
+        elif words[:1] == ["restore"]:
+            name = words[words.index("--backup") + 1] if "--backup" in words else f"the night of {words[2]}"
+            for text in (f"[demo] {name}: its volumes checked by digest", "[demo] the containers stopped (the door kept)",
+                         "[demo] every volume filled from it, each file with its owner",
+                         "Restored. Before the life starts: run every withdrawal made since that backup again "
+                         "(docs/operations.md, section 9). Then ./hbp up."):
+                time.sleep(self.pace)
+                line(text)
+            self.data["backups"]["restored"] = {"from": name, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "t": time.time()}
+        elif words[:1] == ["up"]:
+            self.data["backups"]["restored"] = None
+            for text in ("[demo] provisioning", "[demo] docker compose up -d", "Starting takes a minute or two."):
+                time.sleep(self.pace)
+                line(text)
+        elif words[:1] == ["backup"] and "--set-folder" in words:
+            self.data["backups"]["folder"].update(path=words[words.index("--set-folder") + 1], backups=[])
+            line(f"Full backups go to {self.data['backups']['folder']['path']} from now.")
+        elif words[:1] == ["backup"] and "--to" in words:
+            self.data["backups"]["nightly"]["to"] = words[words.index("--to") + 1]
+            line(f"The nightly backup: at 05:20, to {self.data['backups']['nightly']['to']}. Let its key in there, once:")
+            line("  echo 'restrict ssh-ed25519 AAAA...demo hbp-backup@xeon' >> ~/.ssh/authorized_keys")
+        elif words[:1] == ["backup"] and "--folder" in words:
+            for text in ("[demo] the life pauses (it saves as it stops)", "[demo] each volume into a tar, the settings with "
+                         "their keys", "[demo] the life runs again"):
+                time.sleep(self.pace)
+                line(text)
+            name = time.strftime("hbp-%Y-%m-%d")
+            self.data["backups"]["folder"]["backups"].append({"name": name, "t": time.time(), "bytes": 405e9,
+                                                              "volumes": ["life-home", "record", "record-home"],
+                                                              "settings": True})
+            line(f"Backed up to {self.data['backups']['folder']['path']}/{name}.")
         else:
             for _ in range(3):
                 time.sleep(self.pace)
                 line("[demo] ...")
             line("[demo] done")
         return 0
+
+    def _handover(self, words: Sequence[str], line: Callable[[str], None]) -> None:
+        """The main role to another machine, as a story: each step said, then the set as the new main machine's
+        console sees it, every other machine coming back over the next seconds (the last one, off now, later)."""
+        from .handover import plan_for
+
+        machine, card = P.parse_target(words[1])
+        status = self.data["status"]
+        old = status["this"]["name"]
+        target = next(m for m in self.data["fit"]["machines"] if m["name"] == machine)
+        plan, notes = plan_for(status["plan"], target, card, words[words.index("--mode") + 1] if "--mode" in words else "",
+                               old)
+        steps = [("check", f"{machine} has room (1,840 GB free), no life of its own, and the life's image (hbp:gpu)"),
+                 ("pause", "the record says the main role moves; the life stops here"),
+                 ("pack", "6 volume(s), 412.0 GB, and the management (38 files of the settings, the keys among them), "
+                          "every file's digest written down"),
+                 ("send", f"412.1 GB over {machine}'s own link (TLS with its key), every piece checked by digest"),
+                 ("land", "the life landed in volumes of its own there, the settings in a folder of yours there"),
+                 ("verify", "every file there with its digest; the record's chain whole; the checkpoint and the memories "
+                            "load; every settings file as it left"),
+                 ("swap", f"the life's volumes are its own there; {machine}'s settings take the main role"),
+                 ("start", f"the life runs on {machine}; its console: http://{machine}:8070/ (the same console token)"),
+                 ("switch", "told the new address: " + ", ".join(r["name"] for r in status["reports"] if r["name"] != machine
+                                                                 and r.get("connected")) + "; the rest find it by its "
+                                                                                           "announcements")]
+        for note in notes:
+            line(f"[main] {note}")
+        for step, text in steps:
+            time.sleep(self.pace)
+            line(f"[main] {step}: {text}")
+        for listed in (self.data["fit"]["machines"], status["fit_machines"]):
+            for m in listed:
+                if m["name"] == machine:
+                    m["source"] = "here"
+                elif m["name"] == old:
+                    m.update(source="enrolled", reported=time.time())
+        status["this"] = {"name": machine, "roles": ["gpu", "spark"], "load": next(
+            (r.get("load") for r in status["reports"] if r["name"] == machine), status["this"]["load"])}
+        status["plan"] = dict(plan, by=f"./hbp main {machine}")
+        others = [m["name"] for m in status["fit_machines"] if m["name"] != machine]
+        status["reports"] = [r for r in status["reports"] if r["name"] != machine]
+        status["reports"].append({"name": old, "connected": False, "t": time.time(), "load": {}, "applied": {"ok": True},
+                                  "can": ["handover", "main", "setup"]})
+        now = time.time()
+        self.returning = {name: now + 4.0 + 5.0 * i for i, name in enumerate(sorted(others, key=lambda n: n != old))}
+        if len(others) > 1:
+            self.returning[sorted(others, key=lambda n: n != old)[-1]] = now + 25.0     # this one was off
+        self.main = {"here": True, "name": machine, "self": machine, "from": old, "since": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                     "t": now, "id": f"{time.strftime('%Y%m%d-%H%M%S')}-main-{machine}-demo"}
+        line(f"[main] done: {machine} is the main machine: the console is http://{machine}:8070/; {old} is one of the house, "
+             f"its copy of the life kept there, stopped. (In this demonstration this page goes on as {machine}'s console.)")
+
+    def _remove(self, name: str, line: Callable[[str], None]) -> None:
+        """A machine out of the set: its parts placed again on the main machine where they can be, else nowhere."""
+        status = self.data["status"]
+        here = status["this"]["name"]
+        target = next(m for m in self.data["fit"]["machines"] if m["name"] == here)
+        plan = status["plan"]
+        for part, entry in list(P.entries(plan).items()):
+            if entry.get("machine") != name:
+                continue
+            try:
+                plan = P.assign(plan, part, target, None)
+                line(f"{P.WORDS[part]}: to {here} (its CPU)")
+            except P.PlanError:
+                plan.setdefault("roles", {})[part] = None
+                line(f"{P.WORDS[part]}: placed nowhere for now")
+        status["plan"] = plan
+        for listed in (self.data["fit"]["machines"], status["fit_machines"]):
+            listed[:] = [m for m in listed if m["name"] != name]
+        status["reports"] = [r for r in status["reports"] if r["name"] != name]
+        self.joining.pop(name, None)
+        time.sleep(self.pace)
+        line(f"Removed {name}: its device revoked, its agent's key gone (its link closes), off the machines' list.")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

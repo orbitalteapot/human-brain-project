@@ -236,15 +236,17 @@ class Move:
         return entry
 
 
-def send_tar(destination: Destination, volume: str, tar_path: Path, piece: int = PIECE) -> Dict[str, object]:
+def send_tar(destination: Destination, volume: str, tar_path: Path, piece: int = PIECE,
+             step: str = "receive") -> Dict[str, object]:
     """A tar to the destination in pieces (each frame checked by its digest on the link), then the
-    whole checked there by its own digest; the destination's last answer."""
+    whole checked there by its own digest; the destination's last answer. ``step``: ``receive`` for a
+    volume's, ``settings_receive`` for a handover's settings (``handover.py``)."""
     size = Path(tar_path).stat().st_size
     sent = 0
     with open(tar_path, "rb") as handle:
         while True:
             chunk = handle.read(piece)
-            answer = destination.ask("receive", {"volume": volume, "offset": sent, "last": not chunk}, chunk)
+            answer = destination.ask(step, {"volume": volume, "offset": sent, "last": not chunk}, chunk)
             if not answer.get("ok"):
                 raise MoveError(f"{volume}: the destination did not take a piece: {answer.get('why')}")
             if not chunk:

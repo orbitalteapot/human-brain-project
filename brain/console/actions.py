@@ -41,6 +41,14 @@ CHANGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PRESET = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 #: A time on the house's clock for ``trip out --until``: ``08:00`` or ``2027-01-10 08:00``.
 UNTIL = re.compile(r"^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$")
+#: The nightly backup's machine and folder, as ``./hbp backup --schedule nightly --to`` takes it (``brain/backup.py``
+#: ``parse_target``): [USER@]HOST:PATH, no ``..``, nothing that could be an option.
+BACKUP_TO = re.compile(r"^(?!.*\.\.)([a-z_][a-z0-9_-]{0,31}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}:[A-Za-z0-9._/~-]{1,200}$")
+#: The folder full backups go to: absolute, no ``..``.
+FOLDER = re.compile(r"^(?!.*\.\.)/[A-Za-z0-9._/-]{1,200}$")
+#: A full backup's name in that folder (``./hbp backup --list``), and a night of the nightly backup.
+FULL_BACKUP = re.compile(r"^hbp-\d{4}-\d{2}-\d{2}(-\d{6})?$")
+NIGHT = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$")
 
 
 class Refused(ValueError):
@@ -163,6 +171,37 @@ def _add(args: Dict[str, object]) -> List[str]:
             *(["--card", str(args["card"])] if args.get("card") else [])]
 
 
+def _main(args: Dict[str, object]) -> List[str]:
+    """``./hbp main MACHINE[:CARD] [--mode M] --yes``: the main role handed over to that machine."""
+    card = args.get("card")
+    target = f"{args['machine']}" + ("" if card is None else f":{card}")
+    return ["main", target, *(["--mode", str(args["mode"])] if args.get("mode") else []), "--yes"]
+
+
+def _restore(args: Dict[str, object]) -> List[str]:
+    """``./hbp restore --backup NAME | --night N [--force] --yes``: a full backup from the folder set for them, or a
+    night of the nightly backup, back; over a life that is here only with ``replace`` (``--force``)."""
+    if bool(args.get("backup")) == bool(args.get("night")):
+        raise Refused("a full backup (backup) or a night (night): one of them")
+    which = ["--backup", str(args["backup"])] if args.get("backup") else ["--night", str(args["night"])]
+    return ["restore", *which, *(["--force"] if args.get("replace") else [])]
+
+
+def _restore_typed(args: Dict[str, object]) -> str:
+    """The word a restore asks for: the backup's own name, or, over a life that is here, a plainer one."""
+    if args.get("replace"):
+        return "replace the life"
+    return str(args.get("backup") or args.get("night") or "")
+
+
+def _backup_nightly(args: Dict[str, object]) -> List[str]:
+    """``./hbp backup --schedule nightly --to USER@HOST:PATH --yes``, or ``./hbp backup --off``."""
+    if bool(args.get("to")) == bool(args.get("off")):
+        raise Refused("where the nightly backup goes (to), or none (off): one of them")
+    return ["backup", "--off"] if args.get("off") else ["backup", "--schedule", "nightly", "--to", str(args["to"]),
+                                                         "--yes"]
+
+
 #: ``./hbp add``'s roles for a machine (hbp's MACHINE_ROLES) and the card plans it knows
 #: (``brain/machines.py`` GPU_PCS).
 ADD_ROLES = ("encoders", "teacher", "asr", "people", "aux", "gateway", "core")
@@ -216,6 +255,33 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
     Action("changes_undo", "undo a change it made to its own code (./hbp changes undo)",
            {"id": Arg("name", "the change's id", required=True, pattern=CHANGE_ID)},
            lambda a: ["changes", "undo", str(a["id"])], typed=lambda a: str(a["id"])),
+    Action("main", "make another machine the main one: the life with all it keeps, and the console with its keys "
+                   "(./hbp main)",
+           {"machine": MACHINE, "card": CARD, "mode": MODE}, _main, typed=lambda a: str(a["machine"]), long=True,
+           takes_back="If anything fails before the life runs there, everything stays here, as it was; the life's "
+                      "volumes here are kept either way, and every other machine finds the new main one by itself."),
+    Action("remove_machine", "take a machine out of the house: its parts placed again, its keys revoked (./hbp remove)",
+           {"name": Arg("name", "the machine's name", required=True, pattern=P.NAME),
+            "parts": Arg("choice", "its parts: where fit places them, or nowhere for now", choices=("fit", "none"))},
+           lambda a: ["remove", str(a["name"]), "--parts", str(a.get("parts") or "fit"), "--yes"],
+           typed=lambda a: str(a["name"]), long=True,
+           takes_back="It can be added again (Add a machine): it is paired anew. Its own data there is not touched."),
+    Action("restore", "bring the life back from a backup (./hbp restore): everything it lived since is lost",
+           {"backup": Arg("name", "a full backup's name", pattern=FULL_BACKUP),
+            "night": Arg("name", "a night of the nightly backup", pattern=NIGHT),
+            "replace": Arg("flag", "over the life that is here")},
+           _restore, typed=_restore_typed, long=True),
+    Action("start", "start everything this machine runs (./hbp up)", {}, lambda a: ["up"], long=True),
+    Action("backup_folder_now", "a full backup now, the machines' keys included, into the folder set for them "
+                                "(./hbp backup --folder): the life pauses while it is made",
+           {}, lambda a: ["backup", "--folder"], long=True),
+    Action("backup_nightly", "where the nightly backup goes, or none (./hbp backup --schedule nightly --to)",
+           {"to": Arg("name", "the backup machine and folder, USER@HOST:PATH", pattern=BACKUP_TO),
+            "off": Arg("flag", "no nightly backup any more")}, _backup_nightly),
+    Action("backup_folder", "where full backups go (./hbp backup --set-folder)",
+           {"folder": Arg("name", "an absolute folder: a disk of yours, a NAS mounted on the main machine",
+                          required=True, pattern=FOLDER)},
+           lambda a: ["backup", "--set-folder", str(a["folder"])]),
 )}
 
 
