@@ -90,6 +90,9 @@ borrowed vision. Marit, and the stove she lit at a quarter to five.</i></sub>
 **The household** are four small AI models, each playing a person from a role card
 ([`world/household.json`](world/household.json), [docs/people.md](docs/people.md)). They
 never claim to be human; asked what they are, they say "That's a question for the owner."
+The deployment runs their model itself (`people-models`: llama.cpp's own server, its model made by
+`./hbp fetch` from its maker's files and checked), wherever the placement plan puts it; phones of
+yours can serve it instead.
 
 | | Who | Their day (± a few minutes) |
 |---|---|---|
@@ -408,7 +411,12 @@ the console then places parts on it, whatever it joined for. Any machine can be 
 one from the console (the life with everything it keeps and the console with every key go there,
 checked, by backup and restore over its own link; on any failure all stays as it was), or removed;
 every other machine finds the main one again by itself, nothing paired again. Backups are seen,
-made and restored from there too. `./hbp status` lists every machine and what it gives. The core grows only inside a memory budget measured on the Spark every night
+made and restored from there too, and so is everything else you did at a terminal: lifting a
+welfare pause (with your reason), enrolling your voice and face from a recording and a photo,
+registering researchers, the world's library and person-runner, the anchors, who writes its code
+changes (your API key alone stays a terminal step), measuring, updating, starting and stopping;
+the web gateway and the household's models move between machines like any part. `./hbp status`
+lists every machine and what it gives. The core grows only inside a memory budget measured on the Spark every night
 — deeper, wider, or remembering more, each without changing what it computes at that moment
 — and after new hardware `./hbp grow --plan` shows the largest brain it now allows and
 `./hbp grow` asks for it, over the next nights. Its workspace can also be pipelined over a
@@ -440,7 +448,8 @@ three commands each. Its **first-day checklist** is the way through. In short:
    machine, or `all` on one GPU machine): it asks only what it must and builds the images there. Then
    `./hbp fetch` (the models, and on the Spark the books its nights read, once) and `./hbp up`, until `./hbp check` is green on each (on
    the Spark, enrol yourself first, step 2: its first `./hbp up` is its first moment).
-   The phones serve the people's models as apps (Termux's `llama-server`).
+   The household's models run where the placement plan puts them (`./hbp fetch` makes their model);
+   phones can serve them as apps instead (Termux's `llama-server`).
 2. **Enrol the owner** on the Spark, before its first day (before its first `./hbp up`), so it
    knows you from its first moment (your name, your visitor name in the world, your voice): record 20 s of yourself
    (`me.wav`), then `./hbp enrol --voice me.wav`, which runs, as the life in its container,

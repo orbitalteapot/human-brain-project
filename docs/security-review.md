@@ -1183,6 +1183,26 @@ code as the life (`./hbp agent code NAME`, as pairing is), sent only where the a
 it holds none, over its own link, written to its settings (owner-only), never on a command line,
 never logged.
 
+**The gateway, the household's models and the visitors file, by the agent's fixed steps**
+(`agent.py` `gateway_step`, `GATEWAY_FIELDS`). Its computer's gateway runs where the placement plan
+puts it (`./hbp`'s `gateway_here`), so the owner moves it from the console like any part. Where the
+plan gives a machine the gateway, the main machine sends with that machine's assignment, over its own
+agent link and nowhere else, the gateway's pairing: the identity and 32-byte key its web relay and that
+machine share (made anew on the main machine whenever the gateway goes to another machine, so the old
+one's key stops working: `ensure_gateway_pairing`), the main machine's addresses as that machine sees
+them (the only ones the gateway will answer), the code writer's settings, and the owner's API key for
+the code writer where the main machine holds it (the code writer goes with the gateway; the key is
+given only at a terminal, `./hbp code-writer --key-file`, never through the console). The agent checks
+every field (an identity, a 32-byte key, one to eight addresses, the settings of their kinds, a key of
+one line, nothing else) and writes them into its settings, owner-only, and `./hbp up` starts the
+gateway; where the plan puts the gateway on another machine and it holds a key, it removes the key and
+the API key's copy, and `./hbp up` stops the gateway there. Nothing of it is logged or put on a command
+line; the frame carries data, never a command. The household's models placed on a machine are fetched
+as a GPU host's are (`./hbp fetch --missing`: their model made from the maker's own files at a pinned
+revision, every file checked against its pinned SHA-256, `scripts/people_model.py`). The world's
+visitors file (`./hbp visitors` on the main machine) comes with the world's part where the agent's hello
+says it holds another (JSON, at most 1 MB), into its settings, where `./hbp up` gives it to the world.
+
 **Moves with data** (`move.py`, `volumes.py`). The life and the world go to another machine only
 whole and checked, never by a stop and a start: never in the night; the part stopped after the
 record says so; each volume packed as root in the image's own container with no network, the

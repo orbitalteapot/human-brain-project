@@ -59,10 +59,11 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 | **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
 | **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
 | **A GTX 1080 PC** (`gpu --card 8gb-pascal`, which `./hbp` gives a card older than Turing by itself; inference only, from the Pascal helpers' image `hbp:pascal`) | one helper role: `features` (the senses, ~6.0 GB of 8), or `asr` (Whisper turbo, ~5.7 GB) | or the household's models: llama.cpp's own server image, ~4.0 GB ("Adding a machine", below) |
+| **Where the plan puts the household's models** (any machine: `./hbp fit` chooses, the console moves them) | `people-models` (llama.cpp's own server, pinned: Qwen3-1.7B in Q4_K_M for the four people, ~3.4 GB on a card or in RAM; its model made by `./hbp fetch`, checked) | |
 | **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU); `code-writer` (the writer of its code changes, with your Anthropic API key, behind the same firewall: the Spark's address alone on port 47481), when you give it a key and a model | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC, the GPU PC and the gateway, wired together on the machine (the gateway beside the life, on its socket) | |
-| **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
+| **Phones / small PCs** | | the people's small models, where you serve them yourself instead of the house's `people-models` service: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
 
 ```
    home network only (no route to the internet for any of this, but the gateway PC's web-net)
@@ -332,11 +333,11 @@ machine's name), from the home network. It asks once per tab for **your console 
 |---|---|---|
 | **Talk** | the life's own conversation page (camera, microphone, what it says) | |
 | **Mind** | the live mind page (its regions, the self, its choices, its tools) | approve or reject its tools, as on `/mind` |
-| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, its advisor, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once); make another machine the main one (`./hbp main`), and see each machine find it again; remove a machine (`./hbp remove`) |
-| **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment against a tick of the world (0.2 s), how its nights train; the recommended and the largest marked; how fast it learns on each path (world hours an hour by day and in its infancy, night windows an hour: `brain/growth/speed.py`'s figures, estimated or measured) | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
-| **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights | approve or undo a change of its code (`./hbp changes`) |
+| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, its advisor, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once); make another machine the main one (`./hbp main`), and see each machine find it again; remove a machine (`./hbp remove`); below the machines: the world's library and its person-runner (`./hbp setup world`), the visitors file again (`./hbp visitors`, given to the world here or on the world PC through its agent), the anchors' machine (`./hbp setup spark --anchors`, with the line to let its key in there), and Start, Stop and Update for everything here (`./hbp up`, `down`, `update`). The card of the machine that holds the life shows its name, how it is, and its tick: the brain's and the world's share of it, against a tick of real time (`./hbp life latency`). A part that cannot be moved now (the life and the world while it is away on a trip, a teacher by night on the senses' card) is not draggable, and says why when pressed |
+| **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment against a tick of the world (0.2 s), how its nights train; the recommended and the largest marked; how fast it learns on each path (world hours an hour by day and in its infancy, night windows an hour: `brain/growth/speed.py`'s figures, estimated or measured) | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); time the brain here on each path (`./hbp fit --measure`, the life stopped first); grow the living brain (`./hbp grow`, after its `--plan`) |
+| **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights; its teacher by night; who writes its code changes (the code writer, its home advisor, or no one: then self-change is off, and the page says why) | approve or undo a change of its code (`./hbp changes`); place its teacher by night beside the advisor, or off (`./hbp place night-teacher`); the code writer on or off, its model and its budget a night, its home advisor on or off (`./hbp code-writer`: your API key stays a terminal step) |
 | **Data** | the last good backup and the nights you can go back to, the full backups (the keys included) in your folder for them, where backups go, the disk and the days it lasts, where the life is (home, a newborn, or away on a trip) | back up now (the nightly backup, or a full one into the folder), restore a night or a full backup (`./hbp restore`; then start it, once the withdrawals since are run again), change where backups go, send it on a training trip, a newborn to grow up on a rented GPU (`./hbp trip out --infancy`), bring it home |
-| **Research** | the record as its writer says it; what the console did (its log) | links to the research page and blind coding (the research token) |
+| **Research** | the record as its writer says it (and a welfare pause); researchers and guests registered; what the console did (its log) | lift a welfare pause, with your reason (`./hbp resume`); register a researcher or a guest under the consent they signed, their files, their consent again, forget them (`./hbp participants`); your voice and face into its people memory, from a recording and a photo you upload (`./hbp enrol`: each checked as what it says it is, size-limited, kept owner-only for the hour it is used); the embodied measures (`./hbp life embodied`); links to the research page and blind coding (the research token) |
 
 **How it runs.** The page runs nothing. A small manager (`brain/console/manager.py`) on the main
 machine answers it, as you (a systemd user unit, `hbp-console.service`, that `./hbp up` starts;
@@ -370,7 +371,12 @@ from the page. A machine cannot be added from the page alone: nothing joins a ho
 not run that line on.
 A part that keeps nothing of the life (the senses, the speech recogniser, the teacher, the
 household's models, the web gateway) moves by the plan: each machine's agent stops or starts its
-part. The world moves with everything it keeps, `./hbp move world xeon:1` (or from the console):
+part. The household's models are their own service (`people-models`, below), their model fetched
+where it is missing; the world's household file then names them for each person by itself. The web
+gateway runs where the plan puts it: the main machine makes a new key for the machine it goes to and
+sends it, with the code writer's settings (and your API key, where the main machine holds it), over
+that machine's agent link; the old one's key is removed and its gateway stops
+([security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)). The world moves with everything it keeps, `./hbp move world xeon:1` (or from the console):
 never in the night; paused, packed with every file's digest, sent over the home network, landed and
 checked on the new machine (nothing missing, the household's memories loading), then started there;
 if anything fails it runs where it was, as it was, and the old machine keeps its volumes either way.
@@ -469,11 +475,21 @@ world --display :0` uses your desktop's own X server (allow it once: `xhost
 a GPU it renders on the CPU (`--render cpu`: Mesa's llvmpipe, which is how the tests here
 run it). [realistic-world.md](realistic-world.md), "In a container", has the details.
 
-**The people's models** are in one place, the household file: copy `world/household.json` to
-`~/.config/hbp/household.json`, put each person's model on their card (`"mind": {"url":
-"http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}`) and `./hbp up`. For people who
-also act on their own: `./hbp setup world --people` (the person-runner, with the world's
-admin token). An endpoint off the home network is refused.
+**The household's models** run as a service of the deployment: `people-models`, llama.cpp's own
+server (pinned by digest, as the advisor's: `deploy/compose.people-models.yaml`), one slot of 4,096
+tokens for each of the four people, on the card or the CPU the placement plan gives them (`./hbp
+fit` places them; Machines, or `./hbp place people xeon:cpu`, moves them). `./hbp fetch` makes its
+model where it runs, as it makes the advisor's: Qwen3-1.7B from Qwen's own repository at a pinned
+revision, every file checked against its pinned SHA-256, converted and quantized (Q4_K_M) by
+llama.cpp's own tools with no network, its header read and a sample asked of it, then kept with a
+manifest of its digest (`scripts/people_model.py`; no one else's re-upload). `./hbp` writes each
+person's "mind" into the world's household file (`~/.config/hbp/household.json`, from
+`world/household.json`) where the world runs: `http://people-models:8081/v1` beside it, else the
+models' machine's address on port 8081. A mind of your own (a phone's: "Phones and small PCs" below)
+is never changed. The person-runner (the people acting on their own, with the world's admin token)
+is on by default where the world runs beside the life (`./hbp setup world --no-people` turns it off,
+`--people` on elsewhere). `./hbp check` shows the model and the server. An endpoint off the home
+network is refused.
 
 **The library** (`--library /mnt/nas/library`): your films, books and music, read-only;
 the television, the study shelf and the radio hold them.
@@ -483,7 +499,9 @@ lets in only peers on the home network; it refuses anyone joining as the being w
 life's token, and anyone joining under a researcher's name without that person's join token.
 The visitors file (names and their tokens' SHA-256) is written on the Spark by `./hbp up`
 (you, the owner) and `./hbp participants ...`, and copied to `~/.config/hbp/visitors.json`
-there; copy it here and run `./hbp visitors --install` (the world reads it again by
+there; where this PC's agent is connected (it was added with `./hbp add`), the main machine sends
+it with the world's part and `./hbp up` here installs it, so the console's *Visitors file again*
+is all; otherwise copy it here and run `./hbp visitors --install` (the world reads it again by
 itself). Guests only with `--world-args --allow-guests`.
 
 ## The GPU PC
@@ -542,6 +560,20 @@ and the internet stay there, and the Spark stays offline.
 On one machine (`./hbp setup all`, or `./hbp setup spark gateway`) the same flags put the
 code writer beside the gateway there, and its relay asks it on a socket. Without containers
 there is no code writer: its voice (`--voice`) writes its code changes, if it has one.
+
+**From the main machine, or the console.** `./hbp code-writer` says who writes its code changes;
+`./hbp code-writer --on --model MODEL --key-file ~/anthropic.key` turns it on from the main machine
+whichever machine runs the gateway (the key is copied there owner-only, and goes with the gateway, over
+its machine's agent link, to the machine the plan puts it on); `--off`, `--requests N`,
+`--input-tokens N`, `--output-tokens N` and `--prices IN,OUT` change it. The console's Nights sets the
+same (on or off, its model, its budget) as a proposal you confirm, typing the model's name to turn it
+on; it never takes the key: that stays a terminal step. Where the code writer is not there (no key
+yet, or off), **its home advisor writes its code changes**, where the advisor runs beside the life
+([advisor.md](advisor.md)): the same two requests, the same checks of what may be changed, the same
+gate, but only small files (its server holds one conversation of 8,192 tokens), at most six requests
+a night, never on a night it yields its memory (`world/home_writer.py`). `./hbp code-writer --no-home`
+turns that off. `./hbp check` is red where a gateway runs without the code writer and nothing writes
+in its place: then self-change is off, and the console's Nights says so.
 
 **Two GPU PCs, a 32 GB and a 16 GB card** (`--preset spark-max` on the Spark, the largest
 brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC follows
@@ -682,7 +714,11 @@ These are apps, not containers. On an Android phone (Termux): `pkg install llama
 small instruct model in GGUF (Qwen3-1.7B Q4_K_M, ~1.1 GB), `llama-server -m
 qwen3-1.7b-q4_k_m.gguf --host 0.0.0.0 --port 8080 -c 4096 -t 4`. On a small PC, Ollama
 (`ollama pull qwen3:1.7b`, `OLLAMA_HOST=0.0.0.0 ollama serve`, or its container). Put each
-address on that person's card in the household file (above). An **aux brain** the being
+address on that person's card in `~/.config/hbp/household.json` on the machine the world runs on
+(`"mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}`) and `./hbp up`: a mind of
+your own is never changed by `./hbp`, which writes only its own (the household's models' service,
+above) into the cards that have none. Where `./hbp fit` puts them on the phones (no card or CPU here
+with room for them), the plan places them nowhere and every mind is yours. An **aux brain** the being
 may consult: `./hbp pair phone` on the Spark, then `python -m brain.distributed worker
 --join <CODE> --aux phone=llamacpp:http://127.0.0.1:8080` on the phone.
 
@@ -787,10 +823,10 @@ pairing:
 roles; two that do not fit one 8 GB card are refused with the numbers, and the teacher or a
 core shard with why ("the teacher needs Turing or newer: this card is Pascal (6.1); ...").
 On the Spark, `./hbp add gtx1 --card 8gb-pascal --roles teacher` is refused the same way,
-before it pairs. `--roles people` puts the household's models on a 1080 instead: it prints
-the `docker run` line for llama.cpp's own CUDA 12 server image (Qwen3-1.7B in Q4_K_M, one
-4,096-token slot for each of the four people) and the `"mind"` to write on each person's card;
-the model file is yours to fetch. If both the 32 GB PC and a 1080 serve the senses, the Spark
+before it pairs. `--roles people` readies a 1080 for the household's models: drag them onto its
+card in the console (or `./hbp place people gtx1:0`), and its agent fetches their model and starts
+llama.cpp's own CUDA 12 server there (Qwen3-1.7B in Q4_K_M, one 4,096-token slot for each of the
+four people); the world's household file names it for each person by itself. If both the 32 GB PC and a 1080 serve the senses, the Spark
 takes shards from each by the rate it measured (a 1080 is several times slower). `./hbp
 status` on the Spark shows each machine's card plan, GPU, architecture and capability; on a
 1080, its card, plan, image and what it runs; `./hbp check` there, whether the card runs them.
