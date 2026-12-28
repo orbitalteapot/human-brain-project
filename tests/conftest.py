@@ -77,6 +77,19 @@ def _a_life_is_awake_whatever_the_hour(monkeypatch):
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _the_systems_folders_are_left_as_they_were():
+    """No test may change a system folder's mode: one put a registry under ``/dev`` (beside ``os.devnull``),
+    whose folder is made private (0700), and as root that shut every other account out of ``/dev``. The
+    modes of ``/``, ``/dev`` and ``/tmp`` are noted at the start, and a change is an error at the end."""
+    folders = [Path(p) for p in ("/", "/dev", "/tmp") if Path(p).is_dir()]
+    before = {folder: folder.stat().st_mode for folder in folders}
+    yield
+    changed = [f"{folder}: {oct(mode & 0o7777)} -> {oct(folder.stat().st_mode & 0o7777)}"
+               for folder, mode in before.items() if folder.stat().st_mode != mode]
+    assert not changed, f"a test changed a system folder's mode: {'; '.join(changed)}"
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _what_a_life_keeps_stays_in_the_suite(tmp_path_factory):
     """For the whole session, before any module's life is made: what a life saw is archived in a
     folder of the suite's (never ``~/day-frames`` of whoever runs it), and no life pauses for the

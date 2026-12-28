@@ -517,14 +517,11 @@ def test_a_machine_takes_the_main_role_into_its_own_settings_and_can_put_them_ba
     assert {k: v for k, v in _tree(mine).items() if not k.startswith("handover/")} == before
 
 
-def test_the_settings_of_each_side_follow_where_each_part_stays():
+def test_the_settings_of_each_side_follow_where_each_part_stays(tmp_path):
     """One machine for everything hands over: the world and the gateway stay with it, reached at its address; it
     keeps them, its gateway answering the new main machine alone; both machines' GPU hosts reach the life there."""
-    registry = Registry(Path(os.devnull).parent / f"hbp-test-{os.getpid()}-devices.json")
-    try:
-        code = _code(registry, "gpu-pc", "10.231.1.10:47475")
-    finally:
-        Path(registry.path).unlink(missing_ok=True)
+    # The registry in the test's own folder: it makes its folder private (0700), which must never be a system one.
+    code = _code(Registry(tmp_path / "devices.json"), "gpu-pc", "10.231.1.10:47475")
     main = hbp.defaults()
     main.update(roles=["all", "anchors"])
     main["spark"].update(address="192.168.1.10", world="", gateway="")
