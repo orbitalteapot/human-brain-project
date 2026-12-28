@@ -1918,7 +1918,12 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
                    where=where) if checkpoint else None
     more = _more_ram(req, rows, where) if host else None
     learning = _learning(req, rows, core, where) if host else None
-    layouts = senses_layouts(req, recommended, core, where) if host and recommended else None
+    # Where its senses could run, for the brain this way offers (``path_pick``: the recommended one, or
+    # the largest that understands language and lives here, its nights training it in turn).
+    living_language = [r for r in rows if r["lives"] and r["language"] and r["night"]["mode"] != "rest"]
+    offered = recommended if recommended is not None and recommended["language"] else \
+        (max(living_language, key=lambda r: r["trainable"], default=None) or recommended)
+    layouts = senses_layouts(req, offered, core, where) if host and offered else None
     return {"rows": [_public(r) for r in rows], "largest": largest["preset"] if largest else None,
             "path": path, "more_ram": more, "learning": learning, "senses_layouts": layouts,
             "recommended": recommended["preset"] if recommended else None,
