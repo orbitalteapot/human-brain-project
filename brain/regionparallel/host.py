@@ -469,8 +469,11 @@ class RegionHost:
             served = {n: d for n, d in served.items() if n in needless}
             self.encoders = {n: e for n, e in self.encoders.items() if n in needless}
             # <<< speaker
+        # It takes a live camera's frames as 8-bit pixels (the vision encoder's ``raw``), which the
+        # coordinator sends only where they are exact, a quarter of the bytes of float32.
         connection.send("serving", "", encoders=served, failed=failed,
-                        geometry={n: g for n, g in geometry.items() if n in served})
+                        geometry={n: g for n, g in geometry.items() if n in served},
+                        takes=["uint8-frames"])
         self.log(f"region host: serving {', '.join(sorted(served)) or 'nothing'} on "
                  f"{self.device}" + (f" (failed: {failed})" if failed else ""))
 

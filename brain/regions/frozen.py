@@ -191,6 +191,13 @@ class VisionEncoder(_Frozen):
         # fingerprint, so a 224 px host and a 448 px host are never one sense.
         self._fingerprint = geometry_digest(self._fingerprint, self.image_size, self.pool)
 
+    def raw(self, windows: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Frames a coordinator sent: as floats in [0, 1], or as 8-bit pixels (``uint8``, sent only
+        where exact), which are the same frames once divided by 255 in float32."""
+        if windows.dtype == torch.uint8:
+            windows = windows.to(torch.float32) / 255.0
+        return self(windows)
+
     @property
     def side(self) -> int:
         """Patches a side of the scene grid it hands a sense."""

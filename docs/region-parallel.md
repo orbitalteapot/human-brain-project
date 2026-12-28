@@ -154,6 +154,33 @@ senses always run on the Spark, it keeps it even though the encoders are elsewhe
   schema says so — `My sight is unavailable: no machine serves its frozen encoder now` as
   an `unavailable` event (then `returned`), which the Mind writes to the autobiography.
 
+**A live moment's time.** A moment is 0.2 s, and a sense served by another machine is inside
+it, so the live path is held to the moment, not to the network (`HostFeatures.encode`,
+`FeaturePool.live`):
+
+* **Frames go as 8-bit pixels where that is exact.** A world's render and a camera's frame are
+  8-bit pixels divided by 255; `eight_bit` sends them as they were (a quarter of float32's bytes,
+  half of the fp16 they went as) to a host whose `serving` says it takes `uint8-frames`, and the
+  host's `/ 255` gives back the very float32 values, so its features are the ones this machine's
+  `LocalFeatures` would make. Anything not exactly 8-bit, and any older host, gets fp16 as before.
+  Only frames the memo has not seen go at all (about one a tick).
+* **A deadline** (`$HBP_LIVE_SENSE_DEADLINE_MS`, 100 ms by default; 0 turns it off). The request
+  goes first in line to the host with the shortest measured round trip; if no answer has come by
+  half the deadline it is also sent to the next host that serves the sense, and the first answer
+  wins. Past the deadline the moment is perceived with what it had just before: the newest frame
+  it remembers for a frame that came late, the sound of the moment before for sound. It is never a
+  being frozen on a slow or busy host (a gaming PC with a game running, a weak Wi-Fi link), and it
+  is not a sense lost either: the late answer still lands within 10 s, a frame's in the memo, so
+  the next windows see it, and the lag is about the host's round trip. The late moments are
+  counted by sense and said at most once a minute.
+* **Round trips are measured** for every host (`FeaturePool.latency`: median and 95th
+  percentile in ms, how many measured, how many answers came late, whether it takes 8-bit
+  frames), for the console.
+
+Wired gigabit adds about 15-20 ms to a moment whose sense is on another machine; good Wi-Fi
+80-150 ms with spikes, which the deadline bounds. Put the world PC and the PCs that serve live
+senses on wires, and give Wi-Fi machines the night's and the helpers' work.
+
 **Checkpoints.** The encoders' weights are never in `brain.pt`; `payload["senses"]`
 holds each encoder's spec and its weights' fingerprint, and on resume the pool refuses
 a host whose fingerprint differs. A grown checkpoint loaded with `senses=pretrained`

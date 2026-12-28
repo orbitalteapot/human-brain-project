@@ -39,6 +39,7 @@ host's share.
 
 from __future__ import annotations
 
+import collections
 import itertools
 import json
 import os
@@ -59,6 +60,29 @@ from .runner import RegionError
 
 GIB = float(1 << 30)
 HERE = "this machine"
+#: What a host says it takes (``serving``'s ``takes``): frames as 8-bit pixels, a quarter of the
+#: bytes of float32 and half of fp16, sent only where they are exact (``eight_bit``).
+UINT8_FRAMES = "uint8-frames"
+#: A live request not answered by any host within this many seconds is dropped (its late answer
+#: no longer wanted by anyone); the moment it was for was perceived long before.
+LIVE_EXPIRY = 10.0
+#: Round trips of live requests kept per host for its latency (``FeaturePool.latency``).
+LIVE_SAMPLES = 64
+
+
+def eight_bit(frames: torch.Tensor) -> Optional[torch.Tensor]:
+    """``frames`` as 8-bit pixels when that is exact (every value k/255, as a world's render or a
+    camera's frame is after its ``/ 255``), else None. Exact means the host's ``/ 255`` gives back
+    the very float32 values: nothing of the frame is lost by sending a quarter of the bytes."""
+    if frames.dtype == torch.uint8:
+        return frames
+    if not frames.is_floating_point():
+        return None
+    values = frames.detach().to(torch.float32)
+    pixels = (values * 255.0).round_().clamp_(0, 255)
+    if not torch.equal(pixels / 255.0, values):
+        return None
+    return pixels.to(torch.uint8)
 
 
 @dataclass(frozen=True)
@@ -96,6 +120,10 @@ class Shard:
     sent: Dict[str, float] = field(default_factory=dict)
     queued_at: float = 0.0
     payload: Optional[Tuple[list, bytes]] = None   # raw input, packed: not a corpus read
+    payload8: Optional[Tuple[list, bytes]] = None  # the same frames as 8-bit pixels (UINT8_FRAMES)
+    live: bool = False                       # a live moment's: first in line, by latency, hedged
+    late: Optional[Callable[[Dict[str, torch.Tensor]], None]] = None   # its answer after the deadline
+    abandoned: bool = False                  # its waiter gave up at the deadline
     done: bool = False
     result: Optional[Dict[str, torch.Tensor]] = None
     error: Optional[str] = None
@@ -140,6 +168,14 @@ class _Worker:
         self.shards = 0
         self.slots = 1
         self.gone = False
+        self.takes: set = set()                          # what it said it takes (UINT8_FRAMES)
+        self.live_times: "collections.deque[float]" = collections.deque(maxlen=LIVE_SAMPLES)
+        self.live_late = 0                               # live answers that came after the deadline
+
+    def live_ms(self) -> Optional[float]:
+        """The median round trip of its live requests (send to features back), in ms; None before
+        its first."""
+        return statistics.median(self.live_times) * 1000.0 if self.live_times else None
 
     @property
     def rate(self) -> float:
@@ -382,16 +418,12 @@ class FeaturePool:
         conversation is told its sense is unavailable rather than kept waiting."""
         if not wait and not self.serving(encoder):
             return None
-        ticket = Ticket(key=next(self._tickets), rows=1, length=1)
-        shard = Shard(id=f"r{next(self._ids)}", encoder=encoder, path="", bytes=0, start=0,
-                      count=int(tensor.shape[0]), ticket=ticket, slot=(0, 0),
-                      queued_at=time.monotonic(),
-                      payload=wire.pack({"input": tensor.detach().cpu()}))
-        ticket.shards.append(shard)
+        shard = self._raw_shard(encoder, tensor)
         with self._lock:
             self.shards[shard.id] = shard
             self.pending.append(shard)
         self._wake.set()
+        ticket = shard.ticket
         finished = ticket.done.wait(timeout)
         with self._lock:
             self.shards.pop(shard.id, None)
@@ -401,6 +433,75 @@ class FeaturePool:
         if ticket.failed:
             raise RegionError(ticket.failed)
         return shard.result
+
+    def _raw_shard(self, encoder: str, tensor: torch.Tensor, live: bool = False) -> Shard:
+        """A shard of raw input. 8-bit frames go as they are to a host that takes them and, to one
+        that does not, as the fp16 frames it always took (the very values: ``eight_bit``)."""
+        tensor = tensor.detach().cpu()
+        payload8 = None
+        if tensor.dtype == torch.uint8:
+            payload8 = wire.pack({"input": tensor})
+            tensor = (tensor.to(torch.float32) / 255.0).to(torch.float16)
+        ticket = Ticket(key=next(self._tickets), rows=1, length=1)
+        shard = Shard(id=f"r{next(self._ids)}", encoder=encoder, path="", bytes=0, start=0,
+                      count=int(tensor.shape[0]), ticket=ticket, slot=(0, 0), queued_at=time.monotonic(),
+                      payload=wire.pack({"input": tensor}), payload8=payload8, live=live)
+        ticket.shards.append(shard)
+        return shard
+
+    def live(self, encoder: str, tensor: torch.Tensor, deadline: float,
+             late: Optional[Callable[[Dict[str, torch.Tensor]], None]] = None) -> Optional[Dict[str, torch.Tensor]]:
+        """A live moment's features of raw input, within ``deadline`` seconds, or None. None at once
+        when no host serves the encoder. The request goes first in line to the host with the
+        shortest measured round trip; if no answer has come by half the deadline it is also sent to
+        the next host that serves the encoder (the first answer wins). Past the deadline it gives up
+        waiting but not the request: an answer that comes later (within ``LIVE_EXPIRY``) is given
+        to ``late``, so a frame's features still reach the windows it stays in."""
+        if not self.serving(encoder):
+            return None
+        shard = self._raw_shard(encoder, tensor, live=True)
+        with self._lock:
+            self.shards[shard.id] = shard
+            self.pending.insert(0, shard)
+        self._wake.set()
+        ticket = shard.ticket
+        if not ticket.done.wait(deadline / 2.0):
+            self._hedge(shard)
+            ticket.done.wait(deadline / 2.0)
+        with self._lock:
+            if not shard.done:
+                shard.late, shard.abandoned = late, True
+                return None
+            self.shards.pop(shard.id, None)
+        if ticket.failed:
+            return None
+        return shard.result
+
+    def _hedge(self, shard: Shard) -> None:
+        """A live request also sent to the next host that serves its encoder and has not got it."""
+        with self._lock:
+            if shard.done:
+                return
+            able = [w for w in self.workers.values() if w.ready and not w.gone and w.session.lost is None
+                    and shard.encoder in w.encoders and w.name not in shard.sent and w.name not in shard.avoid]
+            for worker in sorted(able, key=self._live_order):
+                if self._send(worker, shard):
+                    self.duplicated += 1
+                    return
+
+    def latency(self) -> Dict[str, Dict[str, object]]:
+        """Each host's live round trips: their median and 95th percentile in ms, how many were
+        measured, and how many answers came after the deadline (what the console shows)."""
+        out = {}
+        with self._lock:
+            for name, worker in self.workers.items():
+                times = sorted(worker.live_times)
+                p95 = times[min(len(times) - 1, int(round(0.95 * (len(times) - 1))))] * 1000.0 if times else None
+                out[name] = {"median_ms": round(worker.live_ms(), 1) if times else None,
+                             "p95_ms": round(p95, 1) if p95 is not None else None, "measured": len(times),
+                             "late": worker.live_late, "takes_uint8": UINT8_FRAMES in worker.takes,
+                             "connected": worker.ready and not worker.gone and worker.session.lost is None}
+        return out
 
     def stream(self, batches: Iterable[dict], depth: int = 4
                ) -> Iterator[Tuple[dict, Dict[str, Dict[str, torch.Tensor]], dict]]:
@@ -578,6 +679,7 @@ class FeaturePool:
             with self._lock:
                 worker.encoders = accepted
                 worker.ready = bool(accepted)
+                worker.takes = {str(x) for x in (header.get("takes") or [])}
             if accepted:
                 self.log(f"  {worker.name} serves {', '.join(sorted(accepted))} "
                          f"({worker.prior} TFLOPS measured)")
@@ -615,12 +717,27 @@ class FeaturePool:
             worker.windows += shard.count
             worker.seconds += max(now - sent, 1e-6)
             worker.shards += 1
+            if shard.live:
+                worker.live_times.append(max(now - sent, 1e-6))
+                if shard.abandoned:
+                    worker.live_late += 1
             for other in list(shard.sent):               # the other copy is moot
                 if other in self.workers:
                     self.workers[other].in_flight.pop(shard_id, None)
             shard.sent.clear()
         shard.result = wire.unpack(header.get("tensors") or [], body)
         self._finish(shard, worker.name, len(body))
+        if shard.abandoned:
+            with self._lock:
+                self.shards.pop(shard.id, None)
+        if shard.late is not None:
+            # Its moment was perceived without it; what it would have been is still wanted (a
+            # frame stays in the next windows), so it goes where the waiter said.
+            try:
+                shard.late(shard.result)
+            except Exception as error:  # noqa: BLE001 - a late answer's use never stops the pool
+                self._say_once(f"late:{type(error).__name__}", f"!! a late {shard.encoder} answer was "
+                               f"not kept: {type(error).__name__}: {error}")
 
     def _finish(self, shard: Shard, host: str, nbytes: int) -> None:
         ticket = shard.ticket
@@ -681,25 +798,44 @@ class FeaturePool:
                     continue
                 able = [w for w in live if shard.encoder in w.encoders
                         and w.name not in shard.avoid]
-                free = [w for w in able if len(w.in_flight) < w.slots]
+                free = [w for w in able if len(w.in_flight) < w.slots + (1 if shard.live else 0)]
                 if not free:
                     remaining.append(shard)
                     if not able:
                         self._no_host(shard, now)
                     continue
-                # The host that would finish it soonest, by what it has queued.
-                best = min(free, key=lambda w: (len(w.in_flight) + 1) / w.weight(known))
+                # The host that would finish it soonest: a live moment's by its measured round
+                # trip (a host not yet measured first, so every host is), others by queue and weight.
+                best = min(free, key=self._live_order if shard.live else
+                           (lambda w: (len(w.in_flight) + 1) / w.weight(known)))
                 if not self._send(best, shard):
                     remaining.append(shard)
             self.pending = remaining
             self._stragglers(live, now)
+            self._expire(now)
+
+    @staticmethod
+    def _live_order(worker: _Worker) -> Tuple[bool, float, int]:
+        """A live moment's order of hosts: not yet measured first, then by median round trip, then
+        by what each has in flight."""
+        ms = worker.live_ms()
+        return (ms is not None, ms or 0.0, len(worker.in_flight))
+
+    def _expire(self, now: float) -> None:
+        """Live requests no host answered within ``LIVE_EXPIRY`` dropped: nobody waits for them."""
+        for shard in [s for s in self.shards.values() if s.live and not s.done and now - s.queued_at > LIVE_EXPIRY]:
+            shard.done, shard.late, shard.abandoned = True, None, True
+            self.shards.pop(shard.id, None)
+            for worker in self.workers.values():
+                worker.in_flight.pop(shard.id, None)
 
     def _send(self, worker: _Worker, shard: Shard) -> bool:
-        """Send one shard to a host: its raw input, or which windows to read from its own
-        copy. False when the send fails (the host is found lost later)."""
+        """Send one shard to a host: its raw input (8-bit frames to a host that takes them), or which
+        windows to read from its own copy. False when the send fails (the host is found lost later)."""
         try:
             if shard.payload is not None:
-                meta, data = shard.payload
+                meta, data = shard.payload8 if shard.payload8 is not None and UINT8_FRAMES in worker.takes \
+                    else shard.payload
                 worker.session.send("encode_raw", data, key=shard.id, encoder=shard.encoder,
                                     tensors=meta)
             else:
