@@ -2921,8 +2921,9 @@ def ensure_gateway_pairing(cfg: dict, home: Path) -> Optional[Tuple[str, bytes]]
 
         found = ("hbp-spark-" + secrets.token_hex(4), secrets.token_bytes(32))
         write_gateway_key(home, *found, machine=planned)
+        # A note, never on stdout: a command's --json answer is there (./hbp fit --apply --json pairs it too).
         print(f"A new key for its computer's gateway on {planned}: {home / GATEWAY_KEY} (owner-only); its machine "
-              f"agent takes it with its part.")
+              f"agent takes it with its part.", file=sys.stderr)
     return found
 
 
