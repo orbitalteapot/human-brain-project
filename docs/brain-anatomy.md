@@ -84,7 +84,7 @@ departure that mattered, and what was done.
 | `default_mode` | mPFC and PCC | the self-model; writes back | the self cortex → its predicted felt state; the self tokens, choice, speech | hubs of the DMN; mPFC ↔ hippocampus, striatum | **missing**; added |
 | `hippocampus` | hippocampus | the trace; recall; the episode at a boundary | the workspace → memory; the store → recalled tokens | entorhinal cortex in and out; ↔ mPFC; amygdala in | fine; the amygdala's tag on what it keeps was there (salience weights the episode written and kept) |
 | `narrative` | (no single structure) a slow timescale | where it is in a longer arc | events → a state → the workspace, the senses' context, the self cortex | DMN and hippocampus over minutes | not anatomical: kept as a timescale |
-| `cerebellum` | cerebellum | predicts the next moment; the efference model | memory → prediction; surprise → curiosity, boundaries, the LC | cortico-ponto-cerebellar loop, back via the thalamus | its surprise reached the self as a number; now also the locus coeruleus |
+| `cerebellum` | cerebellum | predicts the next moment; the efference model | the trace of the place (the moment as perceived, carried as the anatomy's state) and memory → prediction (round six: the trace, a correction from memory); surprise → curiosity, boundaries, the LC | cortico-ponto-cerebellar loop, back via the thalamus | its surprise reached the self as a number; now also the locus coeruleus; its prediction read memory alone and missed every room it had not lived in ([training.md](training.md#round-six-the-world-model)) |
 | `hypothalamus` | hypothalamus | drives: curiosity, boredom, sleep pressure; **now** a pull on choosing and acting | memory → drive changes, expected progress; **now** drives and felt needs → the striatum, the motor state | reads the body; LH → VTA → ventral striatum | **its drives steered nothing** (the lesion study: hunger did not steer aim); fixed. It predicts progress, a second critic beside the striatum's: [kept](#what-is-not-made-more-human-like-and-why) |
 | `association` | association cortex | which word is about which object | slots and words → a binding | multimodal association cortex | a training objective; nothing in a moment reads it back (brain-map.md says why) |
 | `inquiry` | (no single area) asking | a question about the most uncertain thing | memory, an entity → a question | PFC, ACC | not anatomical: kept |
@@ -346,7 +346,8 @@ a body's efference model) and the basal ganglia's value head. Nothing else chang
 (`InteractionSession.perceive`, every tick of the life in its world and every turn of a
 conversation) and the practice and infancy lives (`Life.rollout`) hand it each moment's outputs.
 It keeps what produced the two errors, detached, in a short buffer of the newest 32 rows: the
-cerebellum's input a moment ago with the moment it was graded against, and the striatum's input
+cerebellum's input a moment ago (its memory and the trace of the place) with the moment it was
+graded against, and the striatum's input
 with the progress dopamine's error was against. Every 8 moments it computes the two errors again
 for those rows with the weights as they are now (the cerebellum's mean `surprise`, which is the
 moment's `prediction_error`; the critic's smooth L1, as the night's `policy_loss` regresses its

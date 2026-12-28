@@ -440,8 +440,11 @@ class Bench:
 
     def think(self, inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
         """One moment through the whole brain (``Brain.think``), without speaking unless
-        ``text_target`` is given."""
+        ``text_target`` is given; the moment perceived through the EMA copy (``target``) where
+        the bench has one, as a life hands it (docs/lesions.md, round six)."""
         speak = kwargs.pop("text_target", None)
+        if self.target is not None:
+            kwargs.setdefault("target_regions", self.target)
         return self.brain.think(text_target=speak, speak=speak is not None, **inputs, **kwargs)
 
     # ------------------------------------------------------------ the replay

@@ -406,7 +406,8 @@ def time_day_step(cfg, repeats: int = 3, model=None) -> Dict[str, float]:
     generator = torch.Generator().manual_seed(0)
     device = next(iter(day.groups["cerebellum"].master)).device
     for _ in range(settings.buffer):
-        day.predictions.append((torch.randn(cfg.memory_dim, generator=generator).to(device),
+        # What the cerebellum read: the memory and the trace of the place.
+        day.predictions.append((torch.randn(cfg.memory_dim + cfg.model_dim, generator=generator).to(device),
                                 torch.randn(cfg.model_dim, generator=generator).to(device)))
         day.values.append((torch.randn(cfg.memory_dim, generator=generator).to(device),
                            torch.randn((), generator=generator).to(device)))

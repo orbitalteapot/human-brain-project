@@ -511,7 +511,10 @@ def test_drives_carry_every_windows_regulation(tiny, video_file):
         assert torch.allclose(seen, drives, atol=1e-6)
         drives = (drives + 0.01 * delta).clamp(0.0, 1.0)
     assert torch.allclose(trainer.drives.float(), drives, atol=1e-6)
-    for window, used in enumerate(targeted, start=1):
+    # Every window's moment is perceived as the world model is trained to predict it, the first
+    # too: it is what the trace of the place takes in (round six, docs/training.md).
+    assert len(targeted) == len(perceived)
+    for window, used in enumerate(targeted):
         assert torch.allclose(used, perceived[window][0], atol=1e-6)
 
 

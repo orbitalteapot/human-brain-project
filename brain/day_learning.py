@@ -137,12 +137,13 @@ def state_bytes(count: int, param_dtype: str = "bf16") -> float:
 
 
 def buffer_bytes(cfg, settings: Optional["DaySettings"] = None) -> float:
-    """Its buffers at their fullest: the short buffer's rows and the held-out reservoir's, each the
-    cerebellum's input (``memory_dim``) with the moment it was graded against (``model_dim``), and
-    the striatum's input (``memory_dim``) with its progress, in float32."""
+    """Its buffers at their fullest: the short buffer's rows and the held-out reservoir's, each what
+    the cerebellum read (``memory_dim``, and the trace of the place, ``model_dim``) with the moment it
+    was graded against (``model_dim``), and the striatum's input (``memory_dim``) with its progress,
+    in float32."""
     settings = settings or DaySettings()
     rows = int(settings.buffer) + int(settings.held)
-    return float(rows) * (2 * int(cfg.memory_dim) + int(cfg.model_dim) + 1) * 4.0
+    return float(rows) * (2 * int(cfg.memory_dim) + 2 * int(cfg.model_dim) + 1) * 4.0
 
 
 def planned_bytes(cfg, count: int) -> float:
@@ -515,6 +516,9 @@ class DayLearner:
             return
         memory = outputs.get("memory")
         source = outputs.get("cerebellum_input", memory)
+        if torch.is_tensor(source) and torch.is_tensor(outputs.get("place")):
+            # All it read: the memory and the trace of the place.
+            source = self.model.cerebellum.reads(source, outputs["place"])
         rows = int(source.shape[0]) if torch.is_tensor(source) else 0
         self.moments += 1
         self.since += 1

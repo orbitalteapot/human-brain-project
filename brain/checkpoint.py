@@ -282,7 +282,10 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                "locus_coeruleus.arousal",
                # round six, continued: what each action of mind is worth, the striatum's values
                # of them from its input and from which words it heard
-               "basal_ganglia.action_values.", "basal_ganglia.word_values.")
+               "basal_ganglia.action_values.", "basal_ganglia.word_values.",
+               # round six (docs/training.md, the world model): how much the cerebellum's prediction
+               # stands on the trace of the place, and the usual moment a new place begins from
+               "cerebellum.place_gain", "cerebellum.usual")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
@@ -425,7 +428,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     "locus_coeruleus.arousal",
                     # what each action of mind is worth: nothing more than another, until a choice
                     # earns something (docs/training.md, round six continued)
-                    "basal_ganglia.action_values.", "basal_ganglia.word_values.")
+                    "basal_ganglia.action_values.", "basal_ganglia.word_values.",
+                    # round six: how much the cerebellum's prediction stands on the trace of the
+                    # place (a buffer): a life that gains it predicts what it did
+                    "cerebellum.place_gain")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

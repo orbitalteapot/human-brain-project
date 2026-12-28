@@ -350,6 +350,139 @@ def test_the_self_loop_feels_each_rows_own_surprise_in_a_lived_step():
     assert any(float(f.std()) > 0 for f in felt[1:])
 
 
+def test_the_next_moment_is_predicted_from_the_trace_of_the_place():
+    """The trace of the moment as perceived in a place begins from the usual moment and follows
+    what is perceived there as a running mean, then as an exponential trace (round six: the world
+    model). The prediction stands on it: the memory's path is a correction on the trace, and a
+    forward model whose memory path is silent predicts the trace of where it is."""
+    from brain.regions.cerebellum import PLACE_PRIOR, PLACE_RATE
+
+    torch.manual_seed(0)
+    cfg = tiny()
+    cerebellum = Brain(cfg).cerebellum
+    dim = cfg.model_dim
+    # It stands on the place wholly, and does not learn to lean past it.
+    assert float(cerebellum.place_gain) == 1.0 and "place_gain" not in dict(cerebellum.named_parameters())
+    cerebellum.usual.copy_(torch.full((dim,), 2.0))
+    room = torch.full((3, dim), -1.0)
+    trace, seen = cerebellum.place(None, None, room)                      # a new place
+    assert torch.allclose(trace, (PLACE_PRIOR * 2.0 + -1.0) / (PLACE_PRIOR + 1) * torch.ones(3, dim))
+    for _ in range(40):
+        trace, seen = cerebellum.place(trace, seen, room)
+    assert float((trace - room).abs().max()) < 0.05                        # it has learnt this room
+    assert float(seen.max()) == pytest.approx(1.0 / PLACE_RATE)            # a trace, no longer a mean
+    moved, _ = cerebellum.place(trace, seen, room + 1.0)
+    assert torch.allclose(moved - trace, PLACE_RATE * (room + 1.0 - trace))
+    memory = torch.randn(3, cfg.memory_dim)
+    correction = cerebellum.passive_world_model(memory)
+    assert torch.allclose(cerebellum.predict_next_passive(memory, trace), trace + correction)
+    assert torch.allclose(cerebellum.predict_next_passive(memory), cerebellum.usual + correction)
+    assert torch.allclose(cerebellum.predict_next_passive(cerebellum.reads(memory, trace)), trace + correction)
+    with torch.no_grad():
+        for layer in cerebellum.passive_world_model:
+            if isinstance(layer, nn.Linear):
+                layer.weight.zero_()
+                layer.bias.zero_()
+    assert torch.allclose(cerebellum.predict_next_passive(memory, trace), trace)
+
+
+def test_a_moment_carries_the_trace_of_its_place_to_the_next():
+    """``Brain.moment`` takes the moment as perceived into the trace of the place and carries it in
+    the anatomy's state (``sources``), so the next moment's prediction stands on where it is."""
+    from brain.brain import CARRY
+
+    torch.manual_seed(0)
+    cfg = tiny("text")
+    brain = Brain(cfg).eval()
+    generator = torch.Generator().manual_seed(1)
+    moment = dict(video=None, audio=None, text=torch.randint(1, 50, (2, cfg.text_tokens), generator=generator),
+                  sensors=torch.zeros(2, cfg.sensor_dim), telemetry=torch.rand(2, cfg.telemetry_dim, generator=generator),
+                  drives=torch.rand(2, cfg.drive_dim, generator=generator), age_fraction=torch.full((2, 1), 0.3),
+                  language_gate=torch.ones(2, 1))
+    with torch.no_grad():
+        first = brain.moment(**moment)
+        second = brain.moment(**moment, memory=first["memory"], previous=first["sources"],
+                              previous_prediction=first["predicted_next"])
+    place, seen = first["sources"][f"{CARRY}place"], first["sources"][f"{CARRY}place_seen"]
+    expected, _ = brain.cerebellum.place(place, seen, second["perceived"])
+    assert torch.allclose(second["sources"][f"{CARRY}place"], expected)
+    assert torch.equal(second["sources"][f"{CARRY}place_seen"], seen + 1)
+    assert torch.allclose(second["place"], expected)
+
+
+def test_training_carries_the_trace_of_the_place_from_stretch_to_stretch():
+    """A lived stretch's trace of each being's place is kept with its memory (the trainer's streams)
+    and the next stretch, lived and trained, begins from it; training's moments teach the usual
+    moment a new place begins from."""
+    from brain.regions.cerebellum import PLACE_PRIOR
+
+    trainer = trainer_for(tiny())
+    cerebellum = trainer.model.cerebellum
+    length = trainer.cfg.sequence_length
+    life = life_for(trainer, count=2)
+    life.step()
+    kept = {key: stored[3] for key, stored in trainer.streams.items()}
+    assert len(kept) == 2 and all(place is not None for place in kept.values())
+    assert all(float(seen) == PLACE_PRIOR + length for _, seen in kept.values())
+    assert float(cerebellum.usual.abs().sum()) > 0 and float(cerebellum.usual_seen) == 1
+    starts = []
+    resumed = trainer._resumed_places
+
+    def spy(batch, rows):
+        found = resumed(batch, rows)
+        starts.append(found)
+        return found
+    trainer._resumed_places = spy
+    life.step()
+    lived, trained = starts[0], starts[1]
+    for start in (lived, trained):
+        assert start[0] is not None
+        for row, being in enumerate(life.beings):
+            assert torch.allclose(start[0][row], kept[being.stream][0])
+    assert all(float(stored[3][1]) == PLACE_PRIOR + 2 * length for stored in trainer.streams.values())
+
+
+def test_the_correction_on_the_trace_shrinks_toward_nothing_after_each_step():
+    """After each step the forward model's correction on the trace of the place (its residual blocks
+    and head, weights and biases) shrinks by ``Cerebellum.DECAY`` times the step's learning rate,
+    beyond the optimizer's own decay: it keeps only what the error asks of it step after step."""
+    trainer = trainer_for(tiny())
+    cerebellum = trainer.model.cerebellum
+    assert cerebellum.DECAY > 0
+    shrunk = cerebellum.correction_parameters()
+    assert {id(p) for p in cerebellum.passive_world_model.parameters()} <= {id(p) for p in shrunk}
+    assert all(id(p) != id(cerebellum.place_gain) for p in shrunk)
+    before = [p.detach().clone() for p in shrunk]
+    gain = cerebellum.place_gain.detach().clone()
+    rate = float(trainer.optimizer.param_groups[0]["lr"]) * cerebellum.DECAY
+    assert rate > 0
+    trainer._shrink_correction()
+    for old, new in zip(before, shrunk):
+        assert torch.allclose(new, old * (1.0 - rate))
+    assert torch.equal(cerebellum.place_gain, gain)
+
+
+def test_the_bench_perceives_through_the_slow_copy_as_a_life_does():
+    """The lesion study's bench hands ``Brain.moment`` its EMA copy (``target_regions``), as a life
+    and a conversation do, so what is graded and taken into the trace of the place is the moment as
+    the world model is trained to predict it (docs/lesions.md, round six)."""
+    from brain.eval.lesion_probes import Bench
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    bench = Bench(trainer.model, cfg, target=trainer.target, beings=2, ticks=2)
+    handed = []
+    think = trainer.model.think
+
+    def spy(**kwargs):
+        handed.append(kwargs.get("target_regions"))
+        return think(**kwargs)
+    trainer.model.think = spy
+    with torch.no_grad():
+        bench.replay()
+    assert handed and all(regions is trainer.target for regions in handed)
+
+
 def test_the_covariance_term_counts_only_as_far_as_a_step_can_decorrelate():
     from brain.losses import decorrelatable_share
 

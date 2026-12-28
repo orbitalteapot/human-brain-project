@@ -62,6 +62,7 @@ from .eval.perturbation import Planting, streams_of
 from .regions import senses as sense_tokens
 from .regions import sources
 from .regions.basal_ganglia import mask_actions
+from .regions.cerebellum import PLACE_PRIOR
 from .regions.inquiry import worth_loss
 from .regions.senses import HEARING, VISION
 from .memory.episodic import familiarity
@@ -192,6 +193,19 @@ def executed_verbs(world: Dict[str, torch.Tensor], length: int) -> List[torch.Te
             verb = torch.where(own[:, index].bool(), verb, shown[:, index].long())
         out.append(verb)
     return out
+
+
+class _Predicting(torch.nn.Module):
+    """``Cerebellum.predict_next_passive`` as a module's forward, so ``torch.func.functional_call``
+    can run it with the predictor's weights held (``LifespanTrainer._held_prediction``)."""
+
+    def __init__(self, cerebellum: torch.nn.Module):
+        super().__init__()
+        self.cerebellum = cerebellum
+
+    def forward(self, read: torch.Tensor) -> torch.Tensor:
+        """The prediction from what it read."""
+        return self.cerebellum.predict_next_passive(read)
 
 
 class LifespanTrainer:
@@ -558,14 +572,14 @@ class LifespanTrainer:
             **embodied.target_tokens(regions, kwargs.get("world")),   # embodiment
         )["latent"]
 
-    def _world_pair(self, context: torch.Tensor, window: int, video, audio, text, sensors,
-                    telemetry, age, window_drives, perceive_text: float, features, batch,
-                    dtype) -> Tuple[torch.Tensor, torch.Tensor]:
-        """The world model's prediction from what the cerebellum read in the window before
-        ``window`` (``context``, with its graph) and the moment it was for, ``window`` as the
-        EMA copy perceives it under its own drives (no graph): ``(predicted, target)``."""
+    def _world_moment(self, window: int, video, audio, text, sensors, telemetry, age, window_drives,
+                      perceive_text: float, features, batch, dtype) -> torch.Tensor:
+        """The moment ``window`` as the world model is trained to predict it: as the EMA copy
+        perceives it under the drives it was perceived under (no graph). Every window's: the one
+        before is what the trace of the place takes in and the next is predicted from
+        (``Cerebellum.place``)."""
         batch_size = text.shape[0]
-        target = self._target_workspace(
+        return self._target_workspace(
             window=window,
             video=None if video is None else video[:, window].to(dtype),
             audio=None if audio is None else audio[:, window].to(dtype),
@@ -578,7 +592,6 @@ class LifespanTrainer:
             features=sources.window(features, window),
             **embodied.window(batch, window, self.device),    # embodiment
         )
-        return self.model.cerebellum.predict_next_passive(context), target
 
     def objective_total(self, terms: Dict[str, torch.Tensor]) -> torch.Tensor:
         """The loss a step optimizes: its named, weighted objectives summed, each times its
@@ -627,10 +640,25 @@ class LifespanTrainer:
             # lowered its scale): nothing was learned, so the schedule, the slow copy and
             # the count of steps stay where they are.
             return float(norm)
+        self._shrink_correction()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
         return float(norm)
+
+    @torch.no_grad()
+    def _shrink_correction(self) -> None:
+        """The cerebellum's correction on the trace of the place (its forward model's residual blocks
+        and head, weights and biases) shrinks toward nothing after each step, ``Cerebellum.DECAY``
+        times this step's learning rate beyond the optimizer's own decay (decoupled, as AdamW's):
+        ridge's shrinkage (Hoerl & Kennard 1970), so it keeps what the error asks of it step after
+        step and not what fitted the rooms it lived in (docs/training.md, round six)."""
+        cerebellum = getattr(self.model, "cerebellum", None)
+        if cerebellum is None or not float(getattr(cerebellum, "DECAY", 0.0)):
+            return
+        rate = min(float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY), 1.0)
+        for parameter in cerebellum.correction_parameters():
+            parameter.mul_(1.0 - rate)
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
                         elsewhere: Optional[Dict[str, float]] = None) -> float:
@@ -657,6 +685,7 @@ class LifespanTrainer:
                 if param.grad is not None:
                     param.grad.mul_(coefficient)
         self.optimizer.step()
+        self._shrink_correction()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -685,6 +714,7 @@ class LifespanTrainer:
                     param.grad.mul_(coefficient)
         rates = [group["lr"] for group in self.optimizer.param_groups]
         self.optimizer.step()
+        self._shrink_correction()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -954,7 +984,7 @@ class LifespanTrainer:
             stored = self.streams.get(key)
             if stored is None:
                 continue
-            expected, saved_memory, saved_narrative = stored
+            expected, saved_memory, saved_narrative = stored[:3]
             if int(chunks[row]) != expected:
                 continue
             memory[row] = saved_memory.to(self.device, dtype)
@@ -966,9 +996,37 @@ class LifespanTrainer:
             # <<< continuity
         return memory, narrative, resumed
 
+    def _resumed_places(self, batch: Dict[str, object], batch_size: int
+                        ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
+        """The trace of the place each row's stream left off with (``Cerebellum.place``: the trace
+        and how many moments it has seen), where it continues as ``_resume_streams`` has it; a row
+        that starts fresh starts a new place. ``(None, None)`` when no row continues."""
+        streams, chunks = batch.get("stream"), batch.get("chunk")
+        if streams is None or chunks is None:
+            return None, None
+        cerebellum = self.model.cerebellum
+        dim = int(cerebellum.usual.shape[0])
+        trace = cerebellum.usual.detach().float().to(self.device).unsqueeze(0).repeat(batch_size, 1)
+        seen = torch.full((batch_size, 1), PLACE_PRIOR, device=self.device)
+        found = False
+        for row in range(batch_size):
+            key = streams[row] if isinstance(streams, (list, tuple)) else str(streams)
+            stored = self.streams.get(key)
+            if stored is None or len(stored) < 4 or stored[3] is None or int(chunks[row]) != stored[0]:
+                continue
+            kept, count = stored[3]
+            if kept.shape[-1] != dim:
+                continue
+            trace[row] = kept.to(self.device, torch.float32)
+            seen[row] = count.to(self.device, torch.float32).reshape(1)
+            found = True
+        return (trace, seen) if found else (None, None)
+
     @torch.no_grad()
-    def _remember_streams(self, batch, memory, narrative, length: int) -> None:
-        """Store the detached trace so the next chunk of each film continues from it."""
+    def _remember_streams(self, batch, memory, narrative, length: int,
+                          place: Optional[Tuple[torch.Tensor, torch.Tensor]] = None) -> None:
+        """Store the detached trace so the next chunk of each film continues from it (and the trace
+        of the place, ``place``: ``Cerebellum.place``'s)."""
         streams, chunks = batch.get("stream"), batch.get("chunk")
         if streams is None or chunks is None:
             return
@@ -978,10 +1036,14 @@ class LifespanTrainer:
             # watched in, and the eviction below drops the ones the loader moved on from
             # (an update in place would keep a film where it was first seen).
             self.streams.pop(key, None)
+            here = None
+            if place is not None and place[0] is not None and row < place[0].shape[0]:
+                here = (place[0][row].detach().float().cpu(), place[1][row].detach().float().cpu())
             self.streams[key] = (
                 int(chunks[row]) + 1,
                 memory[row].detach().cpu(),
                 narrative[row].detach().cpu(),
+                here,
             )
             perceived = self._perceived_depths                          # continuity
             self._stream_depths[key] = (perceived[row] if row < len(perceived) else 0) + 1
@@ -1289,6 +1351,10 @@ class LifespanTrainer:
         # windows are perceived.
         surprise = torch.zeros(batch_size, length, device=self.device)
         predictions, contexts, nexts = [], [], []
+        # The trace of the moment as perceived where each row is (``Cerebellum.place``), carried
+        # from the stream's last step as its memory is; and each window's moment as perceived.
+        place, place_seen = self._resumed_places(batch, batch_size)
+        perceived, read = [], None
 
         if remote:
             self.regions.begin(batch, length)
@@ -1353,18 +1419,22 @@ class LifespanTrainer:
                 unseens.append(unseen)
                 felt_in.append(window_inputs["interoception"])
                 # World model: the last window's prediction of this one, graded as soon as this
-                # window is perceived (``_world_pair``), so the self-loop below feels this
-                # moment's surprise row by row, as a lived moment does (``Brain.moment``).
-                if index > 0:
-                    context = states[index - 1].get("cerebellum_input", states[index - 1]["memory"])
-                    predicted, target = self._world_pair(context, index, video, audio, text, sensors,
-                                                         telemetry, age, window_drives, perceive_text,
-                                                         features, batch, dtype)
+                # window is perceived (``_world_moment``), so the self-loop below feels this
+                # moment's surprise row by row, as a lived moment does (``Brain.moment``). It read
+                # the memory after the last window and the trace of the place with that window
+                # taken in (``read``, made below as the window was perceived).
+                target = self._world_moment(index, video, audio, text, sensors, telemetry, age,
+                                            window_drives, perceive_text, features, batch, dtype)
+                perceived.append(target)
+                if read is not None:
+                    predicted = self.model.cerebellum.predict_next_passive(read)
                     accumulate("world", F.smooth_l1_loss(predicted, target))
                     surprise[:, index - 1] = self.model.cerebellum.surprise(predicted, target).detach()
                     predictions.append(predicted)
-                    contexts.append(context)
+                    contexts.append(read)
                     nexts.append(target)
+                place, place_seen = self.model.cerebellum.place(place, place_seen, target)
+                read = self.model.cerebellum.reads(current.get("cerebellum_input", current["memory"]), place)
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
                 lived = batch.get("world") if isinstance(batch, dict) else None
@@ -1531,7 +1601,7 @@ class LifespanTrainer:
                     # above, once.
                     accumulate("production", described["loss"])
 
-            # The world model was scored window by window as each was perceived (``_world_pair``):
+            # The world model was scored window by window as each was perceived (``_world_moment``):
             # the loss, the surprise that segments episodes and the surprise the self-loop felt
             # all come from the same prediction, which is why they are always consistent.
 
@@ -1705,7 +1775,13 @@ class LifespanTrainer:
             self._learning_progress = self.curiosity.observe(str(key), world_error)
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
-            self._remember_streams(batch, memory, narrative, length)
+            self._remember_streams(batch, memory, narrative, length, place=(place, place_seen))
+            # The usual moment of the places it has lived in, a new place's trace begins from: a
+            # lived stretch's moments (a film is not a place it lives in); a brain without a body
+            # lives in none, and its usual moment is of everything it perceives.
+            lived = isinstance(batch, dict) and isinstance(batch.get("world"), dict)
+            if lived or not modalities.embodied(self.cfg):
+                self.model.cerebellum.observe(torch.cat(perceived))
             # Where the last window's regulation left them: every window's change, as the
             # windows of this step were perceived (not only the last one's).
             self.drives = drives.detach().float()
@@ -1776,18 +1852,13 @@ class LifespanTrainer:
     WORLD_CONTRAST_REACH = "context"
 
     def _held_prediction(self, context: torch.Tensor) -> torch.Tensor:
-        """The world model's prediction from ``context`` with the predictor's weights held: the
-        gradient passes through it to what it read, and none reaches the weights
-        (``Cerebellum.predict_next_passive``, its residual blocks then its head)."""
+        """The world model's prediction from ``context`` (what it read: ``Cerebellum.reads``) with
+        the predictor's weights held: the gradient passes through it to what it read, and none
+        reaches the weights (``Cerebellum.predict_next_passive``)."""
         cerebellum = self.model.cerebellum
-
-        def held(module: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
-            weights = {name: p.detach() for name, p in module.named_parameters()}
-            return torch.func.functional_call(module, weights, (x,))
-
-        for block in cerebellum.forward_model:
-            context = context + held(block, context)
-        return held(cerebellum.passive_world_model, context)
+        held = _Predicting(cerebellum)
+        weights = {f"cerebellum.{name}": p.detach() for name, p in cerebellum.named_parameters()}
+        return torch.func.functional_call(held, weights, (context,))
 
     def _foresight(self, states, felt_in, batch) -> Optional[torch.Tensor]:
         """Its foresight (``DefaultMode.foresee``): from what the default mode knew of itself at a

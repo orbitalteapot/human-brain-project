@@ -724,7 +724,7 @@ def test_the_plans_count_it_by_its_groups_parameters():
     count = day_learning.parameters(_brain(cfg))
     assert count == sum(p.numel() for ps in _brain(cfg).day_learning_groups().values() for p in ps) > 0
     assert day_learning.state_bytes(count, "bf16") == 24 * count and day_learning.state_bytes(count, "fp32") == 20 * count
-    assert day_learning.buffer_bytes(cfg) == (32 + 512) * (2 * cfg.memory_dim + cfg.model_dim + 1) * 4
+    assert day_learning.buffer_bytes(cfg) == (32 + 512) * (2 * cfg.memory_dim + 2 * cfg.model_dim + 1) * 4
     plan = life_plan(cfg)
     assert plan["day_parameters"] == count
     day_gb = day_learning.planned_bytes(cfg, count) / 1e9

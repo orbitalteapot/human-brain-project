@@ -324,12 +324,20 @@ class Brain(nn.Module):
         # last guess is the caller's to carry (``previous_prediction``, this call's
         # ``predicted_next`` passed back next time); scoring this moment's prediction
         # of the next against this moment would grade the future against the present.
+        # This moment as the world model is trained to predict it is also what the trace of the
+        # place takes in (``Cerebellum.place``, carried in ``sources`` as the anatomy's state):
+        # the next moment is predicted from where it is lived (docs/training.md, round six).
+        actual = self._perceived(senses, target_regions)
+        if actual is None or actual.shape != outputs["workspace"].shape:
+            actual = outputs["workspace"]
+        carried = _carried(senses.get("previous"), int(memory.shape[0]))
+        place, seen = self.cerebellum.place(carried.get("place"), carried.get("place_seen"), actual)
+        outputs["place"] = place
         outputs["predicted_next"] = self.cerebellum.predict_next_passive(
-            outputs.get("cerebellum_input", memory))                 # connectome
+            outputs.get("cerebellum_input", memory), place)                 # connectome
+        outputs["sources"] = {**(outputs.get("sources") or {}),
+                              f"{CARRY}place": place, f"{CARRY}place_seen": seen}
         if previous_prediction is not None and previous_prediction.shape == outputs["workspace"].shape:
-            actual = self._perceived(senses, target_regions)
-            if actual is None or actual.shape != previous_prediction.shape:
-                actual = outputs["workspace"]
             outputs["perceived"] = actual
             outputs["prediction_error"] = self.cerebellum.surprise(previous_prediction, actual)
             outputs["surprise"] = outputs["prediction_error"].detach()

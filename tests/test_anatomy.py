@@ -60,6 +60,9 @@ NEW += ("default_mode.felt_now.",)
 #: And round six's: what each action of mind is worth, from the striatum's input and from which words
 #: it heard (zero at first, ``checkpoint.QUIET_FOR_A_LIFE``).
 NEW += ("basal_ganglia.action_values.", "basal_ganglia.word_values.")
+#: And the world model's (round six): how much its prediction stands on the trace of the place (one in
+#: a new brain, zero in a life that gains it) and the usual moment a new place begins from (buffers).
+NEW += ("cerebellum.place_gain", "cerebellum.usual")
 
 
 @pytest.fixture(scope="module")
@@ -161,7 +164,10 @@ def test_each_part_has_its_inputs_and_outputs(tiny_map):
     for name in ("dopamine", "noradrenaline", "acetylcholine"):
         assert out[name].shape == (batch,) and float(out[name].abs().max()) <= 1.0
     carried = {k for k in out["sources"] if k.startswith("anatomy.")}
-    assert carried == {"anatomy.choice", "anatomy.control", "anatomy.self"}
+    assert carried == {"anatomy.choice", "anatomy.control", "anatomy.self",
+                       "anatomy.place", "anatomy.place_seen"}                     # cerebellum's place
+    assert out["sources"]["anatomy.place"].shape == (batch, dim)
+    assert out["sources"]["anatomy.place_seen"].shape == (batch, 1)
     assert out["sources"]["anatomy.self"].shape == out["self_tokens"].shape
     assert brain.self_cortex.depth == cfg.self_cortex_layers == cfg.transformer_layers
 

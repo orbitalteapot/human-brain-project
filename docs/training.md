@@ -793,6 +793,147 @@ learns from does, and which part of it is not yet taken apart
 carried out nowhere, nothing could teach them, and every configuration's day of training would
 leave them dead).
 
+### Round six: the world model
+
+The cerebellum's prediction of the next moment had never scored above a prediction that never
+changes (`predict` −0.35 and −0.14 in round four, −0.38 in round five), and silencing it scored
+better on `predict` and on `surprise`; on round six's merged code, trained 900 rounds, `surprise`
+was below chance (0.31) and a silenced cerebellum lifted it to 0.81 (q 0.01). Taken apart first on
+that brain (seed 0, the code before round six's striatum fixes; `predict` −0.21), on its frozen
+inputs and on 2,688 moments of its own lived stretches (300 rounds of the study's training,
+nothing learned), then on this round's pilots:
+
+| Found | Done |
+|---|---|
+| **Where its error came from.** Over a next-moment variance of 27.6 on the bench, its mean prediction sat 1.8 from the bench's mean moment: a prediction that never changes, at its own mean, scores −0.12, so that offset was most of the deficit (−0.09 with it taken out). The first moments of each day were the worst (−1.52, −0.79, −0.43 at the first three): the bench starts a being's memory empty, which training never does (a stream's memory goes on from its last stretch), and the prediction from it was small (norm 2.7 at the first moment, 8 later) | the prediction stands on a trace of the place (below), which begins from the moments of the places it has lived in |
+| **What the moment is.** Two kinds: with words heard it sits 6.8 from the bench's mean, without 3.3; words in 40% of the moments, and heard next after words 62%, after silence 29%. The room's own mean over the whole day (an oracle) would score +0.11, its running mean over the day so far −0.04 | — |
+| **What carries to a room it has not lived in.** Fitted on its lived stretches and scored on held-out stretches and on the bench: every readout of the memory (ridge, λ 1,000 to 1) +0.28 to +0.31 held out and −0.08 to −0.94 on the bench; a trace of the place (a running mean of the moments perceived there, then an exponential trace at a tenth a moment, from the usual moment) +0.32 and +0.00; that trace and a ridge map of how the present stands from it +0.32 and +0.04 to +0.06; the trace and the memory +0.33 and −0.82 to +0.04. What a forward model learns from the memory is the six rooms; the trace carries a new room without learning it | **the forward model predicts the next moment as a correction on a slow trace of the moment as perceived in this place** (`Cerebellum.place`, below) |
+| **The surprise probe on that brain.** At the two moments of each day it asks about, the moment that came was mostly one with words (8 to 10 from the prediction) and another room's mostly a silent one (2.5 to 4): the error was larger for the moment that came in 69% of the pairs, for the cerebellum's prediction and for one that never changes alike, and arousal followed the error (r 0.91 between the pairs' differences) | weighed by precision (tried and taken back, below) |
+| **The bench perceived the moment its own way.** `Brain.moment` grades its last prediction against the moment as the EMA copy perceives it, in training, in a life and in a conversation; the bench never handed it the copy, so it perceived through the brain's own modules (0.5 to 1.3 from the copy's moment on 900-round brains, whose norm is 8.7 to 9.0; 10.9 on the first 300-round pilot of this round's code, where the trace took in the wrong moment: `predict` −0.88 on the bench as it was, +0.05 as it is now) | **the bench hands the brain the EMA copy, as a life does** (its rule committed before it ran: [lesions.md](lesions.md#the-probes)); the baseline's probes are the same on both benches to 0.02 |
+
+**What the cerebellum does now** (`brain/regions/cerebellum.py`):
+
+- **The trace of the place** (`Cerebellum.place`). Each moment as perceived (`perceived_target`,
+  the EMA copy where the caller has one) moves the trace of where it is by `1 / seen`, never less
+  than `PLACE_RATE` (a tenth: a running mean of the first ten moments, an exponential trace after).
+  A new place begins from the usual moment of the places it has lived in (`usual`, a running mean of
+  the lived stretches' moments in training: a film is not a place it lives in), counted as one
+  moment. It is the anatomy's state (`sources["anatomy.place"]`, `["anatomy.place_seen"]`), so the
+  bench, a conversation and a life carry it moment to moment, and training carries it from step to
+  step and a life from stretch to stretch with each stream's memory (`LifespanTrainer._resumed_places`,
+  `Life._places`). Every window's moment is perceived in a training step now, the first too.
+- **The prediction stands on it**: `place_gain` times the trace, plus a correction read from the
+  memory (the forward model's residual blocks and head, as before). The gain is one in a new brain
+  and zero in a life that gains it (`checkpoint.QUIET_FOR_A_LIFE`), which predicts what it did; it
+  is not learnt (below). Without a place (a caller that has none) the usual moment stands in.
+- **The correction shrinks toward nothing** after each step, `Cerebellum.DECAY` (1) times the
+  step's learning rate beyond the optimizer's decay, weights and biases (decoupled, as AdamW's:
+  Loshchilov & Hutter 2019; ridge's shrinkage, Hoerl & Kennard 1970): it keeps what the error asks
+  of it step after step, not what fitted the six rooms. At ten (the pilots' and the first 900-round
+  runs') the correction was nothing (its mean 0.11 on the bench), the world model's error no longer
+  reached the memory through it, and a hungry body no longer learnt to walk to food within a hundred
+  steps (`tests/test_embodiment.py`: 0.3 where it needs 0.4); at three it learnt under one of the
+  suite's interpreters and not under the other (0.15); at one and with no shrinkage, under both.
+- The contrast's gradient reaches what the cerebellum read through the whole predictor with its
+  weights held (`_held_prediction`), the memory's part with its graph and the trace's without.
+
+No parameter is added: `place_gain`, `usual` and `usual_seen` are buffers (`cerebellum.place_gain`
+and `cerebellum.usual` in `checkpoint.ADDED_SINCE`; the gain in `QUIET_FOR_A_LIFE`). The spark-donor
+brain is 5,068,591,111 parameters, as it was.
+
+**Tried and taken back**, on 300-round pilots (seed 0, the bench with the EMA copy; the baseline's
+probes on the bench as it was, which differs from it by at most 0.07 on `surprise`):
+
+| Pilot (300 rounds) | `predict` | silenced | `surprise` | silenced | Changed most elsewhere |
+|---|---|---|---|---|---|
+| this round's baseline (00d6d6d) | −0.33 [−0.41, −0.26] | −0.30 (p 0.47) | 0.34 | 0.31 | — |
+| the trace, the memory's correction and a map from how the present stands from the trace (zero at first) | 0.05 [−0.12, 0.21] | −1.25 (q 0.01) | 0.61 | 0.66 | `read` 0.83 (0.25), `hear` 1.00 (0.44), `feel` 1.00 (0.69) |
+| the trace and the memory's correction | 0.08 [−0.05, 0.19] | −0.26 (q 0.005) | 0.53 | 0.63 | `selfother` 0.10 (0.85) |
+| the trace and the correction shrunk at ten | 0.15 [0.03, 0.28] | −0.86 (q 0.01) | 0.59 | 0.88 (p 0.02) | `read` 1.00, `salience` 0.00 (0.50), `selfother` 0.50 |
+
+- **A map from how the present stands from the trace** (`from_place`, a zero-initialised linear map
+  of the moment less its trace). Trained on films and lived stretches alike it learned that a
+  deviation lasts (eigenvalues up to 0.78), where on the bench words come back after words 62% of
+  the time and after silence 29%: on that pilot's bench the trace alone scores +0.14 and with the map
+  +0.06.
+- **The memory's correction left as it was fitted.** Its mean on the bench was 1.7 and its spread
+  cost as much again: the trace alone +0.18, with the correction +0.08 (+0.14 with its mean taken
+  out).
+- **The gain on the trace learnt.** At 900 rounds it reached 1.11: training's moments drift as it
+  learns, and a gain past one keeps up with a trace that lags them; no room on the bench drifts, and
+  the prediction missed every room by 0.8 (`predict` 0.12 [−0.00, 0.25] against 0.15 [0.04, 0.26]
+  with the same trace at one).
+- **Surprise weighed by precision** (the error against the inverse of its errors' running
+  covariance, scaled so that errors spread evenly weigh what they always did, shrunk toward their
+  mean variance: Feldman & Friston 2010; Ledoit & Wolf 2004). Learnt from training's errors, it
+  lifted the first pilot's `surprise` from 0.48 to 0.61 on the same brain, but a conversation's
+  surprise then sat below any training's (`tests/test_continuity.py`: median 0.33 against 0.66, and
+  arousal outside training's range): training's errors carry its dropout and its senses' masks, and
+  the precision weighed up exactly the directions those fill. Learnt from the errors of the moments
+  the life lives (its rollout), trained 900 rounds: the lived errors had two directions of variance
+  4.4 and 1.3 against a mean of 0.1, so every other direction weighed up to a hundredfold; `surprise`
+  0.31, and silenced 0.78 (q 0.02); applied to training's noisier errors it made the self-loop's
+  surprise erratic, and `feel` fell to 0.50 (0.94), `monitor` to 0.70 (0.88), `act` to 0.65 (0.83).
+  On that brain no weighing tried ordered the probe's pairs: the plain error 0.44, the lived
+  precision 0.31, a precision from the bench's own errors 0.38, one that only discounted the
+  loosest direction 0.50.
+
+**Trained 900 rounds (seed 0)** on the way to the kept code, each against this round's baseline
+(00d6d6d, the same seed, its full matrix), on the bench with the EMA copy; the silenced columns from
+a matrix of the cerebellum and the locus coeruleus alone (p, paired permutation):
+
+| 900 rounds, seed 0 | `predict` | cerebellum silenced | `surprise` | cerebellum silenced | Fell below the baseline's interval |
+|---|---|---|---|---|---|
+| baseline | −0.27 [−0.37, −0.18] | −0.19 (p 0.07) | 0.56 [0.38, 0.72] | 0.69 (p 0.51) | — |
+| shrunk at ten, surprise weighed by the lived errors' precision | 0.12 [−0.03, 0.26] | −0.57 (p 0.0005) | 0.31 [0.16, 0.47] | 0.78 (p 0.0015) | `feel` 0.50, `act` 0.65, `monitor` 0.70 |
+| shrunk at ten, the gain on the trace learnt (1.11) | 0.12 [−0.00, 0.25] | −0.89 (p 0.0005) | 0.64 [0.47, 0.80] | 0.72 (p 0.61) | `monitor` 0.81 |
+| shrunk at three, the gain one | 0.11 [−0.01, 0.23] | −0.44 (p 0.0005) | 0.69 [0.53, 0.84] | 0.66 (p 1.0) | `see` 0.59, `monitor` 0.72, `learning_stability` 0.71 |
+
+In every one the prediction beat one that never changes and silencing the cerebellum cost it (a
+drop of 0.44 to 1.0, p 0.0005); none had its interval above zero. How much the trace alone scores
+moves between trainings that differ in little (+0.15 at ten, −0.02 at three, where the memory's
+correction added +0.13).
+
+**What round six keeps, trained from scratch** (the correction shrunk at one; 900 rounds, seeds 0
+and 1, 1,288 s and 1,491 s on a shared machine; the matrices and the table are in
+[lesions.md](lesions.md#results-after-round-six-the-world-model-the-eighth-round)). It did not
+come:
+
+- **`predict`** is above a prediction that never changes on both seeds (0.09 [−0.02, 0.21] and
+  0.04 [−0.04, 0.11]; the baselines −0.27 and −0.97), and silencing the cerebellum costs it (to −0.88 and
+  −0.38, p 0.001 or less), but neither interval clears zero, so the study counts no deficit.
+  On seed 0 the trace alone scores 0.15 and the correction from the memory takes 0.05 of it (its
+  mean on the bench 0.89, its spread 0.73).
+- **`surprise`** is 0.52 and 0.47 (the baselines 0.56 and 0.56), and silencing the cerebellum
+  lifts it to 0.84 and 0.91: on seed 0 not a rise the study counts (q 0.19), on seed 1 one it does
+  (q 0.038).
+- **Elsewhere** (each seed against its own baseline's interval): on seed 0 `selfother` fell (0.95
+  to 0.50), and `learning_stability` (0.87 to 0.78) and `empathy` (0.51 to 0.38); on seed 1 `hear`
+  (0.94 to 0.56), `feel` (0.50 to 0.22), `selfreport` (0.94 to 0.63), `learning_stability` (0.86 to
+  0.72) and `choose` (1.00 to 0.97). `read` rose on both (1.00 and 0.50 from 0.21 and 0.29), and on
+  seed 0 three more parts have a job of their own (the auditory and language cortices and the
+  cingulate). Which probes fall differs between the seeds.
+
+**Left.**
+
+- The next moment of a room it has not lived in is predictable here only as far as the room is (the
+  trace alone scores −0.02 to 0.15 on the 900-round brains, the room's own mean over the whole day
+  0.11 to 0.25), and the
+  probe's interval over its 184 moments is ±0.12: a prediction about as good as the room's mean is at
+  the edge of what this bench can count. What else in a moment the next one follows from (words come
+  back after words two times in three) is what a correction from the memory, fitted to six rooms,
+  could learn, and it did not carry to new rooms with any shrinkage tried.
+- `surprise` asks about two moments of each day; on these benches the moment that came was mostly one
+  with words and the other room's mostly a silent one, so an error that does not foresee words finds
+  the moment that came the more surprising, and arousal follows the error. No weighing of the error
+  tried ordered those pairs; the probe's verdict moves with which moments the day happens to give.
+- Every probe swings between seeds as much as between versions (the baseline's `see` 0.78 and 0.22,
+  `feel` 0.94 and 0.50, `salience` 0.00 and 0.88): one seed each cannot say what the world model's
+  change did to them.
+- Shrinking the correction is a trade: at ten the prediction stood on the trace and the memory no
+  longer learnt from the world model (a hungry body did not learn to eat); at one it learns, and the
+  correction costs the prediction in new rooms.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
@@ -822,6 +963,8 @@ leave them dead).
   *Technometrics* 12:55-67.
 - Kendall A, Gal Y, Cipolla R (2018) Multi-task learning using uncertainty to weigh losses for
   scene geometry and semantics. *CVPR*.
+- Ledoit O, Wolf M (2004) A well-conditioned estimator for large-dimensional covariance
+  matrices. *J Multivar Anal* 88:365-411.
 - Loshchilov I, Hutter F (2019) Decoupled weight decay regularization. *ICLR*.
 - Murphy AH (1973) A new vector partition of the probability score. *J Appl Meteorol*
   12:595-600.
