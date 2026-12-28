@@ -287,6 +287,7 @@ button.danger.quiet { color: var(--bad-text); }
           background: var(--surface-1); border: 1px solid var(--ring); border-radius: 12px; box-shadow: var(--shadow);
           display: flex; flex-direction: column; max-height: 55vh; }
 .drawer .dhead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--grid); }
+.drawer .dhead strong { min-width: 0; overflow-wrap: anywhere; }      /* a command naming an upload's long path */
 .drawer pre { margin: 0; padding: 10px 12px; overflow: auto; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere;
               background: var(--page); border-radius: 0 0 12px 12px; }
 .gate { position: fixed; inset: 0; z-index: 90; background: var(--page); display: flex; align-items: center; justify-content: center;
