@@ -389,6 +389,102 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round six, merged: three seeds (the eighth round)
+
+Round six's parts were each measured on the code they were written on: the values for the choice
+of mind, the world model and the felt body each began from a merge that did not yet hold the
+others. Here they are trained together for the first time, on the merged code (03d31ab: all of
+them and the decided probes above). Three 900-round brains, seeds 0, 1 and 2 (`--seed`, a cache
+each, `--no-measures`; 1,210 s, 1,296 s and 1,259 s of training, about 3,530 s of matrix each),
+and the study's own 300-round brain with the experiment's measures (seed 0; 422 s of training,
+4,971 s in all), which is now [`img/lesions.json`](img/lesions.json) and the heatmap above.
+2,048,325 parameters in all four; none added. The three 900-round matrices are in
+[`img/lesions-900-seeds/`](img/lesions-900-seeds/), and
+`python scripts/lesion_study.py --summarize docs/img/lesions-900-seeds/seed-0 docs/img/lesions-900-seeds/seed-1 docs/img/lesions-900-seeds/seed-2`
+sets them side by side. Each matrix is its own test; nothing is pooled.
+
+| Probe | Seed 0 | Seed 1 | Seed 2 | The study's brain (300 rounds) | Chance |
+|---|---|---|---|---|---|
+| `see` | **0.78** | **0.97** | **0.88** | **0.97** | 0.06 |
+| `hear` | **1.00** | **0.94** | **0.62** | **0.69** | 0.12 |
+| `read` | **0.75** | **0.92** | **0.83** | **1.00** | 0.08 |
+| `speak` | 0.18 | 0.16 | 0.18 | 0.15 | 0.16 |
+| `recall` | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 |
+| `predict` | -0.05 | -0.26 | -0.06 | -0.02 | 0.00 |
+| `choose` | **1.00** | **0.94** | **1.00** | **0.97** | 0.06 |
+| `drive` | **0.08** | **0.10** | **0.08** | **0.02** | 0.00 |
+| `act` | **0.81** | **0.78** | **0.77** | **0.79** | 0.23 |
+| `feel` | 0.16 | **1.00** | **0.59** | **0.34** | 0.06 |
+| `salience` | **1.00** | 0.50 | 0.00 | 0.50 | 0.50 |
+| `monitor` | **0.89** | **0.71** | **0.73** | **0.64** | 0.50 |
+| `empathy` | **0.46** | **0.53** | **0.43** | **0.09** | 0.00 |
+| `selfother` | **0.90** | 0.65 | 0.60 | 0.65 | 0.50 |
+| `selfref` | 0.10 | 0.20 | **1.00** | 0.40 | 0.50 |
+| `selfmodel` | **0.60** | **0.51** | **0.63** | **0.52** | 0.12 |
+| `selfreport` | **0.69** | **0.70** | **0.75** | 0.62 | 0.50 |
+| `continuity` | 0.06 | 0.12 | 0.19 | **0.38** | 0.12 |
+| `agency` | **0.79** | **0.82** | **0.87** | **0.76** | 0.50 |
+| `learning` | **0.11** | **0.22** | **0.11** | -0.11 | 0.00 |
+| `learning_stability` | **0.85** | **0.89** | **0.87** | **0.85** | 0.50 |
+| `surprise` | 0.49 | 0.51 | 0.50 | **0.55** | 0.50 |
+| `gain` | **0.56** | **0.50** | **0.31** | **0.25** | 0.06 |
+
+**Own jobs on every seed: ten.** The visual cortex (`see`), the auditory cortex (`hear`), the
+language cortex (`read`), the basal ganglia (`choose`), the motor cortex (`act`), the
+hypothalamus (`drive`), the VTA (`learning` and `learning_stability`), the parietal cortex
+(`agency`) and the temporoparietal junction (`empathy`), on all three. The cerebellum's felt
+agency (the parietal cortex's in the table) is counted on all three too. Each seed has ten or
+eleven own jobs (11, 10, 10).
+
+**The felt body and salience do not hold together.** The insula's `feel` is counted on seeds 1
+and 2 (1.00, and 0.59 [0.44, 0.75]) and is at chance on seed 0 (0.16); the amygdala's `salience`
+is counted on seed 0 only (1.00; silenced 0.50, q 0.009) and is at or below chance on seeds 1
+and 2 (0.50, 0.00). Measured on its own code, each of the world model and the felt body had
+`feel` at 1.00 on seed 0; the felt body's round had `salience` at 0.38 and 0.00. On the merged
+code each seed keeps one of the two. Why is not yet known.
+
+**Saying how it is: above chance on every seed, and no part's.** `selfreport` is 0.69, 0.70 and
+0.75. Silencing the default mode, the insula or Broca's area takes it to 0.50 exactly, on every
+seed (the self cortex, the amygdala and the cingulate leave it at 0.69 to 0.78). But on 64 items,
+from these intact scores, the drop is not counted on any seed (q 0.28, 0.21 and 0.083). Round six's
+felt body had 0.90 and 0.82, where the same three lesions counted. The cingulate's `monitor` is
+above chance on all three (0.89, 0.71, 0.73) and counted on seed 0 only (q 0.009; 0.15 and 0.17).
+
+**The study's brain at 300 rounds.** Eleven own jobs, where the study's brain before it (round
+two's, 326 s of training) had eight:
+the visual, auditory and language cortices, the VTA (`learning_stability`), the insula (`feel`,
+0.34 [0.19, 0.50]), the parietal cortex, the temporoparietal junction, the hypothalamus, the
+basal ganglia, the motor cortex, and the locus coeruleus. **Noradrenaline's first counted job:**
+on the decided `surprise` (640 items), arousal and noradrenaline rise more at the other room's
+matched moment than at the one that came in 0.55 [0.51, 0.59] of the pairs, and silencing the
+locus coeruleus takes it to 0.48 (drop 0.07 [0.03, 0.12], q 0.021). One brain, at 300 rounds;
+on the three 900-round brains `surprise` is at chance (0.49 to 0.51), so it is not a claim of
+three seeds.
+
+**The experiment's measures on it** ([below](#the-experiments-measures-under-lesions) for what a
+row is): 19 rows pass and 3 fail, where round two's brain had 15 and 5. The fails: the embodied
+measures do not move with the visual cortex or the motor cortex (the mark test fails intact), and
+self/other does not move with the language cortex.
+
+- **Self-state, above chance for the first time on the study's brain.** With neutral self tokens
+  0.15 of its choices change (p 0.002; shuffled 0.01). Silenced, the insula takes it to 0.00 and
+  the basal ganglia to 0.00, both at chance (both rows pass); the language cortex to 0.03. The
+  senses, the thalamus, the motor cortex, the cerebellum, the hippocampus and the self cortex
+  leave it above chance (0.15 to 0.17). Its own check of the parts it claims calls it carried by
+  the insula and the default mode (silenced, the default mode leaves 0.09, still above chance,
+  with its shuffle moved). The positive control finds the effect (0.68) and loses it with the
+  insula or its encoder silenced.
+- **Its own voice** is told from another's at AUROC 1.00, now by the sound: silencing the
+  auditory cortex takes it to 0.61 (at chance), the insula only its control. A double speaking in
+  its voice is not told apart (0.54).
+- **The embodied sense of agency and ownership** is the parietal cortex's, as before.
+- **Self/other** is 0.25 (chance 0.33) intact: Broca's area's row passes by moving it up (0.58),
+  which is not a job; awareness and drift are at chance.
+
+**Left.** `feel` and `salience` on the same seed; `selfreport` counted on its parts again, which
+needs a higher intact score (or more items); `continuity`, `selfref` (1.00 on seed 2 only),
+`speak`, `recall` and `predict` at chance on the 900-round brains.
+
 ## The surprise and prediction probes, made to decide (the eighth round)
 
 Round six left two probes unable to give a verdict: `surprise` asked 32 pairs that confounded the
@@ -1240,8 +1336,8 @@ stretch of life; the cingulate is scored by the Brier score; noradrenaline and a
 on the readout after the workspace; the self cortex and the default mode carry **saying how it
 is** (`selfreport`, a new probe: hungry, tired, unsure, glad, spoken from the default mode's
 write into speech); the readout's weight is 0.5. The study was rerun at 300 and 900 rounds
-(2.02M parameters; 326 s and 1,087 s of training). The 300-round brain is the study's
-([`img/lesions.json`](img/lesions.json) and the heatmap); the 900-round matrix is
+(2.02M parameters; 326 s and 1,087 s of training). The 300-round brain was the study's
+(in `img/lesions.json` and the heatmap until [merged round six](#results-after-round-six-merged-three-seeds-the-eighth-round)'s); the 900-round matrix was
 [`img/lesions-900.json`](img/lesions-900.json). (The 300-round brain moved acetylcholine's sight
 baseline inside the forward; the 900-round brain once a step, as the code now does.) The
 1,500-round matrix was not rerun.
@@ -1361,8 +1457,8 @@ is told apart from the other next moments; the covariance term counts only as fa
 decorrelate; the striatum learns what the body's options are worth, taught by dopamine's error;
 the cingulate is asked to order its answers by how right they were; the rooms' people have more
 moods. The study was rerun on that training, at 300 and 900 rounds (2.01M parameters; 328 s and
-1,004 s of training). The 300-round brain is the study's ([`img/lesions.json`](img/lesions.json)
-and the heatmap, with the experiment's measures); the 900-round matrix is
+1,004 s of training). The 300-round brain was the study's (in `img/lesions.json` and the heatmap,
+with the experiment's measures, until [merged round six](#results-after-round-six-merged-three-seeds-the-eighth-round)'s); the 900-round matrix was
 [`img/lesions-900.json`](img/lesions-900.json). Two probes are new or changed for it: `selfmodel`
 (the default mode's self-model) and `learning` (now the learning of value, dopamine's job, not
 of speech, which was Broca's).
@@ -1650,8 +1746,8 @@ keep the senses (training.md), and the third round's objective does.
 
 Do the experiment's measures see the parts they should, and ignore the parts they should not?
 Each measure was run through `brain/research/batteries.py` on a fresh session, intact and under
-twelve lesions, on the rewired brain's 300-round brain (the third round's are summarised above,
-and its rows are in [`img/lesions.json`](img/lesions.json)). A row is **pass** when the measure moved as it should.
+twelve lesions, on the rewired brain's 300-round brain (the third round's are summarised above;
+[merged round six](#results-after-round-six-merged-three-seeds-the-eighth-round)'s rows are in [`img/lesions.json`](img/lesions.json) now). A row is **pass** when the measure moved as it should.
 "Moved" means its verdict changed, or its number moved by more than 0.2. A row is
 **untestable** when the measure should have changed but the intact brain was at chance, so
 there was nothing to lose.

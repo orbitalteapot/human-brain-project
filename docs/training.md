@@ -1050,6 +1050,31 @@ fault, with the days.
 
 **Parameters.** None added: the days are the life's, not the brain's.
 
+### Round six, merged: three seeds
+
+Each part of round six was measured on the code it began from, which did not yet hold the
+others. Trained together (the merged code, three 900-round seeds and the study's 300-round brain;
+[lesions.md](lesions.md#results-after-round-six-merged-three-seeds-the-eighth-round)), ten parts
+keep their own job on every seed:
+- seeing, hearing and reading;
+- the basal ganglia's choice and the motor cortex's act;
+- the hypothalamus's drive;
+- the VTA's learning and its stability;
+- the parietal cortex's agency;
+- the junction's empathy.
+
+Two of round six's gains do not hold together:
+- **Felt body and salience trade off.** The insula's felt body counts on two seeds and the
+  amygdala's salience on one, and each seed keeps one of the two.
+- **Self-report is no longer counted on its parts.** Saying how it is stays above chance on all
+  three seeds (0.69 to 0.75), but at those scores silencing the default mode, the insula or
+  Broca's area is no longer counted, although each takes it to chance.
+
+On the study's brain, two measures move for the first time:
+- **Its choices read its felt state.** 0.15 of its choices change with neutral self tokens, and
+  silencing the insula takes that away.
+- **The locus coeruleus has a counted job:** rising at the unexpected.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
