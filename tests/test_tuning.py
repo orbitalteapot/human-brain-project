@@ -144,9 +144,9 @@ def test_it_asks_to_grow_only_when_practice_stops_paying(trainer):
     able, why = tuner.can_grow(trainer.model, trainer.cfg)
     assert able, why
     assert tuner.choose(trainer.model, trainer.cfg)[0] == "grow"
+    # No count of layers is a ceiling: only the measured budget (an old tuner's max_layers is not one).
     tuner.max_layers = len(trainer.model.prefrontal_cortex.workspace.layers)
-    assert tuner.can_grow(trainer.model, trainer.cfg)[0] is False
-    tuner.max_layers = 48
+    assert tuner.can_grow(trainer.model, trainer.cfg)[0] is True
     tuner.budget, tuner.memory_budget_bytes = None, 1.0
     able, why = tuner.can_grow(trainer.model, trainer.cfg)
     assert not able and "budget" in why

@@ -99,6 +99,35 @@ shards (`train.py --core-shard`); the body schema knows each device; and the cor
 into whatever memory the Spark has, measured every night (`./hbp grow`,
 [hardware.md](hardware.md#growing-the-main-brain)).
 
+**The brain across cards and machines, in order of nearness** ([brain/growth/cards.py](../brain/growth/cards.py)).
+A machine's own cards first: with more than one card that trains it, the brain spans them all,
+a stage of its workspace a card, over the machine's own PCIe or NVLink, with no setting
+([brain/regionparallel/cards.py](../brain/regionparallel/cards.py); `--brain-cards off` keeps
+one). Then its RAM (the offload path, [compute](hardware.md)). Then other machines as core
+shards, over a link that is the core's own. Each card's share is cut by its speed within what its
+memory holds, a machine's cards contiguous before the cut crosses a network; growth has no
+ceiling but what all of them hold, and when they are full the night says what would let it grow.
+
+**Eight gaming PCs on the home network** (one RTX 5090 each): each could be a core shard
+(`./hbp add pcN --roles core`), the brain's workspace cut over them, and `./hbp fit --link 1gbe`
+(or `10gbe`) counts it. What is supported and what is not, plainly:
+
+* **Supported:** core shards over a link the owner declares as the core's own
+  (`--core-link CIDR`): a direct cable, or a switch of their own on their own subnet. Over a 10 Gb
+  link each night window's crossings cost ~0.5 ms a boundary at the Spark's width (fit: 3.4 ms a
+  window over eight PCs), which a night barely notices.
+* **Not supported:** the ordinary home network. `corelink.py` refuses to bind the core anywhere
+  but a declared link: `torch.distributed` has no authentication or encryption of its own, so the
+  core's tensors never travel on a LAN that the phones and guests share. Declared anyway on 1 GbE,
+  each window would spend ~32 ms crossing eight PCs (fit's estimate), a step at the Spark preset
+  ~1.5 s a boundary (`lifecore.link_cost`): it works, slowly, and `./hbp check` says it is too slow
+  to pay. Wi-Fi and the internet are refused.
+* **What they buy:** room, not speed. Only the workspace's layers are cut; the rest of the brain
+  (its language, its regions) trains on the first PC's card, so a brain whose rest does not fit
+  one 32 GB card (`spark-max`, `spark-donor`) does not train whole on them; `small-donor` does and
+  grows to ~6.6B there. Cutting the language's stacks too is the next step, not built.
+  ([hardware.md](hardware.md#a-machines-cards-one-brain) has the numbers.)
+
 ## Pairing and transport
 
 - `python -m brain.distributed pair --name pc-32gb` adds a device to

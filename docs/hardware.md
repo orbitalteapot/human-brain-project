@@ -136,6 +136,17 @@ else its CPU ([brain/regionparallel/launch.py](../brain/regionparallel/launch.py
 and deaf, and the same 448 px, one fingerprint (a host at 224 px would be another function, refused
 beside the others: a brain sees one world).
 
+**Where a PC's card trains the brain** (the card way), every other part is placed card by card across
+all the machines' cards, as the RAM way does: the world on a card that draws (never a compute-only
+card), the senses on the fastest card, the teacher, the recogniser and the household's models where
+there is most room, never more than a card holds, and each card's parts named; the advisor goes to
+the RAM of the machine with the most room. On the owner's machines (a 5080 PC, the Xeon with a 1080
+and a 1070, the laptop's 2060) that puts the brain on the 5080, the world on the 1080, the
+recogniser on the 1070, the senses on the 2060 and the advisor in the Xeon's 128 GB; no card there
+holds the teacher (~10 GB, Turing or newer) beside them, so at home it learns without distillation.
+Before, the card way handed the helper roles out machine by machine and gave the laptop 20 GB of
+its 6.
+
 **What it found for each of your set-ups** (8-bit optimizer; `--plain-adamw` counts without it):
 
 | Machines | Where the brain lives | What fits | Understands language | Its nights |
@@ -149,7 +160,7 @@ beside the others: a brain sees one world).
 | **A modern PC with a 5090 and 128 GB** (`cpu:128gb+5090:16x4.5avx2`) | counted both ways: its RAM, its heaviest layers on the 5090 with the world and the senses beside them (resident on the card only `24gb`, grown, trains whole) | `small-donor`, 38.1 GB to spare: ~0.04 s a moment, ~35,900 windows a night | yes | whole; `spark-donor` lives in real time (~0.15 s), 4 of its 16 layers a night |
 | **A modern PC with a 5080 and 64 GB** (`cpu:64gb+5080:16x4.5avx2`) | counted both ways: its RAM, its heaviest layers and the world on the 5080, the senses on its CPU, no advisor (its 22 GB are the brain's there) | nothing that understands language trains whole either way; `small-donor` lives in its RAM (~0.22 s a moment), recommended over the `6gb` (grown) that alone trains whole resident on the card | yes | in turn: 9 of its 12 workspace layers and 10 of its 28 language layers a night, every layer in 3 nights |
 | **A rented H100, 80 GB** (`--with cloud:h100-80gb`) | the whole life, on a trip; the house waits; its teacher (at most 30% of the card) and its senses' encoders share the card | `spark-donor` (5.07B), 5.4 GB of its night's 40.1 to spare; `spark-max` lives there, its nights train part of it | yes | whole; grown: 18 layers x 9,600 units, 5.56B |
-| **One rented machine with two H100s** (`--with cloud:h100-80gb*2`) | the brain has card 0 whole; its teacher and its senses card 1 | `spark-max` (8.17B), 7.9 GB of 62.4 to spare (no living copy beside it there) | yes | whole; grown: 11 layers x 14,400 units, 8.93B; a third H100 changes nothing of this |
+| **One rented machine with several H100s** (`--with cloud:h100-80gb*3`) | the brain spans every card; its teacher and its senses beside its last stage | `spark-max` (8.17B), across them | yes | across the cards; grown on these machines ~22.6B with three, ~37.8B with five ([below](#a-machines-cards-one-brain)) |
 
 * **The 1080s as helpers.** They never run the life, the teacher or a core shard (no bf16, no
   main image: [below](#cards-older-than-turing-the-gtx-1080s-as-helpers)); fit gives each one helper
@@ -161,12 +172,12 @@ beside the others: a brain sees one world).
   here: the smallest that understands language, `spark-donor`, needs 75 GB at night on a card
   (45 on a trip, with no living copy beside it). A smaller donor preset would be needed for one PC.
 * **A trip and coming home.** On a rented machine the life trains whole and may grow there
-  (`./hbp grow` reaches 8.93B on a machine with two H100s, 5.56B on one, whose card its teacher and
-  its senses share); it comes home whatever size it grew to, and at home its nights train what fits:
+  (it grows to ~22.6B on a machine with three H100s, 5.56B on one, whose card its teacher and its
+  senses share); it comes home whatever size it grew to, and at home its nights train what fits:
   `./hbp fit` there says how. Rent **one machine with several GPUs**: two machines of one GPU each
-  train nothing together ([below](#two-cards)). The extra cards buy room, not a faster step:
-  `spark-max` thinks a moment in ~0.05 s and trains ~56,000 windows a 4 h night on one H100 or on
-  three.
+  train nothing together ([below](#two-cards)). The extra cards buy room for the brain itself, not
+  a faster moment: `spark-max` thinks a moment in ~0.05 s and trains ~56,000 windows a 4 h night
+  on three H100s, as one would were it large enough.
 
 **With a living brain** (its checkpoint is there), fit adds its own size, whether it lives by day on
 these machines, how its nights train (where the rotation of partial nights stands, and in how many
@@ -602,14 +613,120 @@ python train_vision.py  corpora/video --preset 16gb --device cuda:1
 to one machine ([trips.md](trips.md#its-cards-its-teacher-and-its-senses-there)); two rented
 machines of one H100 each have nothing faster than the internet between them, and nothing here
 trains one brain across them (`./hbp fit` with two `cloud:` machines takes the larger and says the
-other waits). One machine's cards share its own link, and a trip uses them: card 0 is the brain's
-alone, card 1 takes its teacher (sized by that card) and its senses' encoders, a third the
-encoders alone (`brain/trip.py` `trip_cards`). That buys **room**, not a faster step: on one H100
-its teacher (at most 30% of the card) and its encoders share the brain's 80 GB; on two the brain
-has them whole (`./hbp fit --with cloud:h100-80gb*2` counts it: below). The brain itself still
-trains on one card: its infancy's beings and windows are the rows of one step, not spread over
-cards, and the core is pipelined over cards only between machines on a direct cable
-([region-parallel.md](region-parallel.md)).
+other waits). One machine's cards share its own link, and the brain spans them all
+([below](#a-machines-cards-one-brain)): every card holds a stage of it, the teacher and the senses
+beside its last stage (`brain/trip.py` `trip_cards`).
+
+## A machine's cards, one brain
+
+A machine with more than one card that trains the brain (Ampere or newer) holds **one brain across
+all of them** ([brain/growth/cards.py](../brain/growth/cards.py),
+[brain/regionparallel/cards.py](../brain/regionparallel/cards.py)). Its workspace's layers are cut
+into contiguous stages, one a card, each card's stage served by a process of the life's own over
+the machine's PCIe or NVLink: the core shards' pipeline (`brain/regionparallel/pipeline.py`), with
+loopback instead of a door. With no setting (`--brain-cards auto`; `off` keeps the first card).
+
+* **The budget counts every card**, each at what its helpers leave free, so the brain's room is
+  the machine's, not its first card's; growth has no ceiling but what they hold.
+* **Each card's share is its speed, within its memory** (`balanced_bounds`): every layer goes to
+  the stage whose time with it would be least, never past what that card holds. A 5090 beside a
+  1080-class card carries ten of twelve layers, equal cards equal shares, so no stage waits on a
+  much slower card holding as many. It is cut again after every growth step and at every night's
+  start: a card added or taken away is used or left by itself.
+* **A machine's own cards first, then the network.** Across machines (core shards) each machine's
+  cards stay contiguous, so a cut crosses PCIe before it crosses a cable (`order`).
+* **Only the workspace's layers are cut.** The rest of the brain — its language (a donor's
+  decoder and encoder), its regions, its self — trains on the first card with the living copy.
+  That card bounds the rest; the others, the workspace. Cutting the language's stacks too is the
+  next step, not built: until then a brain whose rest outgrows its first card does not train whole
+  however many cards stand beside it (below).
+* **Helpers.** The brain grows into what the teacher, the senses, the world and the household's
+  models leave free first. It takes a helper's card whole only where its stage beside the helper
+  would hold less than one workspace layer: then the teacher moves to the CPU (4-bit, in RAM) or
+  another machine, the senses' encoders and the speech recogniser to the CPU (their deadline is
+  counted where they run), the household's models to the phones. **The world never moves for it**
+  and never onto a card that only computes: it renders the house. `./hbp place` makes the move;
+  nothing moves a helper by itself.
+
+**What the spread gives: room, not a faster moment.** A moment passes the stages in turn, so a
+moment by day takes what the whole brain takes on one card (at the slowest stage's pace) plus each
+crossing. At night the rows in flight go through the stages as micro-batches (GPipe's schedule:
+the slowest stage's time for all of them, times `(rows + stages - 1) / rows`), so every card can
+be busy, but only the workspace's share of the work is pipelined (10-17% of these presets'; the rest
+trains on the first card in turn). `./hbp fit` estimates a night across five H100s at ~1.06x what
+one card would train were it large enough: the cards buy room, and night throughput scales only
+with the share that is cut (estimates: nothing here has run on several GPUs).
+
+**By day.** The living brain runs whole on the first card in bf16 while it fits; then with 8-bit
+weights (~1.05 GB a billion parameters); past that, its moment would run through the same stages,
+one moment at a time: the workspace's moment (76 tokens x width x 2 bytes, ~0.4 MB at the Spark
+presets' width) crosses each boundary there and back, ~0.03 ms on PCIe, ~0.7 ms on 10 GbE, ~6 ms
+on 1 GbE (`lifecore.moment_ms`; `./hbp check` says it for the core link it measures), and fit
+refuses it over Wi-Fi or the internet, or where the crossings pass the live senses' 100 ms
+deadline. **Fit counts the day across stages; running the living brain across them by day is not
+built**: today a brain that does not fit its first card by day, even in 8-bit, does not live there.
+
+**What fit counts** (`./hbp fit --without all --with SPEC`, a new brain, 8-bit optimizer; estimates):
+
+| machines | largest that trains whole | grown on these machines | by day | a moment | a night |
+|---|---|---|---|---|---|
+| one H100, rented (`cloud:h100-80gb`) | `spark-donor` 5.07B (`spark-max` lives, its nights train part) | 5.56B | whole, bf16 | ~0.04 s | ~84,000 windows |
+| one machine, three H100s, rented (`cloud:h100-80gb*3`) | `spark-max` 8.17B, across them | ~22.6B | whole, bf16 | ~0.05 s | ~59,000 windows (one card's pace x1.05) |
+| the same three H100s as the home machine (`home=gpu:h100-80gb*3`) | `spark-donor` 5.07B, across them (`spark-max`'s rest and its living copy do not fit card 0: its nights train it in turn) | ~17.0B | whole, bf16 | ~0.04 s | ~91,000 |
+| one machine, five H100s, rented (`cloud:h100-80gb*5`) | `spark-max`, across them | ~37.8B | whole, bf16 | ~0.05 s | ~59,000 |
+| five H100s as the home machine (`home=gpu:h100-80gb*5`) | `spark-donor`, across them (`spark-max` trains in turn) | ~17.0B (card 0 holds the rest and the living copy) | whole, bf16 | ~0.04 s | ~92,000 |
+| eight RTX 5090s, 256 GB (`server=cpu:256gb+5090*8:32x3.0avx2`) | `small-donor` 1.59B, across them (`spark-donor`'s and `spark-max`'s rest do not fit a 32 GB card: their nights rest) | ~6.6B | whole, bf16 (`spark-max` lives in 8-bit) | ~0.04 s | ~78,000 |
+| the owner's Xeon, a 1080 and a 1070, with the laptop's 2060 (`xeon=cpu:128gb+1080+1070:12x2.7avx`, `laptop=gpu:2060`) | `small-donor` 1.59B in its RAM (offload) | ~2.9B | in RAM | ~0.28 s | ~9,000 |
+
+The grown figures alternate depth and width while the cards hold them, with no widest width: past
+the old ceiling the shapes run wide (five H100s: 23 layers x ~168,000 units), and the night grows
+where a part's need asks, not toward that shape.
+
+### Many machines on a network
+
+**Eight gaming PCs with one 5090 each** (`--with pcN=gpu:5090`, eight times; `--link 10gbe` or
+`1gbe`): their cards can be core shards (`./hbp add pcN --roles core`), the workspace cut over
+them, the first PC holding the rest of the brain. `small-donor` trains whole across them and grows
+to ~6.6B (the rest of `spark-donor` and `spark-max` does not fit one 32 GB card). Each night window
+crosses the seven boundaries for ~3.4 ms on a 10 Gb link (~77,000 windows a night, 1.06x one
+card's pace) and ~32 ms on 1 GbE (~67,000, 0.92x: slower than one card). **Supported** on a link declared as the core's own (a direct
+cable, or a switch of their own on their own subnet); **not** on the ordinary home network, which
+`corelink.py` refuses (the core's tensors have no authentication or encryption of their own) and
+which is too slow to pay at a Spark preset's step (`./hbp check`). By day the living brain stays on
+the first PC.
+
+### A Spark-size brain on many old cards
+
+The owner's question: `spark-max` (8.17B), trained whole over many older cards on 10 or 100 Gb
+networking. Counted honestly:
+
+* **Not supported today.** A core stage trains in bf16 from the main image, which needs Ampere
+  (8.0) or newer (`brain/machines.py` `ROLE_NEEDS`): a GTX 1080 or a Tesla P40 (Pascal, 6.1) has no
+  bf16, and the main image's PyTorch has no Pascal code (the Pascal image is for inference
+  helpers). Fit counts such a card as it would be: fp32 weights with plain AdamW (~20 bytes a
+  parameter with the slow copy), its fp32 rate (8.9 TFLOPS a 1080, 11.8 a P40), and says it is not
+  supported. bitsandbytes' 8-bit optimizer is not counted there: nothing here says it runs on 6.x.
+* **The rest of the brain decides it.** Only the workspace is cut: `spark-max`'s other 7.3B
+  parameters (its donor language, its regions, its self) would stay on one card, ~146 GB of fp32
+  training state. No old card holds that, so `spark-max` does not train whole on **4 PCs with
+  four 1080s each** (16 cards), **8 PCs with one 1080 each**, or **4 PCs with four P40s**, on
+  10 GbE or 100 GbE alike: fit says why for each.
+* **Were every part cut** (the language's stacks too: not built), the arithmetic: ~163 GB of fp32
+  training state and its activations would need **~22 GTX 1080s** (7.7 GB usable each) or
+  **~8 P40s** (23 GB usable each), and a night would cross ~21 or ~7 boundaries a window
+  (~0.5 ms each on 10 GbE, ~0.05 ms on 100 GbE, ~0.1 ms on a PC's PCIe 3.0; a cut keeps each PC's
+  four cards contiguous, so 4 PCs cross the network three times). Its pace would be the cards':
+  fit estimates a `spark-max` moment at ~1.7 s on a 1080's fp32 (the world waits for it), and a
+  night window at ~10 s of one 1080's work, pipelined over the stages.
+* **By day** its weights alone are ~33 GB in fp32 (Pascal has no bf16): across ~5 1080s, ~1 ms a
+  moment on 10 GbE, inside the live deadline but past the tick, the moment itself being slow.
+  Whole on the main machine it needs ~17 GB in bf16 for one copy and ~35 GB with the daily
+  battery's fork: a 48 GB card, or a 24 GB Ampere card (a 3090 or 4090) in 8-bit (~18 GB).
+
+What is **measured** here: nothing on GPUs (this repository's machine has none): the cuts, the
+crossings and the speeds are the budget's counts and published figures, the local stages' pipeline
+is held equal to one process on this CPU (`tests/test_cards.py`, gloo), and the speeds are scaled
+from the reference CPU (`brain/growth/speed.py`). Everything else in this section is an estimate.
 
 ## Growing the main brain
 
@@ -629,7 +746,12 @@ weights, gradients, Adam moments and the slow copy may take, at the bytes per pa
 the optimizer *actually built* (the trainer records it). Before this, every tuner was built
 without a budget and growth was bounded only by 48 layers. A tuner nobody measured a budget
 for does not grow now, and `--memory-budget-gb` can only lower the measured figure;
-`HBP_NEIGHBOURS_GB` says what other processes take.
+`HBP_NEIGHBOURS_GB` says what other processes take. **No size caps it any more**: no count of
+layers (it was 48), no widest feed-forward (it was 4x the block's), no count of pathways (it was
+32); the budget across every card, the RAM and the core shards is the only limit on size, and the
+continuity battery the only one on change. The night grows the part that needs it
+([night.md](night.md#growing-inside-the-budget)); when nothing it needs fits, it says so and what
+would let it grow, and resumes by itself when hardware is added.
 
 ```bash
 python -m brain.growth room --checkpoint checkpoints/life.pt     # ./hbp check prints it too

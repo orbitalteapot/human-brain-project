@@ -80,7 +80,7 @@ def test_by_day_whole_then_eight_bit_then_across_and_refused_past_its_tick():
     assert lan["how"] == "across" and lan["added_ms"] > 10 * across["added_ms"]
     wifi = [near[0]] + [cards.card(f"pc{i}", 0, "GeForce RTX 5090", 32 * 2**30, (12, 0), "wifi") for i in range(3)]
     assert cards.day_plan(20_000_000_000, 82 * GB, 28 * GB, cfg, wifi, 0.05)["how"] == "refused"
-    many = [near[0]] + [cards.card(f"pc{i}", 0, "GeForce GTX 1080", 2**28, (6, 1), "1gbe") for i in range(60)]
+    many = [near[0]] + [cards.card(f"pc{i}", 0, "GeForce GTX 1080", 2**30, (6, 1), "1gbe") for i in range(60)]
     assert "deadline" in cards.day_plan(20_000_000_000, 82 * GB, 28 * GB, cfg, many, 0.05)["words"]
 
 
@@ -196,3 +196,11 @@ def test_the_night_on_a_machines_cards_decides_across_them(tiny, tmp_path, monke
     assert not local.wanted(SimpleNamespace(brain_cards="off"))
     assert not local.wanted(SimpleNamespace(compute="offload:cuda:0"))
     assert lifecore.cards_night(SimpleNamespace(), cfg, "cpu", found=found[:1]) is None
+
+
+def test_the_core_link_check_counts_a_days_moment_too():
+    from brain.regionparallel import lifecore
+
+    assert lifecore.moment_ms(10.0) == pytest.approx(2 * 76 * 2560 * 2 * 8 / 10e9 * 1e3, rel=1e-9)
+    assert lifecore.moment_ms(1.0) > 6.0 > lifecore.moment_ms(10.0) * 9
+    assert "a moment by day across it ~6.2 ms" in lifecore.link_verdict(1.0)

@@ -243,7 +243,8 @@ def day_plan(trainable: int, day_need_bf16: float, head_free: float, cfg, stages
         return {"how": "whole-8bit", "cards": 1, "added_ms": 0.0,
                 "words": f"whole on its first card, its weights in 8-bit (~{DAY_8BIT_BYTES:.1f} GB a billion "
                          f"parameters)"}
-    need = trainable * weights * 1.1
+    # Across the stages: the living brain and the daily battery's fork, each spread the same way.
+    need = 2 * trainable * weights * 1.05 + _inference_bytes()
     held, used = 0.0, []  # the cards its weights need, the first first
     for stage in stages:
         if held >= need:
@@ -379,14 +380,15 @@ def link_inside(capability) -> str:
 
 
 def span(cfg, cards: Sequence[Card], budget, *, trainable: int, layers: int, hidden: int,
-         preset: str = "") -> Dict[str, object]:
+         preset: str = "", seconds: Optional[Tuple[float, float]] = None) -> Dict[str, object]:
     """One brain across ``cards`` (the head first, in cut order), counted by ``budget`` — the machines'
     ``CoreBudget`` with the head measured as the life's card and every other card a stage
     (``rooms``): the head holds the rest of the brain (everything the stages do not cut: the
     language, the regions), its activations and the life's copy; every card whole workspace layers.
     Whether it trains whole, how many cards it needs, the cut by speed, what it grows to on these
     cards (``owner.largest``), its day (``day_plan``) and its night (``night_estimate``, from
-    ``speed.gpu_estimate`` on the head's kind of card). Estimates."""
+    ``speed.gpu_estimate`` on the head's kind of card; ``seconds``: a moment's and a night window's
+    seconds on the first card counted elsewhere, its senses with them, used instead). Estimates."""
     from . import owner
     from . import speed as speeds
 
@@ -423,6 +425,8 @@ def span(cfg, cards: Sequence[Card], budget, *, trainable: int, layers: int, hid
     elif not able:
         out["why"] = why
     known = speeds.gpu_estimate(preset, cfg, trainable, head.tflops, "card") if head.tflops else None
+    if seconds is not None and all(seconds):
+        known = speeds.Speed("card", float(seconds[0]), float(seconds[1]), "estimated", "as fit counts it")
     moment = known.moment if known is not None else None
     out["moment_s"] = round(moment, 3) if moment is not None else None
     out["day"] = day_plan(trainable, 2 * trainable * 2.0 + _inference_bytes(), head.memory * (1 - CARD_HEADROOM)

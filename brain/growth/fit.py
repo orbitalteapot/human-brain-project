@@ -23,11 +23,16 @@ how its nights train, and where everything runs. Three parts, each a step of the
 * **Where each part runs** (``place``). The life and its core on the Spark, a second Spark as
   a core shard; without a Spark, on the card with the most memory that trains in bf16 (Ampere
   or newer), the other parts beside it on that card; on a training trip (a rented ``cloud``
-  machine), the whole life there. The borrowed models go to the GPU PCs by the plans of their
-  cards (``brain/machines.py``): the teacher on the largest card that runs the main image,
-  the world on the next, and the cards older than Turing (a GTX 1080) one helper role each,
-  inference only — the senses, then the speech recogniser, then the household's models. The
-  Spark holds only what is trained: a part no GPU PC takes is said, never put there. The
+  machine), the whole life there. Beside a Spark the borrowed models go to the GPU PCs by the
+  plans of their cards (``brain/machines.py``): the teacher on the largest card that runs the
+  main image, the world on the next, and the cards older than Turing (a GTX 1080) one helper
+  role each, inference only — the senses, then the speech recogniser, then the household's
+  models. Where a PC's card trains the brain (the card way, ``_place_cards``) every part goes
+  card by card across every machine's cards, never more than a card holds: the world on a card
+  that draws, the senses on the fastest, the rest where there is most room, each card's parts
+  named (``cards``) and its load counted (``loads``); the advisor in the RAM of the machine with
+  the most room (``advisor_anywhere``). The Spark holds only what is trained: a part no GPU PC
+  takes is said, never put there. The
   advisor (a large open model the being may consult: docs/advisor.md) runs on the CPU and in
   the RAM of the machine that holds the brain there (``advisor_place``), its threads limited so
   the brain's moments keep their share, its layers on a card only where one has room the brain
@@ -615,6 +620,10 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     out.shards = [m.name for m in shards]
     for m in shards:
         out.roles.setdefault(m.name, []).append("shard")
+    if core.kind == "gpu":
+        # A PC's card trains the brain: every other part placed card by card across every machine
+        # (``_place_cards``), as the offload way does, never by the GPU PCs' whole-machine plans.
+        return _place_cards(core, counted, out)
     pcs = [m for m in counted if m.kind == "gpu" and m is not core]
     main = sorted((m for m in pcs if not m.helper_only()), key=lambda m: -m.device)
     helpers = [m for m in pcs if m.helper_only()]
@@ -698,6 +707,153 @@ def place(machine_list: Sequence[Machine]) -> Placement:
         out.notes.append(f"nothing left for {', '.join(spare)}: ./hbp add NAME --roles core makes a PC with an "
                          f"Ampere or newer card a core shard, over a direct cable (docs/region-parallel.md)")
     return out
+
+
+#: Cards with no display out (data-centre cards): they compute, never draw the world.
+COMPUTE_ONLY = ("Tesla", "H100", "H200", "A100", "B200", "L40S")
+#: The parts the card way places card by card, in this order: the world (it draws the being's eyes),
+#: the teacher, the senses, the speech recogniser, the household's models.
+CARD_ORDER = ("world", "teacher", "senses", "asr", "people")
+
+
+def draws(card: Card) -> bool:
+    """Whether a card can draw the world (``COMPUTE_ONLY`` cards cannot: they have no display out)."""
+    return not any(word.lower() in card.name.lower() for word in COMPUTE_ONLY)
+
+
+def _sense_rate(card: Card) -> float:
+    """How fast a card runs the senses' encoders, for ranking: its published fp32 rate, twice that
+    where it runs them in fp16 (Turing and newer, ``brain.machines.inference_precision``)."""
+    from . import speed
+
+    rate = speed.published_tflops(card.name, card.capability) or card.memory / GB
+    fast = card.capability is not None and plans.inference_precision(card.capability) == "fp16"
+    return rate * (2.0 if fast else 1.0)
+
+
+def _place_cards(core: Machine, counted: Sequence[Machine], out: Placement) -> Placement:
+    """The card way (a PC's card trains the brain): its strongest card is the brain's; every other
+    part goes card by card across every machine's cards (``CARD_ORDER``), each where it fits beside
+    what that card holds already, never more than a card holds: the world on a card that draws (never
+    a compute-only one), the core's own first (its eyes feed the brain); the senses on the fastest card,
+    the core's first and never a machine measured too slow for a live moment; the teacher, the
+    recogniser and the household's models on the card with the most room. A part no other card holds
+    shares the brain's card (``on_core``, counted in its budget), as on a PC of one card; the teacher
+    then only where that PC is the only machine (else it is unplaced: the brain learns without
+    distillation at home); the household's models go to the phones. The advisor goes to
+    the RAM of the machine with the most room for it (``advisor_anywhere``). Every card's parts are in
+    ``cards`` and its load in ``loads``."""
+    brain_index = core.cards.index(core.card)
+    out.cards.setdefault(core.name, {})[str(brain_index)] = ["brain"]
+    taken: Dict[Tuple[str, int], float] = {(core.name, brain_index): float("inf")}
+    shards = set(out.shards)
+    slots = [(m, i, c) for m, i, c in _slots(counted, core)
+             if (m.name, i) != (core.name, brain_index) and m.name not in shards]
+
+    def slow(machine: Machine) -> bool:
+        return machine.live_ms is not None and machine.live_ms > LIVE_DEADLINE_MS
+
+    def rank(role: str, machine: Machine, card: Card, room: float):
+        mine = machine is core
+        if role == "world":
+            return (mine, room)
+        if role == "senses":
+            return (mine, not slow(machine), _sense_rate(card), room)
+        return (room,)
+
+    placed: Dict[str, str] = {}
+    for role in CARD_ORDER:
+        best = None
+        for machine, index, card in slots:
+            used = taken.get((machine.name, index), 0.0)
+            need, why = _card_need(role, card)
+            usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+            if why or used + need > usable or (role == "world" and not draws(card)):
+                continue
+            key = rank(role, machine, card, usable - used - need)
+            if best is None or key > best[0]:
+                best = (key, machine, index, need)
+        if best is not None:
+            _, machine, index, need = best
+            taken[(machine.name, index)] = taken.get((machine.name, index), 0.0) + need
+            out.cards.setdefault(machine.name, {}).setdefault(str(index), []).append(role)
+            out.roles.setdefault(machine.name, []).append(role)
+            placed[role] = machine.name
+            continue
+        if role == "people":
+            out.phones.append("people")
+        elif role == "teacher" and len(counted) > 1:
+            out.unplaced[role] = ("no card here holds it (~10 GB or more, Turing or newer) beside what the cards "
+                                  "hold: the brain learns without distillation at home, and with it on a training "
+                                  "trip (./hbp trip)")
+        else:
+            out.roles[core.name].append(role)
+            out.on_core.append(role)
+            placed[role] = core.name
+    others = [m for m in counted if m is not core and m.kind in ("gpu", "cpu") and m.name not in shards]
+    if others:
+        gateway = next((m for m in others if m.name == placed.get("teacher")), None) or \
+            max(others, key=lambda m: (m.kind == "cpu" or bool(out.roles.get(m.name)), m.memory))
+        out.roles.setdefault(gateway.name, []).append("gateway")
+    else:
+        out.roles[core.name].append("gateway")
+    advisor_anywhere(core, counted, out)
+    night_teacher_place(core, out, machines=counted)
+    for machine in counted:
+        if machine is not core and not out.roles.get(machine.name):
+            out.roles[machine.name] = []
+    for machine_name, by_card in out.cards.items():
+        machine = next(m for m in counted if m.name == machine_name)
+        for index, roles in by_card.items():
+            if "brain" in roles:
+                continue
+            card = machine.cards[int(index)]
+            need = taken.get((machine_name, int(index)), 0.0)
+            usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+            out.loads[f"{machine_name}:{index}"] = {"plan": plans.card_for(card.memory / GB, card.capability),
+                                                    "need_gb": round(need, 1), "usable_gb": round(usable, 1),
+                                                    "fits": need <= usable}
+    if out.on_core:
+        out.notes.append(f"beside the brain on {core.name}'s card, no other card holding them: "
+                         + ", ".join(ROLE_WORDS[r] for r in out.on_core))
+    spare = [m.name for m in counted if not out.roles.get(m.name)]
+    if spare:
+        out.notes.append(f"nothing left for {', '.join(spare)}: ./hbp add NAME --roles core makes a PC with an "
+                         f"Ampere or newer card a core shard, over a direct cable (docs/region-parallel.md)")
+    return out
+
+
+def advisor_anywhere(core: Machine, counted: Sequence[Machine], out: Placement) -> None:
+    """The advisor (``advisor_place``) on the card way: in the RAM of the machine with the most room
+    for it — the core's (beside the life's own, ``ADVISOR_SPARE_GB``) or another PC's (beside its
+    containers and the parts it runs, ``HOST_RAM_GB``) — its threads and speed that machine's CPU's;
+    unplaced, with why, where no machine's RAM holds it."""
+    from . import speed
+
+    ram = plans.advisor_gb()
+    best = None
+    for machine in counted:
+        if machine.kind not in ("gpu", "cpu") or not machine.memory or machine.name in out.shards:
+            continue
+        if machine is core:
+            room = machine.memory / GB - ADVISOR_SPARE_GB
+        else:
+            room = machine.memory / GB - HOST_RAM_GB["containers"] - sum(
+                HOST_RAM_GB.get(r, 0.0) for r in out.roles.get(machine.name, []))
+        if room >= ram and (best is None or room > best[0]):
+            best = (room, machine)
+    if best is None:
+        out.unplaced["advisor"] = (f"it needs {ram:.0f} GB of RAM beside what each machine here runs (the most any "
+                                   f"has is less)")
+        return
+    machine = best[1]
+    threads = plans.advisor_threads(int((machine.cpu or {}).get("cores") or 0) or 4)
+    cpu = machine.cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
+    out.advisor = {"machine": machine.name, "card": "cpu", "model": plans.ADVISOR, "quant": plans.ADVISOR_QUANT,
+                   "threads": threads, "ram_gb": round(ram, 1), "card_gb": 0.0,
+                   "speed": speed.advisor_speed(cpu, threads, plans.advisor_counts()["active"])}
+    out.cpu_roles.setdefault(machine.name, []).append("advisor")
+    out.roles.setdefault(machine.name, []).append("advisor")
 
 
 def _place_trip(core: Machine, counted: Sequence[Machine], out: Placement) -> Placement:
@@ -1777,8 +1933,11 @@ def _span(req: Dict[str, object], row: Dict[str, object]) -> Optional[Dict[str, 
     across = core_budget(alone, spanning.rooms(found, alone.optimizer, cfg.param_dtype), layers, hidden,
                          int(cfg.model_dim))
     across.head_speed = head.tflops
+    speed = row.get("speed") or {}
+    same = req.get("path") in ("trip", "card") and head.precision == "bf16"
+    seconds = (speed.get("moment"), speed.get("night_window")) if same and speed else None
     return spanning.span(cfg, found, across, trainable=int(alone.trainable), layers=layers, hidden=hidden,
-                         preset=str(row.get("preset") or ""))
+                         preset=str(row.get("preset") or ""), seconds=seconds)
 
 
 def _every(plan, language: bool = False) -> int:

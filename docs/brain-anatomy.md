@@ -48,6 +48,10 @@ the code, is [brain-map.md](brain-map.md); the regions' list is its table
   its prediction error and the striatum's critic from dopamine's error, a bounded delta on the
   night's weights that each night checks on held-out moments of the day and keeps or drops.
   Everything else learns only at night.
+- **The regions grow** ([below](#the-regions-grow)). Each region's own layers — a stack of
+  blocks, or a hidden layer of its own — can gain units or a layer of their own at night, where
+  that region's measured need asks for it, and two regions can gain a pathway. A grown region is
+  still that region: what grew is inside its own module, so the lesion study takes it out whole.
 - **An existing life computes exactly what it did.** Everything new that writes into
   what already worked starts at zero or a gain of one for it; the self's tensors are carried
   to their regions' names when a checkpoint is read, and a life's self cortex begins as its
@@ -435,6 +439,35 @@ do, until the 2% bound holds them: whether the life's day then shows the larger 
 the life's own `day` and `night` rows to say. The critic is worth the watching: at night the
 policy's gradient is small beside imitation's, and dopamine's error by day may be among the few
 signals its value head gets.
+
+## The regions grow
+
+Every region was born at its size and kept it; only the workspace and the self cortex grew. Now
+each region's own layers grow too ([brain/growth/regions.py](../brain/growth/regions.py)), where
+its need says ([brain/growth/need.py](../brain/growth/need.py), [night.md](night.md#growing-inside-the-budget)):
+
+| Where a region can grow | Found in | Grows |
+|---|---|---|
+| **a stack of blocks** (attention and a gated feed-forward) | the visual cortex's frame and temporal encoders, the auditory cortex's encoder, the language cortex's reader | a block appended as a copy of its last with both output projections at zero; units in every block's feed-forward, their outgoing weights at zero |
+| **a hidden layer of its own** (linear, an element-wise activation, linear) | the cerebellum's world model and slot dynamics, the hippocampus' encoders, the amygdala's appraisal, the cingulate's heads, the parietal cortex's forward model, the motor cortex's state, the scene cortex's, the insula's projections, ... | new hidden units, each an existing unit's inputs with a little noise and outgoing weights of zero (tried as a feed-forward of their own, folded in once kept); a residual layer of its own appended at its end, its output at zero (only after an output 16 wide or more) |
+
+Each is function-preserving at the moment it grows (`tests/test_growth_regions.py` grows four
+kinds of place and checks the whole brain's self-predictions against the brain before), kept
+only if held-out moments are better with it (a lesion), judged by the continuity battery and
+undone past the budget, like every growth. The slow copy grows with what it mirrors. The shape
+every site grew to is kept in the config (`grown_regions`), so a grown brain rebuilds from its
+checkpoint and the living brain takes the shape in the morning.
+
+**A grown region is still that region.** The lesion study names a part by the brain's
+top-level module (`brain/eval/lesions.py`'s `parts_of`) and silences every way into it; what a
+region grew is inside that module, so `scripts/lesion_study.py` finds and lesions the grown
+region whole, its new layers and units with it (the test checks every grown module is owned by
+its region on the brain map's rule).
+
+**What does not grow at night.** The senses: the night's moments are read with eyes and ears
+closed, so a growth there could neither be trained nor judged; their need is recorded and waits,
+as a pathway from a sense does. Heads narrower than 16 hidden units are a readout's, not a
+region's own layers, and are not grown.
 
 ## One moment of the brain
 

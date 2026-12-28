@@ -479,11 +479,24 @@ def link_cost(speed_gbps: float) -> Dict[str, float]:
     return {"seconds": seconds, "share": seconds / STEP_SECONDS}
 
 
+#: A moment's workspace at the Spark presets (76 tokens x width 2560, bf16): what a day's moment
+#: across stages sends over each boundary and back (``brain/growth/cards.py``).
+MOMENT_BYTES = 76 * 2560 * 2.0
+
+
+def moment_ms(speed_gbps: float, latency_ms: float = 0.0) -> float:
+    """Milliseconds a day's moment would spend crossing one stage boundary of this link and back:
+    the workspace's moment both ways at the measured speed, and the latency of each way."""
+    return 2.0 * (MOMENT_BYTES * 8.0 / max(float(speed_gbps), 1e-6) / 1e6 + float(latency_ms))
+
+
 def link_verdict(speed_gbps: float) -> str:
-    """The link's cost in words for ``./hbp check``, and whether it is too slow to pay."""
+    """The link's cost in words for ``./hbp check``, and whether it is too slow to pay: a night's
+    step per boundary, and a day's moment, should the living brain ever run across it."""
     cost = link_cost(speed_gbps)
     words = (f"a step at the Spark preset would spend ~{cost['seconds']:.2f} s on it per stage boundary "
-             f"({cost['share']:.0%} of a ~{STEP_SECONDS:.0f} s step)")
+             f"({cost['share']:.0%} of a ~{STEP_SECONDS:.0f} s step); a moment by day across it ~"
+             f"{moment_ms(speed_gbps):.1f} ms a boundary, its latency aside")
     if cost["share"] > TOO_SLOW:
         return f"too slow to pay: {words}; a direct 10 Gb/s or faster cable does (docs/region-parallel.md)"
     return words

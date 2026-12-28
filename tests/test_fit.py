@@ -210,7 +210,8 @@ def test_two_sparks_train_across_their_cable_and_grow_further(owners):
 
 def test_a_rented_h100_is_a_training_trip(owners):
     """One H100: its teacher (at most 30% of the card) and the senses' encoders share it with the brain,
-    counted. One machine with two: the brain has the first card whole, and spark-max trains whole there."""
+    counted. One machine with two: the brain spans both (its teacher and senses beside its last stage),
+    spark-max trains whole across them and grows further than on one."""
     machines, placement, sizes = answer(["cloud:h100-80gb"])
     assert placement.trip and placement.core == "cloud-h100-80gb"
     assert placement.roles["cloud-h100-80gb"] == ["trip"] and placement.roles["spark"] == []
@@ -219,10 +220,11 @@ def test_a_rented_h100_is_a_training_trip(owners):
     beside = table["spark-max"]["neighbours_gb"]
     assert any("the trip's teacher" in k for k in beside) and any("senses" in k for k in beside)
     _, two, both = answer(["cloud:h100-80gb*2"])
-    assert two.trip and two.cards["cloud-h100-80gb-x2"]["1"] == ["teacher", "senses"]
+    assert two.trip and two.cards["cloud-h100-80gb-x2"]["1"] == ["brain", "teacher", "senses"]
     whole = rows(both)
-    assert whole["spark-max"]["fits"] and whole["spark-max"]["night"]["mode"] == "whole"
+    assert whole["spark-max"]["fits"] and whole["spark-max"]["night"]["mode"] == "across"
     assert both["largest"] == "spark-max" and not whole["spark-max"]["neighbours_gb"]
+    assert both["grown"]["trainable"] > 1.5 * sizes["grown"]["trainable"]      # room on both cards
     assert whole["spark-max"]["spare_gb"] > table["spark-max"]["spare_gb"] + 20
 
 
@@ -629,3 +631,26 @@ def test_a_rented_machine_of_several_cards_gives_the_brain_room_on_every_card():
     assert sum(beside.values()) > 0.3 * one.card.memory and not fit._trip_neighbours(cfg, two)
     apart = fit.place([fit.parse_spec("a=cloud:h100-80gb"), fit.parse_spec("b=cloud:h100-80gb")])
     assert any("no fast link joins two rented machines" in note for note in apart.notes)
+
+
+def test_the_card_way_places_every_part_card_by_card_across_the_machines():
+    """The owner's machines: a 5080 PC that trains the brain on its card, the Xeon with a 1080 and a
+    1070 and 128 GB, the laptop's 2060. The card way places each part on a card of its own across all
+    of them, by memory (never more than a card holds), names each card's parts, uses the 1070, and puts
+    the advisor in the RAM with the most room: the Xeon's."""
+    listed = [fit.parse_spec(s) for s in ("xeon=cpu:128gb+1080+1070:12x2.7avx", "laptop=2060",
+                                         "orbital=cpu:32gb+5080:12x3.7avx2")]
+    placement = fit.place(listed)
+    assert placement.core == "orbital" and placement.path == "card"
+    assert placement.cards["orbital"] == {"0": ["brain"]}
+    assert placement.cards["xeon"].keys() == {"0", "1"}                 # both of the Xeon's cards used
+    placed = {part: f"{m}:{i}" for m, by in placement.cards.items() for i, parts in by.items() for part in parts}
+    assert placed["world"].startswith("xeon:") and "senses" in placed and "asr" in placed
+    assert placement.loads and all(load["fits"] for load in placement.loads.values())
+    assert set(placement.loads) == {f"{m}:{i}" for m, by in placement.cards.items() for i in by if m != "orbital"}
+    assert "teacher" not in placement.roles.get("laptop", []) and "teacher" in placement.unplaced
+    assert placement.advisor["machine"] == "xeon" and placement.advisor["speed"]
+    assert "advisor" not in placement.unplaced
+    # Never a compute-only card for the world.
+    rented = fit.place([fit.parse_spec("pc=cpu:64gb+5090+p40")])
+    assert rented.cards["pc"].get("1", []) != ["world"] and "world" not in rented.cards["pc"].get("1", [])
