@@ -911,7 +911,10 @@ below about forgetting and restoring. A night restored on the machine it came fr
 and tokens that machine has (the devices' registry, the record's tokens, the anchor key, which a
 night never holds), so nothing is paired again; restored on a new machine, they are made or paired
 again, as `./hbp restore` says: keep full backups for that. It does not stop the life: files it
-writes during the copy are sent again.
+writes during the copy are sent again. A world on a machine of its own (a world PC, or the world
+moved there) is backed up by that machine itself, every night, to the same backup machine
+(`<PATH>/machine-<NAME>/`), once its key is let in there: the console's Data shows the line, and how
+each night went ([data.md](data.md), "The world on a machine of its own").
 
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/
