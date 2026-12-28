@@ -24,7 +24,9 @@ What the page asks for "runs" as a story: a machine paired joins a few seconds l
 handed to another machine (``main``) goes step by step, then this page goes on as the new main
 machine's console, every other machine finding it again over the next seconds, one by one (one
 that was off, later); a machine removed leaves the set, its parts placed again; a restore says
-what it brought back and what is lost, and waits for Start.
+what it brought back and what is lost, and waits for Start. The owner's settings change as asked:
+who writes its code changes (``code-writer``), the world's library and person-runner, the anchors;
+a welfare pause (the ``spark`` set's) lifts with a reason; someone registered joins the registry.
 """
 
 from __future__ import annotations
@@ -203,8 +205,13 @@ def owner_set(now: float) -> Dict[str, object]:
                                        "files": 182_311},
                          "last_try": {"t": now - 5.6 * 3600, "night": "2026-12-25", "ok": True}},
               "disk": {"path": "/var/lib/docker", "total": 3.84e12, "used": 1.21e12, "free": 2.63e12,
-                       "rate_per_day": 19.6e9}}
-    return {"status": status, "fit": fit, "night": _night(now, partial=True), "grow": [
+                       "rate_per_day": 19.6e9},
+              "settings": _settings("advisor", "here", {"machine": "xeon", "card": "cpu",
+                                                         "url": "http://people-models:8081/v1"}, True)}
+    # Its tick as the life measures it (./hbp life latency): the brain in RAM, the world waiting for it.
+    tick = {"ticks": 51_240, "tick_ms": 3120.4, "brain_ms": 2894.1, "world_ms": 226.3, "brain_share": 0.927,
+            "world_share": 0.073, "budget_ms": 200.0, "lockstep": True, "ticks_per_second": 0.32}
+    return {"status": status, "fit": fit, "night": _night(now, partial=True), "tick": tick, "grow": [
         "The living brain: spark-donor, 4.08B, 16 workspace layers x 2,048 units.",
         "Its nights train 11 of its 16 layers here: growth waits until its nights train it whole",
         "(more RAM, a card that trains in bf16, or a training trip). Nothing to grow now."], "can_grow": False}
@@ -285,11 +292,39 @@ def spark_set(now: float) -> Dict[str, object]:
                          "last_try": {"t": now - 6 * 3600, "night": "2026-12-25", "ok": False,
                                       "problem": "nas.lan did not answer on port 22"}},
               "disk": {"path": "/var/lib/docker", "total": 3.7e12, "used": 3.05e12, "free": 0.65e12,
-                       "rate_per_day": 24.1e9}}
-    return {"status": status, "fit": fit, "night": _night(now, partial=False), "grow": [
+                       "rate_per_day": 24.1e9},
+              "settings": _settings("", "gpupc", None, False)}
+    tick = {"ticks": 902_118, "tick_ms": 148.2, "brain_ms": 121.9, "world_ms": 26.3, "brain_share": 0.823,
+            "world_share": 0.177, "budget_ms": 200.0, "lockstep": False, "ticks_per_second": 5.0}
+    return {"status": status, "fit": fit, "night": _night(now, partial=False), "tick": tick,
+            # A welfare pause, waiting for the owner's reason to lift it.
+            "paused": {"why": "sustained distress over three days (a welfare rule)", "since": "2026-12-26T09:14:00"},
+            "grow": [
         "The living brain: spark-max, 8.06B, 16 workspace layers x 2,560 units.",
         "Room to grow on the Spark: to 17 layers x 2,560 units (8.16B), in 1 step, over the next night.",
         "./hbp grow asks for it; ./hbp grow --status says how far it is."], "can_grow": True}
+
+
+def _settings(writes: str, gateway: str, people: Optional[Dict[str, str]], world: bool) -> Dict[str, object]:
+    """The owner's settings as ``./hbp status --json`` says them (``console_settings``), made up for a set."""
+    advisor = writes == "advisor"
+    words = ("Its home advisor writes its code changes at night: small ones, through the same gate. The code writer (a "
+             "Claude model, for any change) is off." if advisor else
+             "Self-change is off: nothing writes its code changes (the code writer is off, and no advisor runs beside "
+             "the life to write in its place).")
+    return {"writer": {"enabled": False, "model": "", "requests": 5, "input_tokens": 250_000, "output_tokens": 60_000,
+                       "price_in": 4.0, "price_out": 20.0,
+                       "cost": "a night at the cap (5 requests, 250,000 input and 60,000 output tokens) costs at most "
+                               "$2.20 at $4 / $20 per million (about $66 a month if every night used it all; cache "
+                               "reads cost less)",
+                       "gateway": "local" if gateway == "here" else "relay", "where": gateway if gateway != "here" else
+                       "this machine", "key_here": False, "home": advisor, "home_possible": advisor, "home_chosen": True,
+                       "writes": writes, "words": words},
+            "world": {"here": world, "library": "", "people": world, "people_chosen": None},
+            "people": dict(people or {"machine": "", "card": "", "url": ""}),
+            "anchors": {"target": "", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEMOnotarealkey0000000000000000 hbp-anchor"},
+            "gateway": {"mode": "local" if gateway == "here" else "relay", "here": gateway == "here",
+                        "planned": "" if gateway == "here" else gateway}}
 
 
 def _night(now: float, partial: bool) -> Dict[str, object]:
@@ -329,7 +364,8 @@ class DemoBackend(Backend):
 
     demo = True
 
-    def __init__(self, which: str = "owner", home: Optional[Path] = None, pace: float = 0.25, newborn: bool = False):
+    def __init__(self, which: str = "owner", home: Optional[Path] = None, pace: float = 0.25, newborn: bool = False,
+                 away: bool = False):
         super().__init__(home or Path("/nonexistent-hbp-demo"))
         self.which = which
         self.pace = pace
@@ -340,8 +376,17 @@ class DemoBackend(Backend):
             self.data["status"]["backup"] = {}
             self.data["fit"]["sizes"]["brain"] = None
             self.data["night"] = {"night": {}}
-        else:
-            self.data["status"]["life"] = {"newborn": False, "growing": ""}
+        if away:
+            # Away on a training trip: the life and the world stay where they are until it is home.
+            self.data["status"]["trip"] = {"where": "away", "host": "me@h100.rented", "left": "2026-12-27 06:10",
+                                           "history": []}
+        if not newborn:
+            self.data["status"]["life"] = {"newborn": False, "growing": "", "tick": dict(self.data.get("tick") or {}),
+                                           "name": "Its name is Mira; you gave it on 2026-11-30.",
+                                           "how": "Rested, a little curious; it misses Marit, who is away today."}
+        #: The research registry, as ./hbp participants list says it.
+        self.people = ["O01  owner       Ada         consent -   recorded words,voice,face,movement",
+                       "R01  researcher  Kari Nilsen consent 2   recorded words,voice"]
         #: Machines paired here, and when each joins (its owner running the one line there, in the story).
         self.joining: Dict[str, float] = {}
         #: After a handover to another machine (``main``): which machine is the main one, and when each other
@@ -403,10 +448,14 @@ class DemoBackend(Backend):
         return copy.deepcopy(self.data["night"])
 
     def research(self) -> Dict[str, object]:
-        """The record as its writer would say it."""
+        """The record as its writer would say it (paused, in the ``spark`` set, until a reason lifts it)."""
         return {"writer": {"head": {"seq": 2_418_330, "day": "2026-12-26"}, "chain when it started":
-                           "intact: 41 days, the closed ones vouched for by the anchored digest", "paused": None,
-                           "open_sessions": [], "welfare": True}, "error": ""}
+                           "intact: 41 days, the closed ones vouched for by the anchored digest",
+                           "paused": self.data.get("paused"), "open_sessions": [], "welfare": True}, "error": ""}
+
+    def participants(self) -> Dict[str, object]:
+        """The registry, as ./hbp participants list would say it."""
+        return {"ok": True, "lines": list(self.people)}
 
     def changes(self) -> Dict[str, object]:
         """The gate's list."""
@@ -496,6 +545,39 @@ class DemoBackend(Backend):
             for text in ("[demo] provisioning", "[demo] docker compose up -d", "Starting takes a minute or two."):
                 time.sleep(self.pace)
                 line(text)
+        elif words[:1] == ["code-writer"]:
+            self._writer(words, line)
+        elif words[:2] == ["setup", "world"]:
+            world = self.data["status"]["settings"]["world"]
+            for word in words:
+                if word.startswith("--library="):
+                    world["library"] = word.split("=", 1)[1]
+            if "--people" in words or "--no-people" in words:
+                world["people"] = world["people_chosen"] = "--people" in words
+            line(f"Settings: the world's library {world['library'] or 'none'}, its person-runner "
+                 f"{'on' if world['people'] else 'off'}. Next: ./hbp up (Start) applies it.")
+        elif words[:2] == ["setup", "spark"] and "--anchors" in words:
+            self.data["status"]["settings"]["anchors"]["target"] = words[words.index("--anchors") + 1]
+            line(f"Settings: the anchors' machine is {words[words.index('--anchors') + 1]}. Let its key in there once "
+                 f"(./hbp setup anchors --key '...'), then ./hbp up (Start).")
+        elif words[:1] == ["resume"]:
+            self.data["paused"] = None
+            line("The welfare pause is lifted; your reason is in the record. Research may begin again.")
+        elif words[:2] == ["participants", "add"]:
+            self.people.append(f"R{len(self.people):02d}  {words[words.index('--role') + 1]:<10s}  {words[2]}  consent "
+                               f"{words[words.index('--consent-version') + 1]}")
+            line(f"Registered {words[2]} as R{len(self.people) - 1:02d}. Their files: Their files (./hbp participants "
+                 f"handover).")
+        elif words[:1] == ["enrol"]:
+            for text in ("[demo] the life pauses (it saves as it stops)", "[demo] the voice's print made by the speaker "
+                         "model", "[demo] the face's views made by its eyes' encoder", "Enrolled. Start it again: ./hbp up"):
+                time.sleep(self.pace)
+                line(text)
+        elif words[:2] == ["life", "embodied"]:
+            for text in ("Measuring in held-out rooms (mirror mark, contingency, agency, ownership)...",
+                         "mirror mark: 0.71 (chance 0.25)", "contingency: 0.64", "agency: 0.58", "ownership: 0.62"):
+                time.sleep(self.pace)
+                line(text)
         elif words[:1] == ["backup"] and "--set-folder" in words:
             self.data["backups"]["folder"].update(path=words[words.index("--set-folder") + 1], backups=[])
             line(f"Full backups go to {self.data['backups']['folder']['path']} from now.")
@@ -519,6 +601,35 @@ class DemoBackend(Backend):
                 line("[demo] ...")
             line("[demo] done")
         return 0
+
+    def _writer(self, words: Sequence[str], line: Callable[[str], None]) -> None:
+        """Who writes its code changes, as ``./hbp code-writer`` changes it (the set's settings)."""
+        writer = self.data["status"]["settings"]["writer"]
+        if "--model" in words:
+            writer["model"] = words[words.index("--model") + 1]
+        for flag, key in (("--requests", "requests"), ("--input-tokens", "input_tokens"),
+                          ("--output-tokens", "output_tokens")):
+            if flag in words:
+                writer[key] = int(words[words.index(flag) + 1])
+        if "--on" in words or "--off" in words:
+            writer["enabled"] = "--on" in words
+        if "--home" in words or "--no-home" in words:
+            writer["home_chosen"] = "--home" in words
+            writer["home"] = writer["home_chosen"] and writer["home_possible"]
+        if writer["enabled"]:
+            writer["writes"] = "claude"
+            writer["words"] = (f"The code writer ({writer['model']}) writes its code changes at night, beside its gateway "
+                               f"on {writer['where']} (your API key must be there: ./hbp code-writer --key-file PATH)"
+                               + (", its home advisor where the code writer cannot." if writer["home"] else "."))
+        elif writer["home"]:
+            writer["writes"] = "advisor"
+            writer["words"] = ("Its home advisor writes its code changes at night: small ones, through the same gate. The "
+                               "code writer (a Claude model, for any change) is off.")
+        else:
+            writer["writes"] = ""
+            writer["words"] = "Self-change is off: nothing writes its code changes (the code writer is off)."
+        line(writer["words"])
+        line("Applying it here (./hbp up): what it touches starts again.")
 
     def _handover(self, words: Sequence[str], line: Callable[[str], None]) -> None:
         """The main role to another machine, as a story: each step said, then the set as the new main machine's
@@ -604,11 +715,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--token", default="demo-console-token-0123456789abcdef")
     parser.add_argument("--log", default="", help="the console's log folder (default: a temporary one)")
     parser.add_argument("--newborn", action="store_true", help="before its first day: no brain yet, its infancy ahead")
+    parser.add_argument("--away", action="store_true", help="the life away on a training trip (its parts stay put)")
     args = parser.parse_args(argv)
     import tempfile
 
     folder = Path(args.log or tempfile.mkdtemp(prefix="hbp-console-demo-"))
-    manager = Manager(DemoBackend(args.set, newborn=args.newborn), args.token, A.Log(folder), life_port=args.life_port,
+    manager = Manager(DemoBackend(args.set, newborn=args.newborn, away=args.away), args.token, A.Log(folder),
+                      life_port=args.life_port,
                       research_port=8090)
     server = serve(manager, port=args.port)
     print(json.dumps({"console": f"http://127.0.0.1:{args.port}/", "token": args.token, "set": args.set}), flush=True)

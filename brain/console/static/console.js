@@ -8,7 +8,8 @@ const THEME = "hbp-console-theme";
 const SECTIONS = ["talk", "mind", "machines", "scale", "nights", "data", "research"];
 const ROLE_ORDER = ["brain", "teacher", "senses", "world", "asr", "people", "gateway", "shard"];
 const ROLE_NAME = { brain: "the life (brain)", teacher: "teacher", senses: "senses", world: "world",
-                    asr: "speech recogniser", people: "household's models", gateway: "web gateway", shard: "core shard" };
+                    asr: "speech recogniser", people: "household's models", gateway: "web gateway", shard: "core shard",
+                    advisor: "advisor" };
 const MODE_WORDS = { resident: "resident on the card", offload: "in RAM, heaviest layers on the card", cpu: "in RAM, CPU alone" };
 const PHASES = ["diary", "relive", "consolidate", "practice", "connect", "tune", "improve", "measure"];
 const NS = "http://www.w3.org/2000/svg";
@@ -127,6 +128,24 @@ function askToken(why) {
     };
   });
   return asking;
+}
+async function upload(kind, file) {
+  // A file an action takes (a voice's recording, a face's photo), sent as itself: the manager checks it is what it
+  // says, keeps it owner-only for an hour and answers its id, which the action then names.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`/api/upload?kind=${encodeURIComponent(kind)}`, {
+      method: "POST", cache: "no-store", body: file,
+      headers: { Authorization: "Bearer " + token(), "Content-Type": file.type || (kind === "voice" ? "audio/wav" : "image/jpeg") } });
+    if (res.status === 401) {
+      sessionStorage.removeItem(TOKEN);
+      await askToken("The token was refused: give the console token (~/.config/hbp/console-token).");
+      continue;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `refused (${res.status})`);
+    return data;
+  }
+  throw new Error("no console token");
 }
 async function api(path, body) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -309,12 +328,40 @@ function openFrame(name) {
 // ---------------------------------------------------------------- Machines
 function blockButton(block, extra) {
   const label = h("span", { text: ROLE_NAME[block.role] || block.role });
+  if (block.fixed) {
+    // A part that cannot be moved from here now: not draggable; it says why.
+    const node = h("button", { class: `block fixed r-${block.role}`, type: "button", "data-role": block.role, "data-fixed": "1",
+                               title: block.fixed, "aria-label": `${block.words}, on ${placeWords(block)}. It cannot be moved now: ${block.fixed}` },
+                   swatch(block.role), label, block.mode ? h("span", { class: "mode", text: block.mode }) : null,
+                   h("span", { class: "mode", text: "fixed" }), extra || null);
+    node.addEventListener("click", () => dialog(`${ROLE_NAME[block.role] || block.role} stays where it is`, (box, close) => {
+      box.append(notice(block.fixed), h("div", { class: "actions" }, h("button", { onclick: close, text: "Close" })));
+    }));
+    return node;
+  }
   const node = h("button", { class: `block r-${block.role}`, type: "button", "data-role": block.role,
                              "aria-label": `${block.words}, on ${placeWords(block)}. Move it` },
                  swatch(block.role), label,
                  block.mode ? h("span", { class: "mode", text: block.mode }) : null, extra || null);
   dragSource(node, block);
   return node;
+}
+function tickLine(tick) {
+  // The life's tick as it measures it (./hbp life latency): the brain's and the world's share, against real time.
+  const brain = +tick.brain_share || 0, world = +tick.world_share || 0;
+  const seg = h("div", { class: "seg tick", role: "img",
+                         "aria-label": `A tick: ${Math.round(tick.tick_ms)} ms, the brain ${Math.round(brain * 100)}%, the world ${Math.round(world * 100)}%` });
+  for (const [role, share, ms, who] of [["brain", brain, tick.brain_ms, "the brain"], ["world", world, tick.world_ms, "the world"]]) {
+    if (!(share > 0)) continue;
+    const span = h("span", { class: `part r-${role}` });
+    span.style.flexGrow = String(share);
+    hoverable(span, () => `${Math.round(ms)} ms`, () => `${who}'s part of a tick (${Math.round(share * 100)}%)`);
+    seg.append(span);
+  }
+  const pace = tick.real_time ? "within a tick of real time" : `${(tick.tick_ms / (tick.budget_ms || 200)).toFixed(1)}x a tick of real time${tick.lockstep ? ": the world waits for it" : ""}`;
+  return h("div", { class: "tickline" },
+           h("div", { class: "facts", text: `A tick: ${Math.round(tick.tick_ms)} ms · the brain ${Math.round(brain * 100)}%, the world ${Math.round(world * 100)}% · ${pace} (over ${Number(tick.ticks).toLocaleString()} ticks)` }),
+           seg, h("div", { class: "legend" }, h("span", {}, swatch("brain"), "the brain"), h("span", {}, swatch("world"), "the world")));
 }
 function laneNode(machine, index, cardInfo, blocks) {
   const isCpu = index === null;
@@ -404,6 +451,8 @@ function machineCard(m, blocks) {
     const share = used / load.ram_gib;
     node.append(meterLine("RAM", share * 100, `${used.toFixed(0)} of ${load.ram_gib.toFixed(0)} GB`, share > 0.92 ? "bad" : share > 0.8 ? "warn" : ""));
   }
+  if (m.life) node.append(h("div", { class: "facts", text: [m.life.name, m.life.how].filter(Boolean).join(" · ") }));   // /name, /how
+  if (m.tick && m.tick.ticks) node.append(tickLine(m.tick));          // the life's tick, where it is held
   for (const problem of m.problems || []) node.append(notice(problem, "bad"));
   if (m.by_night) node.append(h("div", { class: "facts", text: m.by_night }));   // its teacher by night
   m.cards.forEach((c) => node.append(laneNode(m, c.index, c, blocks.filter((b) => b.machine === m.name && b.card === c.index))));
@@ -563,6 +612,51 @@ function drawMachines(view) {
     }
     body.append(h("div", { class: "grid" }, card("c12", "Not on a machine here", "Parts no machine of these runs now. Drag one onto a card to place it.", tray)));
   }
+  body.append(houseCards(view));
+}
+
+// ---------------------------------------------------------------- the house: its world, its anchors, everything here
+function houseCards(view) {
+  const grid = h("div", { class: "grid house" });
+  const set = state.settings || {};
+  const world = set.world || {}, anchors = set.anchors || {}, people = set.people || {};
+  const wc = card("c4", "The world", "Its library and the household acting on their own (the person-runner): set here, applied by Start.");
+  if (!world.here) {
+    wc.append(h("p", { class: "secondary", text: "The world runs on another machine: its library and its person-runner are set there (./hbp setup world)." }));
+  } else {
+    const lib = h("input", { type: "text", placeholder: "/srv/media", value: world.library || "", "aria-label": "Your library folder on this machine" });
+    const runner = h("select", { "aria-label": "The person-runner" }, h("option", { value: "", text: `as it is (${world.people ? "on" : "off"})` }),
+                     h("option", { value: "on", text: "on: they act on their own" }), h("option", { value: "off", text: "off" }));
+    wc.append(h("label", { class: "secondary", text: "Library (films, books, music), an absolute folder" }), h("div", { class: "row" }, lib),
+              h("label", { class: "secondary", text: "The person-runner" }), h("div", { class: "row" }, runner),
+              h("div", { class: "row" }, h("span", { class: "spacer" }),
+                world.library ? h("button", { class: "quiet", text: "No library", onclick: () => act("world_settings", { no_library: true }) }) : null,
+                h("button", { text: "Save", onclick: () => act("world_settings", { ...(lib.value.trim() && lib.value.trim() !== world.library ? { library: lib.value.trim() } : {}), ...(runner.value ? { people: runner.value } : {}) },
+                  () => notice("Saved in this machine's settings; Start (./hbp up) applies it: the world starts again.")) })));
+  }
+  wc.append(h("p", { class: "secondary", text: people.url ? `Each person's mind: ${people.url} (the household's models on ${people.machine}).` : "The household's models are placed nowhere: the people talk with templates, or through your phones." }),
+            h("div", { class: "row" }, h("button", { text: "Visitors file again", title: "Written from the registry and given to the world, here or on the world PC through its agent",
+                                                     onclick: () => act("visitors", {}) })));
+  grid.append(wc);
+  const ac = card("c4", "The anchors", "Another machine of the house that keeps the record's daily fingerprint, so a rewritten history shows.");
+  const host = h("input", { type: "text", placeholder: "nas.lan", value: anchors.target || "", "aria-label": "The anchors' machine" });
+  ac.append(h("div", { class: "row" }, host, h("button", { text: "Save", onclick: () => host.value.trim() && act("anchors", { host: host.value.trim() },
+              () => notice("Then let its key in there, once (below), and Start (./hbp up) here.")) })));
+  if (anchors.key) {
+    const line = `./hbp setup anchors --key '${anchors.key}'`;
+    const copy = h("button", { text: "Copy" });
+    copy.addEventListener("click", () => copyText(line, copy));
+    ac.append(h("p", { class: "secondary", text: `On ${anchors.target || "the anchors' machine"}, once:` }), h("pre", { text: line }), h("div", { class: "row" }, copy));
+  }
+  grid.append(ac);
+  const ec = card("c4", "Everything here", `${view.here || "This machine"}: start, stop, or take in your new commit.`);
+  ec.append(h("div", { class: "row" },
+    h("button", { class: "primary", text: "Start", onclick: () => act("start", {}) }),
+    h("button", { text: "Update", title: "Your new commit into the images and the life's own clone (./hbp update)", onclick: () => act("update", {}) }),
+    h("button", { class: "danger", text: "Stop", onclick: () => act("stop", {}) })));
+  ec.append(h("p", { class: "secondary", text: "Stop saves the life and stops everything here; its volumes are kept. Update builds the images again first." }));
+  grid.append(ec);
+  return grid;
 }
 
 // drag (mouse, pen, touch) and tap: a block moves to the lane it is dropped on; a tap opens the chooser
@@ -968,6 +1062,9 @@ function drawScale(answer) {
   body.append(g2);
   const verdict = card("c6", "What fit says", "");
   for (const line of (r.verdict || []).length ? r.verdict : verdictLines(sized)) verdict.append(h("p", { text: line }));
+  verdict.append(h("div", { class: "row" }, h("span", { class: "spacer" }),
+    h("button", { text: "Measure here", title: "./hbp fit --measure: each path timed on this machine, random weights; the life stopped first",
+                  onclick: () => act("fit_measure", {}, () => notice("Stop the life first (Machines: Stop): it times the brain here on each path, with random weights; an hour or so. Born as / Keep this placement then take the fastest.")) })));
   const grow = card("c6", "Grow the living brain", "./hbp grow --plan: the largest it now has room for, reached over the next nights in steps.");
   const growBody = h("div", { text: "…" });
   grow.append(growBody);
@@ -1189,6 +1286,51 @@ function drawNights(data) {
   }
   grid.append(changesCard(data.changes || {}, night.changes || []));
   body.append(grid);
+  body.append(h("div", { class: "grid" }, nightTeacherCard(data), writerCard(data.settings || {})));
+}
+function nightTeacherCard(data) {
+  // Its teacher by night (brain/night_teacher.py): the advisor's model beside the advisor, on a card or its CPU, or off.
+  const view = state.machines || {};
+  const night = view.night_teacher || {};
+  const c = card("c6", "Its teacher by night", "The advisor's model teaching its nights, beside the advisor: on one of that machine's cards, its CPU, or off.");
+  c.append(h("p", { text: night.words || "None placed." }));
+  const advisor = (view.blocks || []).find((b) => b.role === "advisor");
+  if (!advisor) {
+    c.append(h("p", { class: "secondary", text: "No advisor is placed: its teacher by night runs beside it (Machines)." }));
+    return c;
+  }
+  const m = (view.machines || []).find((x) => x.name === advisor.machine) || { cards: [] };
+  const where = h("select", { "aria-label": "Where its teacher by night runs" },
+                  ...m.cards.map((cd) => h("option", { value: String(cd.index), text: `${m.name} · card ${cd.index} · ${cd.name}` })),
+                  h("option", { value: "cpu", text: `${advisor.machine} · CPU & RAM` }), h("option", { value: "off", text: "off" }));
+  c.append(h("div", { class: "row" }, where, h("button", { text: "Place it", onclick: () => act("night_teacher",
+    where.value === "off" ? { machine: "off" } : { machine: advisor.machine, ...(where.value === "cpu" ? {} : { card: Number(where.value) }) }) })));
+  return c;
+}
+function writerCard(set) {
+  // Who writes its code changes at night (./hbp code-writer): the code writer's model and budget, its home advisor.
+  const w = set.writer || {};
+  const c = card("c6", "Who writes its code changes", "Each change goes through the gate: the whole test suite, contained, before it is kept.");
+  const kind = w.writes === "claude" ? "good" : w.writes === "advisor" ? "warn" : "bad";
+  c.append(h("div", { class: "row" }, status(kind, w.writes === "claude" ? "the code writer" : w.writes === "advisor" ? "its home advisor" : "self-change is off")),
+           h("p", { text: w.words || "Not known yet." }));
+  const model = h("input", { type: "text", placeholder: "the Claude model you chose", value: w.model || "", "aria-label": "The code writer's model" });
+  const requests = h("input", { type: "number", min: "1", max: "50", step: "1", value: String(w.requests || 5), "aria-label": "Requests a night" });
+  const tin = h("input", { type: "number", min: "1000", step: "1000", value: String(w.input_tokens || 250000), "aria-label": "Input tokens a night" });
+  const tout = h("input", { type: "number", min: "1000", step: "1000", value: String(w.output_tokens || 60000), "aria-label": "Output tokens a night" });
+  const budget = () => ({ requests: Number(requests.value), input_tokens: Number(tin.value), output_tokens: Number(tout.value) });
+  c.append(h("label", { class: "secondary", text: "Its model" }), h("div", { class: "row" }, model),
+           h("label", { class: "secondary", text: "Its budget a night: requests, input and output tokens" }), h("div", { class: "row" }, requests, tin, tout),
+           h("p", { class: "secondary", text: w.cost ? `At the cap: ${w.cost}.` : "" }),
+           h("div", { class: "row" },
+             h("button", { class: "primary", text: w.enabled ? "Save" : "Turn it on", onclick: () => model.value.trim() && act("code_writer", { on: true, model: model.value.trim(), ...budget() },
+               () => notice(`It costs money each night it writes (up to the budget). Your API key stays a terminal step: ${w.key_here ? "it is here" : "on the main machine, ./hbp code-writer --key-file PATH"}.`, w.key_here ? "" : "warn")) }),
+             w.enabled ? h("button", { class: "danger", text: "Turn it off", onclick: () => act("code_writer", { off: true }) }) : null,
+             h("span", { class: "spacer" }),
+             w.home_possible ? h("button", { class: "quiet", text: w.home_chosen ? "Turn its home advisor off" : "Turn its home advisor on",
+                                              onclick: () => act("code_writer", { home: w.home_chosen ? "off" : "on" }) }) : null));
+  if (!w.key_here && w.gateway) c.append(h("p", { class: "secondary", text: "Your API key is never given through this page: at the main machine's terminal, ./hbp code-writer --key-file PATH (a file only you read, 0600). It goes with the gateway to the machine that runs it." }));
+  return c;
 }
 function inkOn(hex) {
   const n = parseInt(String(hex).replace("#", ""), 16);
@@ -1367,7 +1509,7 @@ function restoreDialog(chosen) {
 }
 
 // ---------------------------------------------------------------- Research
-function drawResearch(r, log) {
+function drawResearch(r, log, people) {
   const body = clear($("research-body"));
   const grid = h("div", { class: "grid" });
   const w = r.writer || {};
@@ -1383,6 +1525,13 @@ function drawResearch(r, log) {
     add("sessions open", String((w.open_sessions || []).length));
     add("welfare", w.welfare ? "watched by the writer" : "not watched");
     rec.append(dl);
+    if (w.paused) {
+      // The welfare pause: lifted only with your reason, kept in the record (./hbp resume).
+      const reason = h("input", { type: "text", placeholder: "why research may begin again", "aria-label": "Your reason" });
+      rec.append(notice(`Research is paused: ${w.paused.why || w.paused.reason || "a welfare rule"}.`, "warn"),
+                 h("div", { class: "row" }, reason, h("button", { class: "primary", text: "Resume research…",
+                   onclick: () => act("resume", { reason: reason.value.trim() }, () => notice("Your reason goes into the record with the pause it lifts.")) })));
+    }
   }
   grid.append(rec);
   const port = r.research_port || 8090;
@@ -1402,8 +1551,61 @@ function drawResearch(r, log) {
   }
   lt.append(tb);
   if (!tb.firstChild) tb.append(h("tr", {}, h("td", { colspan: "4", class: "secondary", text: "Nothing yet: each action you confirm is listed here." })));
-  grid.append(card("c12", "What the console did", "Its own log (~/.config/hbp/console/actions.jsonl); each action's decision and outcome is in the record as yours.", h("div", { class: "scrollx" }, lt)));
-  body.append(grid);
+  body.append(grid, h("div", { class: "grid" }, participantsCard(people || {}), enrolCard(), lifeCard()),
+              h("div", { class: "grid" }, card("c12", "What the console did", "Its own log (~/.config/hbp/console/actions.jsonl); each action's decision and outcome is in the record as yours.", h("div", { class: "scrollx" }, lt))));
+}
+function participantsCard(people) {
+  // The research registry (./hbp participants): who is registered, and the owner's steps with them.
+  const c = card("c6", "Researchers and guests", "Registered under the consent they read and signed; a join token each, given by you.");
+  c.append(h("pre", { class: "mono", text: (people.lines || []).join("\n") || "none registered" }));
+  const name = h("input", { type: "text", placeholder: "their name", "aria-label": "Their name as the world knows them" });
+  const role = h("select", { "aria-label": "Their role" }, h("option", { value: "researcher", text: "researcher" }), h("option", { value: "guest", text: "guest" }));
+  const version = h("input", { type: "text", placeholder: "consent version", value: "2", "aria-label": "The consent version they signed" });
+  const recorded = ["words", "voice", "face", "movement"].map((r) => h("label", { class: "check" }, h("input", { type: "checkbox", value: r, checked: true }), r));
+  c.append(h("h2", { class: "gap", text: "Register someone" }), h("div", { class: "row" }, name, role, version), h("div", { class: "row checks" }, ...recorded),
+           h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { text: "Register…", onclick: () => {
+             const chosen = recorded.map((l) => l.firstChild).filter((x) => x.checked).map((x) => x.value);
+             act("participant_add", { name: name.value.trim(), role: role.value, consent_version: version.value.trim(), ...(chosen.length < 4 ? { recorded: chosen } : {}) },
+                 () => notice("Only with their signed consent of that version: type their name to confirm."));
+           } })));
+  const who = h("input", { type: "text", placeholder: "a name or a pseudonym (R01)", "aria-label": "Who" });
+  c.append(h("h2", { class: "gap", text: "Someone registered" }), h("div", { class: "row" }, who),
+           h("div", { class: "row" },
+             h("button", { text: "Their files", title: "Their join token and the research token into ~/hbp-handover on the main machine", onclick: () => who.value.trim() && act("participant_handover", { who: who.value.trim() }) }),
+             h("button", { text: "Consent again", onclick: () => who.value.trim() && act("participant_consent", { who: who.value.trim(), consent_version: version.value.trim() }) }),
+             h("span", { class: "spacer" }),
+             h("button", { class: "danger", text: "Forget them…", onclick: () => who.value.trim() && act("participant_withdraw", { who: who.value.trim() },
+               () => notice("Everywhere: the record, its memories of them, its nights' corpora. Stop the life first (Machines: Stop).", "bad")) })));
+  return c;
+}
+function enrolCard() {
+  // You (or someone registered) into its people memory: a recording and a photo, uploaded, checked, then ./hbp enrol.
+  const c = card("c3", "Its people memory", "Your voice (10-30 s, WAV) and your face (a photo), so it knows you; or someone registered.");
+  const voice = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav", "aria-label": "A recording of the voice (WAV)" });
+  const face = h("input", { type: "file", accept: "image/jpeg,image/png", "aria-label": "A photo of the face" });
+  const name = h("input", { type: "text", placeholder: "whose (default: yours)", "aria-label": "Whose" });
+  const role = h("select", { "aria-label": "Who they are" }, ...["owner", "researcher", "guest"].map((r) => h("option", { value: r, text: r })));
+  const out = h("div");
+  c.append(h("label", { class: "secondary", text: "Voice (WAV)" }), voice, h("label", { class: "secondary", text: "Face (JPEG or PNG)" }), face,
+           h("div", { class: "row" }, name, role), out,
+           h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "primary", text: "Enrol…", onclick: async () => {
+             clear(out);
+             try {
+               const args = { role: role.value, ...(name.value.trim() ? { name: name.value.trim() } : {}) };
+               if (voice.files[0]) { const v = await upload("voice", voice.files[0]); args.voice = v.id; out.append(h("p", { class: "secondary", text: `voice: ${v.seconds} s at ${v.rate} Hz, checked` })); }
+               if (face.files[0]) { const f = await upload("face", face.files[0]); args.face = f.id; out.append(h("p", { class: "secondary", text: `face: ${f.width}x${f.height} ${f.format}, checked` })); }
+               act("enrol", args, () => notice("The life pauses while it is enrolled (it saves as it stops), then starts again."));
+             } catch (error) { out.append(notice(error.message, "bad")); }
+           } })));
+  return c;
+}
+function lifeCard() {
+  // What its terminal's typed lines say, from its page (./hbp life): how it is, its name, its tick, the embodied measures.
+  const c = card("c3", "Ask the life", "What a terminal's typed lines say: its tick (Machines), and the embodied measures, run and recorded.");
+  const tick = (state.settings || {}).tick || {};
+  if (tick.ticks) c.append(h("p", { class: "secondary", text: `A tick: ${Math.round(tick.tick_ms)} ms; the brain ${Math.round((tick.brain_share || 0) * 100)}%, the world ${Math.round((tick.world_share || 0) * 100)}%.` }));
+  c.append(h("div", { class: "row" }, h("button", { text: "Embodied measures", onclick: () => act("life_embodied", {}, () => notice("In held-out rooms (mirror mark, contingency, agency, ownership): a few minutes; recorded as a measure.")) })));
+  return c;
 }
 
 // ---------------------------------------------------------------- sections
@@ -1417,14 +1619,28 @@ function redraw() {
 async function load(section, quiet) {
   try {
     if (section === "talk" || section === "mind") { openFrame(section); return; }
-    if (section === "machines") { state.machines = await api("/api/machines"); drawMachines(state.machines); }
+    if (section === "machines") {
+      [state.machines, state.settings] = await Promise.all([api("/api/machines"), api("/api/settings").catch(() => state.settings || {})]);
+      drawMachines(state.machines);
+    }
     if (section === "scale") await loadScale();
-    if (section === "nights") { drawn.nights = await api("/api/nights"); drawNights(drawn.nights); }
+    if (section === "nights") {
+      const [nights, settings, machines] = await Promise.all([api("/api/nights"), api("/api/settings").catch(() => ({})),
+                                                             api("/api/machines").catch(() => state.machines || {})]);
+      drawn.nights = Object.assign(nights, { settings });
+      state.machines = machines;
+      drawNights(drawn.nights);
+    }
     if (section === "data") {
       [drawn.data, state.backups] = await Promise.all([api("/api/data"), api("/api/backups").catch(() => ({}))]);
       drawData(drawn.data);
     }
-    if (section === "research") { const [r, log] = await Promise.all([api("/api/research"), api("/api/log")]); drawResearch(r, log); }
+    if (section === "research") {
+      const [r, log, people, settings] = await Promise.all([api("/api/research"), api("/api/log"), api("/api/participants").catch(() => ({})),
+                                                           api("/api/settings").catch(() => state.settings || {})]);
+      state.settings = settings;
+      drawResearch(r, log, people);
+    }
   } catch (error) {
     if (!quiet) clear($(`${section}-body`)).append(notice(error.message, "bad"));
   }

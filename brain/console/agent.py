@@ -38,6 +38,19 @@ where its card can run the part (``placement.refusal``), and a host that reaches
 takes the device code the main machine sends with the assignment, over this same link, into its
 settings (never on a command line, never in a log).
 
+**Its computer's gateway** (``gateway_step``): where the plan gives this machine the gateway, the main
+machine sends with the assignment the gateway's pairing (``GATEWAY_FIELDS``: the key's identity and its
+32 bytes, the Spark's addresses it is to answer alone, the code writer's settings, and the owner's API key
+for it where the main machine holds one); the agent checks each field and writes them into this machine's
+settings, owner-only (``gateway.key``, ``code-writer.key``, hbp.json's ``gateway``), and ``./hbp up``
+starts the gateway (``./hbp`` runs it where the plan says). Where the plan puts the gateway on another
+machine and this one holds its key, the agent removes the key and the API key's copy, and ``./hbp up``
+stops it here. The main machine makes a new key whenever the gateway goes to another machine, so the old
+one's stops working. Nothing of it is logged. **The household's models** placed here are fetched like a
+GPU host's (``./hbp fetch --missing``: their model made from its maker's files, checked). **The visitors
+file** (``./hbp visitors`` on the main machine) comes with the world's part and is written into this
+machine's settings, where ``./hbp up`` gives it to the world.
+
 **The link** is the device link's (``brain/distributed/transport.py``): TLS 1.3 with a pre-shared
 key, framed, every body checked by its SHA-256. Its key is the agent's own (32 random bytes, made
 by the owner's ``./hbp agent pair`` on the main machine, ``~/.config/hbp/agents/NAME.key`` there
@@ -75,8 +88,9 @@ IDENTITY = "agent:"
 TO_AGENT = ("assign", "move", "main")
 TO_MAIN = ("hello", "report", "applied", "moved", "noted", "refused")
 #: What this agent can do beyond an assignment and a move (said in its hello): take the main role, follow
-#: the main machine, set a host up it was not set up for.
-CAN = ("handover", "main", "setup")
+#: the main machine, set a host up it was not set up for, take or give up its computer's gateway, take the
+#: world's visitors file.
+CAN = ("handover", "main", "setup", "gateway", "visitors")
 REPORT = 30.0
 #: The largest frame on the link: a piece of a moved volume and its header.
 MAX_BODY = 32 << 20
@@ -96,15 +110,20 @@ def psk_python() -> str:
 
 
 def _private(path: Path, data: bytes) -> Path:
-    """Write ``data`` to ``path``, the owner's alone (0600, its folder 0700), never through a link."""
+    """Write ``data`` to ``path``, the owner's alone (0600, its folder 0700), never through a link, and whole: a
+    new file moved into place, so a reader (``./hbp status``, the console) never finds it half-written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
-    if path.is_symlink():
-        path.unlink()
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.new")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, path)                  # a link at ``path`` is replaced, never followed
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -205,6 +224,53 @@ def check(assignment: Dict[str, object], machine: Dict[str, object], roles_here:
 #: The GPU hosts that reach the life's coordinator with this machine's device code, by part: the setting
 #: of hbp.json that holds it (``gpu.features_join``, ``gpu.teacher_join``).
 JOINED = {"senses": "features", "teacher": "teacher"}
+#: The gateway's pairing as the main machine sends it with the part (``gateway_step``), and nothing else; the
+#: code writer's settings it may carry; the files it is written into (hbp's GATEWAY_KEY, CODE_WRITER_KEY).
+GATEWAY_FIELDS = ("identity", "key", "from", "writer", "writer_key")
+WRITER_FIELDS = {"enabled": bool, "model": str, "requests": int, "input_tokens": int, "output_tokens": int,
+                 "price_in": float, "price_out": float}
+GATEWAY_FILE, WRITER_KEY_FILE = "gateway.key", "code-writer.key"
+#: The largest visitors file the main machine sends with the world's part.
+MAX_VISITORS = 1 << 20
+
+
+def gateway_problem(handoff: object) -> str:
+    """Why a gateway's pairing sent with the part is not one to write ("" when it is): its fields
+    (``GATEWAY_FIELDS``) and nothing else, an identity, a 32-byte key, one to eight home addresses, the code
+    writer's settings of their kinds, an API key of one line."""
+    import ipaddress
+
+    if not isinstance(handoff, dict) or not set(handoff) <= set(GATEWAY_FIELDS):
+        return "a gateway's pairing holds its key, the Spark's addresses and the code writer's settings, nothing else"
+    identity, key = handoff.get("identity"), handoff.get("key")
+    if not isinstance(identity, str) or not 0 < len(identity) <= 64 or not identity.isprintable():
+        return "the gateway key's identity is not one"
+    try:
+        if not isinstance(key, str) or len(bytes.fromhex(key)) != 32:
+            raise ValueError
+    except ValueError:
+        return "the gateway's key is not 32 bytes"
+    addresses = handoff.get("from")
+    if not isinstance(addresses, list) or not 0 < len(addresses) <= 8:
+        return "the gateway answers one to eight of the Spark's addresses"
+    for address in addresses:
+        try:
+            ipaddress.ip_address(str(address))
+        except ValueError:
+            return f"{str(address)[:40]!r} is not an address"
+    writer = handoff.get("writer") or {}
+    if not isinstance(writer, dict) or not set(writer) <= set(WRITER_FIELDS):
+        return "the code writer's settings are its model, its budget and its prices"
+    for name, value in writer.items():
+        kind = WRITER_FIELDS[name]
+        if value is not None and not (isinstance(value, kind) or (kind is float and isinstance(value, int))) or \
+                (isinstance(value, bool) and kind is not bool):
+            return f"the code writer's {name} is not a {kind.__name__}"
+    api = handoff.get("writer_key")
+    if api is not None and (not isinstance(api, str) or not 20 <= len(api) <= 1024 or
+                            any(c.isspace() or not c.isprintable() for c in api)):
+        return "the code writer's API key is not one line"
+    return ""
 
 
 def hosts_of(assignment: Dict[str, object]) -> str:
@@ -265,6 +331,82 @@ class Here:
             _private(file, (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
         return taken
 
+    def gateway_identity(self) -> str:
+        """The identity of the gateway key this machine holds ("" for none)."""
+        try:
+            return str(json.loads((self.home / GATEWAY_FILE).read_text()).get("identity") or "")
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def set_gateway(self, handoff: Dict[str, object]) -> List[str]:
+        """The gateway's pairing (``gateway_problem`` checked it) written into this machine's settings,
+        owner-only: its key (``gateway.key``), the Spark's addresses it answers alone and the code writer's
+        settings (hbp.json's ``gateway``), the owner's API key for it where one was sent. What changed, in
+        words (never a key)."""
+        changed = []
+        key = {"identity": str(handoff["identity"]), "key": str(handoff["key"])}
+        try:
+            held = json.loads((self.home / GATEWAY_FILE).read_text())
+        except (OSError, ValueError):
+            held = {}
+        if {k: held.get(k) for k in key} != key:
+            _private(self.home / GATEWAY_FILE, (json.dumps(key) + "\n").encode())
+            changed.append("its computer's gateway: paired with the main machine (a new key)")
+        cfg = self._settings()
+        gateway = cfg.setdefault("gateway", {})
+        addresses = [str(a) for a in handoff["from"]]
+        writer = {k: v for k, v in dict(handoff.get("writer") or {}).items() if v is not None}
+        before = json.dumps(gateway, sort_keys=True)
+        gateway["from"] = addresses
+        gateway["code_writer"] = {**dict(gateway.get("code_writer") or {}), **writer}
+        if json.dumps(gateway, sort_keys=True) != before:
+            _private(self.home / "hbp.json", (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
+            changed.append(f"its computer's gateway answers {', '.join(addresses)} alone; the code writer's settings "
+                           f"as the main machine keeps them")
+        api = handoff.get("writer_key")
+        if isinstance(api, str):
+            try:
+                same = (self.home / WRITER_KEY_FILE).read_text().strip() == api
+            except OSError:
+                same = False
+            if not same:
+                _private(self.home / WRITER_KEY_FILE, (api + "\n").encode())
+                changed.append("the code writer's API key: its copy from the main machine (owner-only)")
+        return changed
+
+    def drop_gateway(self) -> List[str]:
+        """Its computer's gateway no longer here (the plan put it on another machine): its key and the API
+        key's copy removed, the addresses it answered forgotten. What changed, in words."""
+        gone = [name for name in (GATEWAY_FILE, WRITER_KEY_FILE) if (self.home / name).exists()]
+        for name in gone:
+            (self.home / name).unlink()
+        cfg = self._settings()
+        if (cfg.get("gateway") or {}).get("from"):
+            cfg["gateway"]["from"] = []
+            _private(self.home / "hbp.json", (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
+        return [f"its computer's gateway: stopped here (another machine runs it now); removed {', '.join(gone)}"] \
+            if gone else []
+
+    def visitors_digest(self) -> str:
+        """The SHA-256 of the visitors file in this machine's settings ("" for none)."""
+        try:
+            return hashlib.sha256((self.home / "visitors.json").read_bytes()).hexdigest()
+        except OSError:
+            return ""
+
+    def set_visitors(self, text: str) -> bool:
+        """The world's visitors file as the main machine wrote it (``./hbp visitors``), into this machine's
+        settings, where ``./hbp up`` gives it to the world; whether it changed. JSON of at most
+        ``MAX_VISITORS`` bytes, or ValueError."""
+        data = text.encode("utf-8")
+        if len(data) > MAX_VISITORS or not isinstance(json.loads(text), (dict, list)):
+            raise ValueError("not a visitors file")
+        if self.visitors_digest() == hashlib.sha256(data).hexdigest():
+            return False
+        _private(self.home / "visitors.json", data)
+        os.chmod(self.home / "visitors.json", 0o644)
+        return True
+
     def setup_gpu(self, hosts: Sequence[str]) -> Tuple[int, List[str]]:
         """This machine set up for GPU hosts, where it was not (``./hbp setup gpu --yes --no-build --hosts``:
         its card's plan, as it probes itself; nothing secret on the command line); exit status and lines."""
@@ -315,8 +457,29 @@ def log_line(home: Path, entry: Dict[str, object]) -> None:
         handle.write(json.dumps(dict(entry, t=time.time()), default=str) + "\n")
 
 
+def gateway_step(assignment: Dict[str, object], plan: Dict[str, object], here: Here,
+                 handoff: Optional[Dict[str, object]]) -> Tuple[List[str], List[str], str]:
+    """The gateway's part of an assignment (the module docstring): its pairing written where the plan gives
+    this machine the gateway and the main machine sent it; its key removed where the plan gives it to
+    another. (what changed, what waits, why it was refused: "" when it was not)."""
+    parts = assignment.get("roles") or {}
+    planned = (P.entries(plan).get("gateway") or {}).get("machine")
+    if "gateway" in parts:
+        if handoff:
+            why = gateway_problem(handoff)
+            if why:
+                return [], [], f"the gateway's pairing the main machine sent does not read: {why}"
+            return here.set_gateway(handoff), [], ""
+        if not here.gateway_identity():
+            return [], [f"{P.WORDS['gateway']}: no key from the main machine yet (it sends it with the part)"], ""
+        return [], [], ""
+    if planned and planned != assignment.get("machine") and here.gateway_identity():
+        return here.drop_gateway(), [], ""
+    return [], [], ""
+
+
 def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[str, object], here: Here,
-          join: str = "") -> Dict[str, object]:
+          join: str = "", gateway: Optional[Dict[str, object]] = None, visitors: str = "") -> Dict[str, object]:
     """An assignment, checked (``check``) and only then applied whole: a GPU host this machine was not set up
     for set up (``Here.setup_gpu``) and the device code ``join`` the main machine sent kept for the hosts
     that reach the coordinator and have none (``Here.set_join``); the plan's copy and the card overlay, the
@@ -324,7 +487,8 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
     the console never starts without its model), ``./hbp up``.
     ``{"ok", "problems", "changed", "code", "lines", "waiting"}`` (``waiting``: a host that reaches the life's
     coordinator and has no device code yet, neither kept here nor sent: it does not start until one comes);
-    logged (never the code)."""
+    logged (never the code). ``gateway``: the gateway's pairing the main machine sent (``gateway_step``);
+    ``visitors``: the world's visitors file it sent with the world's part."""
     problems = check(assignment, machine, here.roles())
     if problems or P.check(plan):
         out = {"ok": False, "problems": problems or P.check(plan), "changed": [], "code": None, "lines": []}
@@ -354,10 +518,25 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
             return out
         if taken:
             changed.append(f"its device code for {', '.join(taken)} (from the main machine)")
+    done, held_back, why = gateway_step(assignment, plan, here, gateway)
+    if why:
+        out = {"ok": False, "problems": [why], "changed": changed, "code": None, "lines": []}
+        log_line(here.home, {"step": "refused", "assignment": assignment, "problems": out["problems"]})
+        return out
+    changed += done
+    if visitors and "world" in parts:
+        try:
+            if here.set_visitors(visitors):
+                changed.append("the world's visitors file, as the main machine wrote it")
+        except ValueError:
+            out = {"ok": False, "problems": ["the visitors file the main machine sent does not read"],
+                   "changed": changed, "code": None, "lines": []}
+            log_line(here.home, {"step": "refused", "assignment": assignment, "problems": out["problems"]})
+            return out
     here.keep_plan(plan, str(machine["name"]))
     if "gpu" in here.roles() and here.set_hosts(hosts_of(assignment)):
         changed.append(f"gpu.hosts: {hosts_of(assignment) or 'the plan'}")
-    if "gpu" in here.roles() and not hosts_of(assignment):
+    if ("gpu" in here.roles() and not hosts_of(assignment)) or "people" in parts:
         code, lines = here.fetch()
         if code:
             out = {"ok": False, "problems": [f"the models its parts serve could not be fetched (./hbp fetch --missing "
@@ -368,7 +547,7 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
     code, lines = here.up()
     held = here.joins()
     waiting = [f"{P.WORDS[r]}: no device code here for the life's coordinator yet (the main machine sends it with the "
-               f"part)" for r in parts if r in JOINED and JOINED[r] not in held]
+               f"part)" for r in parts if r in JOINED and JOINED[r] not in held] + held_back
     out = {"ok": code == 0, "problems": [] if code == 0 else [f"./hbp up ended with {code}"], "changed": changed,
            "code": code, "lines": lines, **({"waiting": waiting} if waiting else {})}
     log_line(here.home, {"step": "applied", "assignment": assignment, "ok": out["ok"], "changed": changed, "code": code,
@@ -419,9 +598,12 @@ class Agent:
             except ValueError:
                 return "applied", {"ok": False, "problems": ["not JSON"]}
             join = data.get("join") if isinstance(data.get("join"), str) else ""
+            visitors = data.get("visitors") if isinstance(data.get("visitors"), str) else ""
+            gateway = data.get("gateway") if isinstance(data.get("gateway"), dict) else None
             result = apply(dict(data.get("assignment") or {}), dict(data.get("plan") or {}), self.machine(), self.here,
-                           join=join)
-            return "applied", {"seq": data.get("seq"), **result, "joins": self.here.joins()}
+                           join=join, gateway=gateway, visitors=visitors)
+            return "applied", {"seq": data.get("seq"), **result, "joins": self.here.joins(),
+                               "gateway": self.here.gateway_identity(), "visitors": self.here.visitors_digest()}
         if kind == "move" and self.landing is not None:
             step = str(header.get("step") or "")
             pieces = step in ("receive", "settings_receive")
@@ -460,7 +642,8 @@ class Agent:
         except (OSError, ValueError):
             settings = {}
         return {"machine": self.machine(), "load": self.load(), "can": list(CAN), "joins": self.here.joins(),
-                "address": sender_toward(self.address), "followed": settings.get("followed") or {}}
+                "address": sender_toward(self.address), "followed": settings.get("followed") or {},
+                "gateway": self.here.gateway_identity(), "visitors": self.here.visitors_digest()}
 
     def session(self, connection) -> None:
         """One connection: hello, then frames in, answers and reports out, until it ends (or the main machine
@@ -573,16 +756,21 @@ def main_problem(said: object) -> str:
 class Door:
     """The manager's end of the agents' links: who is connected and what each said (``agents/NAME.json``),
     the plan's assignments sent as it changes (with a machine's device code where a part it is given needs
-    one it does not hold: ``codes``), their answers logged and recorded, a move's or a handover's steps
-    asked of one of them (``ask``), the main machine's new address told (``tell``), and a link closed when
-    its machine's key is gone (removed from the house)."""
+    one it does not hold: ``codes``; the gateway's pairing where it is given the gateway: ``gateway``; the
+    world's visitors file where it is given the world and holds another: ``visitors``), their answers logged
+    and recorded, a move's or a handover's steps asked of one of them (``ask``), the main machine's new
+    address told (``tell``), and a link closed when its machine's key is gone (removed from the house)."""
 
     def __init__(self, home: Path, record: Callable[[str, Dict[str, object]], str], log: Callable[[str], None] = print,
-                 codes: Optional[Callable[[str], str]] = None):
+                 codes: Optional[Callable[[str], str]] = None,
+                 gateway: Optional[Callable[[str], Dict[str, object]]] = None,
+                 visitors: Optional[Callable[[], str]] = None):
         self.home = Path(home)
         self.record = record
         self.log = log
         self.codes = codes
+        self.gateway = gateway
+        self.visitors = visitors
         self.connections: Dict[str, object] = {}
         self.hellos: Dict[str, Dict[str, object]] = {}
         self.sent: Dict[str, str] = {}
@@ -611,13 +799,32 @@ class Door:
         if not plan:
             return None
         body: Dict[str, object] = {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written")}
-        held = (self.hellos.get(name) or {}).get("joins")
+        said = self.hellos.get(name) or {}
+        held = said.get("joins")
         wanted = [JOINED[r] for r in body["assignment"]["roles"] if r in JOINED]
         if self.codes is not None and wanted and isinstance(held, list) and not set(wanted) <= set(held):
             code = self.codes(name)
             if code:
                 body["join"] = code
+        if self.gateway is not None and "gateway" in body["assignment"]["roles"]:
+            handoff = self.gateway(name)
+            if handoff:
+                body["gateway"] = handoff
+        if self.visitors is not None and "world" in body["assignment"]["roles"]:
+            text = self.visitors()
+            if text and hashlib.sha256(text.encode("utf-8")).hexdigest() != said.get("visitors"):
+                body["visitors"] = text
         return body
+
+    @staticmethod
+    def sent_as(body: Dict[str, object]) -> str:
+        """What of an assign frame's body decides whether it is sent again: the assignment, the gateway's
+        pairing's identity and its code writer's settings (never its key), and the visitors file's digest."""
+        gateway = body.get("gateway") or {}
+        return json.dumps({"assignment": body["assignment"], "gateway": [gateway.get("identity"), gateway.get("writer"),
+                                                                          bool(gateway.get("writer_key"))],
+                           "visitors": hashlib.sha256(str(body.get("visitors") or "").encode()).hexdigest()},
+                          sort_keys=True, default=str)
 
     def push(self) -> None:
         """Send each connected agent its part of the plan where it changed since it was last sent."""
@@ -625,7 +832,7 @@ class Door:
             body = self.assignment_for(name)
             if body is None:
                 continue
-            text = json.dumps(body["assignment"], sort_keys=True)
+            text = self.sent_as(body)
             if self.sent.get(name) == text:
                 continue
             try:
@@ -723,6 +930,10 @@ class Door:
                     self._status(name, applied=fields, t=time.time())
                     if isinstance(said.get("joins"), list) and isinstance(self.hellos.get(name), dict):
                         self.hellos[name]["joins"] = said["joins"]        # a code it took: not sent again
+                    if isinstance(self.hellos.get(name), dict):
+                        for key in ("gateway", "visitors"):               # what it holds now
+                            if isinstance(said.get(key), str):
+                                self.hellos[name][key] = said[key]
                     why = self.record("applied", {"machine": name, **fields})
                     self.log(f"[console] {name} {'applied' if fields.get('ok') else 'refused'} its part of the plan"
                              + ("" if not why else f" (not in the record: {why})"))
@@ -775,10 +986,14 @@ class Door:
         def watch():
             seen = None
             while not self.stopping.wait(2.0):
-                try:
-                    stamp = P.path(self.home).stat().st_mtime
-                except OSError:
-                    stamp = seen
+                # The plan, the owner's settings (the code writer's) and the visitors file: a change sends again.
+                stamps = []
+                for path in (P.path(self.home), self.home / "hbp.json", self.home / "visitors.json"):
+                    try:
+                        stamps.append(path.stat().st_mtime)
+                    except OSError:
+                        stamps.append(None)
+                stamp = tuple(stamps)
                 if stamp != seen:
                     seen = stamp
                     self.push()          # first: a machine being removed is sent the empty part it is left with

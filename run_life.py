@@ -313,6 +313,7 @@ def live(args, cfg, device, research=None) -> int:
         app = create_app(session=living.session, mode="live", mind=living.mind,
                          checkpoint=args.checkpoint, research=living.research, page_token=page_token(root),
                          learn_every=args.learn_every)     # the page's turns train it as the world's do
+        live_in_world.life_routes(app, living)               # its typed lines, on its page (the page token)
         print(f"The owner's page token: {Path(root) / PAGE_TOKEN_NAME} (readable only by you)")
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 

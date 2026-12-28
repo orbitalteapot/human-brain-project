@@ -57,7 +57,9 @@ def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
     assert set(A.ACTIONS) == {"place", "move", "place_auto", "fit_apply", "grow", "trip_out", "trip_home",
                               "backup_now", "changes_approve", "changes_undo", "add_machine", "night_teacher",
                               "main", "remove_machine", "restore", "start", "backup_folder_now", "backup_nightly",
-                              "backup_folder"}
+                              "backup_folder", "resume", "enrol", "participant_add", "participant_consent",
+                              "participant_handover", "participant_withdraw", "visitors", "fit_measure",
+                              "world_settings", "code_writer", "anchors", "life_embodied", "update", "stop"}
     assert A.command("night_teacher", {"machine": "xeon", "card": 1})[2] == ["place", "night-teacher", "xeon:1", "--yes"]
     assert A.command("night_teacher", {"machine": "off"})[2] == ["place", "night-teacher", "off", "--yes"]
     for name in ("up", "down", "compose", "as-life", "owner", "rm -rf /", "", None, 7, ["place"]):
@@ -129,7 +131,9 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
     with pytest.raises(A.Refused, match="expired"):
         waiting.take(late.id, "c-1")
     assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "move", "trip_out", "trip_home", "changes_approve",
-                                                   "changes_undo", "main", "remove_machine", "restore"}
+                                                   "changes_undo", "main", "remove_machine", "restore", "resume",
+                                                   "enrol", "participant_add", "participant_consent",
+                                                   "participant_withdraw", "code_writer", "update", "stop"}
     assert waiting.add("move", {"role": "brain", "machine": "laptop", "card": 0}).public()["command"] == \
         "./hbp move brain laptop:0 --yes"
     with pytest.raises(A.Refused):
@@ -627,3 +631,182 @@ def test_pairing_from_the_page_shows_one_line_and_the_machine_then_joins(monkeyp
     assert 'now.action === "add_machine" && now.ok) joinDialog(now)' in page
     assert "function joinDialog(job)" in page and 'document.execCommand("copy")' in page
     assert 'm.agent.connected' in page.split("function joinDialog(job)")[1].split("function copyText")[0]
+
+
+# ------------------------------------------------------------------ what the owner did only at a terminal
+def _wav(seconds: float, rate: int = 16000) -> bytes:
+    """A mono 16-bit WAV of ``seconds`` of quiet."""
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"\0\0" * int(seconds * rate))
+    return out.getvalue()
+
+
+def _png(width: int, height: int) -> bytes:
+    """A PNG's signature and header (what the upload reads), and an empty image."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(b"\0" * height)) + chunk(b"IEND", b""))
+
+
+def _jpeg(width: int, height: int) -> bytes:
+    """A JPEG's start, a comment and a baseline frame header (what the upload reads)."""
+    import struct
+
+    return (b"\xff\xd8" + b"\xff\xfe" + struct.pack(">H", 6) + b"hbp!" + b"\xff\xc0" +
+            struct.pack(">HBHH", 11, 8, height, width) + b"\x01\x01\x11\x00" + b"\xff\xd9")
+
+
+def test_what_the_owner_did_only_at_a_terminal_is_an_action_checked_word_by_word():
+    """./hbp resume, enrol, participants, fit --measure, setup world (library, person-runner), the code writer's
+    settings, update, down (stop), visitors, the anchors and the embodied measures: each an allow-listed action,
+    every argument checked, the ones that cost something confirmed with a typed word."""
+    resume = A.command("resume", {"reason": "The welfare review found it calm for two days."})
+    assert resume[2] == ["resume", "--reason=The welfare review found it calm for two days.", "--who=owner (console)"]
+    assert A.ACTIONS["resume"].typed(resume[1]) == "resume research"
+    for reason in ("", "too short", "-oProxy=evil and more words", "a bell\x07 rings in it", "x" * 301):
+        with pytest.raises(A.Refused):
+            A.command("resume", {"reason": reason})
+    assert A.command("resume", {"reason": "two\nlines,   made one"})[1]["reason"] == "two lines, made one"
+    assert A.command("participant_add", {"name": "Kari Nilsen", "role": "researcher", "consent_version": "2",
+                                         "recorded": ["words", "voice"]})[2] == \
+        ["participants", "add", "Kari Nilsen", "--role", "researcher", "--consent-version", "2", "--recorded=words,voice"]
+    assert A.ACTIONS["participant_add"].typed({"name": "Kari Nilsen"}) == "Kari Nilsen"
+    assert A.command("participant_handover", {"who": "R01"})[2] == ["participants", "handover", "R01", "~/hbp-handover"]
+    assert A.command("participant_withdraw", {"who": "R01"})[2] == ["participants", "withdraw", "R01", "--yes"]
+    assert A.command("fit_measure", {})[2] == ["fit", "--measure"]
+    assert A.command("world_settings", {"library": "/srv/media", "people": "on"})[2] == \
+        ["setup", "world", "--yes", "--no-build", "--library=/srv/media", "--people"]
+    assert A.command("world_settings", {"no_library": True})[2][-1] == "--library="
+    assert A.command("code_writer", {"on": True, "model": "test-model", "requests": 4})[2] == \
+        ["code-writer", "--on", "--model", "test-model", "--requests", "4"]
+    assert A.ACTIONS["code_writer"].typed({"on": True, "model": "test-model"}) == "test-model"
+    assert A.ACTIONS["code_writer"].typed({"off": True}) == ""
+    assert "key_file" not in A.ACTIONS["code_writer"].args            # the API key: a terminal step, never the page
+    assert A.command("code_writer", {"home": "off"})[2] == ["code-writer", "--no-home"]
+    assert A.command("anchors", {"host": "nas.lan:2222"})[2] == ["setup", "spark", "--yes", "--no-build", "--anchors",
+                                                                "nas.lan:2222"]
+    assert A.command("update", {})[2] == ["update"] and A.ACTIONS["update"].typed({}) == "update"
+    assert A.command("stop", {})[2] == ["down"] and A.ACTIONS["stop"].typed({}) == "stop everything"
+    assert A.command("visitors", {})[2] == ["visitors"] and A.command("life_embodied", {})[2] == ["life", "embodied"]
+    refused = [("world_settings", {}), ("world_settings", {"library": "relative/path"}),
+               ("world_settings", {"library": "/srv/../etc"}), ("world_settings", {"library": "/a", "no_library": True}),
+               ("world_settings", {"people": "maybe"}), ("code_writer", {}), ("code_writer", {"on": True, "off": True}),
+               ("code_writer", {"model": "a model; rm"}), ("code_writer", {"requests": 500}),
+               ("code_writer", {"key_file": "/home/me/key"}), ("anchors", {"host": "-oProxyCommand=x"}),
+               ("participant_add", {"name": "Kari", "role": "owner", "consent_version": "2"}),
+               ("participant_add", {"name": "Kari", "role": "guest", "consent_version": "v2"}),
+               ("participant_add", {"name": "Kari", "role": "guest", "consent_version": "2", "recorded": ["mind"]}),
+               ("participant_withdraw", {"who": "--all"}), ("participant_handover", {"who": "../R01"}),
+               ("enrol", {}), ("enrol", {"voice": "/home/me/me.wav"}), ("enrol", {"role": "guest", "voice": "0" * 32}),
+               ("update", {"dirty": True}), ("stop", {"volumes": True})]
+    for name, given in refused:
+        with pytest.raises(A.Refused):
+            A.command(name, given)
+
+
+def test_an_enrolment_takes_its_files_uploaded_checked_and_kept_owner_only(tmp_path):
+    """A voice and a face for ./hbp enrol come as uploads: each checked as what it says it is (a WAV of 5-60 s,
+    a JPEG's or a PNG's header and size), size-limited, kept 0600 in a 0700 folder under an id; the action names
+    the id alone, and its command gets the manager's own path; an expired or unknown id is refused."""
+    now = [time.time()]
+    uploads = A.Uploads(tmp_path / "uploads", clock=lambda: now[0])
+    voice = uploads.add("voice", "audio/wav", _wav(12.0))
+    assert voice["seconds"] == 12.0 and voice["rate"] == 16000 and A.UPLOAD_ID.match(voice["id"])
+    face = uploads.add("face", "image/png", _png(128, 160))
+    assert (face["width"], face["height"], face["format"]) == (128, 160, "png")
+    photo = uploads.add("face", "image/jpeg", _jpeg(640, 480))
+    assert (photo["width"], photo["height"], photo["format"]) == (640, 480, "jpeg")
+    assert stat.S_IMODE((tmp_path / "uploads").stat().st_mode) == 0o700
+    assert all(stat.S_IMODE(f.stat().st_mode) == 0o600 for f in (tmp_path / "uploads").iterdir())
+    for kind, kinds, data, why in [("voice", "audio/wav", _wav(2.0), "5"), ("voice", "audio/wav", _wav(90.0), "60"),
+                                   ("voice", "image/png", _wav(12.0), "send"), ("voice", "audio/wav", _png(64, 64), "WAV"),
+                                   ("face", "image/png", _png(8, 8), "pixels"), ("face", "image/jpeg", b"\xff\xd8\xff",
+                                                                                 "frame"),
+                                   ("face", "image/png", b"<svg/>" * 10, "JPEG or a PNG"), ("face", "image/gif", b"GIF89a", "send"),
+                                   ("mind", "text/plain", b"x", "only"), ("face", "image/png", b"", "at most")]:
+        with pytest.raises(A.Refused, match=why):
+            uploads.add(kind, kinds, data)
+    waiting = A.Proposals(uploads=uploads)
+    proposal = waiting.add("enrol", {"voice": voice["id"], "face": face["id"]})
+    assert proposal.args == {"voice": voice["id"], "face": face["id"], "name": None, "role": None}
+    assert proposal.words == ["enrol", "--voice", str(tmp_path / "uploads" / f"{voice['id']}.wav"), "--face",
+                              str(tmp_path / "uploads" / f"{face['id']}.png"), "--role", "owner"]
+    assert proposal.typed == "enrol"
+    with pytest.raises(A.Refused, match="no such upload"):
+        waiting.add("enrol", {"voice": face["id"]})                          # a photo is not a voice
+    with pytest.raises(A.Refused, match="no such upload"):
+        waiting.add("enrol", {"voice": "f" * 32})
+    with pytest.raises(A.Refused, match="takes no files"):
+        A.command("enrol", {"voice": voice["id"]})
+    now[0] += A.UPLOAD_SECONDS + 1
+    with pytest.raises(A.Refused, match="expired"):
+        waiting.add("enrol", {"voice": voice["id"]})
+    uploads.sweep()
+    assert not list((tmp_path / "uploads").iterdir())
+
+
+def test_the_manager_takes_an_upload_and_forgets_it_once_its_action_ran(served):
+    """POST /api/upload?kind=voice|face, with the console token: the file's own type, its size limited; the
+    enrolment that names it runs ./hbp enrol with its path, and the file is gone after."""
+    port, manager, backend, tmp_path = served
+
+    def send(kind, data, content):
+        return _ask(port, "POST", f"/api/upload?kind={kind}", raw=data, headers={"Content-Type": content})
+
+    code, said, _ = _ask(port, "POST", "/api/upload?kind=voice", raw=_wav(12.0), token="",
+                         headers={"Content-Type": "audio/wav"})
+    assert code == 401
+    code, voice, _ = send("voice", _wav(12.0), "audio/wav")
+    assert code == 200 and voice["seconds"] == 12.0
+    code, said, _ = send("voice", _png(64, 64), "audio/wav")
+    assert code == 400 and "WAV" in said["error"]
+    code, said, _ = _ask(port, "POST", "/api/upload?kind=voice", raw=b"\0" * 64,       # it says more than may come
+                         headers={"Content-Type": "audio/wav", "Content-Length": str(M.MAX_UPLOAD + 1)})
+    assert code == 413
+    code, proposal, _ = _ask(port, "POST", "/api/propose", {"action": "enrol", "args": {"voice": voice["id"]}})
+    assert code == 200 and proposal["command"].startswith("./hbp enrol --voice ") and voice["id"] in proposal["command"]
+    code, job, _ = _ask(port, "POST", "/api/confirm", {"id": proposal["id"], "typed": "enrol"})
+    for _ in range(200):
+        if manager.job.ended and len(backend.recorded) >= 2:
+            break
+        time.sleep(0.02)
+    assert backend.ran[-1][:2] == ["enrol", "--voice"]
+    assert not (tmp_path / "console" / "uploads" / f"{voice['id']}.wav").exists()
+    steps = [line["step"] for line in manager.log.last()]
+    assert "uploaded" in steps and "refused" in steps
+
+
+def test_the_world_and_the_anchors_are_set_only_on_the_machine_that_holds_them(tmp_path):
+    """The world's library and person-runner are this machine's setting only where the world runs here (else
+    ./hbp setup world would give it the role); the anchors are the main machine's."""
+    backend = Fake()
+    manager = M.Manager(backend, TOKEN, A.Log(tmp_path))
+    assert manager.propose({"action": "world_settings", "args": {"people": "on"}})["action"] == "world_settings"
+    backend.data["status"]["this"]["roles"] = ["spark"]
+    backend.forget()
+    with pytest.raises(A.Refused, match="world PC"):
+        manager.propose({"action": "world_settings", "args": {"people": "on"}})
+    assert manager.propose({"action": "anchors", "args": {"host": "nas.lan"}})["typed"] == ""
+    backend.data["status"]["this"]["roles"] = ["world"]
+    with pytest.raises(A.Refused, match="main machine"):
+        manager.propose({"action": "anchors", "args": {"host": "nas.lan"}})
+
+
+def test_every_action_has_a_control_on_the_page():
+    """Nothing the console may do is reachable only through its API: every allow-listed action is asked for by
+    a control of the page (its Nights' teacher by night among them, which handover.py tells the owner to use)."""
+    script = (STATIC / "console.js").read_text()
+    asked = {name for pair in re.findall(r'act\((?:\w+ \? "(\w+)" : )?"(\w+)"', script) for name in pair if name}
+    assert set(A.ACTIONS) <= asked, sorted(set(A.ACTIONS) - asked)
+    assert "/api/upload?kind=" in script                          # the files an enrolment takes

@@ -194,11 +194,13 @@ def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_ne
     assert [f.name for f in hbp.compose_files(cfg)][-2:] == ["compose.all.yaml", "compose.selfchange.yaml"]
     # The gate container comes with the gate's sandbox (it runs the gate's contained work where the
     # life's own sandbox does not hold).
-    # Its computer's gateway stays beside the life on one machine (its socket, no port, no relay).
-    assert hbp.role_profiles(cfg) == ["spark", "gate", "gateway", "world", "gpu"]
+    # Its computer's gateway stays beside the life on one machine (its socket, no port, no relay); the
+    # household acting on their own (the person-runner) is on where the world runs beside the life.
+    assert hbp.role_profiles(cfg) == ["spark", "gate", "gateway", "world", "people", "gpu"]
     assert hbp.gateway_mode(cfg) == "local" and "compose.gateway.yaml" not in [f.name for f in hbp.compose_files(cfg)]
     assert ":47480" not in conf
     cfg["spark"]["self_change_sandbox"] = False
+    cfg["world"]["people"] = False                                     # the owner's --no-people
     assert hbp.role_profiles(cfg) == ["spark", "gateway", "world", "gpu"]
 
 

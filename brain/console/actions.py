@@ -9,7 +9,10 @@ produce: anything else is refused, saying why (``Refused``).
 
 Each action needs two steps from the page: ``propose`` (checked, its command and what it will
 do shown, a confirmation id given) and ``confirm`` (that id, and for the actions that cannot be
-taken back without a cost, ``typed``: the word the page asks the owner to type). Every step is
+taken back without a cost, ``typed``: the word the page asks the owner to type). A file an action
+takes (``enrol``: a recording of a voice, a photo of a face) is uploaded first (``Uploads``: checked
+as what it says it is, size-limited, kept owner-only in the console's folder under an id), and the
+action names it by that id alone: the command gets the manager's own path for it. Every step is
 written to the console's log (``Log``: ``HBP_HOME/console/actions.jsonl``, owner-only, one JSON
 line each, never rewritten), and the decision and its outcome to the research record as the
 owner's (``brain/console/record.py``, through ``./hbp owner``, as ``./hbp resume`` and ``./hbp
@@ -49,6 +52,21 @@ FOLDER = re.compile(r"^(?!.*\.\.)/[A-Za-z0-9._/-]{1,200}$")
 #: A full backup's name in that folder (``./hbp backup --list``), and a night of the nightly backup.
 FULL_BACKUP = re.compile(r"^hbp-\d{4}-\d{2}-\d{2}(-\d{6})?$")
 NIGHT = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$")
+#: Words the owner types (a welfare pause's reason): one line of printable text, not an option.
+TEXT = re.compile(r"^(?!-)[^\x00-\x1f\x7f]{10,300}$")
+#: A person's name as the world knows them (a visitor's --name), and a participant's pseudonym or name.
+PERSON = re.compile(r"^[A-Za-z][A-Za-z .'-]{0,39}$")
+WHO = re.compile(r"^[A-Za-z][A-Za-z0-9 .'-]{0,39}$")
+#: The version of the consent text they read (docs/research/consent.md).
+CONSENT = re.compile(r"^\d{1,3}$")
+#: A model's name as the code writer takes it (hbp's WRITER_MODEL).
+MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,79}$")
+#: The anchors' machine, as ./hbp setup spark --anchors takes it: [USER@]HOST[:PORT].
+ANCHORS = re.compile(r"^([a-z_][a-z0-9_-]{0,31}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:\d{1,5})?$")
+#: An uploaded file's id (``Uploads``).
+UPLOAD_ID = re.compile(r"^[0-9a-f]{32}$")
+#: What a participant agreed may be recorded (brain/research/participants.py RECORDED).
+RECORDED = ("words", "voice", "face", "movement")
 
 
 class Refused(ValueError):
@@ -70,7 +88,8 @@ class Arg:
     high: float = 0.0
 
     def check(self, name: str, value):
-        """``value`` as this argument takes it, or ``Refused`` saying why."""
+        """``value`` as this argument takes it, or ``Refused`` saying why. ``text``: one line the owner typed
+        (``pattern``); ``upload``: the id of a file uploaded first (``Uploads``), of the kind in ``choices``."""
         if value is None or value == "":
             if self.required:
                 raise Refused(f"{name}: {self.words} is needed")
@@ -101,6 +120,15 @@ class Arg:
         if self.kind == "name":
             if not self.pattern.match(value):
                 raise Refused(f"{name}: {self.words} ({self.pattern.pattern})")
+            return value
+        if self.kind == "text":
+            value = " ".join(value.split())
+            if not self.pattern.match(value):
+                raise Refused(f"{name}: {self.words} (one line, 10 to 300 characters, not beginning with -)")
+            return value
+        if self.kind == "upload":
+            if not UPLOAD_ID.match(value):
+                raise Refused(f"{name}: {self.words}: upload it first")
             return value
         raise Refused(f"{name}: not an argument this action takes")
 
@@ -202,6 +230,54 @@ def _backup_nightly(args: Dict[str, object]) -> List[str]:
                                                          "--yes"]
 
 
+def _enrol(args: Dict[str, object]) -> List[str]:
+    """``./hbp enrol [--voice WAV] [--face PHOTO] [--name NAME] --role R``: a voice and a face into the life's people
+    memory (the owner's by default), from files uploaded first (their paths the manager's own)."""
+    if not args.get("voice") and not args.get("face"):
+        raise Refused("a recording of the voice (voice), a photo of the face (face), or both")
+    if args.get("role") not in (None, "owner") and not args.get("name"):
+        raise Refused("whose: a researcher's or a guest's name (name)")
+    return ["enrol", *(["--voice", str(args["voice"])] if args.get("voice") else []),
+            *(["--face", str(args["face"])] if args.get("face") else []),
+            *(["--name", str(args["name"])] if args.get("name") else []), "--role", str(args.get("role") or "owner")]
+
+
+def _participant_add(args: Dict[str, object]) -> List[str]:
+    """``./hbp participants add NAME --role R --consent-version V [--recorded=A,B]``: a researcher or a guest
+    registered, under the consent they read."""
+    return ["participants", "add", str(args["name"]), "--role", str(args["role"]), "--consent-version",
+            str(args["consent_version"]), *([f"--recorded={','.join(args['recorded'])}"] if args.get("recorded") else [])]
+
+
+def _world(args: Dict[str, object]) -> List[str]:
+    """``./hbp setup world --yes --no-build [--library=FOLDER | --library=] [--people | --no-people]``: the world's
+    library and its person-runner, set (applied by Start: ./hbp up)."""
+    if args.get("library") and args.get("no_library"):
+        raise Refused("a library folder (library), or none (no_library): one of them")
+    if not (args.get("library") or args.get("no_library") or args.get("people")):
+        raise Refused("what to set: the library (library or no_library), the person-runner (people), or both")
+    return ["setup", "world", "--yes", "--no-build",
+            *([f"--library={args['library']}"] if args.get("library") else ["--library="] if args.get("no_library") else []),
+            *({"on": ["--people"], "off": ["--no-people"]}.get(str(args.get("people") or ""), []))]
+
+
+def _code_writer(args: Dict[str, object]) -> List[str]:
+    """``./hbp code-writer [--on --model M | --off] [--requests N] [--input-tokens N] [--output-tokens N]
+    [--home | --no-home]``: who writes its code changes at night (never the API key: that is the terminal's)."""
+    if args.get("on") and args.get("off"):
+        raise Refused("on or off, not both")
+    words = ["code-writer", *(["--on"] if args.get("on") else []), *(["--off"] if args.get("off") else [])]
+    if args.get("model"):
+        words += ["--model", str(args["model"])]
+    for name in ("requests", "input_tokens", "output_tokens"):
+        if args.get(name):
+            words += [f"--{name.replace('_', '-')}", str(args[name])]
+    words += {"on": ["--home"], "off": ["--no-home"]}.get(str(args.get("home") or ""), [])
+    if len(words) == 1:
+        raise Refused("what to change: on or off, its model, its budget, or its home advisor")
+    return words
+
+
 #: ``./hbp add``'s roles for a machine (hbp's MACHINE_ROLES) and the card plans it knows
 #: (``brain/machines.py`` GPU_PCS).
 ADD_ROLES = ("encoders", "teacher", "asr", "people", "aux", "gateway", "core")
@@ -282,17 +358,87 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
            {"folder": Arg("name", "an absolute folder: a disk of yours, a NAS mounted on the main machine",
                           required=True, pattern=FOLDER)},
            lambda a: ["backup", "--set-folder", str(a["folder"])]),
+    Action("resume", "lift the welfare pause: research may begin again (./hbp resume); your reason is kept in the "
+                     "record",
+           {"reason": Arg("text", "why it may begin again, in your words", required=True, pattern=TEXT)},
+           lambda a: ["resume", f"--reason={a['reason']}", "--who=owner (console)"], typed=lambda a: "resume research"),
+    Action("enrol", "a voice and a face into the life's people memory, yours by default (./hbp enrol): the life "
+                    "pauses while it is done",
+           {"voice": Arg("upload", "a recording of 10-30 s of the person speaking (WAV)", choices=("voice",)),
+            "face": Arg("upload", "a photo of the person's face (JPEG or PNG)", choices=("face",)),
+            "name": Arg("name", "whose (default: yours)", pattern=PERSON),
+            "role": Arg("choice", "who they are", choices=("owner", "researcher", "guest"))},
+           _enrol, typed=lambda a: "enrol", long=True),
+    Action("participant_add", "register a researcher or a guest, under the consent they read (./hbp participants add)",
+           {"name": Arg("name", "their name as the world knows them", required=True, pattern=PERSON),
+            "role": Arg("choice", "researcher or guest", required=True, choices=("researcher", "guest")),
+            "consent_version": Arg("name", "the version of the consent text they read and signed", required=True,
+                                   pattern=CONSENT),
+            "recorded": Arg("choices", "what they agreed may be recorded", choices=RECORDED)},
+           _participant_add, typed=lambda a: str(a["name"])),
+    Action("participant_consent", "they read the consent text as it is now and agreed again (./hbp participants consent)",
+           {"who": Arg("name", "their name or pseudonym", required=True, pattern=WHO),
+            "consent_version": Arg("name", "the version they read", required=True, pattern=CONSENT)},
+           lambda a: ["participants", "consent", str(a["who"]), "--consent-version", str(a["consent_version"])],
+           typed=lambda a: str(a["who"])),
+    Action("participant_handover", "a researcher's two files (their join token, the research token) into ~/hbp-handover "
+                                   "on the main machine, owner-only, to give them (./hbp participants handover)",
+           {"who": Arg("name", "their pseudonym (R01)", required=True, pattern=WHO)},
+           lambda a: ["participants", "handover", str(a["who"]), "~/hbp-handover"]),
+    Action("participant_withdraw", "forget a person everywhere: the record, its memory, its nights' corpora "
+                                   "(./hbp participants withdraw); the life must be stopped first (Stop)",
+           {"who": Arg("name", "their name or pseudonym", required=True, pattern=WHO)},
+           lambda a: ["participants", "withdraw", str(a["who"]), "--yes"], typed=lambda a: str(a["who"]), long=True,
+           takes_back="Nothing brings them back: a backup made before still holds them (its restore says so)."),
+    Action("visitors", "the world's visitors file written again from the registry, and given to the world, here or on "
+                       "the world PC through its agent (./hbp visitors)", {}, lambda a: ["visitors"]),
+    Action("fit_measure", "time the brain here on each path, with random weights (./hbp fit --measure): the life must "
+                          "be stopped first (Stop); an hour or so", {}, lambda a: ["fit", "--measure"], long=True),
+    Action("world_settings", "the world's library and its person-runner (./hbp setup world); Start applies them",
+           {"library": Arg("name", "your library folder on this machine (films, books, music)", pattern=FOLDER),
+            "no_library": Arg("flag", "no library"),
+            "people": Arg("choice", "the household acting on their own (the person-runner)", choices=("on", "off"))},
+           _world),
+    Action("code_writer", "who writes its code changes at night: the code writer on or off, its model and budget, "
+                          "its home advisor (./hbp code-writer); your API key stays a terminal step",
+           {"on": Arg("flag", "on"), "off": Arg("flag", "off"),
+            "model": Arg("name", "the Claude model you chose", pattern=MODEL_NAME),
+            "requests": Arg("int", "requests a night", low=1, high=50),
+            "input_tokens": Arg("int", "input tokens a night", low=1000, high=5_000_000),
+            "output_tokens": Arg("int", "output tokens a night", low=1000, high=1_000_000),
+            "home": Arg("choice", "its home advisor where the code writer is not there", choices=("on", "off"))},
+           _code_writer, typed=lambda a: str(a.get("model") or "on") if a.get("on") else "", long=True,
+           takes_back="Off again: Off here. Where who writes changes, the life starts again (a save first, about two "
+                      "minutes)."),
+    Action("anchors", "the anchors' machine, which keeps the record's daily fingerprint (./hbp setup spark --anchors); "
+                      "then its key is let in there, and Start applies it",
+           {"host": Arg("name", "the machine, [USER@]HOST[:PORT]", required=True, pattern=ANCHORS)},
+           lambda a: ["setup", "spark", "--yes", "--no-build", "--anchors", str(a["host"])]),
+    Action("life_embodied", "the embodied self-awareness measures in held-out rooms, recorded (./hbp life embodied)",
+           {}, lambda a: ["life", "embodied"], long=True),
+    Action("update", "your new commit into the images and the life's own clone (./hbp update): everything here starts "
+                     "again on it", {}, lambda a: ["update"], typed=lambda a: "update", long=True),
+    Action("stop", "stop everything this machine runs (./hbp down): the life saves and stops; its volumes are kept",
+           {}, lambda a: ["down"], typed=lambda a: "stop everything", long=True,
+           takes_back="Start (./hbp up) starts everything again, the life where it stopped."),
 )}
 
 
-def command(name: str, given: object) -> Tuple[Action, Dict[str, object], List[str]]:
+def command(name: str, given: object, uploads: Optional["Uploads"] = None) -> Tuple[Action, Dict[str, object], List[str]]:
     """The action called ``name``, its arguments as checked, and the ``./hbp`` words they make;
-    ``Refused`` for any other name or argument."""
+    ``Refused`` for any other name or argument. An uploaded file is named by its id; the words get the
+    manager's own path for it (``uploads``), which must hold it, of the kind the argument takes."""
     if not isinstance(name, str) or name not in ACTIONS:
         raise Refused(f"the console does not do {str(name)[:40]!r}: only " + ", ".join(ACTIONS))
     action = ACTIONS[name]
     args = action.check(given if given is not None else {})
-    return action, args, action.build(args)
+    built = dict(args)
+    for key, arg in action.args.items():
+        if arg.kind == "upload" and args.get(key):
+            if uploads is None:
+                raise Refused(f"{key}: this console takes no files")
+            built[key] = str(uploads.path(str(args[key]), arg.choices[0]))
+    return action, args, action.build(built)
 
 
 def describe() -> List[Dict[str, object]]:
@@ -329,14 +475,15 @@ class Proposals:
     """The proposals waiting for a confirmation, each used once (``take``), forgotten after
     ``CONFIRM_SECONDS``."""
 
-    def __init__(self, clock: Callable[[], float] = time.time):
+    def __init__(self, clock: Callable[[], float] = time.time, uploads: Optional["Uploads"] = None):
         self._waiting: Dict[str, Proposal] = {}
         self._lock = threading.Lock()
         self.clock = clock
+        self.uploads = uploads
 
     def add(self, name: str, given: object, preview: Optional[Dict[str, object]] = None) -> Proposal:
         """Check ``name`` and ``given`` (``command``) and keep the proposal; ``Refused`` otherwise."""
-        action, args, words = command(name, given)
+        action, args, words = command(name, given, self.uploads)
         proposal = Proposal(secrets.token_hex(16), name, args, words, action.typed(args) if action.typed else "",
                             self.clock() + CONFIRM_SECONDS, preview or {})
         with self._lock:
@@ -395,6 +542,139 @@ class Log:
             except ValueError:
                 continue
         return out
+
+
+# ------------------------------------------------------------------ files an action takes
+#: What may be uploaded: each kind's content types and its largest size, in bytes.
+UPLOAD_KINDS: Dict[str, Tuple[Tuple[str, ...], int]] = {
+    "voice": (("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"), 16 << 20),
+    "face": (("image/jpeg", "image/png"), 8 << 20)}
+#: How long an upload is kept for the action that names it, in seconds.
+UPLOAD_SECONDS = 3600.0
+#: A recording's length, in seconds (an enrolment wants 10-30), and a photo's sides, in pixels.
+VOICE_SECONDS = (5.0, 60.0)
+PHOTO_PIXELS = (32, 12000)
+
+
+def wav_facts(data: bytes) -> Dict[str, object]:
+    """A WAV recording's rate, channels, sample width and length, as the enrolment reads it (PCM through
+    Python's ``wave``); ``Refused`` for anything else, or a length outside ``VOICE_SECONDS``."""
+    import io
+    import wave
+
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise Refused("voice: not a WAV recording (RIFF/WAVE)")
+    try:
+        with wave.open(io.BytesIO(data), "rb") as handle:
+            rate, channels, width, frames = (handle.getframerate(), handle.getnchannels(), handle.getsampwidth(),
+                                             handle.getnframes())
+    except (wave.Error, EOFError, ValueError) as error:
+        raise Refused(f"voice: the WAV does not read ({error}): PCM, 8, 16 or 32 bits") from None
+    if width not in (1, 2, 4) or channels not in (1, 2) or not 8000 <= rate <= 96000:
+        raise Refused("voice: PCM of 8, 16 or 32 bits, one or two channels, 8 to 96 kHz")
+    seconds = frames / float(rate)
+    if not VOICE_SECONDS[0] <= seconds <= VOICE_SECONDS[1]:
+        raise Refused(f"voice: {seconds:.1f} s; 10 to 30 s of the person speaking (at least {VOICE_SECONDS[0]:g}, at "
+                      f"most {VOICE_SECONDS[1]:g})")
+    return {"seconds": round(seconds, 1), "rate": rate, "channels": channels, "bits": 8 * width}
+
+
+def image_facts(data: bytes) -> Dict[str, object]:
+    """A photo's format and size in pixels, read from its header (a JPEG's frame, a PNG's IHDR); ``Refused`` for
+    anything else, or sides outside ``PHOTO_PIXELS``."""
+    import struct
+
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        kind, (width, height) = "png", struct.unpack(">II", data[16:24])
+    elif data[:3] == b"\xff\xd8\xff":
+        kind, width, height, at = "jpeg", 0, 0, 2
+        while at + 9 < len(data):
+            if data[at] != 0xFF:
+                raise Refused("face: the JPEG does not read")
+            marker, size = data[at + 1], struct.unpack(">H", data[at + 2:at + 4])[0]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                height, width = struct.unpack(">HH", data[at + 5:at + 9])
+                break
+            at += 2 + size
+        if not width:
+            raise Refused("face: the JPEG has no frame")
+    else:
+        raise Refused("face: not a JPEG or a PNG photo")
+    if not all(PHOTO_PIXELS[0] <= side <= PHOTO_PIXELS[1] for side in (width, height)):
+        raise Refused(f"face: {width}x{height} pixels; a photo of {PHOTO_PIXELS[0]} to {PHOTO_PIXELS[1]} a side")
+    return {"format": kind, "width": width, "height": height}
+
+
+class Uploads:
+    """The files actions take, uploaded first: each checked as what it says it is (``wav_facts``,
+    ``image_facts``) and within its size (``UPLOAD_KINDS``), kept owner-only in ``folder`` (0700, each 0600) under
+    a random id for ``UPLOAD_SECONDS``, then removed; an action names one by its id (``path``)."""
+
+    SUFFIX = {"voice": ".wav", "jpeg": ".jpg", "png": ".png"}
+
+    def __init__(self, folder: Path, clock: Callable[[], float] = time.time):
+        self.folder = Path(folder)
+        self.clock = clock
+        self._lock = threading.Lock()
+
+    def add(self, kind: str, content_type: str, data: bytes) -> Dict[str, object]:
+        """One file of ``kind``, checked and kept; what it is (its id, kind, size and facts), or ``Refused``."""
+        if kind not in UPLOAD_KINDS:
+            raise Refused(f"a file of {str(kind)[:20]!r}: only {', '.join(UPLOAD_KINDS)}")
+        types, largest = UPLOAD_KINDS[kind]
+        if str(content_type or "").split(";")[0].strip().lower() not in types:
+            raise Refused(f"{kind}: send {' or '.join(types)}")
+        if not data or len(data) > largest:
+            raise Refused(f"{kind}: a file of at most {largest >> 20} MB")
+        facts = wav_facts(data) if kind == "voice" else image_facts(data)
+        ident = secrets.token_hex(16)
+        name = ident + self.SUFFIX["voice" if kind == "voice" else str(facts["format"])]
+        with self._lock:
+            self.sweep()
+            self.folder.mkdir(parents=True, exist_ok=True)
+            os.chmod(self.folder, 0o700)
+            fd = os.open(str(self.folder / name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                         0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+        return {"id": ident, "kind": kind, "bytes": len(data), **facts}
+
+    def _find(self, ident: str) -> Optional[Path]:
+        """The kept file of id ``ident``, or None."""
+        if not UPLOAD_ID.match(str(ident)):
+            return None
+        for suffix in set(self.SUFFIX.values()):
+            path = self.folder / f"{ident}{suffix}"
+            if path.is_file() and not path.is_symlink():
+                return path
+        return None
+
+    def path(self, ident: str, kind: str) -> Path:
+        """Where the upload ``ident`` of ``kind`` is kept; ``Refused`` when there is none (or it expired)."""
+        path = self._find(ident)
+        wanted = (".wav",) if kind == "voice" else (".jpg", ".png")
+        if path is None or path.suffix not in wanted or self.clock() - path.stat().st_mtime > UPLOAD_SECONDS:
+            raise Refused(f"{kind}: no such upload here (it expired after an hour, or was used): upload it again")
+        return path
+
+    def forget(self, ident: str) -> None:
+        """The upload ``ident`` removed (its action ran)."""
+        path = self._find(ident)
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+    def sweep(self) -> None:
+        """Every upload older than ``UPLOAD_SECONDS`` removed."""
+        try:
+            listed = list(self.folder.iterdir())
+        except OSError:
+            return
+        for path in listed:
+            try:
+                if self.clock() - path.lstat().st_mtime > UPLOAD_SECONDS:
+                    path.unlink()
+            except OSError:
+                continue
 
 
 def record_words(step: str, proposal: Proposal, outcome: Optional[Dict[str, object]] = None,
