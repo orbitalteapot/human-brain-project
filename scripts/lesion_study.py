@@ -45,7 +45,7 @@ import torch  # noqa: E402
 
 #: The tiny brain: the test suite's sizes (``tests/test_embodiment.py``'s ``tiny``), every
 #: sense the life has and a body, grown senses, a learning rate a few hundred CPU steps move.
-TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s; hunger 0.012, fatigue 0.006) + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
+TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 temperaments (moods spaced 60 s, settling 30 s; hunger 0.012, fatigue 0.006) + 2 feeding; a day every 75 ticks", model_dim=64, transformer_heads=4, memory_dim=96,
             transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
             text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
             num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
@@ -68,6 +68,15 @@ MOOD_SETTLE = 30.0
 #: at these it is hungry 28-57% and tired 21-62% of the time.
 HUNGER_RATE = 0.012
 FATIGUE_RATE = 0.006
+#: How many ticks a day of a being's life lasts in the rooms (``FakeWorld``'s ``day_ticks``): each
+#: day it begins hungry or fed, rested or tired, its energy and rest drawn anew over their whole
+#: range. Its body otherwise lived in a corner of how a body can feel: hungry in 13-20% of the
+#: moments it said how it was, tired in 12-25%, neither in the first ~140 rounds (it began each
+#: life fed and rested, and the caregiver feeds it at 0.6 of its energy), while what it says is
+#: asked of every state (the ``selfreport`` probe draws each channel over its whole range): what
+#: it learnt held where it had lived and not beyond (docs/training.md, round six: the felt body).
+#: 75 ticks is 25 rounds: 36 days of a 900-round life.
+DAY_TICKS = 75
 #: Parts lesioned together as well as alone: two routes the map shows for one thing (the felt
 #: state reaches the workspace through the thalamic relay and the insula, which now relays it
 #: on (docs/brain-anatomy.md); the things in view through the eyes and through the scene).
@@ -189,13 +198,15 @@ def lessons(trainer, cfg, data: Dict[str, Path], step: Optional[Callable[[str, C
     # being answered lifts them at most once a minute: with one mostly content Ada, delighted by
     # every answer, its reading of feelings learned one mood. Hunger rises and tiredness builds
     # through a stretch (``HUNGER_RATE``, ``FATIGUE_RATE``), so how it is varies and follows from
-    # how it was: something for its self-model to predict and for it to say.
+    # how it was: something for its self-model to predict and for it to say. Each day of its life
+    # (``DAY_TICKS``) it begins hungry or fed, rested or tired, so what it says is learnt over the
+    # whole of how a body can feel, from the first rounds.
     worlds = [FakeWorld(seed=i, render=True, chatter=0.3, person_moves=0.2, social=True,
                         hunger_rate=HUNGER_RATE, fatigue_rate=FATIGUE_RATE, temperament=TEMPERAMENTS[i],
                         mood_news=MOOD_NEWS,
-                        mood_spacing=MOOD_SPACING, mood_settle=MOOD_SETTLE)
+                        mood_spacing=MOOD_SPACING, mood_settle=MOOD_SETTLE, day_ticks=DAY_TICKS)
               for i in range(4)]
-    worlds += [FakeWorld.feeding(seed=10 + i, render=True) for i in range(2)]
+    worlds += [FakeWorld.feeding(seed=10 + i, render=True, day_ticks=DAY_TICKS) for i in range(2)]
     life = Life(trainer, worlds, guidance=0.5)
     loaders = {
         "media": DataLoader(MediaWindowDataset(data["film"], cfg, sequence_length=3), batch_size=2),

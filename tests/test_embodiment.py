@@ -270,6 +270,40 @@ def test_a_hungry_body_learns_to_walk_to_food_and_eat_it():
     assert learned >= 0.4 and learned >= chance + 0.3, (learned, chance)
 
 
+def test_each_day_of_its_life_begins_hungry_or_fed_rested_or_tired():
+    """A life of a few hundred seconds lived in a corner of how a body can feel: it joined fed and
+    rested, the caregiver fed it at 0.6 of its energy, and in the lesion study's life it was hungry
+    in 13-20% of the moments it said how it was and tired in 12-25%, neither in the first ~140
+    rounds, while what it says is asked of every state. With ``day_ticks`` each day of its life
+    begins with its energy and rest drawn anew over their whole range (on joining too), on a
+    generator of its own: the room and Ada do what they did (docs/training.md, round six: the felt
+    body)."""
+    plain = FakeWorld(seed=3, chatter=0.3, person_moves=0.2)
+    daily = FakeWorld(seed=3, chatter=0.3, person_moves=0.2, day_ticks=5)
+    plain.join("being")
+    first = daily.join("being")
+    assert (first.body.energy, first.body.rest) != (1.0, 1.0)
+    bodies = [(first.body.energy, first.body.rest)]
+    for tick in range(1, 31):
+        plain.act("being", Action(forward=0.5, turn=0.2))
+        seen = daily.act("being", Action(forward=0.5, turn=0.2))
+        if tick % 5 == 0:
+            bodies.append((seen.body.energy, seen.body.rest))
+        elif tick % 5 == 1:
+            # between days the body goes on as a body does: hungrier and more tired by the tick
+            assert seen.body.energy <= bodies[-1][0] and seen.body.rest <= bodies[-1][1]
+    energies, rests = zip(*bodies)
+    assert min(energies) < 0.5 < max(energies) and min(rests) < 0.5 < max(rests)
+    assert len(set(energies)) == len(energies)
+    # The room is the room: Ada and the things are where they would have been.
+    assert {t.id: (t.x, t.z) for t in plain.things.values()} == {t.id: (t.x, t.z) for t in daily.things.values()}
+    assert (plain.person.body.x, plain.person.body.z) == (daily.person.body.x, daily.person.body.z)
+    assert plain.person.body.energy == daily.person.body.energy
+    # Without it a body joins fed and rested, as before.
+    assert (plain.agents["being"].energy, plain.agents["being"].rest) != bodies[-1]
+    assert FakeWorld(seed=3).join("being").body.energy == 1.0
+
+
 # ------------------------------------------------------------------ measures
 def test_the_mark_test_scorer_passes_an_oracle_and_fails_random_and_always_touch():
     from brain.eval.embodied import plumbing
