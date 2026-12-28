@@ -411,8 +411,16 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     """The plan for fit's answer (``./hbp fit --json``'s form): the brain's machine, mode and card,
     each part's machine and card and the image a card part runs, the core shards, the world's pace,
     the preset chosen and fit's tuning. ``mode`` (``cpu`` or ``offload``) overrides the path fit
-    chose for a brain held in RAM. A trip places nothing here: the life is away."""
+    chose for a brain held in RAM. Where fit counted two ways of holding the brain (a PC whose card
+    trains it and whose RAM could hold it: ``placement.alternatives``), the plan is the way fit
+    recommends (``sizes.chosen_path``), or the one ``mode`` names. A trip places nothing here: the
+    life is away."""
     placement = result.get("placement") or {}
+    wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
+    others = placement.get("alternatives") or {}
+    if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload") and \
+            (others.get(wanted) or others.get("offload")):
+        placement = others.get(wanted) or others["offload"]          # held in RAM, as fit recommends
     listed = {m["name"]: m for m in result.get("machines") or []}
     core = placement.get("core")
     if not core or placement.get("trip"):

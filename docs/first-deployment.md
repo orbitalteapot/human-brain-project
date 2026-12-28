@@ -51,21 +51,36 @@ cores and **~22 GB of RAM**. The world never waits for it.
 ## What to expect: speed, language, memory
 
 **A moment is a tick of the world: 0.2 s of world time** (five a second), and each moment the
-brain perceives a 2 s window of sight and sound and acts. Real time needs a moment in 0.2 s.
-Measured on this repository's CPU (an Intel Xeon held to AVX2 kernels, 4 threads, fp32; the
-two brains at their real width, their depth and vocabulary extrapolated from smaller ones:
-[brain/growth/speed.py](../brain/growth/speed.py) says how), and scaled to the PC:
+brain perceives a 2 s window of sight and sound and acts. Real time needs a moment in 0.2 s. A
+moment is the brain's own work **and its senses'**: DINOv2 over the moment's new frame (448 px) and
+Whisper's encoder over its 2 s of sound, wherever they run. Measured on this repository's CPU (an
+Intel Xeon held to AVX2 kernels, fp32; the two brains at their real width, their depth and
+vocabulary extrapolated from smaller ones, 4 threads; the two encoders at their real size, one
+thread: [brain/growth/speed.py](../brain/growth/speed.py) says how), and scaled to the PC, AVX only
+(its likely E5-2697 v2) / AVX2:
 
-| brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
-|---|---|---|---|---|---|
-| `small-donor` (1.58B, Qwen3.5-0.8B's layers, its self cortex 12 of them) | yes, as a 0.8B model does | 3.4 s a moment (3.45 with the self cortex, counted) | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.17-0.21 s: about real time** | whole: ~10,800-13,400 windows offloaded, ~780-1,560 on the CPU |
-| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | in 128 GB its advisor yields its memory at night (beside it not one layer would fit): 6 of its 16 workspace layers and 5 of its 28 language layers a night in turn, the advisor asleep until morning; with 144 GB, 6 workspace layers a night beside its whole language, the advisor yielding too (beside it, 2 and 3) (the senses on the laptop): `./hbp fit` says how many |
+| brain | understands language | the PC's CPU alone, its senses too | offloaded to the 1080, its senses on the PC's CPU (steps 1-7) | their host on the 1080 beside its layers | on the laptop's 2060 (step 8) | the laptop away: the life's standby | a 4 h night, offloaded |
+|---|---|---|---|---|---|---|---|
+| `small-donor` (1.58B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 4.0 / 2.0 s | **1.0 / 0.56 s**: 5x / 3x slower than real time | 0.33 / 0.28 s | **0.28 / 0.23 s**: a little slower than real time | 0.58 / 0.37 s | whole: ~2,600 / 4,600 windows with its senses on the PC's CPU; ~8,000 / 9,400 on the 1080; ~9,100 / 10,900 on the laptop |
+| `spark-donor` (5.06B, Qwen3.5-2B's layers) | yes, better | 6.3 / 3.2 s | 1.7 / 1.1 s | 1.1 / 0.91 s | 0.96 / 0.72 s: 4-5x / 3-4x slower | 1.3 / 0.86 s | in 128 GB its advisor yields its memory at night (beside it not one layer would fit): 2 of its 16 workspace layers and 2 of its 28 language layers a night in turn; `./hbp fit` says how many |
+
+What each column holds the senses on, and what that costs a moment (both brains alike): the PC's
+CPU, **~0.80 s** with AVX only, ~0.40 s with AVX2, all of its cores, and past a live moment's 100 ms
+deadline, so each moment perceives the frame and the sound the encoders finished last; a feature
+host on the 1080, ~74 ms in fp32 (the brain's layers then have 4.9 GB less of the card and stream
+more); the laptop's 2060, ~54 ms in fp16 and ~10 ms of wired network (Wi-Fi: more; the console shows
+its measured round trip); and with the laptop away, the life's own standby, DINOv2 on the 1080 in
+the room its layers leave (~45 ms) and Whisper on the CPU (~320 / 160 ms). A night relives a
+window's 8 frames and its sound, wherever they are encoded. `./hbp fit` prints this table for the
+recommended brain ("Its senses, wherever they run").
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
-fit` reads it. **Every figure in the last three columns is an estimate** until `./hbp fit
+fit` reads it. **Every figure but the first column's reference is an estimate** until `./hbp fit
 --measure` has run on the PC; the offload's from the 1080's published fp32 throughput (8.9
-TFLOPS, at 60%) and PCIe 3.0 x16 (12 GB/s).
+TFLOPS, at 60%) and PCIe 3.0 x16 (12 GB/s), the cards' encoders from their published throughput
+(fp32 on Pascal, fp16 on Turing), the CPU's from the reference scaled by cores, clock and vector
+width. `--measure` times the brain, not the encoders: they are the estimate here.
 
 **Keeping up with time.** Where a moment takes longer than 0.2 s, **the world waits for it**:
 the Godot world runs in lockstep (`--pace lockstep`: a tick as soon as the being has acted),
@@ -74,40 +89,45 @@ life paces itself to at most one tick a 0.2 s (`--lockstep`), so the world never
 its thoughts or of the clock. A being whose world ran on while it thought would miss most of
 what happened and act on a world that had moved; in lockstep it lives every moment of its
 world, slowly. `./hbp setup` does this by itself here. What you notice when you visit: with
-`small-donor` offloaded, the house moves at about its real pace; with `spark-donor`, people and
-things move about a third as fast as real time, and the being answers a little later (a reply
-it composes takes longer than a moment).
+`small-donor` offloaded and its senses on the laptop, the house moves at most of its real pace;
+with its senses on the PC's CPU (the first days, before step 8), at a fifth of it with AVX only;
+with `spark-donor`, people and things move a quarter to a sixth as fast as real time, and the being
+answers a little later (a reply it composes takes longer than a moment).
 
 **Learning by day.** Two small parts of its brain also learn by day, from each moment's errors
 (the cerebellum's predictor and the striatum's critic: [brain-anatomy.md](brain-anatomy.md#day-learning)).
 Their step runs on the CPU every 8 moments, in two stages that each wait for a tick with time to
 spare: with `small-donor` on the AVX2 Xeon, ~29 ms a step (two ~15 ms stages), which fits the
-34 ms a 0.166 s moment leaves of a tick, so **offloaded it stays real time**; on the CPU alone a
+34 ms the brain's own 0.166 s moment leaves of a tick (its senses' encoders are the larger cost:
+above); on the CPU alone a
 tick with a stage in it takes 1.64 s instead of 1.62 (3.6 ms a moment on average). With AVX only,
 ~58 ms a step: offloaded, a tick with a stage takes up to 0.24 s. `spark-donor`'s predictor is
 seven times larger: ~0.2 s a step (26 ms a moment). Measured on this repository's CPU, scaled;
 `./hbp fit` shows it, `./hbp fit --measure` times it on the PC, and `--day-learning off` turns it
 off. The figures below did not change with it (at two decimals).
 
-**How fast it learns** (`./hbp fit` prints this for each brain and path; estimates until `--measure`,
-for an AVX2 Xeon): hours of world time lived an hour by day and in its infancy, windows a night
-trains an hour.
+**How fast it learns** (`./hbp fit` prints this for each brain and path, its senses counted where
+they run; estimates until `--measure`, for an AVX2 Xeon): hours of world time lived an hour by day
+and in its infancy, windows a night trains an hour.
 
-| small-donor | by day | infancy | night |
-|---|---|---|---|
-| the CPU alone | 0.13 | 0.02 | 397 |
-| offload: GTX 1080 | 1.00 (real time) | 0.35 | 3,672 |
-| offload, by night: GTX 1080 + GTX 1070 | 1.00 | 0.33 | 3,479 |
-| a rented H100 (a trip) | 1.00 | 4.42 | 34,635 |
+| small-donor | its senses on the PC's CPU: by day | infancy | night | its senses on the laptop: by day | infancy | night |
+|---|---|---|---|---|---|---|
+| the CPU alone | 0.10 | 0.02 | 318 | 0.12 | 0.02 | 379 |
+| offload: GTX 1080 | 0.35 | 0.11 | 1,149 | 0.86 | 0.26 | 2,732 |
+| offload, by night: GTX 1080 + GTX 1070 | 0.34 | 0.11 | 1,129 | 0.79 | 0.25 | 2,622 |
+| a rented H100 (a trip: its senses encoded there, on that card) | 1.00 | 3.18 | 26,230 | | | |
 
-The two cards compute in turn (each its run of layers), so a second, slower card buys room, not
+With AVX only, its senses on the PC's CPU: 0.05, 0.20 and 0.19 by day; on the laptop 0.06, 0.70 and
+0.66. The two cards compute in turn (each its run of layers), so a second, slower card buys room, not
 speed: with `small-donor` every layer fits one card already; with `spark-donor` fewer layers
-stream. The infancy is where a rented GPU pays most: ten times the 1080's.
+stream. The infancy is where a rented GPU pays most: twelve times the 1080's with the senses on
+the laptop, nearly thirty with them on the PC's CPU.
 
 **Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
-day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
-time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B
-model), at a third of real time, and in 128 GB its nights train part of its workspace and self
+day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives a little slower than
+real time on the 1080 with its senses on the laptop (a fifth of it while they are on the PC's CPU)
+and trains its whole brain every night. `spark-donor` understands more (a 2B model), at a quarter
+to a sixth of real time, and in 128 GB its nights train part of its workspace and self
 cortex, and of its language, in turn, its advisor yielding its memory those nights (asleep until
 morning). **A donor
 is chosen once, at birth**: a living brain can grow (`./hbp grow`, as RAM allows: `./hbp fit`
@@ -340,11 +360,15 @@ starts them, and keeps the console's agent, which connects to the PC: the laptop
 console's Machines, where its parts are placed from then on (`./hbp place` is the same from here).
 
 Its RTX 2060 runs DINOv2, Whisper's encoder and the speaker model in fp16 (3.9 of its 5.8 usable
-GB); the PC's CPU gets back about a second a moment. **When the laptop is off or away**, the
-life's senses are unavailable: it sees and hears nothing through them (its moments go on with
-blank senses, and its nights wait for them before training on sight and sound). Before taking
-it away, put the senses back on the PC: `./hbp place senses owner:cpu --yes` (the CPU, slower; or
-drag them back in Machines). The 1070 cannot take them beside the world (6.0 + 6.0 GB of 8).
+GB); the PC's CPU gets back ~0.8 s a moment (AVX only; ~0.4 with AVX2). **When the laptop is off
+or away**, the life encodes its senses itself, its standby ([brain/regionparallel/launch.py](../brain/regionparallel/launch.py)):
+DINOv2 on the 1080 in the room the brain's layers leave, Whisper on the PC's CPU, at the same 448 px
+(one function: what it perceives does not change), from the first moment no host serves them, so
+it is never blind and deaf; its moments are slower meanwhile (the table above), and when the laptop
+is back it serves them again. To give the PC's CPU back for good, `./hbp fit --without laptop
+--apply --yes && ./hbp up` puts their host on the PC (or drag the senses to the PC in the console's
+Machines). The 1070 cannot take them beside the world
+(6.0 + 6.0 GB of 8).
 
 **The daily anchor** (the record's chain written down on another machine once a day, so that no one
 can rewrite the record and its chain together: [setup.md](setup.md#the-anchors-other-machine)). Its

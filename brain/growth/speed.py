@@ -46,7 +46,7 @@ import dataclasses
 import math
 import statistics
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 #: A tick of the world, in seconds of world time (``world.api.TICK_SECONDS``): what a moment
 #: has in real time.
@@ -106,13 +106,25 @@ REFERENCE: Dict[str, object] = {
 #: (measured: 1 to 4 threads gave 3.0x on a moment at width 512; a wider brain does better).
 THREAD_EFFICIENCY = 0.8
 
-#: Cards' published fp32 throughput, TFLOPS (NVIDIA's specifications), for the estimates.
+#: Cards' published fp32 throughput, TFLOPS (NVIDIA's specifications, as recalled where this was
+#: written), for the estimates: the old cards the offload was planned for, and the new ones a PC
+#: may hold the brain's heaviest layers on too (the offload path beside the card path: fit.py).
 CARD_TFLOPS = {(6, 1): {"GeForce GTX 1080": 8.9, "GeForce GTX 1070": 6.5, "GeForce GTX 1080 Ti": 11.3},
-               (7, 5): {"GeForce RTX 2060": 6.5}}
+               (7, 5): {"GeForce RTX 2060": 6.5},
+               (8, 6): {"GeForce RTX 3090": 35.6},
+               (8, 9): {"GeForce RTX 4090": 82.6, "L40S": 91.6, "RTX 6000 Ada": 91.1},
+               (8, 0): {"A100": 19.5},
+               (9, 0): {"H100": 67.0, "H200": 67.0},
+               (10, 0): {"B200": 80.0},
+               (12, 0): {"GeForce RTX 5090": 104.8, "GeForce RTX 5080": 56.3}}
 #: Share of a card's published fp32 throughput large matrix products reach (an estimate).
 CARD_EFFICIENCY = 0.6
 #: PCIe 3.0 x16 as a card's copies reach it, bytes a second (an estimate).
 PCIE_BYTES = 12e9
+#: PCIe x16 by generation as copies reach it, bytes a second (estimates: about three quarters of
+#: the published rate). A link runs at the older of the card's and the board's generations
+#: (``pcie_bytes``).
+PCIE_BY_GENERATION = {3: 12e9, 4: 24e9, 5: 48e9}
 
 
 @dataclasses.dataclass
@@ -134,6 +146,11 @@ class Speed:
     day_stage: float = 0.0
     day_step: float = 0.0
     day_every: int = 0
+    #: The senses' frozen encoders where they run (``senses_cost``), {} where not counted; and the
+    #: brain's own moment and night window before they were (``with_senses``).
+    senses: Dict[str, object] = dataclasses.field(default_factory=dict)
+    brain_moment: float = 0.0
+    brain_night: float = 0.0
 
     @property
     def real_time(self) -> bool:
@@ -719,13 +736,29 @@ def cpu_factor(cores: int, ghz: float, flops_per_cycle: int, reference: Optional
     return mine / theirs
 
 
-def card_seconds(unit_gflop: float, streamed_bytes: float, tflops: float) -> float:
+def card_seconds(unit_gflop: float, streamed_bytes: float, tflops: float, link: float = PCIE_BYTES) -> float:
     """Seconds a card takes for the offload's units of one moment: their arithmetic at
     ``CARD_EFFICIENCY`` of its published fp32 ``tflops``, or the streamed weights' crossing at
-    ``PCIE_BYTES``, whichever is longer (the next layer crosses while this one computes). An
-    estimate."""
+    ``link`` bytes a second (``pcie_bytes``; PCIe 3.0 x16 when not said), whichever is longer
+    (the next layer crosses while this one computes). An estimate."""
     compute = unit_gflop / (max(tflops, 0.1) * 1e3 * CARD_EFFICIENCY)
-    return max(compute, streamed_bytes / PCIE_BYTES)
+    return max(compute, streamed_bytes / max(float(link), 1.0))
+
+
+def pcie_bytes(capability=None, cpu: Optional[Dict[str, object]] = None) -> float:
+    """Bytes a second a card's copies reach over PCIe x16 (``PCIE_BY_GENERATION``): the older of
+    the card's generation (3.0 before Ampere, 4.0 for Ampere and Ada, 5.0 for Hopper and
+    Blackwell) and the board's, as its CPU suggests (AVX alone: an Ivy Bridge Xeon's 3.0; AVX2
+    or wider: 4.0, an estimate, for a board as old as Haswell has 3.0; not known: the card's).
+    3.0 when neither is known. An estimate."""
+    card = 3
+    if capability:
+        major = int(tuple(capability)[0])
+        card = 5 if major >= 9 else (4 if major >= 8 else 3)
+    board = card
+    if cpu and cpu.get("flops_per_cycle"):
+        board = 3 if int(cpu["flops_per_cycle"]) <= 16 else 4
+    return PCIE_BY_GENERATION[min(card, board)]
 
 
 def reference_for(preset: str, cfg=None, trainable: float = 0.0) -> Optional[Dict[str, float]]:
@@ -763,9 +796,11 @@ def estimate_for(preset: str, cfg, path: str, cpu: Dict[str, object], card: Opti
                  trainable: float = 0.0) -> Optional[Speed]:
     """``preset``'s speed on ``path`` (``cpu`` or ``offload``) on a machine whose CPU is ``cpu``
     (``cores``, ``ghz``, ``flops_per_cycle``) and, for the offload, whose brain's card is
-    ``card`` (``tflops``, ``memory`` in bytes): the reference CPU's figures (``reference_for``)
-    scaled by ``cpu_factor``; the card's part from its published fp32 throughput and PCIe 3.0
-    x16 (``card_seconds``). Every figure an estimate. None with nothing to go on."""
+    ``card`` (``tflops``, ``memory`` in bytes: what of it the brain's layers have; its
+    ``capability`` when known): the reference CPU's figures (``reference_for``) scaled by
+    ``cpu_factor``; the card's part from its published fp32 throughput and its PCIe link
+    (``pcie_bytes``: the older of the card's and the board's generations; ``card_seconds``).
+    Every figure an estimate. None with nothing to go on."""
     ref = reference_for(preset, cfg, trainable)
     if ref is None:
         return None
@@ -783,18 +818,37 @@ def estimate_for(preset: str, cfg, path: str, cpu: Dict[str, object], card: Opti
                               f"(x{factor:.2f})"), day)
     if path == "offload" and card:
         tflops = float(card.get("tflops") or 0.0) or 4.0
+        link = pcie_bytes(_pair(card.get("capability")), cpu)
         rest = moment - float(ref["units"]) / factor
         crossing = streamed(float(ref["unit_params"]), float(card.get("memory") or 0.0))
-        moment_there = rest + card_seconds(float(ref["unit_gflop"]), crossing, tflops)
+        moment_there = rest + card_seconds(float(ref["unit_gflop"]), crossing, tflops, link)
         # By night each layer crosses three times a window (forward, its recompute, backward)
         # and its gradients come home once: the card's part three times, the CPU's at the ratio.
-        home = float(ref["unit_params"]) * 4.0 / PCIE_BYTES
-        night = ratio * rest + 3.0 * card_seconds(float(ref["unit_gflop"]), crossing, tflops) + home
+        home = float(ref["unit_params"]) * 4.0 / link
+        night = ratio * rest + 3.0 * card_seconds(float(ref["unit_gflop"]), crossing, tflops, link) + home
+        generation = {v: k for k, v in PCIE_BY_GENERATION.items()}.get(link, 3)
         return with_day(Speed("offload", moment_there, night, how,
                               f"the CPU's part scaled from the reference (x{factor:.2f}); the card's from its "
-                              f"{tflops:.1f} TFLOPS at {CARD_EFFICIENCY:.0%} and PCIe 3.0 x16 at "
-                              f"{PCIE_BYTES / 1e9:.0f} GB/s"), day)
+                              f"{tflops:.1f} TFLOPS at {CARD_EFFICIENCY:.0%} and PCIe {generation}.0 x16 at "
+                              f"{link / 1e9:.0f} GB/s"), day)
     return None
+
+
+def _pair(capability) -> Optional[tuple]:
+    """A compute capability as a pair of ints from ``"8.9"``, ``(8, 9)`` or ``[8, 9]``; None when
+    not given or not one."""
+    if not capability:
+        return None
+    if isinstance(capability, str):
+        major, _, minor = capability.partition(".")
+        try:
+            return int(major), int(minor or 0)
+        except ValueError:
+            return None
+    try:
+        return int(capability[0]), int(capability[1])
+    except (TypeError, ValueError, IndexError):
+        return None
 
 
 def published_tflops(name: str, capability) -> float:
@@ -840,6 +894,146 @@ def describe_speed(speed: Optional[Speed]) -> str:
 def finite(value: float) -> float:
     """``value``, or 0 where it is not a finite number."""
     return value if math.isfinite(value) else 0.0
+
+
+# ------------------------------------------------------------------ the senses
+#: The borrowed senses' frozen encoders as a live moment asks them (``brain/regions/sources.py``:
+#: one new frame, the others remembered, and the moment's 2 s window of sound): DINOv2-B over one
+#: frame at 448 px (the presets' size) and at 224 px, and Whisper large-v3-turbo's encoder over a
+#: 2 s window (its positions cut to 100: ``brain/regions/frozen.py``). Built at their real size with
+#: random weights, through their real code (``VisionEncoder``, ``HearingEncoder``), and timed on
+#: this repository's CPU (``REFERENCE``'s) held to AVX2, fp32, ONE thread, on 28 December 2026: the
+#: best of five after one untimed; with four threads the machine, shared with other work (a load of
+#: ~8 on its 4 cores), was slower. Their arithmetic counted (2 x parameters x tokens, and attention):
+#: 214, 46 and 129 GFLOP, at ~103, ~109 and ~92 GFLOP/s, about a core's peak.
+SENSES: Dict[str, object] = {
+    "how": "measured on this repository's CPU held to AVX2, one thread, fp32, scaled",
+    "vision": {448: {"gflop": 214.0, "seconds": 2.08}, 224: {"gflop": 46.3, "seconds": 0.42}},
+    "hearing": {"gflop": 128.6, "seconds": 1.40},
+    "parameters": {"vision": 86.58e6, "hearing": 636.97e6},
+}
+#: The reference CPU's four threads against its one in matrix products (436 GFLOP/s against 106).
+REFERENCE_THREADS = 436.0 / 106.0
+#: What a card's pass of one encoder costs beyond its arithmetic: its kernels' launches and the
+#: frames' copy (an estimate).
+SENSES_LAUNCH = 0.005
+#: A live moment's deadline for a sense, seconds (``brain/regions/sources.py``'s ``LIVE_DEADLINE``:
+#: not imported, it loads torch). A sense later than this, the moment goes on with what it had.
+LIVE_DEADLINE = 0.1
+#: A round trip over a wired home network beside a host's own time, seconds (an estimate; a host
+#: the life has measured has its own: ``live_ms``).
+LAN_SECONDS = 0.01
+#: Where an encoder runs, relative to the brain: on its machine's CPU or its own card (the same
+#: CPU or card does both in turn: the senses' time is added), on another card of its machine or on
+#: another machine (the moment waits for them, at most the deadline; by night they encode ahead).
+SERIAL = ("cpu", "brain_card")
+SITE_WORDS = {"cpu": "on the brain's machine's CPU", "brain_card": "on the brain's own card",
+              "card": "on another card of the brain's machine", "other": "on another machine",
+              "other_cpu": "on another machine's CPU"}
+
+
+def sense_work(vision: str = "facebook/dinov2-base", image_size: int = 448) -> Dict[str, Dict[str, float]]:
+    """A live moment's work for each sense (``SENSES``): its GFLOP and its seconds on the reference
+    CPU's one thread, for the vision encoder ``vision`` (DINOv2-B's figures scaled by parameters for a
+    larger one) reading frames at ``image_size`` (scaled by its tokens from the nearest measured)."""
+    measured = SENSES["vision"]
+    size = int(image_size) if int(image_size) in measured else 448
+    base = dict(measured[size])
+    if int(image_size) not in measured:
+        tokens = (int(image_size) // 14) ** 2 / float((448 // 14) ** 2)
+        base = {k: v * tokens for k, v in base.items()}
+    from .. import machines as plans
+
+    params = float((plans.FROZEN.get(vision) or {}).get("parameters") or SENSES["parameters"]["vision"])
+    scale = params / float(SENSES["parameters"]["vision"])
+    return {"vision": {k: v * scale for k, v in base.items()}, "hearing": dict(SENSES["hearing"])}
+
+
+def _card_rate(card: Dict[str, object]) -> Tuple[float, str]:
+    """GFLOP a second a card reaches on a frozen encoder, and the precision it runs it in
+    (``brain.machines.inference_precision``: fp16 where its fp16 is fast, fp32 on Pascal): its
+    published fp32 throughput (``card["tflops"]``, else ``published_tflops``; 4 TFLOPS when unknown)
+    at ``CARD_EFFICIENCY``, twice that in fp16 (an estimate)."""
+    from .. import machines as plans
+
+    capability = _pair(card.get("capability"))
+    tflops = float(card.get("tflops") or 0.0) or published_tflops(str(card.get("name") or ""), capability) or 4.0
+    precision = plans.inference_precision(capability) if capability else "fp16"
+    return tflops * 1e3 * CARD_EFFICIENCY * (2.0 if precision == "fp16" else 1.0), precision
+
+
+def encoder_seconds(work: Dict[str, float], place: str, cpu: Optional[Dict[str, object]] = None,
+                    card: Optional[Dict[str, object]] = None, count: int = 1) -> Tuple[float, str]:
+    """Seconds one encoder's ``work`` (``sense_work``'s) takes ``count`` times over in one pass at
+    ``place`` (a relived window's frames go together), and its precision: on a CPU (``cpu``, or
+    ``place`` ``cpu``/``other_cpu``) its reference seconds over the reference's threads and
+    ``cpu_factor``, in fp32; on a card its arithmetic at ``_card_rate`` and ``SENSES_LAUNCH`` once."""
+    if card is None or place in ("cpu", "other_cpu"):
+        cpu = cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
+        factor = cpu_factor(int(cpu.get("cores") or 1), float(cpu.get("ghz") or 2.0),
+                            int(cpu.get("flops_per_cycle") or 32))
+        return float(work["seconds"]) * int(count) / REFERENCE_THREADS / factor, "fp32"
+    rate, precision = _card_rate(card)
+    return float(work["gflop"]) * int(count) / rate + SENSES_LAUNCH, precision
+
+
+def senses_cost(sites: Dict[str, str], cpu: Optional[Dict[str, object]] = None,
+                card: Optional[Dict[str, object]] = None, *, vision: str = "facebook/dinov2-base",
+                image_size: int = 448, frames: int = 8, live_ms: Optional[float] = None,
+                where: str = "") -> Dict[str, object]:
+    """What the senses' frozen encoders cost the brain's moments where they run: ``sites`` gives
+    each sense's place (``vision``, ``hearing``: one of ``SITE_WORDS``' keys), ``cpu`` the CPU of the
+    machine they are on, ``card`` the card they are on (``name``, ``capability``, ``tflops``), and
+    ``live_ms`` that machine's measured live round trip (95th percentile) where the life measured
+    it. A live moment asks one new frame and a 2 s window of sound; a night window relived asks its
+    ``frames`` frames and its sound (an upper bound: frames a window shares with the one before are
+    encoded once).
+
+    ``seconds``: the encoders' own time a moment; ``adds``: what it adds to the moment (on the
+    brain's CPU or card, all of it: the same CPU or card does both in turn; elsewhere the moment waits
+    for them, at most ``LIVE_DEADLINE``, and over a network ``LAN_SECONDS`` more, or the measured
+    round trip); ``late``: whether they come after the deadline (the moment then perceives what
+    came last: a frame or a sound from moments before); ``night``: their seconds a relived window,
+    which a night step waits for wherever they run (``LifespanTrainer._world_features`` asks for a
+    relived stretch's features and waits); ``serial``: on the brain's own CPU or card. Estimates."""
+    work = sense_work(vision, image_size)
+    seconds: Dict[str, float] = {}
+    night: Dict[str, float] = {}
+    precision: Dict[str, str] = {}
+    for sense, place in sites.items():
+        if place == "none" or sense not in work:
+            continue
+        seconds[sense], precision[sense] = encoder_seconds(work[sense], place, cpu, card)
+        night[sense] = encoder_seconds(work[sense], place, cpu, card, int(frames) if sense == "vision" else 1)[0]
+    serial = sum(s for k, s in seconds.items() if sites[k] in SERIAL)
+    away = [k for k in seconds if sites[k] not in SERIAL]
+    waited = sum(seconds[k] for k in away)
+    if away and any(sites[k].startswith("other") for k in away):
+        waited = float(live_ms) / 1000.0 if live_ms is not None else waited + LAN_SECONDS
+    adds = serial + (min(waited, LIVE_DEADLINE) if away else 0.0)
+    late = (serial if serial else waited) > LIVE_DEADLINE if seconds else False
+    words = "; ".join(f"{k} {SITE_WORDS.get(sites[k], sites[k])} ~{seconds[k] * 1000:.0f} ms ({precision[k]})"
+                      for k in seconds)
+    return {"where": where or (sites.get("vision") or sites.get("hearing") or "none"), "sites": dict(sites),
+            "seconds": round(sum(seconds.values()), 4), "adds": round(adds, 4), "late": bool(late),
+            "night": round(sum(night.values()), 4), "serial": all(sites[k] in SERIAL for k in seconds) and bool(seconds),
+            "each": {k: round(v, 4) for k, v in seconds.items()}, "precision": precision,
+            "image_size": int(image_size), "vision": vision, "frames": int(frames), "words": words,
+            "how": "estimated (" + str(SENSES["how"]) + ")"}
+
+
+def with_senses(speed: Optional[Speed], cost: Optional[Dict[str, object]]) -> Optional[Speed]:
+    """``speed`` with the senses counted (``senses_cost``): its moment longer by what they add, its
+    night window by their seconds a relived window (a night step waits for its features wherever
+    they are encoded); the brain's own figures kept (``brain_moment``, ``brain_night``)."""
+    if speed is None or not cost:
+        return speed
+    if not speed.brain_moment:
+        speed.brain_moment, speed.brain_night = speed.moment, speed.night_window
+    speed.moment = speed.brain_moment + float(cost.get("adds") or 0.0)
+    speed.night_window = speed.brain_night + float(cost.get("night") or 0.0)
+    speed.senses = dict(cost)
+    return speed
 
 
 # ------------------------------------------------------------------ measuring here
@@ -945,7 +1139,8 @@ def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
     lived = speed.moment + speed.day_per_moment
     return {"path": speed.path, "day": round(min(TICK_SECONDS / max(lived, 1e-9), 1.0), 2),
             "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how,
-            "moment": round(speed.moment, 3), "night_window": round(speed.night_window, 3)}
+            "moment": round(speed.moment, 3), "night_window": round(speed.night_window, 3),
+            "brain_moment": round(speed.brain_moment or speed.moment, 3), "senses": dict(speed.senses or {})}
 
 
 # ------------------------------------------------------------------ the advisor

@@ -895,3 +895,69 @@ def test_on_the_rented_machine_it_builds_lands_and_trains_and_clears_after(tmp_p
     assert hbp.main(["trip", "clear"]) == 0
     words = [" ".join(c) for d in ran for c in d.ran]
     assert any("down --volumes" in w for w in words) and any("volume rm -f hbp_record" in w for w in words)
+
+
+# ------------------------------------------------------------------ a rented machine's cards
+def test_a_rented_machine_of_several_cards_puts_the_teacher_and_the_senses_off_the_brains_card(monkeypatch):
+    """One H100: the teacher takes at most 30% of it and the senses' standby shares it. Two: the teacher
+    loads on card 1 (HBP_OPEN_CORE_DEVICE), sized by that card, the senses beside it, and the brain has
+    card 0 whole. Three: the senses on card 2. Every process the trip starts reads it from its
+    environment; nothing of it is written into the life's config."""
+    from brain.core.backend import OPEN_CORE_DEVICE
+    from brain.regionparallel.launch import STANDBY_ENV
+    from brain.training import TEACHER_HERE, TEACHER_HERE_GB
+
+    assert trip.trip_cards(1) == {0: ["brain", "teacher", "senses"]}
+    assert trip.trip_cards(2) == {0: ["brain"], 1: ["teacher", "senses"]}
+    assert trip.trip_cards(4) == {0: ["brain"], 1: ["teacher"], 2: ["senses"], 3: []}
+    env, said = trip.trip_teacher("auto", gpu_gb=80.0)
+    assert OPEN_CORE_DEVICE not in env and env[TEACHER_HERE_GB] == "24.0"
+    env, said = trip.trip_teacher("auto", cards=[85.9, 85.9])
+    room = 85.9 * (1 - trip.CARD_HEADROOM) - trip.SENSES_GB
+    assert env[OPEN_CORE_DEVICE] == "cuda:1" and float(env[TEACHER_HERE_GB]) == pytest.approx(room, abs=0.05)
+    assert env[TEACHER_HERE] == "Qwen/Qwen3.5-27B" and "card 0 whole" in said
+    three, _ = trip.trip_teacher("auto", cards=[85.9] * 3)
+    assert float(three[TEACHER_HERE_GB]) == pytest.approx(85.9 * (1 - trip.CARD_HEADROOM), abs=0.05)
+    assert trip.trip_senses([85.9])[0] == {STANDBY_ENV: "cuda:0"}
+    assert trip.trip_senses([85.9] * 2)[0] == {STANDBY_ENV: "cuda:1"}
+    assert trip.trip_senses([85.9] * 3)[0] == {STANDBY_ENV: "cuda:2"}
+    assert trip.trip_senses([])[0] == {STANDBY_ENV: "cpu"}
+    for name in (OPEN_CORE_DEVICE, STANDBY_ENV, TEACHER_HERE, TEACHER_HERE_GB):
+        monkeypatch.delenv(name, raising=False)
+    lines = []
+    set_now = trip.said_cards("auto", cards=[85.9, 85.9], log=lines.append)
+    assert os.environ[OPEN_CORE_DEVICE] == "cuda:1" and os.environ[STANDBY_ENV] == "cuda:1"
+    assert set_now[TEACHER_HERE] == "Qwen/Qwen3.5-27B" and any("card 1: teacher, senses" in line for line in lines)
+
+
+def test_an_open_core_asked_for_at_auto_loads_where_the_trip_says_and_only_there(monkeypatch):
+    """HBP_OPEN_CORE_DEVICE moves an open core asked for at ``auto`` (the trip's teacher) to its card; a
+    device this machine has not, or a core asked for elsewhere, is left as it was."""
+    from brain.core import backend
+
+    monkeypatch.delenv(backend.OPEN_CORE_DEVICE, raising=False)
+    assert backend.open_core_device("auto") == "auto"
+    monkeypatch.setenv(backend.OPEN_CORE_DEVICE, "cpu")
+    assert backend.open_core_device("auto") == "cpu" and backend.open_core_device("cuda:0") == "cuda:0"
+    monkeypatch.setenv(backend.OPEN_CORE_DEVICE, "cuda:7")
+    monkeypatch.setattr(backend.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(backend.torch.cuda, "device_count", lambda: 2)
+    assert backend.open_core_device("auto") == "auto"                # no eighth card here
+    monkeypatch.setenv(backend.OPEN_CORE_DEVICE, "cuda:1")
+    assert backend.open_core_device("auto") == "cuda:1"
+
+
+def test_a_teacher_on_a_card_of_its_own_takes_nothing_of_the_brains_budget():
+    """The night's budget on the brain's device counts what its teacher holds there, not on another card."""
+    import types
+
+    import torch
+
+    from brain.growth import budget
+
+    teacher = types.SimpleNamespace(core=torch.nn.Linear(64, 64))
+    here = types.SimpleNamespace(device=torch.device("cpu"), teacher=teacher)
+    assert budget._teacher_bytes(here) == (64 * 64 + 64) * 4
+    elsewhere = types.SimpleNamespace(device=torch.device("cpu"),
+                                      teacher=types.SimpleNamespace(core=torch.nn.Linear(64, 64, device="meta")))
+    assert budget._teacher_bytes(elsewhere) == 0.0

@@ -364,6 +364,29 @@ def test_a_move_preview_says_what_it_needs_how_fast_it_thinks_and_what_restarts(
     assert not on_spark["allowed"] and "Spark holds only what is trained" in on_spark["why"]
 
 
+def test_a_move_preview_counts_the_senses_where_the_plan_puts_them():
+    """The brain's moment counts its senses' encoders where the plan has them, not where fit placed them:
+    moving them from the laptop's 2060 to the Xeon's CPU adds most of a second, and their sight and
+    sound come after their deadline; on the brain's own 1080 the same card does both in turn."""
+    data = owner_set(time.time())
+    result, plan = data["fit"], data["status"]["plan"]
+    brain = result["sizes"]["brain"]
+    brain["speed"].update(brain_moment=brain["speed"]["moment"],
+                          senses={"sites": {"vision": "other", "hearing": "other"}, "vision": "facebook/dinov2-base",
+                                  "image_size": 448, "frames": 8})
+    to_cpu = V.preview(result, plan, "senses", "xeon", None, "")
+    before, after = to_cpu["senses_speed"]["before"], to_cpu["senses_speed"]["after"]
+    assert before["senses"]["sites"]["vision"] == "other" and after["senses"]["sites"]["vision"] == "cpu"
+    assert after["moment"] > before["moment"] + 0.5 and after["senses"]["late"] and not before["senses"]["late"]
+    assert before["moment"] == pytest.approx(brain["speed"]["moment"] + before["senses"]["adds"], abs=1e-3)
+    beside = V.preview(result, plan, "senses", "xeon", 0, "")["senses_speed"]["after"]
+    assert beside["senses"]["sites"]["vision"] == "brain_card" and beside["senses"]["precision"]["vision"] == "fp32"
+    assert before["moment"] < beside["moment"] < after["moment"]
+    held = V.preview(result, plan, "brain", "xeon", None, "")
+    assert held["speed"]["senses"]["sites"]["vision"] == "other"
+    assert all(p["speed"].get("senses") for p in held["preferred"] if p["speed"]["moment"] is not None)
+
+
 # ------------------------------------------------------------------ the placement plan
 def _machines():
     data = owner_set(time.time())

@@ -13,18 +13,32 @@ trained here exactly as without ``--split``.
 Borrowed senses (``senses="pretrained"``) are served instead (``add_feature_arguments``,
 ``start_features``): the frozen encoders run on the feature hosts, the coordinator only
 checks their fingerprints, and with no host serving an encoder training pauses. The
-coordinator encodes only with ``--encode-on-coordinator``.
+coordinator encodes only with ``--encode-on-coordinator``, or as a life's **standby**
+(``--standby-senses``, ``standby_devices``): where the brain is held in RAM (a PC whose senses'
+host may be a laptop that leaves) or on a trip (``brain/trip.py``: its hosts are at home), the
+life encodes a sense itself whenever no host serves it, and only then, so it is never blind and
+deaf: each encoder on a card of its own where one has room (``standby_device``), else its CPU.
+It reads frames at the size every host does (the brain's ``image_size``: one function, one
+fingerprint), so what the being perceives does not change with where its senses run.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import torch
 
 from .server import DEFAULT_REGION_PORT
+
+#: The life's standby senses when ``--standby-senses`` is ``auto``: ``on``, ``off``, or the devices
+#: it tries in order (``cuda:1``; the CPU always last). A trip sets it (``brain/trip.py``).
+STANDBY_ENV = "HBP_STANDBY_SENSES"
+#: What the standby leaves free on a card beside the brain's layers, bytes: the offload's working
+#: allowance (``brain/offload.py`` ``WORKING_BYTES``), which the brain's moments need.
+STANDBY_MARGIN = 1.0e9
 
 
 def add_split_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -152,7 +166,67 @@ def add_feature_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentP
                        help=f"TLS-PSK port feature hosts connect to (default {DEFAULT_REGION_PORT})")
     group.add_argument("--feature-wait", type=float, default=30.0,
                        help="seconds to wait for feature hosts before the first step")
+    group.add_argument("--standby-senses", default="auto", metavar="auto|on|off|DEVICE[,DEVICE]",
+                       help="a life encodes a sense itself whenever no host serves it: auto (on where the "
+                            "brain is held in RAM, --compute cpu or offload, or as $HBP_STANDBY_SENSES says), "
+                            "on, off, or the devices to try (cuda:1; the CPU last)")
     return parser
+
+
+def standby_devices(args) -> List[str]:
+    """Where a life's standby may encode a sense no host serves, in the order tried (the CPU last);
+    [] for no standby. ``--standby-senses``: ``off``; ``on``; the devices; or ``auto``: what
+    ``$HBP_STANDBY_SENSES`` says (a trip's), else on where the brain is held in RAM (``--compute
+    cpu``, or ``offload`` with its day card first: the brain's layers there take what they need when
+    the life starts, and the standby only what is left) and off elsewhere (a Spark holds only what
+    is trained; a card that trains the brain has its senses' host beside it)."""
+    from .. import compute
+
+    choice = str(getattr(args, "standby_senses", "auto") or "auto").strip().lower()
+    if choice == "auto":
+        choice = (os.environ.get(STANDBY_ENV) or "auto").strip().lower()
+    if choice == "off":
+        return []
+    try:
+        held = compute.parse(str(getattr(args, "compute", "auto") or "auto"))
+    except ValueError:
+        held = {"path": "auto", "device": "", "devices": []}
+    day = [held["device"]] if held["path"] == "offload" and held["device"] else []
+    if choice == "auto":
+        if held["path"] not in ("cpu", "offload"):
+            return []
+        devices = day
+    elif choice == "on":
+        devices = day or (["cuda"] if held["path"] != "cpu" and torch.cuda.is_available() else [])
+    else:
+        devices = [d.strip() for d in choice.split(",") if d.strip()]
+    return list(dict.fromkeys([d for d in devices if d != "cpu"] + ["cpu"]))
+
+
+def standby_device(devices: List[str], spec: dict) -> str:
+    """The first of ``devices`` with room now for ``spec``'s encoder: a card whose free memory holds
+    its weights in the precision that card runs them (``brain.machines.host_dtype``), half as much
+    again for its working memory and a CUDA allowance, and ``STANDBY_MARGIN`` beside (the brain's
+    moments keep theirs); else the CPU. Asked when the encoder is first needed, after the brain's
+    layers took their share."""
+    from ..machines import host_dtype
+    from .encoders import spec_parameters
+
+    parameters = float(spec_parameters(spec) or 0.0)
+    for device in devices:
+        if device == "cpu":
+            return "cpu"
+        try:
+            where = torch.device(device)
+            if where.type != "cuda" or not torch.cuda.is_available():
+                continue
+            size = torch.empty((), dtype=host_dtype(where)).element_size()
+            need = parameters * size * 1.5 + 0.3e9 + STANDBY_MARGIN
+            if float(torch.cuda.mem_get_info(where)[0]) >= need:
+                return device
+        except Exception:  # noqa: BLE001 - a card that will not say: the next, then the CPU
+            continue
+    return "cpu"
 
 
 def start_features(args, cfg, device: torch.device, media_root: Optional[Path], *,
@@ -162,8 +236,10 @@ def start_features(args, cfg, device: torch.device, media_root: Optional[Path], 
 
     The hosts are always the source when any device is enrolled or ``--feature-hosts``
     is given; with ``--encode-on-coordinator`` this machine fills in for an encoder no
-    host serves (or is the source outright when there are no hosts). Without that flag
-    nothing frozen is ever built here: with no host, the first step pauses and says so.
+    host serves (or is the source outright when there are no hosts). A life (``raw_only``)
+    with a standby (``standby_devices``) fills in too, at once (a live moment cannot wait for
+    a host), each encoder where ``standby_device`` finds room. Without either nothing frozen
+    is ever built here: with no host, the first step pauses and says so.
 
     A conversation (``raw_only``) also asks the hosts for the speaker model its people
     memory knows voices by (``frozen.voice_specs``); ``specs`` replaces all of them
@@ -205,9 +281,15 @@ def start_features(args, cfg, device: torch.device, media_root: Optional[Path], 
     if media_root is None and not raw_only:
         raise SystemExit("Borrowed senses need the media corpus root (corpora/video) so the "
                          "hosts can read the same windows from their copies.")
+    standby = standby_devices(args) if raw_only and not here else []
+    local = str(device) if here else ((lambda name, spec: standby_device(standby, spec)) if standby else None)
     pool = FeaturePool(server, specs, media_root or Path("."), cfg, devices=names or None,
-                       local_device=str(device) if here else None,
-                       fallback_after=5.0 if here else float("inf"), log=log, raw_only=raw_only).start()
-    log(f"Senses: {describe_choice(here, True)}.")
+                       local_device=local, fallback_after=5.0 if here else (0.0 if standby else float("inf")),
+                       log=log, raw_only=raw_only).start()
+    if standby:
+        log(f"Senses: feature hosts, and this life itself whenever none serves a sense (its standby: "
+            f"{', '.join(standby)}, the first with room).")
+    else:
+        log(f"Senses: {describe_choice(here, True)}.")
     return HostFeatures(pool, log=log), server
 

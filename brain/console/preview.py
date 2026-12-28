@@ -12,7 +12,10 @@
   0.2 s: real time; slower, the world waits for it, in lockstep), where the path stands in the
   owner's order of preference (resident on a large card, then offload, then the CPU alone), and how
   fast it learns there (hours of world time an hour by day and in its infancy, windows a night trains
-  an hour), each figure as ``brain/growth/speed.py`` had it (estimated or measured);
+  an hour), each figure as ``brain/growth/speed.py`` had it (estimated or measured); its senses'
+  frozen encoders counted where the plan has them (``senses_cost``: on the brain's CPU or card the
+  same CPU or card does both in turn; elsewhere the moment waits for them, at most a live moment's
+  deadline), and for a move of the senses the brain's moment before and after (``senses_speed``);
 * **what restarts**: each machine's containers that stop or start, and whether the part moves with
   its data (the brain, the world) or simply stops here and starts there.
 
@@ -99,6 +102,61 @@ def speed_on(result: Dict[str, object], mode: str) -> Optional[Dict[str, object]
     return None
 
 
+def senses_sites(result: Dict[str, object], plan: Dict[str, object], machine: Optional[str] = None,
+                 card: Optional[int] = None, brain: Optional[Dict[str, object]] = None) -> Optional[Dict[str, object]]:
+    """Where the senses' encoders run relative to the brain, as ``brain/growth/speed.py``'s
+    ``senses_cost`` reads it: the plan's place for them (or ``machine`` and ``card``, None its CPU,
+    for a move), against the brain's (the plan's, or ``brain``: ``{"machine", "card", "mode"}``).
+    ``{"sites", "cpu", "card", "live_ms"}``; None where they run nowhere."""
+    from .. import machines as plans
+    from ..growth import speed as S
+
+    entry = P.entries(plan).get("senses")
+    if machine is None:
+        if not entry or not entry.get("machine"):
+            return None
+        machine = str(entry["machine"])
+        card = P.card_on(entry, _machine(result, machine), "senses")
+    host = _machine(result, machine)
+    if host is None:
+        return None
+    brain = brain if brain is not None else (P.entries(plan).get("brain") or {})
+    home = brain.get("machine")
+    brain_card = P.card_of(brain) if brain.get("mode") != "cpu" else None
+    cards = list(host.get("cards") or [])
+    info = None
+    if card is not None and card < len(cards):
+        found = cards[card]
+        capability = plans.parse_capability(found.get("capability") or None)
+        info = {"name": found.get("name"), "capability": found.get("capability") or "",
+                "tflops": S.published_tflops(str(found.get("name") or ""), capability)}
+    if machine == home:
+        place = "cpu" if card is None else ("brain_card" if card == brain_card or
+                                            (brain_card is None and brain.get("mode") == "resident") else "card")
+    else:
+        place = "other_cpu" if card is None else "other"
+    live = host.get("live_ms") if place.startswith("other") else None
+    return {"sites": {"vision": place, "hearing": place}, "cpu": host.get("cpu") or None, "card": info,
+            "live_ms": live if isinstance(live, (int, float)) else None, "machine": machine}
+
+
+def senses_cost(result: Dict[str, object], where: Optional[Dict[str, object]]) -> Optional[Dict[str, object]]:
+    """What the senses at ``where`` (``senses_sites``) cost the brain's moment (``speed.senses_cost``,
+    for the brain's vision encoder and frame size as fit counted them); None where they run nowhere,
+    or for a brain whose senses are grown (fit counted none)."""
+    from ..growth import speed as S
+
+    row = brain_row(result) or {}
+    counted = (row.get("speed") or {}).get("senses") or {}
+    if where is None or not counted:
+        return None
+    sites = {k: v for k, v in where["sites"].items() if k in (counted.get("sites") or where["sites"])}
+    return S.senses_cost(sites, where.get("cpu"), where.get("card"),
+                         vision=str(counted.get("vision") or "facebook/dinov2-base"),
+                         image_size=int(counted.get("image_size") or 448), frames=int(counted.get("frames") or 8),
+                         live_ms=where.get("live_ms"))
+
+
 def _holding(plan: Dict[str, object], machine: Dict[str, object], card: Optional[int], leaving: str) -> List[str]:
     """The parts already on ``machine`` at ``card`` (None: its CPU) by the plan, less ``leaving``."""
     return [part for part, entry in P.entries(plan).items()
@@ -132,15 +190,22 @@ def memory(result: Dict[str, object], plan: Dict[str, object], part: str, machin
             "brain_card_streams": part == "brain" and mode == "offload"}
 
 
-def speed(result: Dict[str, object], mode: str) -> Dict[str, object]:
+def speed(result: Dict[str, object], mode: str, plan: Optional[Dict[str, object]] = None,
+          senses: Optional[Dict[str, object]] = None) -> Dict[str, object]:
     """The brain's moment held ``mode``'s way against ``BUDGET``, its rank in the owner's order, how fast
-    it learns there, and in words."""
+    it learns there, and in words; its senses' encoders counted where ``plan`` has them (or at
+    ``senses``: ``senses_sites``'), not where fit placed them (``senses_cost``)."""
     known = speed_on(result, mode)
     out: Dict[str, object] = {"mode": mode, "words": PATH_WORDS.get(mode, mode), "rank": PREFERENCE.index(mode) + 1,
                               "of": len(PREFERENCE), "budget": BUDGET, "moment": None, "real_time": None,
                               "slowdown": None, "how": "", "learning": None}
     if known:
         moment = float(known.get("moment") or 0)
+        where = senses if senses is not None else (senses_sites(result, plan) if plan is not None else None)
+        cost = senses_cost(result, where) if where is not None else None
+        if cost is not None:
+            moment = float(known.get("brain_moment") or moment) + float(cost["adds"])
+            out["senses"] = cost
         out.update(moment=round(moment, 3), real_time=moment <= BUDGET, slowdown=round(max(moment / BUDGET, 1.0), 1),
                    how=str(known.get("how") or ""), learning=known.get("learning"),
                    night_windows=known.get("night_windows") or (known.get("learning") or {}).get("night"))
@@ -214,10 +279,17 @@ def preview(result: Dict[str, object], plan: Dict[str, object], part: str, machi
         return out
     out["memory"] = memory(result, plan, part, machine, card, mode)
     if part == "brain":
-        out["speed"] = speed(result, mode)
+        moved = {"machine": machine_name, "card": P.card_word(card), "mode": mode}
+        where = senses_sites(result, plan, brain=moved) if (P.entries(plan).get("senses") or {}).get("machine") else None
+        out["speed"] = speed(result, mode, senses=where) if where is not None else speed(result, mode)
         first = card if card is not None else (0 if machine.get("cards") else None)
-        out["preferred"] = [{"mode": m, "words": PATH_WORDS[m], "speed": speed(result, m),
+        out["preferred"] = [{"mode": m, "words": PATH_WORDS[m], "speed": speed(result, m, plan),
                              "why": P.refusal("brain", machine, None if m == "cpu" else first, m)} for m in PREFERENCE]
+    elif part == "senses" and (P.entries(plan).get("brain") or {}).get("mode"):
+        # The brain's moment with its senses where they are now, and where they would go.
+        held = str((P.entries(plan).get("brain") or {}).get("mode"))
+        out["senses_speed"] = {"before": speed(result, held, plan),
+                               "after": speed(result, held, senses=senses_sites(result, plan, machine_name, card))}
     out["restarts"] = restarts(plan, part, machine_name, card, mode)
     if not out["memory"]["fits"]:
         out["why"] = (f"it needs {out['memory']['need_gb']:.1f} GB and {out['memory']['on']} has "
