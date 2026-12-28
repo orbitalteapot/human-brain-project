@@ -758,3 +758,48 @@ def test_add_on_wsl_says_what_a_windows_pc_still_needs_and_nothing_on_linux(tmp_
     assert hbp.wsl_notes(None, release, systemd, run=run) == [], "on Linux: nothing"
     docs = (REPO / "docs" / "setup.md").read_text()
     assert "**A Windows PC (WSL2).**" in docs and "Set-NetFirewallHyperVVMSetting" in docs
+
+
+# ------------------------------------------------------------------ I9: the first deployment's guide
+def _guide_commands(text: str):
+    """Every ``./hbp`` command in a guide: each line of its code blocks (continuations joined, ``&&`` split,
+    comments dropped, a ``<placeholder>`` one word) and each in backticks in its prose with an option or more
+    (a bare ``./hbp setup`` there names the command, and is only checked to be one)."""
+    import re
+    import shlex
+
+    found, named = [], []
+    for block in re.findall(r"```bash\n(.*?)```", text, re.S):
+        for line in block.replace("\\\n", " ").splitlines():
+            for part in re.sub(r"<[^<>]*>", "PLACEHOLDER", line).split("&&"):
+                words = shlex.split(part, comments=True)
+                if words[:1] == ["./hbp"]:
+                    found.append(words[1:])
+    for inline in re.findall(r"`(\./hbp [^`]+)`", text):
+        for part in re.sub(r"<[^<>]*>", "PLACEHOLDER", inline).split("&&"):
+            words = shlex.split(part.replace("…", "x"), comments=True)
+            if words[:1] == ["./hbp"] and not any(w in ("...", "…") for w in words):
+                (found if len(words) > 2 else named).append(words[1:])
+    return found, named
+
+
+def test_every_command_in_the_first_deployment_guide_is_one_hbp_takes():
+    text = (REPO / "docs" / "first-deployment.md").read_text()
+    commands, named = _guide_commands(text)
+    assert len(commands) > 40
+    choices = hbp.parser()._subparsers._group_actions[0].choices
+    assert all(words[0] in choices for words in named), [w for w in named if w[0] not in choices]
+    wrong, parser = [], hbp.parser()
+    for words in commands:
+        try:
+            parser.parse_args(words)
+        except SystemExit:
+            wrong.append(" ".join(words))
+    assert not wrong, f"not ./hbp's options: {wrong}"
+    # The goals it must reach: backups, the owner's library, the daily anchor, the laptop with its agent.
+    said = [" ".join(w) for w in commands]
+    assert any(w.startswith("backup --set-folder") for w in said) and any("--schedule nightly" in w for w in said)
+    assert any("--library" in w for w in said) and any(w.startswith("setup anchors --key") for w in said)
+    assert any(w.startswith("add laptop") for w in said) and any(w.startswith("add --join") and "--agent" in w
+                                                                 for w in said)
+    assert not any(w.startswith("pair laptop") for w in said), "pair + setup gpu install no console agent"

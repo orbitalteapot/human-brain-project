@@ -168,24 +168,32 @@ The accounts the containers run as (the life, the record's writer, the self-chan
 [setup.md](setup.md)): nothing to do by hand.
 
 On **the laptop**: the same driver branch or newer (580+: the main image's PyTorch is CUDA 13.2
-and runs on Turing), Docker and the toolkit only if it will serve the senses (step 8); for
-visiting alone, just the repository (`./hbp visit` fetches the Godot client itself).
+and runs on Turing), Docker and the toolkit if it will serve the senses or keep the daily anchor
+(step 9); for visiting alone, just the repository (`./hbp visit` fetches the Godot client itself).
+A laptop (or a gaming PC) that stays on Windows does all of this from an Ubuntu in WSL2:
+[setup.md](setup.md#adding-a-machine), "A Windows PC (WSL2)", says what it needs (systemd and
+mirrored networking in WSL, Docker Engine and NVIDIA's toolkit inside it), and `./hbp add` there
+says what is still missing.
 
 ## 1. Set the PC up: everything on one machine
 
 ```bash
-./hbp setup all --gpu --preset small-donor --owner-name "<your name>" --address owner --anchors ""
+./hbp setup all --gpu --preset small-donor --owner-name "<your name>" --address owner --anchors "" \
+    --library ~/library
 ```
 
 It sees two Pascal cards, says that no card here trains the brain, and writes the placement
 plan: the brain in RAM, its heaviest layers on card 0 (the 1080), the world on card 1 (the
 1070), the senses, the speech recogniser and the household's models on the CPU (the senses
-move to the laptop in step 8). It prints the plan; `cat ~/.config/hbp/placement.json` shows it.
+move to the laptop in step 9). It prints the plan; `cat ~/.config/hbp/placement.json` shows it.
 Then it builds two images (about 30-60 minutes the first time, ~15 GB on disk): `hbp:pascal`
 (PyTorch 2.7.1 with Pascal's code: the life on the offload path, and any part on a card) and
-the world's, from it. (`--anchors ""`: none yet; a NAS or another PC later, docs/setup.md.)
+the world's, from it. (`--anchors ""`: none yet; the laptop or another machine keeps them, step 9.)
+`--library`: your own films, books and music (a folder of yours, read-only to the world: its
+television, its study shelf and its radio hold them); without it the house has none. Give it later the
+same way (`./hbp setup all --library DIR`, then `./hbp up`).
 
-Then the senses' feature host beside it (on the CPU until the laptop takes it, step 8), joined
+Then the senses' feature host beside it (on the CPU until the laptop takes it, step 9), joined
 to the life by a code:
 
 ```bash
@@ -284,7 +292,27 @@ card by day. Its page:
 `https://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
 `/latency` prints a tick's time: the brain's and the world's share.
 
-## 7. Visit it from the laptop
+## 7. Its backups (the same day, before its first night ends)
+
+Nothing is lost unless you want it lost ([data.md](data.md)), but one disk is one failure away from
+losing everything: set where its backups go now, so its first night is kept. Two kinds, best both:
+
+```bash
+# a disk of yours on the PC (a second disk, a USB disk, a NAS mounted here): full backups, keys included
+./hbp backup --set-folder /mnt/backup/hbp
+./hbp backup --folder                       # now, and again weekly (the console's Data: Full backup now)
+# every night, to another machine of the house that is on at 05:20 (a NAS, an always-on PC)
+./hbp backup --schedule nightly --to you@nas.lan:/volume1/hbp   # prints the one line to let its key in there
+./hbp up                                    # starts its clock; ./hbp backup --now tries it at once
+```
+
+A full backup pauses the life at a quiet moment (never in its night) while its volumes and your
+settings with every key are written (`hbp-DATE/`, yours alone: keep the disk at home, encrypted). A
+night's backup goes over ssh to that machine alone, on the home network, checked, the last 30 kept,
+and holds no key. The laptop is no place for the nightly one (it is off at 05:20, away). `./hbp
+status` says when the last good backup was; the console's Data shows both and restores from either.
+
+## 8. Visit it from the laptop
 
 ```bash
 mkdir -p ~/.config/hbp && scp owner:.config/hbp/owner.token ~/.config/hbp/   # once
@@ -295,24 +323,38 @@ The Godot client, your visitor name, your microphone (hold V to speak). Walk up 
 hello, give it a name ("your name is ..."). In lockstep the house moves at the being's pace.
 Your spoken words go to the speech recogniser on the PC's CPU: a few seconds for a sentence.
 
-## 8. The laptop as the senses' card (optional, while it is home and on)
+## 9. The laptop joins the house: the senses' card, and the daily anchor
 
 ```bash
-# on the PC
-./hbp pair laptop                                # prints a join code
-# on the laptop
-./hbp setup gpu --hosts features --join <CODE>
-./hbp fetch && ./hbp up
-# on the PC: the plan with the laptop in it, and the senses moved there
-./hbp fit --with laptop=2060 --apply --yes && ./hbp up
+# on the PC (or the console's Machines: Add a machine, which shows the same line)
+./hbp add laptop --roles encoders              # enrols it and prints the one line to run on it
+# on the laptop, in its clone of this repository: the one line it printed
+./hbp add --join brain1.… --agent hbpagent1.… --yes --roles encoders
+# on the PC (or drag the senses onto the laptop's card in Machines): the plan, applied by its agent
+./hbp place senses laptop:0 --yes
 ```
+
+The one line reads the laptop's card, sets up the senses' host there for it, fetches their models,
+starts them, and keeps the console's agent, which connects to the PC: the laptop then shows in the
+console's Machines, where its parts are placed from then on (`./hbp place` is the same from here).
 
 Its RTX 2060 runs DINOv2, Whisper's encoder and the speaker model in fp16 (3.9 of its 5.8 usable
 GB); the PC's CPU gets back about a second a moment. **When the laptop is off or away**, the
 life's senses are unavailable: it sees and hears nothing through them (its moments go on with
 blank senses, and its nights wait for them before training on sight and sound). Before taking
-it away, put the senses back on the PC: `./hbp fit --without laptop --apply --yes && ./hbp up`
-(the CPU, slower). The 1070 cannot take them beside the world (6.0 + 6.0 GB of 8).
+it away, put the senses back on the PC: `./hbp place senses owner:cpu --yes` (the CPU, slower; or
+drag them back in Machines). The 1070 cannot take them beside the world (6.0 + 6.0 GB of 8).
+
+**The daily anchor** (the record's chain written down on another machine once a day, so that no one
+can rewrite the record and its chain together: [setup.md](setup.md#the-anchors-other-machine)). Its
+machine must be another one than the PC: the laptop, or better one that is always on (a NAS, another
+PC), since `./hbp check` stays red on the daily anchor while its machine is off. `./hbp up` on the PC
+printed the anchors' key (`~/.config/hbp/anchor-key.pub`). On that machine, then on the PC:
+
+```bash
+./hbp setup anchors --key 'ssh-ed25519 AAAA…' --anchor-from owner && ./hbp up   # on the laptop (or the NAS)
+./hbp setup all --anchors laptop && ./hbp up                                       # on the PC
+```
 
 **The household's models** (optional): the people in the house talk with templates until a
 model answers for them. On the PC's CPU, one llama.cpp server for the four of them, as
@@ -339,7 +381,7 @@ fetch done and the life never started:
 the PC alone it grows up there instead (step 6 does that by itself), its layers on both cards
 (the world draws nothing then).
 
-## 9. Training trips to a rented GPU
+## 10. Training trips to a rented GPU
 
 Home trains a little each night; a trip trains a lot: the whole life goes to a rented machine
 with a large card for a stretch (days), trains there with its teacher, and comes home whatever
