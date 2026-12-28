@@ -313,9 +313,36 @@ def test_a_client_on_the_home_network_trusts_the_doors_own_certificate_and_no_ot
         monkeypatch.setenv("HBP_DOOR_CERT", str(home / hbp.DOOR_TLS / "cert.pem"))
         with opener().open(url, timeout=10) as answer:
             assert json.loads(answer.read()) == {"ok": True}
+        # ./hbp check asks the page through the door the same way: its own certificate trusted, no other.
+        assert hbp.http_status(url, cafile=home / hbp.DOOR_TLS / "cert.pem") == 200
+        assert hbp.http_status(url) is None
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_check_sees_a_plain_request_to_the_page_only_sent_to_its_https_address(tmp_path):
+    import http.server
+    import threading
+
+    class Door(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(307)
+            self.send_header("Location", "https://127.0.0.1:1/api/state")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Door)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert hbp.http_status(f"http://127.0.0.1:{server.server_address[1]}/api/state", follow=False) == 307
+    finally:
+        server.shutdown()
+        server.server_close()
+    text = (REPO / "hbp").read_text()
+    assert 'report.add("page: never in plain HTTP"' in text
 
 
 def test_a_researchers_visit_trusts_the_doors_certificate_beside_their_tokens(tmp_path):
@@ -803,3 +830,16 @@ def test_every_command_in_the_first_deployment_guide_is_one_hbp_takes():
     assert any(w.startswith("add laptop") for w in said) and any(w.startswith("add --join") and "--agent" in w
                                                                  for w in said)
     assert not any(w.startswith("pair laptop") for w in said), "pair + setup gpu install no console agent"
+
+
+def test_the_units_remove_the_link_relay_as_they_stop_where_the_host_python_needs_one(tmp_path, monkeypatch):
+    from brain.console import agent as AG
+    from brain.console import commands as C
+
+    cfg = _spark_cfg()
+    monkeypatch.setattr(AG, "psk_python", lambda: "")
+    unit = C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True))
+    assert "ExecStopPost=-/usr/bin/env docker rm -f hbp-link-door" in unit
+    assert "hbp-link-agent" in C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True), agent=True)
+    monkeypatch.setattr(AG, "psk_python", lambda: "/usr/bin/python3.13")
+    assert "ExecStopPost" not in C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True)), "no relay to stop"

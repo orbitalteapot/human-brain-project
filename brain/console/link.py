@@ -270,6 +270,7 @@ def words(cfg: Dict[str, object], home: Path, repo: Path, image: str, side: str,
     owner = cfg.get("owner") or {}
     keys = "agents" if side == "door" else "agent"
     path(home, side)                                         # its folder, the owner's alone
+    (Path(home) / keys).mkdir(mode=0o700, exist_ok=True)     # never one Docker would make, root's
     return ["docker", "run", "-d", "--name", container(str(cfg.get("project") or "hbp"), side),
             "--restart", "unless-stopped", "--network", "host", "--user", f"{int(owner['uid'])}:{int(owner['gid'])}",
             "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",

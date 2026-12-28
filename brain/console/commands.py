@@ -332,13 +332,19 @@ def _agent_words(home: Path, name: str) -> str:
 # ------------------------------------------------------------------ ./hbp console
 def unit_text(H, cfg: dict, home: Path, docker, agent: bool = False) -> str:
     """The systemd user unit that keeps the manager (``UNIT``), or on another machine its agent
-    (``AGENT_UNIT``), running as the owner, with a Python that does TLS with a pre-shared key."""
+    (``AGENT_UNIT``), running as the owner, with a Python that does TLS with a pre-shared key where there is
+    one, else this one (the link's relay then runs beside it, and is removed as it stops: ``link.py``)."""
     from .agent import psk_python
+
+    from .link import container
 
     not_home = ",".join(H.not_home(cfg, H.docker_subnets(docker)))
     names = (cfg.get("spark") or {}).get("home_names") or ""
     python = psk_python() or sys.executable
     what = "its machine agent" if agent else "its manager"
+    # Without TLS-PSK in this Python, the link's relay runs beside it (link.py): stopped with it, however it stops.
+    relay = "" if psk_python() else (f"ExecStopPost=-/usr/bin/env docker rm -f "
+                                     f"{container(str(cfg.get('project') or 'hbp'), 'agent' if agent else 'door')}\n")
     return f"""[Unit]
 Description=The owner's console: {what} (Human Brain Project, brain/console)
 After=default.target
@@ -346,7 +352,7 @@ After=default.target
 [Service]
 Type=simple
 ExecStart={python} {H.REPO / 'hbp'} {'agent' if agent else 'console'} serve
-Environment=HBP_HOME={home}
+{relay}Environment=HBP_HOME={home}
 Environment=HBP_NOT_HOME={not_home}
 Environment=HBP_HOME_NAMES={names}
 Restart=on-failure
@@ -376,7 +382,7 @@ def install(H, cfg: dict, home: Path, docker, quiet: bool = False, agent: bool =
     name = AGENT_UNIT if agent else UNIT
     if not agent:
         M.ensure_token(home)
-    if not psk_python():
+    if not psk_python() and not quiet:
         print("This machine's Python cannot do TLS with a pre-shared key (it needs 3.13): the agents' link's TLS runs "
               "in a small container of this machine's image (its Python), started and stopped with "
               f"{'its agent' if agent else 'the manager'}; the rest runs as you, with this Python.")

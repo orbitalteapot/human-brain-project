@@ -596,6 +596,7 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
                                            "id": handover.id})
         if not answer.get("ok"):
             raise HandoverError(f"starting there: {answer.get('why')}")
+        fingerprint = str(answer.get("fingerprint") or "")       # its door's own certificate (TLS), made there
         began = time.monotonic()
         while True:
             answer = destination.ask("running", {"role": "brain", "head": handover.head})
@@ -606,7 +607,8 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
             sleep(5.0)
         step("start", True, f"the life runs on {handover.machine}" + (f"; the record moved on to row {answer.get('seq')}"
                                                                     if answer.get("seq") is not None else "")
-             + f"; its console: {handover.console()} (the same console token)")
+             + f"; its console: {handover.console()} (the same console token"
+             + (f"; its certificate's SHA-256, to check on the first visit: {fingerprint})" if fingerprint else ")"))
     except Exception as error:  # noqa: BLE001 — whatever went wrong, it goes on here, as it was
         words = str(error) if isinstance(error, MV.MoveError) else f"{type(error).__name__}: {error}"
         step("failed", False, words)

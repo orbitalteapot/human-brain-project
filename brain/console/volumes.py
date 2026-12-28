@@ -609,7 +609,8 @@ class DockerLanding:
                                   stdin=subprocess.DEVNULL, timeout=3 * 3600, env=dict(os.environ, HBP_HOME=str(self.home)))
             if done.returncode != 0:
                 return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:]}
-            return {"ok": True}
+            cert = self.home / self.H.DOOR_TLS / "cert.pem"        # the console there: its own certificate
+            return {"ok": True, **({"fingerprint": self.H.door_fingerprint(cert)} if cert.is_file() else {})}
         kept = held(self.home).get(role)
         if kept and kept.get("id") != data.get("id"):
             return {"ok": False, "why": f"a copy of the {role} another move landed here is kept, never started "

@@ -895,6 +895,9 @@ def ensure_door_tls(cfg: dict, home: Path, docker: Optional["Docker"] = None) ->
         made = docker.run(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
                            "-v", f"{folder}:/out", "--entrypoint", "python", f"hbp:{image_tag(cfg)}", "-c",
                            DOOR_TLS_MAKER, subject[4:], str(DOOR_TLS_DAYS), *names], check=False, capture=True)
+    elif docker is not None and docker.dry:
+        print("(dry run) the door's certificate would be made here (openssl, or the image's Python)")
+        return "", False
     else:
         raise SystemExit("The door's certificate (the console's and the life's pages over TLS) is made with openssl: "
                          "sudo apt install openssl, then ./hbp up again.")
@@ -2984,7 +2987,7 @@ def cmd_up(args) -> int:
         (home / RESTORED).unlink(missing_ok=True)               # a restore's: the life lives on from it now
     refresh_device_beacon(cfg, home, docker)                    # the devices hear the coordinator's beacon
     say_after_up(cfg, home)
-    if tls is not None:
+    if tls is not None and tls[0]:
         print(door_tls_words(*tls))
     say_visit(cfg, home)
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
@@ -7543,9 +7546,14 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     report.add("page: Docker's gateway", status in (403, None),
                f"{status}: a client seen from Docker's bridge is not home" if status == 403 else
                f"{status} (the life's page did not answer from here)" if status is None else f"{status}: NOT refused")
-    status = http_status("http://127.0.0.1:8080/api/state")
+    # Through the door, over TLS with its certificate (a plain request is only sent to the https address).
+    status = http_status("https://127.0.0.1:8080/api/state", cafile=home / DOOR_TLS / "cert.pem")
     report.add("page: through the door", status in (401, 502, None),
-               f"{status}: home, and a token is wanted" if status == 401 else f"{status}")
+               f"{status}: home, over TLS, and a token is wanted" if status == 401 else f"{status}")
+    plain = http_status("http://127.0.0.1:8080/api/state", follow=False)
+    report.add("page: never in plain HTTP", plain in (307, None),
+               f"{plain}: a plain request is sent to its https address, and carries nothing" if plain == 307 else
+               f"{plain}" if plain is None else f"{plain}: the door answers the page in plain HTTP (./hbp up writes it again)")
 
 
 #: Asked from inside the life's container: does its advisor answer, and what does it serve?
@@ -8367,13 +8375,24 @@ def _offline_as_root(docker: Docker, script: str, name: str, closing: bool) -> i
     return 0
 
 
-def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
-    """The HTTP status ``url`` answers with (an error's code too), asked directly (no proxy);
-    None when it cannot be reached within 10 seconds."""
+def http_status(url: str, headers: Optional[Dict[str, str]] = None, cafile: Optional[Path] = None,
+                follow: bool = True) -> Optional[int]:
+    """The HTTP status ``url`` answers with (an error's code too), asked directly (no proxy), over https
+    trusting ``cafile`` too where it is (the door's own certificate), a redirect followed unless ``follow``
+    is False (then its own status); None when it cannot be reached within 10 seconds."""
+    import ssl
     import urllib.error
     import urllib.request
 
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None                          # the redirect's own status, as an HTTPError
+
+    context = ssl.create_default_context()
+    if cafile is not None and Path(cafile).is_file():
+        context.load_verify_locations(cafile=str(cafile))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context),
+                                         *([] if follow else [Stay()]))
     try:
         with opener.open(urllib.request.Request(url, headers=headers or {}), timeout=10) as answer:
             return answer.status
