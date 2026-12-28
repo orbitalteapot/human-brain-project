@@ -351,6 +351,27 @@ Three choices in this table need a reason:
     the locus coeruleus silenced costs it nothing counted; `predict` at or below a prediction that
     never changes on all six, decided (0.02 [−0.01, 0.05] at best); no job of the locus coeruleus or
     the cerebellum counted.
+- **Round seven is judged by a rule written before it was trained for the record.** Round six's
+  parts trained together for the first time (the merged code, 0052b77, 900 rounds, seeds 0 to 2)
+  kept `feel` on two seeds and `salience` on one, and on none did silencing the default mode count
+  against `selfreport` (its intact score 0.69 to 0.75, silenced 0.50, q 0.08 to 0.28). Round seven
+  changes training, not a probe (9c1a87d: the workspace's readout keeps how it feels; what hurts and
+  who is upset count in how strongly a moment is felt; half its days begin with a hurt). The rule
+  below was committed before any brain of that code was trained for the record, and is reported
+  whatever it shows.
+  - *The runs.* The round's code trained from scratch, 900 rounds, `scripts/lesion_study.py --seed N
+    --rounds 900 --no-measures`, seeds 0 and 1, and seed 2 if the machine allows (counted with them
+    if it is run; one that is not is said not to be). Each seed against the merged code's own
+    matrix on the same seed. The 300-round pilots that came before are not the record.
+  - *Success, on every seed trained, in its own matrix:* `feel` above chance and the insula's own
+    job; `salience` above chance and the amygdala's own job; `selfreport` above chance and the
+    default mode's own job (what silencing the insula and Broca's area does to it given beside).
+  - *Nothing given up:* every job counted on every seed of the merged code stays counted on every
+    seed trained: `see` (visual cortex), `hear` (auditory cortex), `read` (language cortex),
+    `choose` (basal ganglia), `act` (motor cortex), `drive` (hypothalamus), `learning` and
+    `learning_stability` (VTA), `agency` (parietal cortex), `empathy` (temporoparietal junction).
+  - *Reported either way:* which clause holds and which does not, on which seed; every probe's
+    intact score and every part's own jobs beside the merged code's, seed by seed.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
