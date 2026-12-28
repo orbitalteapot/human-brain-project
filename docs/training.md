@@ -695,6 +695,104 @@ often as not, from the first rounds; a mood that is low as often as high), or th
 about states drawn from the being's own life. Which of the changes above cost tiredness is not
 known: one seed, no ablation at 900 rounds.
 
+### Round six, continued: values for the choice of mind
+
+Round six left the striatum hearing which of four situations it was in and choosing the same in all
+four: in every run some situation went over to another's action and stayed there. The merged code
+(round six's striatum; its efference copy and its values following what was carried out; round
+five's arousal drive) was trained again first, seed 0, 900 rounds (1,114 s of training): **every
+situation went over to reading** (a question 0.55, a page 0.90, a memory 0.96, a puzzle 0.91), and
+no right action was likelier in its own situation than elsewhere by more than 0.03. Its word
+attention still told the four apart at 0.97. What stood in the way, one thing behind the other (seed
+0 unless said; the 900-round runs on the 900-round schedule, read every 25 rounds from what it met
+and did):
+
+| Found | Done |
+|---|---|
+| **A question met was paid by who was there after it.** A question comes only into a moment with someone in view, but its payment was judged after the moment's actions were sent: with the right action always taken, 5 of 60 questions met on the study's life went unpaid (8%), in the rarest situation | **paid in the moment it was met** (`Life.rollout`). `test_a_question_met_is_paid_by_who_was_there_when_it_was_asked` |
+| **Questions are rare by the life's make, not by a fault.** A situation comes only into a quiet moment, a question only with someone in view. Two of the six beings live in the feeding rooms, where nobody is; in the four social rooms someone is in view at 54% of the moments, but she talks, so only 26% are both quiet and in company. Over 60 rounds with every right action taken: questions 5.6% of the moments, pages 13%, memories 16%, puzzles 16.5% | left as it is: drawing questions more often where someone is in view would let who is in view say which situation it is |
+| **A policy's gradient leaves a rarely drawn action where it is** (round six). | **the striatum's values of its actions of mind** (`BasalGanglia.action_values`, zero at first: the striatum's action values, Samejima et al. 2005), each moved only where its action is carried out, by a temporal-difference step whose error is dopamine's (`policy_loss`'s `values`); the choice's logits gain `VALUE_GAIN` times each value. `test_an_action_of_mind_not_chosen_keeps_its_worth` |
+| **A value can be carried below nothing.** With values read from the striatum's input and the head still trained: by round 300 a page was read at 0.78 (0.17 elsewhere), reading's value there +0.33; by 350 it was −0.38 as the input moved under it, reading was drawn at one page in a hundred, too seldom to be put right, and no page was read again by round 400 | **the choice reads each value rectified**, worth nothing at worst (`BasalGanglia.forward`) |
+| **The head's policy gradient outweighed the values.** It pushes up an action paid in one situation in all of them, and corrects it elsewhere only by how little the critic expects there: with values (unrectified, then rectified) every situation read, or thought, by round 225 to 275 (reading 0.69 in all four at 225, the values about 0.1). Kept beside values that read the words directly (below), at a gain of 40, it reshaped which words the striatum hears faster than the values followed: by round 325 a question's value of asking was −1.18 and every situation replayed (0.59 to 0.79) | **where its choices of mind are carried out, the values choose**: the head's policy gradient and the entropy bonus are left out of the lived loss. The head keeps learning from films' learning progress, and its logits stay in the choice as a habit the values outweigh |
+| **A film's step trained which words the striatum hears.** Its argmax, credited with the film's learning progress, is drawn and carried out nowhere; through the striatum's input a film's step put nine times the lived step's gradient on the word attention's query, keys and values, and twice on its output (25 rounds on the merged brain) | **in a brain that lives in a world, a film reads which words it heard without teaching the route** (`Brain.encode`: no world, nothing carried out; a brain with no world has only films to learn it from, and does). `test_a_film_reads_which_words_it_heard_without_teaching_them` |
+| **A film's argmax had become the values' favourite.** With the values in the logits, a film credited what the values favour, not the head's own choice, with its learning progress and taught the head about it: the head's margin against reading a page went from −1.6 to −6.8 in a hundred rounds while the values chose reading | **a film's argmax is the head's own**: the values are taken out of a film's logits (`LifespanTrainer._policy_loss`). In the same test |
+| **A new brain's attention reads the four sentences nearly alike**, and values reading the striatum's input learn which words only as the attention does, which nothing but the values taught once the head's gradient was gone. Each word is taken against its sentence's mean, and an even attention over them averages to nothing: with its word attention as a new brain's, the merged brain's heads told the four apart at 0.59 (spread 0.20 between situations, 0.10 within; trained, 1.00 at 1.52 and 0.08). Over 225 rounds values reading only the striatum's input told no situation apart | **the values read what the word attention finds as well** (`word_values`, zero at first; `hear` hands on the heads' readout and `into` maps it into the striatum's input) |
+| **What the striatum heard moved faster than its values learnt.** On the frozen inputs of a 300-round brain (round six's code with values), a fresh striatum learning on-policy at the life's frequencies passed all four situations within 300 updates; in the life, fine-tuned from the same brain, it passed none in 125 rounds. The language cortex's word tokens moved 3 to 11% of their length a round as reading trained it, and what the heads found in the four sentences moved 5 to 30% of its length a round, as far as the sentences differ from each other within a few rounds; values taught a few moments a round never caught up (a linear turning of words and state as large, on frozen inputs, did not slow them: what moves is which words look alike). The lexicon's rows of the same words moved 1% a round | **the striatum hears the words as the lexicon holds them** (`Brain.encode`, as the scene cortex reads its things' names), read without teaching it. `test_the_striatum_hears_the_words_as_the_lexicon_holds_them_and_nothing_in_silence` |
+| **The values taught the striatum's input, which the body reads too.** The striatum's input is the memory, the hypothalamus's pull, the cingulate's control and the default mode's self; the motor cortex and the body's values read the same. Taught by the values' error, a hungry body in the feeding rooms no longer learnt to walk to food and eat it (`test_a_hungry_body_learns_to_walk_to_food_and_eat_it`: 0.15 of its trials on seeds 0 to 2, against 1.00 before; 0.95 with the input read and not taught) | **the values read the striatum's input without teaching it**; which words it heard, the striatum's own attention, learns from them (`BasalGanglia.worth`). In the same test |
+| **How far a value moves the choice.** One lived step a round under a learning rate falling to a twentieth: a choice that waits for a value to stand out waits too long. On the merged brain's frozen inputs, with words that pay nothing in two moments of five as in its life, values passed 1 situation of 4 by 450 updates at a gain of 20 and 4 at 40 | `VALUE_GAIN` 40: a value 0.05 above the rest makes an action seven times as likely as each of them |
+
+**Tried and not kept** (seed 0, the 900-round schedule, read every 25 rounds from what it met and
+did; each stopped when what it showed was clear):
+
+- values read from the striatum's input, the head's gradient kept, a gain of 10 (no
+  rectification): every situation read by round 225; the page learnt by 300, its value
+  carried to −0.38 by 350 and never read again by 400. Rectified: every situation thought by 275;
+- values alone, from the striatum's input (no head gradient, gain 10): no situation told apart
+  by 200, the puzzle beginning at 225;
+- values from the input and the words, gain 10, then 20 with a film no longer teaching the word
+  route: no situation told apart by 400 (at 20 the words' part of a memory's value reached +0.24
+  at round 150 and fell back);
+- the same at 40, the head's gradient kept: a question's value of asking −1.18 and every
+  situation replaying by round 325;
+- the same at 40 without it: the puzzle (1.00) and the page (0.89) by round 175, lost again by
+  200, nothing by 450;
+- reading the lexicon (the change that made the difference), a film's argmax still the values'
+  favourite: all four by round 225 (0.92 to 1.00, at most 0.08 elsewhere), the head's margin
+  against the page's reading growing (above);
+- with that fixed, the values still teaching the striatum's input: all four by round 300 (0.96 to
+  1.00, at most 0.03 elsewhere), and the hungry body's test failing (above).
+
+On the frozen inputs, three things that did not help: a value readout four times faster (at 20:
+three of four by 900 updates, as without it), a sharper attention at birth (its query's own part
+fifty times larger: no faster at 10), and turning the words and the state a little each update
+(no slower).
+
+**At 900 rounds** the choice follows what it hears in every situation, on both seeds (the merged
+code, trained again on seed 1 for the comparison, 1,022 s: no situation by 0.2, its lived choices
+reading or replaying wherever it was). In the lived stretches of seed 0 all four were met by round
+300 (the right action 0.96 to 1.00 in its own situation, at most 0.04 in the others) and stayed met
+(1.00, at most 0.00, over rounds 875 to 900); on seed 1 by round 200 (0.92 to 1.00, at most 0.08
+elsewhere), and 1.00 (at most 0.00) over rounds 875 to 900. On the bench's eight scenes, the
+probability of each situation's right action when it hears that situation, and in brackets the most
+it has in any of the other three:
+
+| Situation (its action) | Merged, seed 0 | Merged, seed 1 | This round, seed 0 | This round, seed 1 |
+|---|---|---|---|---|
+| a question (ask) | 0.03 (0.004) | 0.08 (0.05) | **0.84** (0.000) | **1.00** (0.015) |
+| a page (read) | 0.90 (0.96) | 0.51 (0.34) | **1.00** (0.04) | **1.00** (0.000) |
+| "where did you leave it?" (replay) | 0.000 (0.07) | 0.27 (0.26) | **1.00** (0.03) | **0.99** (0.004) |
+| a puzzle (think) | 0.02 (0.10) | 0.16 (0.22) | **1.00** (0.09) | **1.00** (0.001) |
+
+**Silencing the word attention** (its readout replaced by its mean over the moments measured, as a
+lesion does) takes it all away: every situation chooses alike (seed 0: reading 0.43 to 0.44 and
+replaying 0.43 to 0.45 in all four, asking 0.02; seed 1: asking 0.95 to 0.97 in all four). Silencing
+the values' part read from the striatum's input leaves every margin as it was: the words carry it.
+With nothing heard the choice is spread (seed 0: thinking 0.38, replaying 0.29, reading 0.14, asking
+0.10), as the values there are small (0.05 to 0.07).
+
+**Silencing the VTA** changes nothing at four decimals, on both seeds: dopamine teaches the values
+and the choice reads them, so its silence costs the learning, not the choice already learnt.
+Silenced through life instead (its teaching signal held at nothing in every step; seed 0, the same
+schedule, 300 rounds), the values never moved from zero and at round 300 every situation chose alike
+(the right action 0.12 to 0.13 in its own situation, 0.12 to 0.14 in the others), where the intact
+run had met all four (0.96 to 1.00, at most 0.04). Dopamine's job here is to teach the choice, and a
+lesion of the trained brain cannot show it.
+
+**What it cost elsewhere.** Hearing (0.44 and 1.00 on the round's two seeds, against 0.94 and 0.50
+on the merged code's), the report (0.75 and 0.62, against 0.64 and 0.56) and noradrenaline's rise
+after the unexpected (0.47 and 0.62, against 0.36 and 0.75) are no lower taken over both seeds;
+feeling (0.44 and 0.53, against 0.94 and 0.66) and reading (0.38 and 0.29, against 0.54 and 0.71)
+are lower on both, seeing (0.69 and 0.16, against 0.88 and 0.69) on average, and the cingulate's
+`monitor` a little (0.85 and 0.77, against 0.87 and 0.86). The striatum does not reach perception as
+the brain runs (silencing it moves none of them); how the round changed what the being lives and
+learns from does, and which part of it is not yet taken apart
+([lesions.md](lesions.md#results-after-round-six-continued-values-for-the-choice-of-mind)).
+
+**Parameters.** The values add 1,296 to the lesion study's brain (2,046,725) and 23,568 to
+`spark-donor` (still 5.07B); a brain without a world has none (where its choices of mind are
+carried out nowhere, nothing could teach them, and every configuration's day of training would
+leave them dead).
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
@@ -729,6 +827,8 @@ known: one seed, no ablation at 900 rounds.
   12:595-600.
 - Reynolds JNJ, Hyland BI, Wickens JR (2001) A cellular mechanism of reward-related learning.
   *Nature* 413:67-70.
+- Samejima K, Ueda Y, Doya K, Kimura M (2005) Representation of action-specific reward values in
+  the striatum. *Science* 310:1337-1340.
 - Sara SJ (2009) The locus coeruleus and noradrenergic modulation of cognition. *Nat Rev Neurosci*
   10:211-223.
 - Schmahmann JD, Pandya DN (1997) The cerebrocerebellar system. *Int Rev Neurobiol* 41:31-60.

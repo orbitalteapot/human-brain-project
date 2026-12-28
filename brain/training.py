@@ -1644,6 +1644,8 @@ class LifespanTrainer:
             self_metrics["policy"] = float(policy["policy"].detach())
             self_metrics["value_baseline"] = float(policy["value"].detach())
             self_metrics["policy_entropy"] = float(policy["entropy"].detach())
+            if "worth" in policy:
+                self_metrics["action_worth"] = float(policy["worth"].detach())
             self_metrics["curiosity_reward"] = self._learning_progress
 
             # Inquiry: how worth asking about is the thing it cannot resolve? Scored
@@ -2104,6 +2106,18 @@ class LifespanTrainer:
             # credited each choice with the situations after it.
             reward = rewards.to(value.dtype)
 
+        if taken is None and all(s.get("action_values") is not None for s in states):
+            # A film's argmax is the head's own: what each action is worth is in the logits
+            # (``BasalGanglia.forward``) but learnt only where actions are carried out. With it in, a
+            # film credited the values' favourite, not the head's, with the film's learning progress,
+            # and taught the head about it: the head's margin against reading a page went from -1.6
+            # to -6.8 in a hundred rounds while the values chose reading (docs/training.md, round six
+            # continued).
+            from .regions.basal_ganglia import VALUE_GAIN
+
+            worth = torch.stack([s["action_values"] for s in states], dim=1)
+            logits = logits - VALUE_GAIN * worth.detach().clamp_min(0.0).to(logits.dtype)
+
         # Affect's third outlet: how widely to explore. A frightened or bored being
         # should not weigh its options the same way an engaged one does, and scaling
         # the logits is the whole of what that means here. It is also what puts the
@@ -2128,10 +2142,16 @@ class LifespanTrainer:
         # arrive at its first conversation already preferring to consult, learned from
         # coincidence. Masked, those rows take exactly no gradient here and are learned
         # only where using an instrument has consequences.
+        values = None
         if taken is not None:
             # In a stretch of life every action but an instrument has its consequence.
             logits = mask_actions(logits, UNAVAILABLE)
             action = taken
+            # And what each action is worth is learnt there, from what the one carried out earned
+            # (``BasalGanglia.worth``): a film's argmax was never carried out and earns nothing.
+            if all(s.get("action_values") is not None for s in states):
+                values = torch.stack([s["action_values"] for s in states], dim=1)
+                values = values.reshape(-1, values.shape[-1])
         else:
             logits = mask_actions(logits, LIVE_ONLY)
             action = logits.detach().argmax(dim=-1)
@@ -2143,6 +2163,7 @@ class LifespanTrainer:
             reward.reshape(-1),
             entropy_weight=self.cfg.policy_entropy_weight,
             teach=self.model.vta.teach if getattr(self.model, "vta", None) is not None else None,
+            values=values,
         )
 
     def _inquiry_loss(self, states, surprise: Optional[torch.Tensor] = None):

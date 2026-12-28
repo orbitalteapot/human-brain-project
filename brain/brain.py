@@ -345,7 +345,10 @@ class Brain(nn.Module):
             outputs["binding_strength"] = grounding["binding_strength"]
 
         # Basal ganglia: what to do about any of it (the policy over what encode chose from).
-        outputs["policy"] = self.basal_ganglia.policy(outputs.get("choice_input", memory))  # connectome
+        heard = outputs.get("heard_words")
+        chooser = outputs.get("choice_input", memory)                                    # connectome
+        outputs["policy"] = (self.basal_ganglia.policy(chooser) if heard is None
+                             else self.basal_ganglia.policy(chooser, heard=heard))
 
         # Broca: what it would write, conditioned on the whole workspace rather than a
         # single summary vector. This is the whole of its output side. It runs before the
@@ -816,23 +819,38 @@ class Brain(nn.Module):
             start, stop = workspace["spans"]["text"]
             choice_input = choice_input + heard_words(
                 workspace["tokens"][:, start:stop].mean(1)).to(choice_input.dtype)
-        # and which words they were: its attention over them as the language cortex hands them on
-        # (the workspace's pool of them carried the sentence at 0.4% of its length), queried from
-        # its own input (zero at first); nothing while the language cortex does not run
+        # and which words they were: its attention over them as the lexicon holds them (the
+        # workspace's pool of them carried the sentence at 0.4% of its length), queried from its own
+        # input (zero at first); nothing while the language cortex does not run
+        said = None
         which = getattr(self.basal_ganglia, "hear", None)
         if which is not None and gate_value > 0.0:
             # A moment with no words keeps one zeroed column open for the language cortex's own
             # attention (``LanguageCortex.forward``'s ``empty``): to the striatum it is silence.
-            # Its tokens as the language cortex made them: how open the gate into the workspace
-            # is says how much it perceives, not which words they were. Read without teaching it:
-            # what the striatum learns from its choices is learnt at its own synapses. Taught
-            # through this line, the policy made 54% of the language cortex's gradient in a lived
-            # step and 46% in a film's (where its argmax is credited, not drawn).
+            # The words as the lexicon holds them, as the scene cortex reads its things' names:
+            # the language cortex's tokens, what reading makes of each word in its sentence, moved
+            # 3 to 11% of their length a round as reading trained it, and what the striatum found
+            # in them moved by as much as the four situations' sentences differ within a few rounds;
+            # its values, taught a few moments a round, never caught up (the lexicon's rows move 1%
+            # a round). How open the gate into the workspace is says how much it perceives, not
+            # which words they were. Read without teaching it: what the striatum learns from its
+            # choices is learnt at its own synapses (docs/training.md, round six and continued).
             silent = language.get("empty")
-            which = which(striatal, language["tokens"].detach(),
-                          text_padding if silent is None else text_padding | silent.unsqueeze(1))
-        else:
-            which = None
+            lexicon = self.language_cortex.embedding
+            pad = int(lexicon.padding_idx) if lexicon.padding_idx is not None else 0
+            said = which(striatal, lexicon(text.masked_fill(text < 0, pad)).detach(),
+                         text_padding if silent is None else text_padding | silent.unsqueeze(1))
+        which = None if said is None else self.basal_ganglia.into(said)
+        if which is not None and world is None and modalities.embodied(self.cfg):
+            # A brain that lives in a world learns which words matter where its choices are carried
+            # out; outside one (a film: its argmax is credited with the step's learning progress,
+            # never drawn) which words it heard is read, not taught. A film's step put nine times
+            # the lived step's gradient on the attention's query, keys and values, and twice on its
+            # output: the word route was trained by what a film's argmax was credited with, not by
+            # what its choices earned, and over 400 rounds the values never told the situations
+            # apart (docs/training.md, round six continued). A brain with no world has only a
+            # film's step to learn it from, and does.
+            said, which = said.detach(), which.detach()
         if which is not None:
             choice_input = choice_input + which.to(choice_input.dtype)
         vigor = self.vta.invigorate(dopamine, choice_input.dtype)
@@ -847,7 +865,14 @@ class Brain(nn.Module):
             words_in = which.to(choice_input.dtype) * (1.0 if vigor is None else vigor)
             valued = choice_input - words_in + words_in.detach()
         # <<< anatomy
-        action_logits, value = self.basal_ganglia(choice_input)
+        # (Which words it heard only where it hears them: a stand-in striatum that does not, as the
+        # lesion study's positive control is, is called as before.)
+        action_logits, value = (self.basal_ganglia(choice_input) if said is None
+                                else self.basal_ganglia(choice_input, said))
+        # What each action of mind is worth now, with its gradient: what its choices earn teaches it
+        # (``LifespanTrainer._policy_loss``); the logits above carry it without one.
+        worth = getattr(self.basal_ganglia, "worth", None)
+        action_values = None if worth is None else worth(choice_input, said)
         drive = self.hypothalamus.regulate(
             new_memory if wiring is None else wiring.into("hypothalamus", new_memory))
 
@@ -909,6 +934,12 @@ class Brain(nn.Module):
                 output["audio_reconstruction"] = acoustic["feature_reconstruction"]
                 output["audio_target"] = acoustic["feature_target"]
                 output["audio_mask"] = acoustic["feature_mask"]
+        if action_values is not None:
+            output["action_values"] = action_values
+        if said is not None:
+            # Which words the striatum heard (``BasalGanglia.hear``), for what chooses from its input
+            # again (``think``'s policy, the Mind's choice).
+            output["heard_words"] = said
         if unavailable:
             output["unavailable"] = tuple(unavailable)
         if self_tokens is not None:

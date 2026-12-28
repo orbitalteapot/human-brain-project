@@ -196,9 +196,12 @@ def test_no_parameter_is_dead_in_an_embodied_brain(made, video_file, text_dir, s
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
     # Bonds and reading how someone feels learn only from moments she is in view; she comes
-    # into view as she and it move, a few ticks sooner or later as its choices go.
+    # into view as she and it move, a few ticks sooner or later as its choices go. And what each
+    # action of mind is worth, zero at first, learns only once a choice has earned something
+    # (``BasalGanglia.worth``): a situation met, a few ticks sooner or later as its choices go.
+    waiting = ("social.", "temporoparietal.", "basal_ganglia.action_values.", "basal_ganglia.word_values.")
     for _ in range(8):
-        if all(seen for name, seen in reached.items() if name.startswith(("social.", "temporoparietal."))):
+        if all(seen for name, seen in reached.items() if name.startswith(waiting)):
             break
         model.zero_grad(set_to_none=True)
         life.step()

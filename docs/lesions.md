@@ -265,6 +265,98 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round six, continued: values for the choice of mind
+
+Round six, continued, gave the striatum values of its actions of mind and what they need to be
+learnt ([training.md](training.md#round-six-continued-values-for-the-choice-of-mind): values moved
+only where an action is carried out, rectified in the choice; the head's gradient out of the lived
+loss; a film neither teaching the word route nor crediting the values' favourite to the head; the
+words read as the lexicon holds them; the striatum's input read by the values without being
+taught), and pays a question met by who was there when it was asked. No probe changed. The
+policy-by-situation measure is the bench's (its eight scenes, each heard with each situation's
+words and with none; the probabilities a lived choice is drawn from). Four 900-round matrices,
+one seed each, none in `img/`: the merged code before the round (adc3543; seed 0, 1,114 s of
+training, and seed 1, 1,022 s; 2,045,429 parameters) and the round's code (seed 0, 2,128 s, and
+seed 1, 1,975 s, on a shared machine; 2,046,725 parameters, the values' 1,296 added).
+
+| Probe | Merged, seed 0 | Merged, seed 1 | Round's code, seed 0 | Round's code, seed 1 | Chance |
+|---|---|---|---|---|---|
+| `see` | **0.88** | **0.69** | **0.69** | 0.16 | 0.06 |
+| `hear` | **0.94** | **0.50** | **0.44** | **1.00** | 0.12 |
+| `read` | **0.54** | **0.71** | **0.38** | **0.29** | 0.08 |
+| `speak` | 0.18 | 0.18 | 0.16 | 0.16 | 0.16 |
+| `recall` | 0.02 | 0.00 | 0.02 | 0.00 | 0.02 |
+| `predict` | −9.48 | −0.40 | −0.70 | −1.10 | 0.00 |
+| `choose` | **1.00** | **1.00** | **0.97** | **1.00** | 0.06 |
+| `drive` | **0.06** | **0.02** | **0.07** | **0.01** | 0.00 |
+| `act` | **0.76** | **0.83** | **0.78** | **0.85** | 0.23 |
+| `feel` | **0.94** | **0.66** | **0.44** | **0.53** | 0.06 |
+| `salience` | 0.00 | 0.56 | **0.81** | 0.69 | 0.50 |
+| `monitor` | **0.87** | **0.86** | **0.85** | **0.77** | 0.50 |
+| `empathy` | **0.33** | **0.42** | **0.51** | **0.51** | 0.00 |
+| `selfother` | **0.85** | **1.00** | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.20 | **0.90** | **1.00** | 0.60 | 0.50 |
+| `selfmodel` | **0.65** | **0.48** | **0.48** | **0.59** | 0.12 |
+| `selfreport` | 0.64 | 0.56 | **0.75** | 0.62 | 0.50 |
+| `continuity` | 0.38 | 0.31 | 0.19 | **0.62** | 0.12 |
+| `agency` | **0.77** | **0.75** | **0.74** | **0.78** | 0.50 |
+| `learning` | **0.12** | 0.00 | **0.14** | **0.11** | 0.00 |
+| `learning_stability` | **0.85** | **0.83** | **0.88** | **0.81** | 0.50 |
+| `surprise` | 0.36 | **0.75** | 0.47 | 0.62 | 0.50 |
+| `gain` | **0.28** | **0.47** | **0.38** | 0.12 | 0.06 |
+
+**The choice over its mind follows what it hears**, on both seeds and in all four situations. The
+right action's probability in its own situation, and in brackets the most it has in the other three,
+for a question, a page, "where did you leave it?" and a puzzle:
+
+| Situation (its action) | Merged, seed 0 | Merged, seed 1 | Round's code, seed 0 | Round's code, seed 1 |
+|---|---|---|---|---|
+| a question (ask) | 0.03 (0.004) | 0.08 (0.05) | **0.84** (0.00) | **1.00** (0.01) |
+| a page (read) | 0.90 (0.96) | 0.51 (0.34) | **1.00** (0.04) | **1.00** (0.00) |
+| "where did you leave it?" (replay) | 0.00 (0.07) | 0.27 (0.26) | **1.00** (0.03) | **0.99** (0.00) |
+| a puzzle (think) | 0.02 (0.10) | 0.16 (0.22) | **1.00** (0.09) | **1.00** (0.00) |
+| word attention silenced | all alike (reading 0.77) | nearly alike (reading 0.25 to 0.33) | all alike (reading and replaying 0.43 to 0.45) | all alike (asking 0.95 to 0.97) |
+| VTA silenced | unchanged | unchanged | unchanged | unchanged |
+
+Silencing the word attention (its readout replaced by its mean) takes the choice's following away:
+every situation chooses alike. Silencing the VTA changes nothing at four decimals: dopamine teaches
+the values and the choice reads them; silenced through life (seed 0, 300 rounds) it leaves every
+situation choosing alike where the intact run had met all four
+([training.md](training.md#round-six-continued-values-for-the-choice-of-mind)). `choose`, which asks
+only that the choice follow the moment it is in, stays at 0.97 and 1.00.
+
+**What the senses bring the workspace moved from seed to seed, and is lower on the round's code
+for seeing, reading and feeling.** The round set itself the merged code's seed 0 as the bar for
+`hear`, `see`, `feel`, `read`, `monitor`, `selfreport` and `surprise`. Its seed 1 shows how far one
+seed of the same code moves them: `hear` 0.94 and 0.50, `feel` 0.94 and 0.66, `see` 0.88 and 0.69,
+`read` 0.54 and 0.71. On the round's code `hear` is 0.44 and 1.00 (the same mean as the merged
+code's, 0.72), `surprise` 0.47 and 0.62 (0.36 and 0.75) and `selfreport` 0.75 and 0.62 (0.64 and
+0.56): not lower. `monitor` is 0.85 and 0.77 against 0.87 and 0.86. But `feel` (0.44, 0.53) and
+`read` (0.38, 0.29) are below both of the merged code's seeds, and `see` (0.69, 0.16) below its
+mean: by the round's own bar it is worse on seeing, reading and feeling. As in every matrix, the
+scene's tokens swamp what the senses bring the workspace: silencing the scene cortex lifts `see` to
+0.84 and 0.69, `read` to 0.88 (seed 0) and `feel` to 0.75 (seed 1); on seed 0 silencing the language
+cortex lifts `hear` to 0.69 and `feel` to 0.88 (a constant word token in the probes' silent
+moments), which it does on none of the merged code's. Silencing the basal ganglia moves none of
+them: the striatum does not reach perception as the brain runs. What the round changed that can
+reach it is how the being lives and what the striatum's choice trains: it now reads the page held
+out, replays what it kept and asks, so the moment after a situation brings a page, an episode or an
+answer, and the lived step no longer sends the policy's gradient into the memory the workspace's
+readout feeds. Which of these lowers the senses' readout is not yet taken apart (two seeds each).
+
+**Own jobs at 900 rounds.** The merged code: seed 0 the visual cortex (`see`), the auditory cortex
+(`hear`), the language cortex (`read`), the VTA (`learning`, `learning_stability`), the insula
+(`feel`), the cingulate (`monitor`), the parietal cortex (`agency`), the temporoparietal junction
+(`empathy`), the hypothalamus (`drive`), the basal ganglia (`choose`) and the motor cortex (`act`);
+seed 1 the same less the auditory cortex and the VTA's `learning` (at chance there). The round's
+code: seed 0 the visual cortex, the VTA (both), the insula, the parietal cortex, the junction, the
+hypothalamus, the basal ganglia and the motor cortex; seed 1 the auditory cortex, the VTA (both),
+the insula, the parietal cortex, the junction, the narrative cortex (`continuity`, 0.62), the
+hypothalamus, the basal ganglia and the motor cortex. Where the auditory cortex, the language cortex
+or the cingulate is not counted, its lesion still takes its probe to chance (deficit 1.00); the
+intact score is lower and the drop not significant over the probe's items (q 0.05 to 0.27); on the
+round's seed 1 `see` (0.16) is not above chance, so the visual cortex cannot show its job there.
+
 ## Results after round six: what it hears (the eighth round)
 
 Round six set out to make the striatum's choice follow what it hears
