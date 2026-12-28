@@ -606,22 +606,24 @@ def test_what_fit_applies_measures_and_says_to_run_follows_the_way_it_recommends
     assert hbp.taken_cards(result, "offload") == {"1": ["world", "senses"]}          # the owner's --path
 
 
-def test_a_rented_machine_of_several_cards_gives_the_brain_its_first_card_whole():
-    """cloud:h100-80gb*2 is one machine with two H100s: the brain has the first whole, the teacher and
-    the senses the second (a third: the senses their own). On one card they share the brain's. Two
-    rented machines of one card each do not train one brain: said plainly."""
+def test_a_rented_machine_of_several_cards_gives_the_brain_room_on_every_card():
+    """cloud:h100-80gb*2 is one machine with two H100s: the brain spans both (a stage a card), the teacher
+    and the senses beside its last stage. On one card they share the brain's. Two rented machines of one
+    card each do not train one brain: said plainly. More cards buy room for the brain itself."""
     one, two, three = (fit.parse_spec(f"cloud:h100-80gb{'' if n == 1 else f'*{n}'}") for n in (1, 2, 3))
     assert [len(m.cards) for m in (one, two, three)] == [1, 2, 3] and two.name == "cloud-h100-80gb-x2"
     with pytest.raises(ValueError):
         fit.parse_spec("cloud:h100-80gb*0")
     placed = {n: fit.place([m]) for n, m in ((1, one), (2, two), (3, three))}
-    assert placed[2].cards["cloud-h100-80gb-x2"] == {"0": ["brain"], "1": ["teacher", "senses"]}
-    assert placed[3].cards["cloud-h100-80gb-x3"]["2"] == ["senses"]
-    assert any("card 0 whole" in note for note in placed[2].notes)
+    assert placed[2].cards["cloud-h100-80gb-x2"] == {"0": ["brain"], "1": ["brain", "teacher", "senses"]}
+    assert placed[3].cards["cloud-h100-80gb-x3"]["2"] == ["brain", "teacher", "senses"]
+    assert any("every card gives the brain itself room" in note for note in placed[3].notes)
     assert any("shares it with its teacher" in note for note in placed[1].notes)
-    assert any("a third card adds little" in note for note in placed[3].notes)
-    sites = {n: fit.senses_site([m], placed[n])["sites"]["vision"] for n, m in ((1, one), (2, two))}
-    assert sites == {1: "brain_card", 2: "card"}
+    assert not any("adds little" in note or "on one card" in note for note in placed[3].notes)
+    request = fit.request([three], placed[3])
+    assert [c["index"] for c in request["brain_cards"]] == [1, 2]
+    assert request["brain_cards"][-1]["helpers_gb"]["teacher"] > 0 and not request["brain_cards"][0]["helpers_gb"]
+    assert [c["link"] for c in request["span"]] == ["", "nvlink", "nvlink"]
     cfg = dataclasses.replace(fit.new_life("small-donor"))
     beside = fit._trip_neighbours(cfg, one)
     assert sum(beside.values()) > 0.3 * one.card.memory and not fit._trip_neighbours(cfg, two)

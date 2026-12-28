@@ -286,6 +286,10 @@ class Config:
     self_cortex_layers: int = -1
     # Its feed-forward width (0: the block's own), set only by growth, as the workspace's.
     self_cortex_ffn_hidden: int = 0
+    # What the anatomical regions' own layers grew to (brain/growth/regions.py), as JSON: each
+    # grown site's path and its blocks, units and layers of its own. Set only by growth, so a
+    # grown brain rebuilds as it is ("" for a brain whose regions are as they were born).
+    grown_regions: str = ""
     # The workspace's tokens it reads, pooled by learned queries to this many.
     self_cortex_pool: int = 16
     frame_encoder_layers: int = 8        # per-frame visual cortex
@@ -419,7 +423,9 @@ class Config:
     # come to matter. Off, the brain is wired as it always was.
     connectome: bool = True
     connectome_rank: int = 64
-    connectome_max_pathways: int = 32
+    # A cap on how many pathways may be formed in all: 0, no cap (the evidence and the memory budget
+    # decide: brain/growth/need.py). A number caps it, for an experiment that wants one.
+    connectome_max_pathways: int = 0
     # Evidence is gathered on every Nth training step (0 = never in life training;
     # the night still gathers its own). Cheap: a few dozen numbers per region.
     connectome_evidence_every: int = 4

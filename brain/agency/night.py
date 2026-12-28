@@ -633,10 +633,40 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
     the night's own growth is measured with the round that trains it, against what an
     ordinary night changes, and undone past it; and until ordinary nights have been measured,
     the night's own growth waits (there is nothing to judge it against). ``measured``: the
-    battery's rows for the research record (``continuity_of_self.recorder``)."""
+    battery's rows for the research record (``continuity_of_self.recorder``).
+
+    **Where it is needed** (``brain/growth/need.py``): every step the night takes from here on
+    feeds each part's error ledger (kept beside ``checkpoint``); the phase measures each part on
+    held-out moments, and the neediest part that fits grows (``Tuner.choose_by_need``), the need
+    that chose it in the summary, the result and the growth's research row. When what is needed
+    fits nowhere it says it is full and what would let it grow (``need.write_full``); a night
+    that grows again clears that."""
     from ..growth import measure as measure_budget
+    from ..growth import need as needs_
     from ..growth.frozen import frozen_of
-    from .tuning import PLANS, describe_round, tune
+    from .tuning import PLANS, TARGETED, _held_out_moments, describe_round, tune
+
+    ledger = needs_.ledger_of(trainer, checkpoint)
+    needs_.watch(trainer, ledger)        # every step of the night from here on: each part's error
+
+    def needed(stores, plateaued: bool):
+        """Each part's need tonight, measured on held-out moments; ``(needs, seen, note)``."""
+        from ..connectome_training import reading_gate
+
+        try:
+            shaped = dict(options)
+            # Moments as the round reads them (``tune``): two rows at least, four at most.
+            shaped.setdefault("sequence_length", max(2, min(int(trainer.cfg.sequence_length), 4)))
+            windows = _held_out_moments(trainer, journal, corpus, shaped)
+            seen = needs_.measure(trainer, windows, reading_gate(trainer), int(options.get("batch_size", 4)))
+            for name, value in seen.terms.items():
+                ledger.observe(f"moments_{name}", value)
+            regions_away = getattr(getattr(trainer, "regions", None), "names", None)
+            exclude = tuple(regions_away()) if callable(regions_away) else ()
+            found = needs_.needs(trainer.model, ledger, seen, stores, plateaued=plateaued, exclude=exclude)
+            return found, seen, ""
+        except Exception as error:  # noqa: BLE001 — a need not measured: the plans' own choice
+            return [], None, f"need not measured ({type(error).__name__}: {error})"
 
     def run(minutes: float) -> Dict[str, object]:
         try:
@@ -660,11 +690,18 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
 
             asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record, fold=False,
                                 continuity=continuity, measured=measured)
+        found, seen, need_note = needed(stores, tuner.plateaued()) if frozen is None else ([], None, "")
+        wanted, target = None, ""
         if asked:
             plan, why = "steady", "training what the owner's growth added"
         else:
-            plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature,
-                                     stores=stores)
+            chosen = tuner.choose_by_need(trainer.model, trainer.cfg, found, stores) if found else None
+            if chosen is not None:
+                plan, why, wanted = chosen
+                target = wanted.target or wanted.part
+            else:
+                plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature,
+                                         stores=stores)
         nights = watched = None
         if continuity is not None and checkpoint is not None and PLANS[plan].grow:
             from ..eval.continuity_of_self import NightLog, take
@@ -677,7 +714,8 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                 watched = take(continuity())
         grown = len(getattr(trainer, "growths", []))
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
-                      since=since, budget=tuner.budget, trained=asked, **options)
+                      since=since, budget=tuner.budget, trained=asked, target=target if plan in TARGETED else "",
+                      measured=seen, **options)
         if report.get("slept"):
             tuner.credit(plan, report)
         # Whatever grew it, the brain the night ends with must fit the budget it measured.
@@ -707,7 +745,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                     pass
         over = ops.enforce(trainer, tuner.budget, since=grown)
         if len(getattr(trainer, "growths", [])) > tonight_began:
-            ops.recut(trainer)            # across machines: each holds what its room says again
+            ops.recut(trainer, budget=tuner.budget)   # across cards and machines: each its share again
         summary = f"{describe_round(report, why)}; {room}"
         if asked:
             summary = ("as its owner asked, " + "; ".join(g.detail for g in asked)
@@ -716,15 +754,35 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
             report["grew"] = False
             summary += "; over the budget, so undone: " + "; ".join(g.detail for g in over)
         summary += kept_self
+        # Where it is needed: the neediest parts said, and, when what was needed fit nowhere, that
+        # it is full and what would let it grow (a night that grows again clears it).
+        summary += "; " + (needs_.describe(found) if found else need_note or "need: not measured tonight")
+        full = None
+        if report.get("grew") or asked:
+            needs_.clear_full(checkpoint)
+        else:
+            refused = [n for n in found if n.score >= needs_.NEED_FLOOR and not n.waits]
+            reason = str(report.get("reason", ""))
+            if refused and tuner.budget is not None and (
+                    "does not fit" in reason or (chosen_none_fits(refused) if not wanted else False)):
+                full = needs_.write_full(checkpoint, refused, reason or "nothing it needs fits the room it has",
+                                         tuner.budget, float(getattr(tuner.budget, "layer_cost", 0.0) or 0.0))
+                summary += f"; full: {full['next']}"
+        ledger.save()
         # The owner's growth stays whatever the round did (the guard may undo its weights,
         # never the growth): the brain changed, so the night saves it.
         result = {"summary": summary, "kept": bool(report.get("kept")) or bool(asked), "plan": plan,
                   "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
-                             "layers_left": dict(tuner.last_budget).get("layers_left")}}
+                             "layers_left": dict(tuner.last_budget).get("layers_left")},
+                  "need": [n.row() for n in found[:8]]}
+        if full is not None:
+            result["full"] = full
         if asked:
             result["growth"] = [dict(g.row(), by="the owner") for g in asked]
         if report.get("grew") and report.get("growth"):
             row = dict(report["growth"], by="the night", plan=plan)
+            if wanted is not None:
+                row["need"] = wanted.row()
             result.setdefault("growth", []).append(row)
             if self_model is not None and hasattr(self_model, "remember_self"):
                 self_model.remember_self(kind="growth", text=f"I grew in the night: "
@@ -735,6 +793,19 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                 except Exception:  # noqa: BLE001 — the record's failure never undoes growth
                     pass
         return result
+
+    def chosen_none_fits(refused) -> bool:
+        """Whether every need above the floor asks for growth the budget refuses tonight."""
+        for found_need in refused:
+            plan_ = tuner.plan_for(found_need)
+            if plan_ is None or plan_ in TARGETED:
+                return False
+            able, why_ = tuner.can_grow_now(trainer.model, trainer.cfg, PLANS[plan_].grow,
+                                            [s for s in (episodic, getattr(trainer, "episodic", None)) if s])
+            if able or "does not fit" not in why_:
+                return False
+        return True
+
     return run
 
 

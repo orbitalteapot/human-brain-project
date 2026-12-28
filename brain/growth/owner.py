@@ -64,8 +64,9 @@ from .budget import Budget, GB
 SPEND = 0.85
 #: Share of the room memory may take in a plan, when the stores are filling.
 MEMORY_SHARE = 0.15
-#: The deepest workspace a plan reaches (the tuner's ``max_layers``).
-MAX_LAYERS = 48
+#: Not a limit on size: a plan grows while the budget holds it, and this only ends the search,
+#: far past any machine's room.
+MAX_LAYERS = 100_000
 
 
 def memory_filling(checkpoint: Path) -> bool:
@@ -224,14 +225,13 @@ def largest_across(cfg, budget, memory_filling: bool = True, max_layers: int = M
             best = more
         resident = (best - now.capacity) * budget.episode_bytes
         target.capacity = best
-    ceiling = int(ops.MAX_WIDTH_RATIO * ops.default_hidden(cfg.model_dim))
     deeper, stuck = True, 0
     while stuck < 2:
         if deeper and target.layers < max_layers and budget.fits(target.layers + 1, target.hidden, spend, resident)[0]:
             target.layers += 1
             stuck = 0
-        elif not deeper and target.hidden + ops.widen_step(target.hidden) <= ceiling and \
-                budget.fits(target.layers, target.hidden + ops.widen_step(target.hidden), spend, resident)[0]:
+        elif not deeper and budget.fits(target.layers, target.hidden + ops.widen_step(target.hidden), spend,
+                                        resident)[0]:
             target.hidden += ops.widen_step(target.hidden)
             stuck = 0
         else:
@@ -260,7 +260,6 @@ def largest(cfg, budget: Budget, memory_filling: bool = True, max_layers: int = 
             best = more
         room -= (best - now.capacity) * budget.episode_bytes
         target.capacity = best
-    ceiling = int(ops.MAX_WIDTH_RATIO * ops.default_hidden(cfg.model_dim))
     deeper = True
     stuck = 0
     while stuck < 2:
@@ -278,7 +277,7 @@ def largest(cfg, budget: Budget, memory_filling: bool = True, max_layers: int = 
             units = ops.widen_step(target.hidden)
             count = 3 * cfg.model_dim * units * target.layers
             cost = budget.cost(count, budget.unit_activation * units)
-            if target.hidden + units <= ceiling and cost <= room:
+            if cost <= room:
                 room -= cost
                 target.hidden += units
                 target.parameters += count

@@ -132,13 +132,26 @@ def cmd_grow(args) -> int:
     if not filling:
         print("  (its memory is less than half full: it is not planned to grow; ask again later)")
     print(f"  Now: {owner.status(args.checkpoint)}")
+    # Where its nights grew it themselves (its regions' own layers: regions.py), and, when the last
+    # night found nothing it needs fits, that it is full and what would let it grow (need.py): what
+    # the console's growth view shows.
+    from . import need, regions
+
+    for line in regions.describe(cfg):
+        print(f"  Grown at night where it was needed: {line}")
+    for line in need.full_lines(need.read_full(args.checkpoint)):
+        print(f"  {line[0].upper()}{line[1:]}")
     if args.plan:
         print("\nThat is the plan; nothing was changed. Without --plan the next nights grow it.")
         return 0
     plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling,
                      sight=bool(args.sight), toward=toward)
     if plan.status == "reached":
-        print("\nNothing to grow: it already is the largest this machine allows.")
+        from .need import next_step
+
+        print("\nNothing to grow: it already is the largest these machines allow (no size caps it: their room "
+              f"does). Next: {next_step(budget, float(getattr(budget, 'layer_cost', 0.0) or 0.0))}; it resumes "
+              "by itself when they are added.")
         return 0
     print(f"\nAsked: {owner.plan_path(args.checkpoint)}. From tonight, each night takes "
           f"{plan.per_night} step{'s' if plan.per_night != 1 else ''} before it tunes; "

@@ -782,6 +782,9 @@ class StageRoom:
     unified: bool = False
     online: bool = True
     why: str = ""                       # why it is not counted, when it is not
+    speed: float = 0.0                  # its training rate (TFLOPS; 0: not known, the cut by memory alone)
+    link: str = ""                      # the link from the stage before it (``cards.LINKS``; "" not known)
+    machine: str = ""                   # the machine it is on: a card of the head's own, or another's
 
     @classmethod
     def of(cls, name: str, memory: Dict[str, object], optimizer: str, param_dtype: str = "bf16",
@@ -847,6 +850,9 @@ class CoreBudget:
     day_room: Optional[float] = None    # what the Spark's day has left for more weights
     day_bytes_per_parameter: float = 0.0
     cap: Optional[float] = None
+    #: The head's training rate (TFLOPS; 0: not known): with the stages' own (``StageRoom.speed``),
+    #: the cut gives each card layers by its speed, within what its memory holds (``cards.py``).
+    head_speed: float = 0.0
     notes: List[str] = field(default_factory=list)
     measured_at: float = field(default_factory=time.time)
 
@@ -947,6 +953,15 @@ class CoreBudget:
         counts = self.counts(layers, hidden)
         used = self._used(counts, layers)
         caps = [max(counts[i], 1 if i == 0 else 0) for i in used]
+        speeds = [self.head_speed] + [self.online[i - 1].speed for i in used[1:]]
+        if any(s > 0 for s in speeds):
+            # Balanced by each card's speed, within what its memory holds (``cards.balanced_bounds``):
+            # no stage waits on a much slower card holding as many layers.
+            from .cards import balanced_bounds
+
+            cut = balanced_bounds(layers, caps, speeds)
+            if cut is not None:
+                return cut
         total = float(sum(caps)) or 1.0
         alloc = [min(c, int(layers * c / total)) for c in caps]
         alloc = [max(a, 1) for a in alloc]
@@ -1101,20 +1116,27 @@ class CoreBudget:
 
     @property
     def layers_left(self) -> int:
-        """How many more workspace layers fit across the machines (counted one by one with
-        ``fits``, at most 512)."""
-        more = 0
-        while more < 512 and self.fits(self.layers + more + 1, self.hidden)[0]:
-            more += 1
-        return more
+        """How many more workspace layers fit across the machines (``fits``: the most found by
+        doubling, then halving; no count of layers limits it)."""
+        if not self.fits(self.layers + 1, self.hidden)[0]:
+            return 0
+        low, high = 1, 2
+        while self.fits(self.layers + high, self.hidden)[0] and high < 1 << 24:
+            low, high = high, high * 2
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (middle, high) if self.fits(self.layers + middle, self.hidden)[0] else (low, middle)
+        return low
 
     def units_left(self) -> int:
         """How many more feed-forward units per layer fit across the machines, widening step
-        by step as ``ops.widen_step`` would (at most to 64 times the model width)."""
+        by step as ``ops.widen_step`` would (no widest width limits it: the room does)."""
         from .ops import widen_step
 
         hidden = self.hidden
-        while self.fits(self.layers, hidden + widen_step(hidden))[0] and hidden < 64 * self.dim:
+        for _ in range(10_000):                 # each step adds a quarter: the room ends it long before
+            if not self.fits(self.layers, hidden + widen_step(hidden))[0]:
+                break
             hidden += widen_step(hidden)
         return hidden - self.hidden
 

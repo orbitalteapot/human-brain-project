@@ -898,26 +898,27 @@ def test_on_the_rented_machine_it_builds_lands_and_trains_and_clears_after(tmp_p
 
 
 # ------------------------------------------------------------------ a rented machine's cards
-def test_a_rented_machine_of_several_cards_puts_the_teacher_and_the_senses_off_the_brains_card(monkeypatch):
-    """One H100: the teacher takes at most 30% of it and the senses' standby shares it. Two: the teacher
-    loads on card 1 (HBP_OPEN_CORE_DEVICE), sized by that card, the senses beside it, and the brain has
-    card 0 whole. Three: the senses on card 2. Every process the trip starts reads it from its
-    environment; nothing of it is written into the life's config."""
+def test_every_card_of_a_rented_machine_gives_the_brain_room(monkeypatch):
+    """One H100: the teacher takes at most 30% of it and the senses' standby shares it. Several: every
+    card holds a stage of the brain (brain/growth/cards.py); the teacher loads on the last card
+    (HBP_OPEN_CORE_DEVICE), at most 30% of it, the senses beside it and the brain's last stage there.
+    Every process the trip starts reads it from its environment; nothing of it is written into the
+    life's config."""
     from brain.core.backend import OPEN_CORE_DEVICE
     from brain.regionparallel.launch import STANDBY_ENV
     from brain.training import TEACHER_HERE, TEACHER_HERE_GB
 
     assert trip.trip_cards(1) == {0: ["brain", "teacher", "senses"]}
-    assert trip.trip_cards(2) == {0: ["brain"], 1: ["teacher", "senses"]}
-    assert trip.trip_cards(4) == {0: ["brain"], 1: ["teacher"], 2: ["senses"], 3: []}
+    assert trip.trip_cards(2) == {0: ["brain"], 1: ["brain", "teacher", "senses"]}
+    assert trip.trip_cards(4) == {0: ["brain"], 1: ["brain"], 2: ["brain"], 3: ["brain", "teacher", "senses"]}
+    assert all("brain" in parts for parts in trip.trip_cards(8).values())
     env, said = trip.trip_teacher("auto", gpu_gb=80.0)
     assert OPEN_CORE_DEVICE not in env and env[TEACHER_HERE_GB] == "24.0"
     env, said = trip.trip_teacher("auto", cards=[85.9, 85.9])
-    room = 85.9 * (1 - trip.CARD_HEADROOM) - trip.SENSES_GB
-    assert env[OPEN_CORE_DEVICE] == "cuda:1" and float(env[TEACHER_HERE_GB]) == pytest.approx(room, abs=0.05)
-    assert env[TEACHER_HERE] == "Qwen/Qwen3.5-27B" and "card 0 whole" in said
+    assert env[OPEN_CORE_DEVICE] == "cuda:1" and float(env[TEACHER_HERE_GB]) == pytest.approx(0.3 * 85.9, abs=0.05)
+    assert env[TEACHER_HERE] and "every card gives the brain room" in said
     three, _ = trip.trip_teacher("auto", cards=[85.9] * 3)
-    assert float(three[TEACHER_HERE_GB]) == pytest.approx(85.9 * (1 - trip.CARD_HEADROOM), abs=0.05)
+    assert three[OPEN_CORE_DEVICE] == "cuda:2"
     assert trip.trip_senses([85.9])[0] == {STANDBY_ENV: "cuda:0"}
     assert trip.trip_senses([85.9] * 2)[0] == {STANDBY_ENV: "cuda:1"}
     assert trip.trip_senses([85.9] * 3)[0] == {STANDBY_ENV: "cuda:2"}
@@ -927,7 +928,7 @@ def test_a_rented_machine_of_several_cards_puts_the_teacher_and_the_senses_off_t
     lines = []
     set_now = trip.said_cards("auto", cards=[85.9, 85.9], log=lines.append)
     assert os.environ[OPEN_CORE_DEVICE] == "cuda:1" and os.environ[STANDBY_ENV] == "cuda:1"
-    assert set_now[TEACHER_HERE] == "Qwen/Qwen3.5-27B" and any("card 1: teacher, senses" in line for line in lines)
+    assert set_now[TEACHER_HERE] and any("card 1: brain, teacher, senses" in line for line in lines)
 
 
 def test_an_open_core_asked_for_at_auto_loads_where_the_trip_says_and_only_there(monkeypatch):

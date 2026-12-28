@@ -1246,7 +1246,8 @@ def connectome_panel(svg: Svg, m: Map, y: float):
     svg.band(y, height, "At night: the pathways it may form (connectome)")
     svg.layers["boxes"].append('<g data-node="connectome">')
     svg.text(28, y + 22, "Sources (last moment) × targets (an input this moment): "
-             f"{len(candidates)} pathways it may form, at most {data['max_pathways']}; none at birth",
+             f"{len(candidates)} pathways it may form, "
+             + (f"at most {data['max_pathways']}" if data.get("max_pathways") else "no cap") + "; none at birth",
              size=13, weight=700, layer="back")
     # column heads
     for j, t in enumerate(targets):

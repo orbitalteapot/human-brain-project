@@ -36,7 +36,9 @@ it. A pathway the anatomy already provides is never a candidate.
 
 **Development.** How many pathways may form per check, and how strict pruning is, follow
 the developmental clock: exuberant early, selective in adolescence, conservative in
-adulthood — and the total stays within a parameter budget.
+adulthood. No count caps the total (``max_pathways`` 0, the default): every candidate the
+evidence supports may form, and what they cost is the memory budget's to refuse
+(``brain/growth/regions.py``'s ``pathway`` measures it where the night grows one).
 
 **In the brain** (``for_brain``): the sources are per-moment summaries of what each
 region did — vision's slots, hearing, reading, the workspace, memory's readout, the
@@ -143,7 +145,7 @@ class Connectome(nn.Module):
     def __init__(self, sources: Dict[str, int], targets: Dict[str, int],
                  anatomy: Iterable[Pair] = (), rank: int = 64, sketch: int = 32,
                  momentum: float = 0.99, threshold: float = 3.0, min_evidence: int = 50,
-                 mature_after: int = 500, max_pathways: int = 32,
+                 mature_after: int = 500, max_pathways: int = 0,
                  schedule: Optional[Schedule] = None, seed: int = 0,
                  min_measured: int = 10):
         super().__init__()
@@ -346,7 +348,9 @@ class Connectome(nn.Module):
              among: Optional[Iterable[str]] = None) -> List[str]:
         """Form the most promising pathways this check allows (only ``among`` these
         candidates, when given). Returns their names."""
-        room = min(self.schedule.growth(age), self.max_pathways - len(self.pathways))
+        room = self.schedule.growth(age)
+        if self.max_pathways > 0:                 # a cap only where one was asked for (none by default)
+            room = min(room, self.max_pathways - len(self.pathways))
         if room <= 0:
             return []
         allowed = None if among is None else set(among)
@@ -455,7 +459,9 @@ class Connectome(nn.Module):
     def describe(self, limit: int = 12) -> str:
         """Its connections as text: each formed pathway with when it formed and what it contributes, the
         three most promising candidates, and the last ``limit`` events."""
-        lines = [f"Connections it formed: {len(self.pathways)} of at most {self.max_pathways}"]
+        lines = [f"Connections it formed: {len(self.pathways)}"
+                 + (f" of at most {self.max_pathways}" if self.max_pathways > 0 else
+                    f" of {len(self.candidates)} it could (no cap: the evidence and the budget decide)")]
         for name in self.pathways:
             lines.append(f"  {name:32s} since step {self.born.get(name, 0):>7,}  "
                          f"contribution {self.contribution.get(name, 0.0):.4f}")
@@ -592,7 +598,7 @@ def for_brain(cfg) -> Optional[Connectome]:
         return None
     return Connectome(source_dims(cfg), target_dims(cfg), anatomy(),
                       rank=int(getattr(cfg, "connectome_rank", 64)),
-                      max_pathways=int(getattr(cfg, "connectome_max_pathways", 32)))
+                      max_pathways=int(getattr(cfg, "connectome_max_pathways", 0) or 0))
 
 
 def brain_dtype(model: nn.Module) -> torch.dtype:

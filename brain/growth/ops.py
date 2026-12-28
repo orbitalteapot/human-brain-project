@@ -27,6 +27,15 @@ keep what it computes exactly as the workspace's do. It stays on the core's mach
 growth is always this machine's. The night's tuner offers them beside the workspace's and
 keeps whichever its measurements say helped (``brain/agency/tuning.py``).
 
+**The regions grow too** (``regions.py``): every other region's own layers — a stack of
+blocks, or a hidden layer of its own — gain units or a layer of their own the same
+function-preserving ways, inside the region's own module (so the lesion study finds a grown
+region whole); and two regions may gain a pathway (``regions.pathway``). The night chooses
+where by each part's measured need (``need.py``).
+
+**No ceiling but the budget.** No count of layers and no widest width limits growth: every
+kind is refused only past the measured budget (and judged by the continuity battery).
+
 **Remembering more** (``grow_memory``): the episodic stores' capacity raised. Every
 episode stays and is found as before; memory is still taken as the store fills, but the
 budget counts the whole capacity.
@@ -91,9 +100,6 @@ STACKS = {"workspace": ("prefrontal_cortex", "workspace"), "self": ("self_cortex
 STACK_WORDS = {"workspace": "its workspace", "self": "its self cortex"}
 #: The finest scene grid borrowed vision grows to (DINOv2's 32x32 patches at 448 px, 2x2).
 MAX_GRID = 16
-#: The most a workspace layer's feed-forward may be widened to, as a multiple of the
-#: block's default width (the deepening counterpart is the tuner's ``max_layers``).
-MAX_WIDTH_RATIO = 4.0
 #: Each widening adds this share of the current width (at least 64 units, a multiple of 64).
 WIDEN_SHARE = 0.25
 #: Each memory growth multiplies the stores' capacity by this.
@@ -636,10 +642,7 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
         raise Refused(f"{words} is already trying new units")
     dim = ffns[0].down_proj.out_features
     units = int(units or widen_step(hidden))
-    ceiling = int(MAX_WIDTH_RATIO * default_hidden(dim))
-    if hidden + units > ceiling:
-        raise Refused(f"{words} is {hidden} units wide; {hidden + units} would pass the "
-                      f"{ceiling} allowed ({MAX_WIDTH_RATIO:g}x the block's own width)")
+    # No widest width: the budget (``check``) is the only limit on size.
     pipe = pipeline_of(trainer) if part == "workspace" else None
     layers = layer_count(trainer.model) if part == "workspace" else len(stack.layers)
     count = 3 * dim * units * layers
@@ -914,15 +917,25 @@ def enforce(trainer, budget: Optional[Budget], since: int = 0) -> List[Growth]:
     return undone
 
 
-def recut(trainer, log: Callable[[str], None] = print) -> Optional[List[int]]:
+def recut(trainer, log: Callable[[str], None] = print, budget=None) -> Optional[List[int]]:
     """After growth: the stages cut again, so each machine holds the layers its room says
     (``brain/regionparallel/pipeline.py``: whole layers move between neighbouring stages,
     weights, slow copy and moments, nothing else changes). Nothing on one machine.
+    ``budget``: the machines' (``CoreBudget``), whose cut gives each card layers by its speed
+    within what its memory holds (``cards.py``); used where it cuts as many stages as there are.
     Returns the new bounds, or None when nothing moved."""
     pipe = pipeline_of(trainer)
     if pipe is None:
         return None
-    return pipe.recut(trainer, log=log)
+    bounds = None
+    if budget is not None and hasattr(budget, "now"):
+        try:
+            cut = budget.now(trainer).bounds()
+        except Exception:  # noqa: BLE001 — the pipeline's own shares then
+            cut = None
+        if cut is not None and len(cut) == pipe.stages + 1:
+            bounds = cut
+    return pipe.recut(trainer, bounds=bounds, log=log)
 
 
 # ------------------------------------------------------------------ the living brain
@@ -982,11 +995,20 @@ def follow_sight(model: nn.Module, cfg) -> List[str]:
     return []
 
 
+def follow_regions(model: nn.Module, cfg) -> List[str]:
+    """The living brain's regions at the shape the night's grew them to (``regions.py``: their
+    blocks, units and layers of their own, from ``cfg.grown_regions``), so their weights load."""
+    from . import regions
+
+    return regions.follow(model, cfg)
+
+
 def follow_shape(model: nn.Module, layers: int, hidden: int, cfg=None, stores: Sequence = ()) -> List[str]:
     """``follow`` from a shape (``layers`` workspace layers of ``hidden`` feed-forward
     units), for a night whose workspace was cut across machines: its trainer never holds
     the whole stack, its checkpoint and config do."""
     changed = follow_sight(model, cfg)
+    changed += follow_regions(model, cfg)
     mine = workspace(model)
     if len(mine.layers) < layers:
         for _ in range(layers - len(mine.layers)):
@@ -1014,6 +1036,7 @@ def follow(model: nn.Module, grown: nn.Module, cfg=None, stores: Sequence = ()) 
     changed = follow_width(model, cfg, stores)
     changed += follow_dimensions(model, cfg)
     changed += follow_sight(model, cfg)
+    changed += follow_regions(model, cfg)
     mine, theirs = workspace(model), workspace(grown)
     if len(mine.layers) < len(theirs.layers):
         for _ in range(len(theirs.layers) - len(mine.layers)):
