@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5073917011,
-  "trainable": 5073917011,
-  "grown": 1132196403,
+  "parameters": 5072909411,
+  "trainable": 5072909411,
+  "grown": 1131188803,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -625,11 +625,11 @@
    "band": "senses",
    "does": "a small transformer over frozen Whisper positions; spells by CTC",
    "uncatalogued": false,
-   "parameters": 160477956,
-   "grown": 160477956,
+   "parameters": 159470356,
+   "grown": 159470356,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 160477956,
+   "trainable": 159470356,
    "status": "grown",
    "where": "Spark",
    "stacks": [
@@ -871,16 +871,33 @@
      "status": "grown"
     },
     {
-     "name": "voice.weight",
+     "name": "voice.0.weight",
      "shape": [
-      2048,
+      16,
       512
      ],
-     "parameters": 1048576,
+     "parameters": 8192,
      "status": "grown"
     },
     {
-     "name": "voice.bias",
+     "name": "voice.0.bias",
+     "shape": [
+      16
+     ],
+     "parameters": 16,
+     "status": "grown"
+    },
+    {
+     "name": "voice.1.weight",
+     "shape": [
+      2048,
+      16
+     ],
+     "parameters": 32768,
+     "status": "grown"
+    },
+    {
+     "name": "voice.1.bias",
      "shape": [
       2048
      ],
@@ -940,9 +957,9 @@
     },
     {
      "path": "voice",
-     "type": "Linear",
-     "describe": "Linear 512 \u2192 2048",
-     "parameters": 1050624,
+     "type": "Sequential",
+     "describe": "MLP 512 \u2192 16 \u2192 2048",
+     "parameters": 43024,
      "status": "grown"
     },
     {
