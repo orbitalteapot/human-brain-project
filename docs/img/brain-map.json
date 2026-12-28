@@ -9715,6 +9715,31 @@
    ]
   },
   {
+   "from": "prefrontal_cortex",
+   "to": "cerebellum",
+   "via": "Cerebellum.place",
+   "arg": "perceived",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "hippocampus",
    "to": "cerebellum",
    "via": "Cerebellum.predict_next_passive",
@@ -11796,6 +11821,48 @@
   {
    "from": "cerebellum",
    "to": "cerebellum",
+   "via": "Cerebellum.place",
+   "arg": "trace",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "cerebellum",
+   "via": "Cerebellum.place",
+   "arg": "seen",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    1
+   ],
+   "shapes": {
+    "2": [
+     1
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "cerebellum",
    "via": "Cerebellum.surprise",
    "arg": "predicted",
    "delayed": true,
@@ -13267,6 +13334,18 @@
   },
   {
    "region": "cerebellum",
+   "via": "Cerebellum.place",
+   "outputs": {
+    "[0]": [
+     2048
+    ],
+    "[1]": [
+     1
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
    "via": "Cerebellum.predict_next_passive",
    "outputs": {
     "out": [
@@ -13940,6 +14019,9 @@
     9,
     9
    ],
+   "prefrontal_cortex->cerebellum|Cerebellum.place|perceived|0|0": [
+    48
+   ],
    "hippocampus->cerebellum|Cerebellum.predict_next_passive|memory|0|0": [
     40
    ],
@@ -14197,6 +14279,12 @@
    ],
    "insula->hypothalamus|Hypothalamus.needs_of|felt|1|0": [
     24
+   ],
+   "cerebellum->cerebellum|Cerebellum.place|trace|1|0": [
+    48
+   ],
+   "cerebellum->cerebellum|Cerebellum.place|seen|1|0": [
+    1
    ],
    "cerebellum->cerebellum|Cerebellum.surprise|predicted|1|0": [
     48

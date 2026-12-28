@@ -284,6 +284,82 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round six: the world model (the eighth round)
+
+Round six made the cerebellum predict the next moment as a correction, read from the memory and
+shrunk after every step, on a slow trace of the moment as perceived in the place it is in, carried
+as the anatomy's state ([training.md](training.md#round-six-the-world-model)), and made the bench
+hand the brain the EMA copy as a life does (its rule above, committed before it ran). No parameter
+is added (2.05M). The baseline is this round's starting code (00d6d6d) trained the same way, seed 0
+and seed 1; its probes on the bench as it was and as it is now differ by at most 0.02. The matrices
+are in the study's output, not in `img/`.
+
+| Probe | 900, baseline, seed 0 | 900, round six, seed 0 | 900, baseline, seed 1 | 900, round six, seed 1 | Chance |
+|---|---|---|---|---|---|
+| `see` | **0.78** | **0.72** | **0.22** | **0.59** | 0.06 |
+| `hear` | **0.56** | **0.88** | **0.94** | **0.56** | 0.12 |
+| `read` | 0.21 | **1.00** | **0.29** | **0.50** | 0.08 |
+| `speak` | 0.17 | 0.16 | 0.17 | 0.17 | 0.16 |
+| `recall` | 0.02 | 0.02 | 0.00 | 0.02 | 0.02 |
+| `predict` | −0.27 | 0.09 | −0.97 | 0.04 | 0.00 |
+| `choose` | **0.94** | **1.00** | **1.00** | **0.97** | 0.06 |
+| `drive` | **0.05** | **0.04** | **0.05** | **0.12** | 0.00 |
+| `act` | **0.83** | **0.81** | **0.78** | **0.71** | 0.23 |
+| `feel` | **0.94** | **1.00** | **0.50** | **0.22** | 0.06 |
+| `salience` | 0.00 | **0.75** | **0.88** | **1.00** | 0.50 |
+| `monitor` | **0.88** | **0.87** | **0.70** | **0.75** | 0.50 |
+| `empathy` | **0.51** | **0.38** | **0.43** | **0.50** | 0.00 |
+| `selfother` | **0.95** | 0.50 | **1.00** | **1.00** | 0.50 |
+| `selfref` | 0.00 | 0.70 | 0.00 | 0.10 | 0.50 |
+| `selfmodel` | **0.54** | **0.59** | **0.54** | **0.55** | 0.12 |
+| `selfreport` | **0.79** | **0.77** | **0.94** | 0.63 | 0.50 |
+| `continuity` | 0.12 | 0.12 | 0.00 | **0.44** | 0.12 |
+| `agency` | **0.78** | **0.79** | **0.83** | **0.77** | 0.50 |
+| `learning` | **0.19** | **0.09** | **0.28** | **0.38** | 0.00 |
+| `learning_stability` | **0.87** | **0.78** | **0.86** | **0.72** | 0.50 |
+| `surprise` | 0.56 | 0.52 | 0.56 | 0.47 | 0.50 |
+| `gain` | **0.31** | **0.28** | 0.16 | **0.22** | 0.06 |
+
+What silencing the cerebellum costs (each brain's own matrix):
+
+| Seed | Probe | Baseline | Round six |
+|---|---|---|---|
+| 0 | `predict` | −0.27 → −0.19 (p 0.07) | 0.09 [−0.02, 0.21] → −0.88 (drop 0.98, q 0.013; no deficit counted: the intact interval reaches chance) |
+| 0 | `surprise` | 0.56 → 0.69 (q 1.0) | 0.52 → 0.84 (drop −0.33, p 0.02, q 0.19) |
+| 0 | `agency` | 0.78 → 0.50 (deficit 1.00, q 0.017) | 0.79 → 0.50 (deficit 1.00, q 0.013) |
+| 1 | `predict` | −0.97 → −2.15 (q 0.010) | 0.04 [−0.04, 0.11] → −0.38 (drop 0.41, q 0.022; no deficit counted) |
+| 1 | `surprise` | 0.56 → 0.62 (q 1.0) | 0.47 → 0.91 (drop −0.44, q 0.038) |
+| 1 | `agency` | 0.83 → 0.50 (deficit 1.00, q 0.010) | 0.77 → 0.50 (deficit 1.00, q 0.022) |
+
+**The world model did not get its job.** On both seeds its prediction of the next moment beats one
+that never changes (0.09 and 0.04, where the baselines' were −0.27 and −0.97) and silencing the
+cerebellum costs it (a drop of 0.98 and 0.41), but neither interval clears chance, so no deficit
+is counted; the cerebellum's one counted job is still felt agency, which the table gives the
+parietal cortex. A silenced cerebellum lifts `surprise` on both seeds, by 0.33 (q 0.19, not counted)
+and by 0.44 on seed 1 (q 0.038), which the study counts: on seed 1 the cerebellum's error harms
+noradrenaline's job. On the bench as it was (the brain's own modules perceiving each moment) the round's
+brains score `predict` −0.08 and −0.01 and `surprise` 0.45 and 0.50; the baselines' every probe is
+the same on both benches to 0.02.
+
+**Own jobs at 900 rounds, seed 0**: the visual, auditory and language cortices (`see`, `hear`,
+`read`), the insula (`feel`), the anterior cingulate (`monitor`), the parietal cortex (`agency`), the
+temporoparietal junction (`empathy`), the default mode (`selfreport`), the hypothalamus (`drive`),
+the basal ganglia (`choose`), the motor cortex (`act`) and the VTA (`learning`): twelve, where the
+baseline had nine (it had the VTA's `learning_stability` too, and not the auditory and language
+cortices or the cingulate). Seed 1: the visual and language cortices, the VTA (`learning`, `learning_stability`), the amygdala
+(`salience`), the parietal cortex, the junction, the hypothalamus, the basal ganglia and the motor
+cortex: nine, where its baseline had ten (with the auditory cortex, the insula and the default mode,
+without the visual and language cortices).
+
+**Against the baseline**, a probe falling below the baseline's interval: on seed 0 `selfother`
+(0.95 [0.85, 1.00] to 0.50), `learning_stability` (0.87 [0.83, 0.91] to 0.78) and `empathy` (0.51
+[0.39, 0.64] to 0.38); on seed 1 `hear` (0.94 [0.81, 1.00] to 0.56), `feel` (0.50 [0.34, 0.69] to
+0.22), `selfreport` (0.94 [0.87, 0.99] to 0.63), `learning_stability` (0.86 [0.81, 0.91] to 0.72) and
+`choose` (1.00 to 0.97). Others rose above it: `read` (both seeds), `hear` and `salience` (seed 0),
+`see` (seed 1). The baselines themselves differ by more than this between seeds (`see` 0.78 and
+0.22, `feel` 0.94 and 0.50, `salience` 0.00 and 0.88), and which probe falls is different on each.
+
+
 ## Results after round six: what it hears (the eighth round)
 
 Round six set out to make the striatum's choice follow what it hears
