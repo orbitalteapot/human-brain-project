@@ -328,10 +328,10 @@ machine's name), from the home network. It asks once per tab for **your console 
 |---|---|---|
 | **Talk** | the life's own conversation page (camera, microphone, what it says) | |
 | **Mind** | the live mind page (its regions, the self, its choices, its tools) | approve or reject its tools, as on `/mind` |
-| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, its advisor, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
+| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, its advisor, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once); make another machine the main one (`./hbp main`), and see each machine find it again; remove a machine (`./hbp remove`) |
 | **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment against a tick of the world (0.2 s), how its nights train; the recommended and the largest marked; how fast it learns on each path (world hours an hour by day and in its infancy, night windows an hour: `brain/growth/speed.py`'s figures, estimated or measured) | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
 | **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights | approve or undo a change of its code (`./hbp changes`) |
-| **Data** | the last good backup and the nights you can go back to, the disk and the days it lasts, where the life is (home, a newborn, or away on a trip) | back up now, send it on a training trip, a newborn to grow up on a rented GPU (`./hbp trip out --infancy`), bring it home |
+| **Data** | the last good backup and the nights you can go back to, the full backups (the keys included) in your folder for them, where backups go, the disk and the days it lasts, where the life is (home, a newborn, or away on a trip) | back up now (the nightly backup, or a full one into the folder), restore a night or a full backup (`./hbp restore`; then start it, once the withdrawals since are run again), change where backups go, send it on a training trip, a newborn to grow up on a rented GPU (`./hbp trip out --infancy`), bring it home |
 | **Research** | the record as its writer says it; what the console did (its log) | links to the research page and blind coding (the research token) |
 
 **How it runs.** The page runs nothing. A small manager (`brain/console/manager.py`) on the main
@@ -366,20 +366,77 @@ from the page. A machine cannot be added from the page alone: nothing joins a ho
 not run that line on.
 A part that keeps nothing of the life (the senses, the speech recogniser, the teacher, the
 household's models, the web gateway) moves by the plan: each machine's agent stops or starts its
-part. The brain (the life) and the world move with everything they keep, `./hbp move brain laptop:0` or
-`./hbp move world xeon:1` (or from the console): never in the night; paused, packed with every
-file's digest, sent over the home network, landed and checked on the new machine (the record's
-chain continuous, nothing missing, the checkpoint and the memories loading), then started there;
-if anything fails it runs where it was, as it was, and the old machine keeps its volumes either
-way. The new machine must be set up for the part first, with its volumes left empty for it
-(`./hbp setup spark --no-build` or `./hbp setup world --no-build` there, then `./hbp build`: not
-`./hbp up`, nor setup without `--no-build`, which fill them, and a move never lands over anything).
+part. The world moves with everything it keeps, `./hbp move world xeon:1` (or from the console):
+never in the night; paused, packed with every file's digest, sent over the home network, landed and
+checked on the new machine (nothing missing, the household's memories loading), then started there;
+if anything fails it runs where it was, as it was, and the old machine keeps its volumes either way.
+The new machine must be set up for it first, with its volumes left empty for it (`./hbp setup world
+--no-build` there, then `./hbp build`: not `./hbp up`, nor setup without `--no-build`, which fill
+them, and a move never lands over anything). The brain (the life) goes to another machine with the
+main role (below): dragging it there, or `./hbp move brain laptop:0`, is `./hbp main laptop:0`, and
+that machine needs nothing set up first.
 The agents' link uses TLS with a pre-shared key: a Python 3.13 or
 newer on each machine (`python3.13`; `./hbp up` says when there is none).
 
+**Making another machine the main one.** The main machine is the one with the life, its record and
+its device coordinator, the console's manager and its door, the placement plan, the machines' list
+and every machine's key. Any machine whose agent is connected can become it: in Machines, *Make it
+the main machine* on its card (choose where the brain is held there; type its name to confirm), or
+`./hbp main gamer:0 --yes`. At a quiet moment (never in the life's night) the life pauses here, and
+a full backup goes to that machine over its own agent link, encrypted (TLS with its key), every
+piece checked by digest: the life's volumes and your settings folder (the console token, the
+agents' keys, the backup's key, the tokens, the machines' list, the console's log), never through a
+container. There it is checked as a move is (every file's digest, the record's chain, the checkpoint
+and the memories loading), the life's volumes are put in place, its own settings take the main role
+(its own set aside first), and `./hbp up` starts the life and the console, with the same console
+token. Then every other machine is told the new address, and this machine becomes an ordinary one
+of the house: its agent paired with the new main machine, its other parts still running (the world,
+its GPU hosts, the gateway, which now answers the new main machine alone, with a new key), its copy
+of the life kept, stopped, never started again (`./hbp moved` shows it). The page says where the
+console is now; the record gets your rows. **If anything fails before the life runs there,
+everything stays here exactly as it was**, and the new machine puts its own settings back. A core
+shard (its cable) or a robot body ties the main role to this machine: remove the shard, or bring the
+life home from the robot, first. If the nightly backup's key was let in on the backup machine only
+from this machine's address (`from="..."`), let it in from the new one's too, once.
+
+**Every machine finds the main machine by itself.** Nothing is paired again. A machine whose agent
+is connected at the handover is told over its link; one that was off, asleep or away (or every
+machine, after a restore on a new disk) hears the main machine's announcement, signed under its
+own agent key, and goes there with that key: it keeps the new address only once the handshake
+there completes. It then points its GPU hosts' device codes at the new main machine (the same
+device, its address replaced), and on the gateway PC its gateway at it, and `./hbp up`s. Machines
+shows each one as it comes back. Phones and small PCs that run a worker by hand hear the
+coordinator's own beacon, which the console's manager sends on the home network
+([distributed.md](distributed.md)); where Wi-Fi drops broadcasts, start them with `--coordinator
+NEWMAIN:47475`.
+
+**When the main machine is gone** (its disk, or the machine): on the new machine, once, as you:
+clone this repository, `./hbp restore /mnt/backup/hbp-2027-01-10` (a full backup: it brings your
+settings back with every machine's key, and this machine's address), `./hbp build`, `./hbp restore
+/mnt/backup/hbp-2027-01-10` again (the volumes), then `./hbp up`. Every other machine finds it by
+itself, as above. A night of the nightly backup holds no keys: restored on a new machine, every
+machine and device is paired again ([operations.md](operations.md#9-backups-and-what-they-mean-for-forgetting)).
+So keep full backups: Data, *Full backup now*, into a folder of yours (a disk, a NAS mounted on the
+main machine; `./hbp backup --set-folder PATH`, then `./hbp backup --folder`).
+
+**Removing a machine.** Its card's *Remove*, or `./hbp remove laptop --yes`. Refused for the main
+machine, and for one that holds the life or the world (move them first). Its other parts are placed
+again as `./hbp fit` places them on the machines that stay (or nowhere, for you to place: `--parts
+none`); its device is revoked in the life's registry, its agent's key removed (its link closes),
+and it leaves the machines' list. Its own data there is not touched (`./hbp down` there stops what
+it still runs). It can be added again later, paired anew.
+
+**What a machine runs can change.** A part moves onto any machine whose card can run it, whatever it
+was set up for when it joined: its agent sets the host up there (`./hbp setup gpu`, as you), and a
+host that reaches the life's coordinator (the senses, the teacher) gets that machine's device code
+from the main machine over the same link, never typed. What its card cannot run is refused, with why
+(a teacher on a card older than Turing, a borrowed model on a Spark).
+
 **To see it without the machines:** `python -m brain.console.demo --set owner` (stand-in machines:
-a 12-core Xeon with 128 GB, a GTX 1080 and a GTX 1070, and a laptop with an RTX 2060; `--set spark`:
-the Spark set), then `http://127.0.0.1:18070/` with the token it prints. It runs nothing.
+a 12-core Xeon with 128 GB, a GTX 1080 and a GTX 1070, a laptop with an RTX 2060, and a gaming PC
+with an RTX 4090 and 128 GB the main role can be handed to; `--set spark`: the Spark set), then
+`http://127.0.0.1:18070/` with the token it prints. It runs nothing: what you ask for is told as a
+story (a handover step by step, then each machine finding the new main machine, the last one later).
 
 ## The world PC
 
@@ -686,7 +743,9 @@ prints the exact command for an aux brain. `--yes` takes the suggestions but nev
 or a core shard unless named; `--roles encoders,teacher` names them; without either it asks you
 about each; `--detect` only shows. With `--agent` (the line `./hbp add` prints) it also keeps the
 console's agent, fetches the models its hosts serve where missing (`./hbp fetch --missing`) and
-runs `./hbp up`, so it shows in the console; `--no-build` only writes the settings. On the Spark `./hbp status` lists
+runs `./hbp up`, so it shows in the console; `--no-build` only writes the settings. What it runs can change later
+from the console, whatever it joined with (above, *What a machine runs can change*); it can be removed
+from there too, or made the main machine. On the Spark `./hbp status` lists
 every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
 brains, its measured link). `./hbp fit` then says which brain the machines hold with it, where each
 part runs and how its nights train (`./hbp fit --with gpu:32gb` asks it before you buy one).

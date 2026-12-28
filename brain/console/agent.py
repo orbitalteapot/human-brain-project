@@ -674,7 +674,18 @@ class Door:
             self.sent.pop(name, None)
         if connection is not None:
             connection.close()
+        if not key_path(self.home, name).exists():
+            (self.home / "agents" / f"{name}.json").unlink(missing_ok=True)       # what it reported goes with it
         return connection is not None
+
+    def close(self) -> None:
+        """Stop for good: no new link, every link closed, nothing more kept of any (this machine handed the
+        main role over: its machines are told, and go to the new main machine)."""
+        self.stopping.set()
+        with self._lock:
+            connections, self.connections = list(self.connections.values()), {}
+        for connection in connections:
+            connection.close()
 
     def serve_connection(self, connection, identity: str) -> None:
         """One agent's link: its hello, its assignment, then its frames until it ends."""
@@ -764,17 +775,17 @@ class Door:
         def watch():
             seen = None
             while not self.stopping.wait(2.0):
+                try:
+                    stamp = P.path(self.home).stat().st_mtime
+                except OSError:
+                    stamp = seen
+                if stamp != seen:
+                    seen = stamp
+                    self.push()          # first: a machine being removed is sent the empty part it is left with
                 for name in list(self.connections):
                     if not key_path(self.home, name).exists():
                         self.forget(name)
                         self.log(f"[console] {name} was removed: its link is closed")
-                try:
-                    stamp = P.path(self.home).stat().st_mtime
-                except OSError:
-                    continue
-                if stamp != seen:
-                    seen = stamp
-                    self.push()
 
         threading.Thread(target=watch, daemon=True).start()
         thread = threading.Thread(target=loop, daemon=True)

@@ -275,6 +275,8 @@ class DockerMain(DockerSource):
 
         state = self._state(handover.id)
         key = self._own_key or (state / "own.key").read_bytes()
+        if self.door is not None:
+            self.door.close()                        # its machines are told: they go to the new main machine
         before = state / "before"
         before.mkdir(exist_ok=True)
         os.chmod(before, 0o700)
@@ -787,9 +789,8 @@ def after_world_move(H, home: Path, address: str) -> None:
 def moving_note(role: str, machine: str, address: str = "") -> Optional[str]:
     """What else a move of ``role`` to ``machine`` asks of the owner, in words (or None)."""
     if role == "brain":
-        return (f"{machine} is the main machine from now on: the console, the door and the devices' link are there. "
-                f"Each enrolled device's join code names the old address: pair them again from {machine} "
-                f"(./hbp add NAME there), and point the world PC at it.")
+        return (f"{machine} is the main machine from now on: the console, the door and the devices' link are there "
+                f"(./hbp main: every other machine finds it by itself, with the key it has).")
     if role == "world":
         return (f"the life reaches its world on {machine} through the door now ({address or machine}:8800; ./hbp up "
                 f"here applied it). Visit it: ./hbp visit {address or machine}. Its speech recogniser stays here: on "

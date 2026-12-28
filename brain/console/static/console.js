@@ -236,7 +236,11 @@ function follow(job) {
         clearInterval(state.timers.job);
         load(state.section, true);
         if (now.action === "add_machine" && now.ok) joinDialog(now);
-        if (now.action === "main") { mainDone(now); state.info = await api("/api/info").catch(() => state.info); }
+        if (now.action === "main") {
+          mainDone(now);
+          state.info = await api("/api/info").catch(() => state.info);
+          $("where").textContent = state.info.machine ? `console · ${state.info.machine}` : "console";
+        }
       }
     } catch (error) {
       // Keep the last lines on the screen. After a handover from here this console's door goes away: say where it is.
@@ -461,6 +465,7 @@ async function makeMain(m, blocks) {
 function mainIntro(p) {
   const main = p.main || {};
   const out = moveIntro(p);
+  for (const said of out.querySelectorAll(".notice")) said.remove();      // said below, for the whole main role
   out.append(h("h3", { text: "What happens" }),
              h("ol", { class: "steps" }, ...["It checks: a quiet moment, its room, its own address; it builds the life's image there first if it is missing.",
                                               "The life pauses here (it saves as it stops); its volumes and your settings, keys included, are packed with every file's digest.",
@@ -757,6 +762,12 @@ async function openMove(block, machine, card, mode = "") {
     return;
   }
   const crossing = p.stateful && p.from && p.from.machine && p.from.machine !== machine;
+  if (crossing && block.role === "brain") {
+    // The life goes to another machine with the main role: the console, the plan and every key with it.
+    act("main", { machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) }, (proposal) => mainIntro(proposal.preview || p),
+        `Make ${machine} the main machine`);
+    return;
+  }
   act(crossing ? "move" : "place", { role: block.role, machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) },
       (proposal) => moveIntro(proposal.preview || p),
       `Move ${ROLE_NAME[block.role] || block.role} to ${placeWords({ machine, card })}${crossing ? ", with all it keeps" : ""}`);

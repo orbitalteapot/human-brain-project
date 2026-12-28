@@ -5691,7 +5691,7 @@ def restored_here(cfg: dict, home: Path) -> List[str]:
     if named and named.split(".")[0].lower() not in here_names(cfg):
         set_main = console_module("rediscover").set_main
         set_main(home, name=named, self=named, here=True, since=dt.datetime.now().isoformat(timespec="seconds"),
-                 restored=True)
+                 t=time.time(), restored=True, **{"from": named + " (a backup)"})
         changed.append(f"this machine is {named} in the plan (the backup's main machine)")
     return changed
 

@@ -675,10 +675,15 @@ class Moves:
         self.retiring: Optional[threading.Thread] = None
 
     def run(self, role: str, machine: str, card: Optional[int], mode: str, say: Callable[[str], None]) -> str:
-        """Move ``role`` to ``machine`` (``card``, ``mode``); its outcome, ``done`` or ``failed``."""
+        """Move ``role`` to ``machine`` (``card``, ``mode``); its outcome, ``done`` or ``failed``. The life goes
+        to another machine with the main role (``handover``): the console, the plan and every key with it."""
         from . import move as MV
         from . import volumes
 
+        if role == "brain":
+            say(f"[main] the life goes to {machine} with the main role: the console, the plan and every machine's key "
+                f"go with it (./hbp main {machine})")
+            return self.handover(machine, card, mode, say)
         if role not in P.STATEFUL:
             raise A.Refused(f"{role} holds nothing of a life: ./hbp place moves it")
         if self.door is None:
@@ -754,6 +759,10 @@ class Moves:
             cfg = H.load(self.home)
             source = volumes.DockerMain(H, cfg, self.home, self.backend.record_row, self.door, here)
             handover = HO.Handover(HO.new_id(machine), machine, card, mode, plan=planned, notes=notes)
+            if (cfg.get("backup") or {}).get("to"):
+                notes.append(f"the nightly backup goes from {machine} from now: where its key was let in on "
+                             f"{str(cfg['backup']['to']).split(':')[0]} only from this machine's address (from=...), let it "
+                             f"in from {machine}'s too, once (Data says when the next one fails)")
             self.log.write("main", id=handover.id, to=machine, card=card)
             for note in notes:
                 say(f"[main] {note}")
@@ -1021,6 +1030,30 @@ def serve(manager: Manager, host: str = "127.0.0.1", port: int = UPSTREAM,
     return server
 
 
+def record_arrival(backend: Backend, log: A.Log, tries: int = 20, every: float = 30.0,
+                   sleep: Callable[[float], None] = time.sleep) -> bool:
+    """On a machine the main role came to (a handover, or a restore here): the record, which came with the life,
+    gets the owner's row that it is the main machine now (``main``, done: from which machine, the handover's
+    id), once (``main.json``'s ``recorded``), as soon as its writer answers. Whether it was written."""
+    from . import rediscover as R
+
+    known = backend.main_info()
+    if known.get("here") is not True or known.get("recorded"):
+        return False
+    data = {"step": "arrived", "from": known.get("from"), "id": known.get("id"), "since": known.get("since"),
+            "restored": bool(known.get("restored"))}
+    for attempt in range(tries):
+        why = backend.record_row("main", data)
+        if not why:
+            R.set_main(backend.home, recorded=True)
+            log.write("recorded", of="main", id=known.get("id"), result="the main role here: in the record")
+            return True
+        if attempt + 1 < tries:
+            sleep(every)
+    log.write("recorded", of="main", id=known.get("id"), result=f"the main role here: NOT in the record ({why})")
+    return False
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``./hbp console serve``'s process: the manager for this machine's ./hbp, until stopped."""
     parser = argparse.ArgumentParser(prog="python -m brain.console.manager", description=__doc__.splitlines()[0])
@@ -1055,6 +1088,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("[console] the machines' agents' link needs TLS with a pre-shared key (Python 3.13 or newer): not running",
               flush=True)
     Moves(home, backend, door, log).serve(home / CONTROL)
+    threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
     print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
           flush=True)

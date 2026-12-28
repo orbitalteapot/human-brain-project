@@ -193,11 +193,26 @@ backup ✓" to `<PATH>/<night>/` on the machine you chose (`brain/backup.py`):
   older than 36 hours. The record gets a note when a backup fails, when it is stale, and
   when it works again. `history.jsonl` keeps a line a night.
 - **Restored.** `./hbp restore --from USER@HOST:PATH --night DATE` (the newest without
-  `--night`): on a new disk your settings and tokens first (with your own ssh to that
-  machine), then, with nothing running, each volume emptied and filled from that night as
-  root, every file its owner back. It refuses where a life lives already, unless `--force`.
-  Then, as after any restore: run every withdrawal made since that night again, and
-  re-baseline the anchors ([operations.md](operations.md), section 9).
+  `--night`; the backup machine set here without `--from`), or from the console's Data, each
+  night *Restore…*: on a new disk your settings and tokens first (with your own ssh to that
+  machine), then, with nothing running but the door, each volume emptied and filled from that
+  night as root, every file its owner back, but the keys a night never holds, which stay as this
+  machine has them (no device is paired again). It refuses where a life lives already, unless
+  `--force` (on the page: *replace it*, and the words `replace the life`): everything it lived
+  since is lost. Then, as after any restore: run every withdrawal made since that night again,
+  and re-baseline the anchors ([operations.md](operations.md), section 9); the page then offers
+  *Start it*.
+
+**Full backups, the keys included.** A night holds no key, by design: the backup machine is
+another machine, and a month of nights stays there. So a night restored on a new machine has every
+machine and device paired again. A full backup holds them: `./hbp backup --set-folder
+/mnt/backup/hbp` once (a disk of yours, a NAS mounted on the main machine), then the console's *Full
+backup now* (`./hbp backup --folder`): the life pauses at a quiet moment while each volume and your
+whole settings folder (the console token, every machine's agent key, the backup's key) are written
+there, `hbp-DATE/`, the owner's alone. Restored on a new machine (`./hbp restore DIR`, or the
+console's *Restore…*), every other machine finds it by itself with the key it already has: nothing is
+paired again ([setup.md](setup.md), "When the main machine is gone"). Keep that folder as you keep
+the keys of the house: encrypted, at home, on a short rotation (a withdrawal does not reach it).
 
 A backup is outside the forgetting until it ages out: a person who withdraws is still in
 the nights made before, for 30 nights at most. Tell participants so.

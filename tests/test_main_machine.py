@@ -1016,3 +1016,60 @@ def test_the_distributed_command_gives_an_enrolled_devices_code_again_and_its_be
     assert json.loads(capsys.readouterr().out)["beacon_key"] == Registry(devices).beacon_key.hex()
     Registry(devices).revoke("pc")
     assert cli.main(["--devices", str(devices), "code", "pc"]) == 1 and "revoked" in capsys.readouterr().out
+
+
+def test_the_record_that_came_with_the_life_gets_the_owners_row_once_its_writer_answers(tmp_path):
+    from brain.console.demo import DemoBackend
+
+    class Backend(DemoBackend):
+        def __init__(self):
+            super().__init__("owner", pace=0.0)
+            self.rows, self.answers = [], ["the writer does not answer yet", ""]
+
+        def record_row(self, step, data):
+            self.rows.append((step, data))
+            return self.answers.pop(0) if self.answers else ""
+
+    backend = Backend()
+    backend.home = tmp_path
+    log = A.Log(tmp_path / "console")
+    assert M.record_arrival(backend, log, sleep=lambda s: None) is False          # never handed over here: nothing
+    R.set_main(tmp_path, here=True, name="gamer", self="gamer", id="h5", since="2026-12-28T10:00:00", **{"from": "xeon"})
+    backend.main = R.main_of(tmp_path)
+    assert M.record_arrival(backend, log, sleep=lambda s: None) is True
+    assert [s for s, _ in backend.rows] == ["main", "main"] and backend.rows[-1][1]["from"] == "xeon"
+    backend.main = R.main_of(tmp_path)
+    assert backend.main["recorded"] is True and M.record_arrival(backend, log, sleep=lambda s: None) is False
+    assert len(backend.rows) == 2                                                  # once
+
+
+@PSK
+def test_a_removed_machines_link_is_closed_once_its_key_is_gone(tmp_path):
+    machines, plan = _machines()
+    main, laptop_home = tmp_path / "main", tmp_path / "laptop"
+    laptop_home.mkdir()
+    P.save(main, plan, by="a test")
+    door = AG.Door(main, record=lambda step, data: "", log=lambda text: None)
+    door.serve(port=0)
+    AG.join(laptop_home, AG.pair(main, "laptop", "127.0.0.1", door.port))
+    agent, _ = _agent(laptop_home, "laptop", ["gpu"], listen_port=_free_udp(), backoff=(0.1, 0.5))
+    _start(agent)
+    try:
+        assert _wait(lambda: "laptop" in door.connections)
+        AG.key_path(main, "laptop").unlink()
+        assert _wait(lambda: "laptop" not in door.connections, 10)
+        time.sleep(0.5)
+        assert "laptop" not in door.connections                                   # and it cannot come back
+        assert not (main / "agents" / "laptop.json").exists() or \
+            json.loads((main / "agents" / "laptop.json").read_text()).get("connected") is not True
+    finally:
+        agent.stopping.set()
+        door.stopping.set()
+
+
+def test_the_houses_clock_is_read_on_this_python(monkeypatch):
+    """A handover, a move and a trip wait for a quiet moment by the house's clock (world/locale.py): read under
+    Python 3.12 and newer too, whose dataclasses look their module up while it loads."""
+    monkeypatch.delitem(sys.modules, "hbp_locale", raising=False)
+    now = hbp.house_now()
+    assert now.tzinfo is not None and abs(now.timestamp() - time.time()) < 5
