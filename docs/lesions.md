@@ -372,6 +372,18 @@ Three choices in this table need a reason:
     `learning_stability` (VTA), `agency` (parietal cortex), `empathy` (temporoparietal junction).
   - *Reported either way:* which clause holds and which does not, on which seed; every probe's
     intact score and every part's own jobs beside the merged code's, seed by seed.
+- **Round seven, continued, is judged by the same rule, written before it was trained for the
+  record.** Round seven's code (9c1a87d) asked the readout to keep how it feels, and it kept its
+  body's channels no more than before: in both seeds' 900-round brains a linear read of energy,
+  rest, warmth, pain and health from the readout or the memory explained R² 0.05 or less, where
+  valence explained 0.79 and 0.98 (results below). The body's channels enter the thalamic relay
+  and the insula's tokens through columns that begin at zero (appended for brains made before
+  them) and stayed near it (norms 0.13 to 0.37 where valence's are 1.0 to 1.2 in the relay, after
+  900 rounds, on every brain measured). Round seven, continued (ebb7736), draws them in a brain made
+  with a body, as the columns beside them were. The rule is round seven's, unchanged, on that code:
+  seeds 0 and 1, 900 rounds, `--no-measures`, and seed 2 if the machine allows; each seed against
+  the merged code's matrix on the same seed; committed before any brain of that code was trained
+  for the record, and reported whatever it shows.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
