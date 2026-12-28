@@ -1297,6 +1297,15 @@ function drawData(d) {
     table.append(rows);
     points.append(h("div", { class: "scrollx" }, table));
   } else if (fulls.path) points.append(h("p", { class: "empty", text: "None there yet." }));
+  const replaced = (state.backups && state.backups.replaced) || [];
+  if (replaced.length) {
+    points.append(h("h2", { class: "gap", text: "What restores replaced, kept aside" }),
+                  h("p", { class: "sub", text: "A restore over a living life copies what it replaces aside first and seals the record's rows lived since the backup. Only you remove a copy: ./hbp moved --remove-replaced ID." }));
+    for (const r of replaced.slice().reverse()) {
+      const since = r.record_since || {};
+      points.append(h("p", { text: `${r.id} · replaced by ${r.from} · ${gb((r.bytes || 0) / 1e9)} · ${r.kept === "folder" ? `in ${r.folder}` : `in Docker volumes ${Object.values(r.volumes || {}).map((v) => v.name).join(", ")}`}${since.path ? ` · the record's ${since.rows} rows since, sealed in ${since.path}` : ""}` }));
+    }
+  }
   if (disk.total) {
     const used = disk.total - (disk.free || 0);
     points.append(h("h2", { text: "The disk the life is on" }), meterLine("Used", used / disk.total * 100, `${gb(used / 1e9, 0)} of ${gb(disk.total / 1e9, 0)}`, disk.warn ? "bad" : used / disk.total > 0.85 ? "warn" : ""));

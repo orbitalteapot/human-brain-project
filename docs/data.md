@@ -8,7 +8,8 @@ was and what it is now.
 
 Three kinds of deletion remain, and only these:
 
-- **(a) Deliberate**: someone asked for it. The owner (`./hbp restore`, `--off`, the
+- **(a) Deliberate**: someone asked for it. The owner (`./hbp moved --remove-replaced` once a
+  restore has kept aside what it replaced, `--off`, the
   retention they set), a participant who withdraws (the forgetting procedure,
   [operations.md](operations.md) section 6), a research session that asked not to be learned
   from, the night's measured undo of a change that made things worse, the owner's
@@ -198,8 +199,17 @@ backup ✓" to `<PATH>/<night>/` on the machine you chose (`brain/backup.py`):
   machine), then, with nothing running but the door, each volume emptied and filled from that
   night as root, every file its owner back, but the keys a night never holds, which stay as this
   machine has them (no device is paired again). It refuses where a life lives already, unless
-  `--force` (on the page: *replace it*, and the words `replace the life`): everything it lived
-  since is lost. Then, as after any restore: run every withdrawal made since that night again,
+  `--force` (on the page: *replace it*, and the words `replace the life`): the life that is here
+  is then replaced, **but never lost**. Before anything is replaced, each volume it replaces is
+  copied aside and the copy checked file by file: into a Docker volume of its own beside it
+  (`hbp_<volume>_replaced-<when>`), or, where Docker's disk has no room, into the folder for full
+  backups (`hbp-replaced-<when>/`, tars the owner's alone); with room for neither, it refuses,
+  before anything stops, and says how much it needs. The record's rows lived since the backup are
+  sealed apart too (`~/.config/hbp/replaced/<when>/record-since.jsonl`, exactly as written,
+  read-only, its SHA-256 and its last row's hash beside it). `./hbp moved` and the console's Data
+  list each copy; only the owner removes one (`./hbp moved --remove-replaced <when>`). A
+  withdrawal does not reach these copies: run it again on them, or remove them, once the life
+  restored is as you want it. Then, as after any restore: run every withdrawal made since that night again,
   and re-baseline the anchors ([operations.md](operations.md), section 9); the page then offers
   *Start it*.
 

@@ -881,9 +881,15 @@ below about forgetting and restoring holds the same.
 /mnt/backup/hbp`: a disk of yours, or a NAS mounted on the main machine), and *Full backup now*
 (`./hbp backup --folder`: as above, at a quiet moment, never in the life's night; the door stays up,
 so the page follows it). Every full backup and every night is listed with *Restore…*: it says
-plainly that everything the life lived since is lost, asks you to type the backup's name, and over
+plainly that the life goes back to that backup, asks you to type the backup's name, and over
 the life that is here it is refused unless you tick *replace it* and type `replace the life`
 (`./hbp restore --backup hbp-2027-01-10 [--force]`, `./hbp restore --night 2027-01-14 [--force]`).
+What it replaces is never lost: each volume is copied aside first and the copy checked (a Docker
+volume `hbp_<volume>_replaced-<when>`, or `hbp-replaced-<when>/` in the folder for full backups
+where Docker's disk has no room; refused, before anything stops, where neither has), and the
+record's rows lived since the backup are sealed in `~/.config/hbp/replaced/<when>/`. The Data
+section and `./hbp moved` list each copy; `./hbp moved --remove-replaced <when>` removes one, and
+nothing else does ([data.md](data.md), "Restored").
 A restore stops the containers but the door (the page's way in) and leaves the life stopped: the
 page then says what is still to do (every withdrawal made since that backup, again, and the
 anchors re-baselined) and offers *Start it* (`./hbp up`). Where the nightly backup goes is set there

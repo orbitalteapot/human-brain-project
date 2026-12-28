@@ -667,6 +667,8 @@ class TakenVolumes(hbp.Docker):
 
     def output(self, command, check=True):
         self.ran.append(list(command))
+        if "du -sb /v" in command[-1]:
+            return "4096\n500000000000\n"            # its bytes, and the free bytes of its disk
         return "checkpoints\n" if "ls -A /v | head -1" in command else ""
 
 
@@ -687,7 +689,7 @@ def test_restore_refuses_a_living_deployment_before_it_stops_anything(tmp_path, 
     assert hbp.main(["restore", str(backup), "--force"]) == 0
     words = [" ".join(c) for c in docker.ran]
     stop = next(i for i, w in enumerate(words) if w.endswith(" stop"))
-    created = [i for i, w in enumerate(words) if w.startswith("docker volume create")]
+    created = [i for i, w in enumerate(words) if w.startswith("docker volume create --label com.docker.compose")]
     assert created and stop < created[0]
     assert "--label com.docker.compose.project=hbp --label com.docker.compose.volume=life-home hbp_life-home" \
         in words[created[0]]

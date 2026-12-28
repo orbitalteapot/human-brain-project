@@ -5540,7 +5540,8 @@ def full_backups(folder: str) -> List[dict]:
 def backup_list(cfg: dict, home: Path) -> dict:
     """``./hbp backup --list --json``: where the backups go and which there are, for the console: the nightly
     backup's machine, its nights as its last run found them, and when the last good one was; the folder for
-    full backups (keys included) and the ones in it; what a restore of each needs."""
+    full backups (keys included) and the ones in it; what a restore of each needs; the copies restores over a
+    living life kept of what they replaced (``replaced_copies``)."""
     B = backup_module()
     status = B.read_status(home / BACKUP_STATE)
     folder = backup_folder(cfg)
@@ -5550,7 +5551,8 @@ def backup_list(cfg: dict, home: Path) -> dict:
                         "keys": False},
             "folder": {"path": folder, "backups": full_backups(folder), "keys": True,
                        "reachable": bool(folder) and Path(folder).expanduser().is_dir()},
-            "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None}
+            "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None,
+            "replaced": replaced_copies(home)}
 
 
 def set_backup_folder(cfg: dict, home: Path, folder: str) -> int:
@@ -5726,14 +5728,241 @@ def stop_for_restore(cfg: dict, home: Path, docker: Docker) -> None:
         docker.run([*compose(cfg, home, role_profiles(cfg)), "start", "door"], check=False)
 
 
+# ------------------------------------------------------------------ what a restore replaces: kept aside
+#: The copies a restore over a living life kept of what it replaced, one entry a restore (``./hbp moved`` lists
+#: them, the console's Data section shows them, and only the owner removes one: ``./hbp moved --remove-replaced``).
+REPLACED = "replaced.json"
+#: In the settings: each such restore's sealed copy of the record's rows lived since the backup (``seal_rows``).
+REPLACED_FOLDER = "replaced"
+#: What a copy aside must leave free on its disk: its size and a tenth more, and 2 GB beside it.
+ASIDE_MARGIN, ASIDE_SPARE = 1.1, 2 << 30
+#: In the image, as root, with no network: the record's rows in the copy kept aside (argv[1]: its folder, or its
+#: tar in the folder for full backups) past the newest row of the restored record (/v), exactly as they were
+#: written, into /out/record-since.jsonl, made the owner's (argv[2], argv[3]) and read-only; one line of JSON
+#: says how many, the first and last seq, the last one's hash and the file's SHA-256. Standard library only.
+ROWS_SINCE = r"""
+import hashlib, json, os, sys, tarfile
+from pathlib import Path
+
+
+def parsed(data):
+    for line in data.split(b'\n'):
+        if line.strip():
+            try:
+                row = json.loads(line)
+                yield int(row['seq']), str(row.get('hash', '')), line
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
+days = sorted((Path('/v') / 'days').glob('*.jsonl'))
+head, day = -1, ''
+for path in reversed(days):
+    found = [seq for seq, _, _ in parsed(path.read_bytes())]
+    if found:
+        head, day = max(found), path.stem
+        break
+
+
+def aside(where):
+    if os.path.isdir(where):
+        for path in sorted((Path(where) / 'days').glob('*.jsonl')):
+            if path.stem >= day:
+                yield path.read_bytes()
+        return
+    with tarfile.open(where) as tar:
+        for member in sorted(tar.getmembers(), key=lambda m: m.name):
+            name = member.name[2:] if member.name.startswith('./') else member.name
+            if member.isfile() and name.startswith('days/') and name.endswith('.jsonl') and Path(name).stem >= day:
+                yield tar.extractfile(member).read()
+
+
+kept = [(seq, h, line) for data in aside(sys.argv[1]) for seq, h, line in parsed(data) if seq > head]
+out = Path('/out/record-since.jsonl')
+out.write_bytes(b''.join(line + b'\n' for _, _, line in kept))
+os.chown(out, int(sys.argv[2]), int(sys.argv[3]))
+os.chmod(out, 0o400)
+print(json.dumps({'after': head, 'rows': len(kept), 'first': kept[0][0] if kept else None,
+                  'last': kept[-1][0] if kept else None, 'hash': kept[-1][1] if kept else '',
+                  'sha256': hashlib.sha256(out.read_bytes()).hexdigest()}))
+"""
+
+
+def replaced_copies(home: Path) -> List[dict]:
+    """The copies restores over a living life kept here (``REPLACED``), oldest first: each one's id, when, what
+    replaced it, where each volume's copy is (Docker volumes of their own, or the folder for full backups), its
+    size, and the record's rows lived since the backup, sealed (``seal_rows``)."""
+    try:
+        value = json.loads((Path(home) / REPLACED).read_text())
+    except (OSError, ValueError):
+        return []
+    return [e for e in value if isinstance(e, dict) and e.get("id")] if isinstance(value, list) else []
+
+
+def save_replaced(home: Path, entries: Sequence[dict]) -> None:
+    """``replaced_copies``' list written, the owner's alone."""
+    write_private(Path(home) / REPLACED, json.dumps(list(entries), indent=1, sort_keys=True) + "\n")
+
+
+def volume_room(docker: Docker, image: str, name: str) -> Tuple[int, int]:
+    """Volume ``name``'s bytes and the free bytes of the disk it is on, read in a container of ``image`` (no
+    network, read-only); ``(0, -1)`` where it does not say (a dry run)."""
+    said = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint", "sh",
+                          image, "-c", "du -sb /v | cut -f1; df -B1 --output=avail /v | tail -1"], check=False).split()
+    try:
+        return int(said[0]), int(said[1])
+    except (IndexError, ValueError):
+        return 0, -1
+
+
+def plan_aside(cfg: dict, docker: Docker, image: str, volumes: Sequence[str], what: str) -> dict:
+    """Where a restore over a living life keeps a copy of each of ``volumes`` (those that hold something) before it
+    replaces them: Docker volumes of their own beside them (``<project>_<volume>_replaced-<when>``) where their disk
+    has room for all of them (``ASIDE_MARGIN``, ``ASIDE_SPARE``), else the folder for full backups where it has.
+    SystemExit where neither has, saying so, before anything stops. ``what``: the backup it is replaced from."""
+    when = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    sizes, free = {}, -1
+    for volume in volumes:
+        sizes[volume], room = volume_room(docker, image, f"{cfg['project']}_{volume}")
+        free = room if free < 0 or 0 <= room < free else free
+    need = int(sum(sizes.values()) * ASIDE_MARGIN) + ASIDE_SPARE
+    entry = {"id": when, "at": dt.datetime.now().isoformat(timespec="seconds"), "t": time.time(), "from": what,
+             "bytes": sum(sizes.values()), "volumes": {v: {"bytes": sizes[v]} for v in volumes}}
+    if docker.dry or free >= need:
+        entry["kept"] = "volume"
+        for volume in volumes:
+            entry["volumes"][volume]["name"] = f"{cfg['project']}_{volume}_replaced-{when}"
+        return entry
+    folder = backup_folder(cfg)
+    room = shutil.disk_usage(folder).free if folder and Path(folder).is_dir() else -1
+    if room >= need:
+        entry.update(kept="folder", folder=str(Path(folder) / f"hbp-replaced-{when}"))
+        for volume in volumes:
+            entry["volumes"][volume]["name"] = f"{volume}.tar"
+        return entry
+    words = lambda n: f"{n / 1e9:.1f} GB" if n >= 0 else "an unknown amount"          # noqa: E731
+    raise SystemExit(f"Not restored, nothing stopped: what it would replace ({words(entry['bytes'])}) is copied aside "
+                     f"first, never lost, and there is no room for the copy: {words(need)} needed, Docker's disk has "
+                     f"{words(free)} free" + (f", the folder for full backups {words(room)}" if folder else
+                                              ", and no folder for full backups is set") +
+                     ". Make room, or set a folder on a disk with room (./hbp backup --set-folder PATH), then again.")
+
+
+def keep_aside(cfg: dict, docker: Docker, image: str, entry: dict) -> None:
+    """Each volume a restore replaces, copied as ``plan_aside`` chose, as root in a container with no network,
+    and checked whole (compared with it file by file) before anything of it is replaced: SystemExit when a copy
+    is not whole (nothing replaced; the copies made so far kept)."""
+    uid, gid = int(cfg["owner"]["uid"]), int(cfg["owner"]["gid"])
+    if entry["kept"] == "folder":
+        Path(entry["folder"]).mkdir(parents=True, exist_ok=True)
+        os.chmod(entry["folder"], 0o700)
+    for volume, kept in entry["volumes"].items():
+        name = f"{cfg['project']}_{volume}"
+        if entry["kept"] == "volume":
+            docker.run(["docker", "volume", "create", "--label", f"org.hbp.replaced={entry['id']}", "--label",
+                        f"org.hbp.volume={volume}", kept["name"]], capture=True)
+            done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
+                               f"{kept['name']}:/to", "--entrypoint", "sh", image, "-c",
+                               "cp -a /from/. /to/ && diff -r --no-dereference /from /to >/dev/null"], check=False)
+        else:
+            done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
+                               f"{entry['folder']}:/out", "--entrypoint", "sh", image, "-c",
+                               f"tar -C /from --numeric-owner --xattrs -cpf /out/{volume}.tar . && tar -C /from "
+                               f"--numeric-owner -df /out/{volume}.tar && chown {uid}:{gid} /out/{volume}.tar && "
+                               f"chmod 0400 /out/{volume}.tar"], check=False)
+        if done.returncode != 0:
+            raise SystemExit(f"Not restored: the copy of {name} kept aside is not whole ({done.returncode}), so nothing "
+                             f"was replaced; the copies made so far are kept (./hbp moved). Its containers start again.")
+
+
+def held_volumes(cfg: dict, docker: Docker, image: str, volumes: Sequence[str]) -> List[str]:
+    """Those of ``volumes`` (their names in compose) that are here and hold something: what a restore would replace."""
+    return [v for v in volumes
+            if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+            == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                    "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+
+
+def replace_aside(cfg: dict, home: Path, docker: Docker, image: str, aside: Optional[dict]) -> None:
+    """Everything here stopped for a restore (the door started again: ``stop_for_restore``) and, where it replaces
+    something (``aside``, from ``plan_aside``), that copied aside and checked first (``keep_aside``) and the copy
+    listed (``REPLACED``) before anything is replaced. Where a copy is not whole, what ran starts again: SystemExit."""
+    services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
+                             check=False).split() if aside else []
+    stop_for_restore(cfg, home, docker)
+    if aside is None:
+        return
+    try:
+        keep_aside(cfg, docker, image, aside)
+    except SystemExit:
+        if services:
+            docker.run([*compose(cfg, home, role_profiles(cfg)), "start", *services], check=False)
+        raise
+    save_replaced(home, [*replaced_copies(home), aside])
+
+
+def sealed_aside(cfg: dict, home: Path, docker: Docker, image: str, aside: Optional[dict]) -> None:
+    """Once a restore has replaced what ``aside`` kept: the record's rows lived since the backup sealed
+    (``seal_rows``), the entry kept with them, and where it all is said."""
+    if aside is None:
+        return
+    seal_rows(cfg, home, docker, image, aside)
+    save_replaced(home, [aside if e.get("id") == aside["id"] else e for e in replaced_copies(home)])
+    print(f"What it replaced is kept: {replaced_words(aside)}. Nothing removes it but you: ./hbp moved lists it, "
+          f"./hbp moved --remove-replaced {aside['id']} removes it.")
+
+
+def seal_rows(cfg: dict, home: Path, docker: Docker, image: str, entry: dict) -> None:
+    """After a restore that replaced the record: its rows lived since the backup (past the restored record's newest
+    row), from the copy kept aside, exactly as written, into ``replaced/<id>/record-since.jsonl`` in the settings,
+    read-only and the owner's, with what it holds and its SHA-256 beside it (``record-since.json``): sealed. Kept
+    in ``entry`` too."""
+    kept = entry["volumes"].get("record")
+    if not kept:
+        return
+    folder = Path(home) / REPLACED_FOLDER / entry["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in (folder.parent, folder):
+        os.chmod(path, 0o700)
+    where = (["-v", f"{kept['name']}:/a:ro"], "/a") if entry["kept"] == "volume" else \
+        (["-v", f"{entry['folder']}:/a:ro"], f"/a/{kept['name']}")
+    done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_record:/v:ro", *where[0],
+                       "-v", f"{folder}:/out", "--entrypoint", "python", image, "-c", ROWS_SINCE, where[1],
+                       str(int(cfg["owner"]["uid"])), str(int(cfg["owner"]["gid"]))], check=False, capture=True)
+    said = next((json.loads(line) for line in reversed((done.stdout or "").splitlines()) if line.startswith("{")), None)
+    if not said:
+        entry["record_since"] = {"why": "not sealed: " + ((done.stderr or "").strip()[-300:] or "no answer"),
+                                 "copy": "the whole record before the restore is in the copy kept aside"}
+        return
+    said.update(path=str(folder / "record-since.jsonl"), made=dt.datetime.now().isoformat(timespec="seconds"),
+                **{"from": entry.get("from")})
+    manifest = folder / "record-since.json"
+    write_private(manifest, json.dumps(said, indent=1, sort_keys=True) + "\n")
+    os.chmod(manifest, 0o400)
+    entry["record_since"] = said
+
+
+def replaced_words(entry: dict) -> str:
+    """A copy a restore kept aside, in words: when, what replaced it, where it is, and the record's rows sealed."""
+    where = (f"in Docker volumes of their own ({', '.join(v['name'] for v in entry['volumes'].values())})"
+             if entry.get("kept") == "volume" else f"in {entry.get('folder')}")
+    since = entry.get("record_since") or {}
+    rows = (f"; the record's {since['rows']} row(s) lived since the backup sealed in {since['path']}"
+            if since.get("path") else f"; the record's rows since: {since['why']}" if since.get("why") else "")
+    return (f"{entry['id']}: what the restore from {entry.get('from')} replaced ({entry.get('bytes', 0) / 1e9:.1f} GB), "
+            f"kept {where}{rows}")
+
+
 def cmd_restore(args) -> int:
     """./hbp restore DIR (or --backup NAME, from the folder set for full backups): a backup's volumes back into
     this machine's, and first, on a machine with no settings (a new disk), its settings folder with its keys
     (``restore_settings``). It refuses, before stopping anything, when a volume already holds a life (unless
-    --force). Then it stops the containers (the door started again), makes each volume as compose would (with
-    its labels, so ./hbp up takes it as its own) and fills it from its tar, as root in a container with no
-    network. It ends by saying what to do before ./hbp up: the withdrawals made since the backup, again, and
-    the anchors re-baselined."""
+    --force), and with --force when there is no room to keep a copy of it (``plan_aside``). Then it stops the
+    containers (the door started again), copies each volume it replaces aside, checked (``keep_aside``), makes
+    each volume as compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
+    root in a container with no network, and seals the record's rows lived since the backup (``seal_rows``).
+    It ends by saying what to do before ./hbp up: the withdrawals made since the backup, again, and the anchors
+    re-baselined."""
     if args.source or (args.night and not args.dir and not args.backup):
         return restore_night(args)
     if args.backup:
@@ -5767,15 +5996,13 @@ def cmd_restore(args) -> int:
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
     volumes = [v for v in backup_volumes(cfg) if (source / f"{v}.tar").exists()]
     # Looked at first, while everything still runs: a refusal stops nothing.
-    taken = [] if args.force else [
-        f"{cfg['project']}_{v}" for v in volumes
-        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
-        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
-                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
-    if taken:
-        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
-                         f"them with the backup's (everything lived since the backup is lost).")
-    stop_for_restore(cfg, home, docker)
+    taken = held_volumes(cfg, docker, image, volumes)
+    if taken and not args.force:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(cfg['project'] + '_' + v for v in taken)} hold a "
+                         f"life already. --force replaces them with the backup's: what they hold is copied aside first "
+                         f"(./hbp moved lists it; only you remove it), and the record's rows lived since are sealed.")
+    aside = plan_aside(cfg, docker, image, taken, source.name) if taken else None
+    replace_aside(cfg, home, docker, image, aside)
     for volume in volumes:
         name = f"{cfg['project']}_{volume}"
         # As compose makes it (its labels), so that ./hbp up takes it as its own on a new machine.
@@ -5784,6 +6011,7 @@ def cmd_restore(args) -> int:
         docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "-v", f"{source}:/backup:ro",
                     "--entrypoint", "sh", image, "-c",
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
+    sealed_aside(cfg, home, docker, image, aside)
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
     if "spark" in roles_of(cfg):
@@ -5802,7 +6030,8 @@ def restore_night(args) -> int:
     research and page tokens and the anchor key again, the rest is paired again (``without_keys``),
     and the volumes come through this machine's own backup key, made by ./hbp backup --schedule.
     Then as ``cmd_restore``: refused, before stopping anything, where a volume already holds a life
-    (unless --force); each volume emptied and filled from that night, as root in a container of the
+    (unless --force: what it replaces is kept aside first, ``plan_aside``, and the record's rows lived since
+    sealed); each volume emptied and filled from that night, as root in a container of the
     image on this machine's network (straight to the backup machine)."""
     without_keys = ("./hbp up makes the research and page tokens and the anchor key again (re-baseline the "
                         "anchors); pair the rest again: the world's being token (./hbp setup spark "
@@ -5857,15 +6086,14 @@ def restore_night(args) -> int:
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
     held = set(target.run(f"ls -1A {shlex.quote(target.path + '/' + night)}").stdout.split())
     volumes = [v for v in backup_volumes(cfg) if v in held]
-    taken = [] if args.force else [
-        f"{cfg['project']}_{v}" for v in volumes
-        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
-        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
-                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
-    if taken:
-        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
-                         f"them with the night {night}'s (everything lived since is lost).")
-    stop_for_restore(cfg, home, docker)
+    taken = held_volumes(cfg, docker, image, volumes)
+    if taken and not args.force:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(cfg['project'] + '_' + v for v in taken)} hold a "
+                         f"life already. --force replaces them with the night {night}'s: what they hold is copied "
+                         f"aside first (./hbp moved lists it; only you remove it), and the record's rows lived since "
+                         f"are sealed.")
+    aside = plan_aside(cfg, docker, image, taken, f"the night of {night}") if taken else None
+    replace_aside(cfg, home, docker, image, aside)
     state = home / BACKUP_STATE
     inside = B.Target(target.user, target.host, target.path, port=target.port,
                       key="/state/key" if (state / B.KEY).is_file() else "", known_hosts="/tmp/known_hosts",
@@ -5886,6 +6114,7 @@ def restore_night(args) -> int:
                     *(["-v", f"{state}:/state:ro"] if state.is_dir() else []), "--user", "0:0",
                     "--entrypoint", "sh", image, "-c",
                     f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; {empty}{fetch}"])
+    sealed_aside(cfg, home, docker, image, aside)
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
     if "spark" in roles_of(cfg):
@@ -8202,18 +8431,61 @@ def refuse_moved(cfg: dict, home: Path, docker: Optional[Docker], doing: str, ro
             raise SystemExit(f"Not {doing}: {moved_words(role, moved[role])}.")
 
 
+def remove_replaced(cfg: dict, home: Path, docker: Docker, ident: str, yes: bool) -> int:
+    """``./hbp moved --remove-replaced ID``: the copy a restore kept of what it replaced (``replaced_copies``)
+    removed, once the owner types its id (or --yes): its Docker volumes (only those labelled as that restore's
+    copy), its tars in the folder for full backups, and the record's rows it sealed. Nothing else does."""
+    entries = replaced_copies(home)
+    entry = next((e for e in entries if e.get("id") == ident), None)
+    if entry is None:
+        raise SystemExit(f"No copy {ident!r} kept by a restore here (./hbp moved lists them): nothing removed.")
+    print(f"This removes {replaced_words(entry)}. It cannot be taken back.")
+    if not (yes or (tty() and input(f"Type {ident} to remove it: ").strip() == ident)):
+        print("Nothing removed.")
+        return 1
+    if entry.get("kept") == "volume":
+        for kept in entry["volumes"].values():
+            label = docker.output(["docker", "volume", "inspect", "--format", '{{index .Labels "org.hbp.replaced"}}',
+                                   kept["name"]], check=False).strip()
+            if label == ident or docker.dry:
+                docker.run(["docker", "volume", "rm", kept["name"]], check=False)
+            elif label:
+                raise SystemExit(f"{kept['name']} is not this restore's copy ({label}): not removed. Look at it first.")
+    elif entry.get("folder"):
+        folder = Path(entry["folder"])
+        if folder.name == f"hbp-replaced-{ident}" and folder.is_dir() and not folder.is_symlink():
+            for kept in entry["volumes"].values():
+                (folder / kept["name"]).unlink(missing_ok=True)
+            try:
+                folder.rmdir()
+            except OSError:
+                print(f"{folder} holds more than the copy: left as it is.")
+    sealed = Path(home) / REPLACED_FOLDER / ident
+    if sealed.is_dir() and not sealed.is_symlink():
+        shutil.rmtree(sealed)
+    save_replaced(home, [e for e in entries if e.get("id") != ident])
+    print("Removed.")
+    return 0
+
+
 def cmd_moved(args) -> int:
-    """./hbp moved: the parts that moved from here and the copies kept here; ``--remove PART`` removes the
-    copy kept here of one (its volumes; the gateway's, which still runs here, kept), once the owner types
-    the machine it lives on now (or --yes), and only volumes whose note says they are that move's copy.
-    The settings keep that it moved: this machine never starts it again, unless it moves back."""
+    """./hbp moved: the parts that moved from here and the copies kept here, and the copies restores over a living
+    life kept of what they replaced (``replaced_copies``); ``--remove PART`` removes the copy kept here of one
+    (its volumes; the gateway's, which still runs here, kept), once the owner types the machine it lives on now
+    (or --yes), and only volumes whose note says they are that move's copy; ``--remove-replaced ID`` one copy a
+    restore kept (``remove_replaced``). The settings keep that it moved: this machine never starts it again,
+    unless it moves back."""
     cfg, home, docker = prepared(args)
+    if args.remove_replaced:
+        return remove_replaced(cfg, home, docker, args.remove_replaced, args.yes)
     moved = moved_parts(cfg, home, docker)
     if not args.remove:
         for role, entry in moved.items():
             print(moved_words(role, entry) + ".")
         if not moved:
             print("Nothing moved from here to another machine.")
+        for entry in replaced_copies(home):
+            print(f"Kept by a restore: {replaced_words(entry)}. ./hbp moved --remove-replaced {entry['id']} removes it.")
         return 0
     role = args.remove
     if role not in moved:
@@ -8584,7 +8856,9 @@ def parser() -> argparse.ArgumentParser:
                                              "copy kept here; --remove PART removes that copy, asked"))
     md.add_argument("--remove", choices=list(placement_module().STATEFUL), default="",
                     help="remove the copy kept here of a part that moved (its volumes), after you type its machine")
-    md.add_argument("--yes", action="store_true", help="--remove without asking")
+    md.add_argument("--remove-replaced", default="", metavar="ID",
+                    help="remove a copy a restore kept of what it replaced (its id, as ./hbp moved lists it)")
+    md.add_argument("--yes", action="store_true", help="--remove or --remove-replaced without asking")
     md.set_defaults(func=cmd_moved)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
