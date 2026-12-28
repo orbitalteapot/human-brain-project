@@ -617,8 +617,14 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     others = [m for m in counted if m is not core and m.kind in ("gpu", "cpu") and m.name not in out.shards]
     if others:
         give(next((m for m in others if m.name == placed.get("teacher")), others[0]), "gateway")
+    # The core's other cards (a 1080 and a 1070 beside a 5080): its parts go there before they share the
+    # brain's card, which is then the brain's alone.
+    beside: Dict[int, float] = {}
     for role in ("teacher", "world", "senses", "asr", "gateway"):
         if role in placed:
+            continue
+        if role != "gateway" and core.kind == "gpu" and _beside_brain(core, role, beside, out):
+            give(core, role)
             continue
         if core.kind == "spark":
             if role == "gateway":
@@ -637,7 +643,16 @@ def place(machine_list: Sequence[Machine]) -> Placement:
             if role != "gateway":
                 out.on_core.append(role)
     if "people" not in placed:
-        out.phones.append("people")            # on the phones, as before a card older than Turing serves them
+        if core.kind == "gpu" and _beside_brain(core, "people", beside, out):
+            give(core, "people")               # a card of the core's own, not the brain's
+        else:
+            out.phones.append("people")        # on the phones, as before a card older than Turing serves them
+    for index, need in beside.items():
+        card = core.cards[index]
+        usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+        out.loads[f"{core.name}:{index}"] = {"plan": plans.card_for(card.memory / GB, card.capability),
+                                             "need_gb": round(need, 1), "usable_gb": round(usable, 1),
+                                             "fits": need <= usable}
     advisor_place(core, out)
     night_teacher_place(core, out, machines=counted)
     for m in pcs:
@@ -658,6 +673,29 @@ def place(machine_list: Sequence[Machine]) -> Placement:
         out.notes.append(f"nothing left for {', '.join(spare)}: ./hbp add NAME --roles core makes a PC with an "
                          f"Ampere or newer card a core shard, over a direct cable (docs/region-parallel.md)")
     return out
+
+
+def _beside_brain(core: Machine, role: str, taken: Dict[int, float], out) -> bool:
+    """Put ``role`` on one of ``core``'s cards other than the brain's (its strongest: ``Machine.card``),
+    the one with the most room left that runs it (``_card_need``), recorded in ``out.cards`` and
+    ``taken``; False when none holds it (it then shares the brain's card, as on a one-card PC)."""
+    best = None
+    for index, card in enumerate(core.cards):
+        if card is core.card:
+            continue
+        need, why = _card_need(role, card)
+        usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+        used = taken.get(index, 0.0)
+        if why or used + need > usable:
+            continue
+        if best is None or usable - used > best[0]:
+            best = (usable - used, index, need)
+    if best is None:
+        return False
+    _, index, need = best
+    taken[index] = taken.get(index, 0.0) + need
+    out.cards.setdefault(core.name, {}).setdefault(str(index), []).append(role)
+    return True
 
 
 #: The least memory a machine holds the brain in RAM with (``_choose_core``): below it, the

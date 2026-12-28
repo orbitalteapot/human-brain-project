@@ -418,7 +418,10 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     elif path_ == "cpu":
         brain["card"] = "cpu"
     elif brain["mode"] == "resident" and (listed.get(core) or {}).get("cards"):
-        brain["card"] = "0"
+        # Its strongest card (fit's ``Machine.card``: the most memory, the first of equals), not card 0:
+        # nvidia-smi may number a 1070 before a 5080.
+        cards = listed[core]["cards"]
+        brain["card"] = str(max(range(len(cards)), key=lambda i: float(cards[i].get("memory") or 0.0)))
 
     def image(machine: str, index: str) -> str:
         return image_of(listed.get(machine) or {}, int(index)) if str(index).isdigit() else ""

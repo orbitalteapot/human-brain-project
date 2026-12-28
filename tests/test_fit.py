@@ -422,3 +422,33 @@ def test_what_runs_on_the_host_imports_no_torch():
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert "the teacher" in done.stdout and '"core"' in done.stdout
+
+
+def test_a_new_card_beside_old_ones_is_the_brains_and_the_old_cards_take_the_rest():
+    """A 5080 put in the Xeon PC beside its 1080 and 1070: the brain is on the 5080, alone; the world, the
+    senses and the recogniser go to the older cards, where each fits, not onto the brain's card, which
+    left the older cards idle and the brain a third of its card. The plan names the 5080's own index,
+    whatever nvidia-smi numbers it."""
+    from brain import placement as PL
+
+    for spec, brain_index in (("xeon=cpu:128gb+5080+1080+1070:12x2.7avx", "0"),
+                              ("xeon=cpu:128gb+1070+1080+5080:12x2.7avx", "2")):
+        xeon = fit.parse_spec(spec)
+        placed = fit.place([xeon]).as_dict()
+        on_cards = placed["cards"].get("xeon") or {}
+        old = {i for i, c in enumerate(xeon.cards) if "GTX" in c.name}
+        moved = {part for index, parts in on_cards.items() if int(index) in old for part in parts}
+        # One helper a Pascal card: the world and the senses take the two; the recogniser, the smallest
+        # (2.7 GB in fp16 there), is the one left beside the brain.
+        assert {"world", "senses"} <= moved, on_cards
+        assert set(placed["on_core"]) <= {"asr", "teacher"}, placed["on_core"]
+        assert all(load["fits"] for key, load in placed["loads"].items() if key.startswith("xeon:"))
+        plan = PL.from_fit({"placement": placed, "machines": [xeon.as_dict()]}, "small-donor")
+        assert plan["brain"]["card"] == brain_index and plan["brain"]["mode"] == "resident"
+        assert {plan["roles"][p]["card"] for p in ("world", "senses")} <= {str(i) for i in old}
+
+
+def test_a_one_card_pc_still_shares_its_card_as_before():
+    pc = fit.parse_spec("pc=gpu:32gb:8.9")
+    placed = fit.place([pc]).as_dict()
+    assert not placed["cards"].get("pc") and {"world", "senses"} <= set(placed["on_core"])
