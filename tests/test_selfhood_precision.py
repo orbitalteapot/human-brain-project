@@ -84,7 +84,8 @@ def test_the_cerebellum_s_place_stays_float32_in_a_bf16_brain():
     """The usual moment a new place's trace begins from is a running mean (docs/training.md, round
     six: the world model). In a bf16 brain (a brain on RAM and the CPU) its update failed outright
     (a float32 mean taken into a bf16 buffer), and its count would have stopped at 256, where
-    256 + 1 rounds back to 256 in bf16."""
+    256 + 1 rounds back to 256 in bf16. Built under a float64 default they were float64, and its
+    update failed there too."""
     from brain.regions.cerebellum import Cerebellum
 
     cfg = dataclasses.replace(Config(), model_dim=64, transformer_heads=4, memory_dim=96,
@@ -99,3 +100,13 @@ def test_the_cerebellum_s_place_stays_float32_in_a_bf16_brain():
     again = Cerebellum(cfg).to(torch.bfloat16)
     again.load_state_dict(cerebellum.state_dict())
     assert again.usual.dtype == torch.float32 and torch.equal(again.usual, cerebellum.usual)
+    # Built under a float64 default (the split step's exact tests are), they are float32 all the
+    # same, and a moment in float64 is taken in.
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        exact = Cerebellum(cfg)
+        exact.observe(torch.randn(3, cfg.model_dim))
+    finally:
+        torch.set_default_dtype(previous)
+    assert exact.usual.dtype == torch.float32 and float(exact.usual_seen) == 1

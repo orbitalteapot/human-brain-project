@@ -45,9 +45,10 @@ class Cerebellum(Float32Scales, nn.Module):
     dynamics a few windows ahead. Its prediction error is what curiosity and event segmentation
     are built on."""
 
-    #: The place's buffers stay float32 in a bf16 brain (``Float32Scales``): the usual moment is a
-    #: running mean at rate down to ``USUAL_RATE``, whose steps bf16 rounds away, and its count
-    #: stops at 256 in bf16 (256 + 1 rounds back to 256), so the rate would stall at 1/256.
+    #: The place's buffers are float32 in a brain of any precision (``Float32Scales``; made so, so
+    #: a brain built under a float64 default has them float32 too): the usual moment is a running
+    #: mean at rate down to ``USUAL_RATE``, whose steps bf16 rounds away, and its count stops at 256
+    #: in bf16 (256 + 1 rounds back to 256), so the rate would stall at 1/256.
     SCALES = ("place_gain", "usual", "usual_seen")
 
     def __init__(self, cfg: Config):
@@ -100,11 +101,11 @@ class Cerebellum(Float32Scales, nn.Module):
         # which predicts what it did). Not learnt: fitted, it leant past the trace (1.1 at 900
         # rounds) to keep up with how the moments drift while it trains, which no room it lives in
         # does, and missed every room on the bench by as much (docs/training.md, round six).
-        self.register_buffer("place_gain", torch.ones(()))
+        self.register_buffer("place_gain", torch.ones((), dtype=torch.float32))
         # The usual moment of the places it has lived in (a new place's trace begins from it), and
         # how many updates it has had: learnt in training (``observe``), kept with the brain.
-        self.register_buffer("usual", torch.zeros(dim))
-        self.register_buffer("usual_seen", torch.zeros(()))
+        self.register_buffer("usual", torch.zeros(dim, dtype=torch.float32))
+        self.register_buffer("usual_seen", torch.zeros((), dtype=torch.float32))
 
     #: How strongly the correction on the trace of the place shrinks toward nothing, per unit of the
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
@@ -187,7 +188,7 @@ class Cerebellum(Float32Scales, nn.Module):
         if perceived.shape[0]:
             self.usual_seen += 1
             rate = max(1.0 / float(self.usual_seen), USUAL_RATE)
-            self.usual.lerp_(perceived.mean(0).to(self.usual.device), rate)
+            self.usual.lerp_(perceived.mean(0).to(self.usual), rate)
 
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         """Per-sample prediction error — the signal curiosity and segmentation read."""
