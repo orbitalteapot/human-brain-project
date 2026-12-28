@@ -370,15 +370,16 @@ def _systemctl(*words: str) -> subprocess.CompletedProcess:
 def install(H, cfg: dict, home: Path, docker, quiet: bool = False, agent: bool = False) -> bool:
     """The manager's unit (or the agent's, ``agent``) written (``~/.config/systemd/user``), enabled and
     (re)started; the console token made. Says how to run it by hand where there is no user manager,
-    and how to keep it running after you log out (``loginctl enable-linger``). Whether it runs."""
+    and turns lingering on so it starts at boot and runs after you log out (``ensure_linger``). Whether it runs."""
     from .agent import psk_python
 
     name = AGENT_UNIT if agent else UNIT
     if not agent:
         M.ensure_token(home)
     if not psk_python():
-        print("NOTE: no Python 3.13 or newer here: the machines' agents' link (TLS with a pre-shared key) "
-              "will not run; moves to and from other machines wait for one (python3.13).")
+        print("This machine's Python cannot do TLS with a pre-shared key (it needs 3.13): the agents' link's TLS runs "
+              "in a small container of this machine's image (its Python), started and stopped with "
+              f"{'its agent' if agent else 'the manager'}; the rest runs as you, with this Python.")
     folder = Path.home() / ".config" / "systemd" / "user"
     folder.mkdir(parents=True, exist_ok=True)
     unit = folder / name
@@ -397,14 +398,39 @@ def install(H, cfg: dict, home: Path, docker, quiet: bool = False, agent: bool =
     if done.returncode != 0:
         print(f"{name} did not start: {(done.stderr or done.stdout).strip()} (journalctl --user -u {name})")
         return False
-    linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger"],
-                            capture_output=True, text=True).stdout.strip() if shutil.which("loginctl") else ""
-    if linger.endswith("=no"):
-        print(f"NOTE: the console's manager runs while you are logged in. To keep it running after you log out: "
-              f"loginctl enable-linger {os.environ.get('USER', '$USER')}")
+    ensure_linger(quiet=True)
     if not quiet:
         print(f"{name} runs, as you.")
     return True
+
+
+def ensure_linger(quiet: bool = False, run=subprocess.run) -> bool:
+    """The owner's systemd user units (the console's manager, a machine's agent) started at boot, without anyone
+    logging in, and kept after the owner logs out: ``loginctl enable-linger`` for the owner, once (allowed for
+    oneself where polkit lets a local session; else it says the one command to run with sudo). Whether it is on;
+    said plainly either way (``quiet``: only when it is not, or was just turned on)."""
+    import getpass
+
+    user = os.environ.get("USER") or getpass.getuser()
+    if shutil.which("loginctl") is None:
+        print("NOTE: no loginctl here (no systemd): start the console's manager or this machine's agent yourself "
+              "after a reboot (./hbp up).")
+        return False
+    said = run(["loginctl", "show-user", user, "-p", "Linger"], capture_output=True, text=True).stdout.strip()
+    if said.endswith("=yes"):
+        if not quiet:
+            print(f"Lingering is on for {user}: the console's manager and this machine's agent start at boot, "
+                  f"before anyone logs in.")
+        return True
+    done = run(["loginctl", "enable-linger", user], capture_output=True, text=True)
+    if done.returncode == 0:
+        print(f"Lingering is now on for {user} (loginctl enable-linger): the console's manager and this machine's "
+              f"agent start at boot and keep running after you log out.")
+        return True
+    print(f"NOTE: the console's manager and this machine's agent are your own systemd user units: without "
+          f"lingering they stop when you log out and do not start at boot until you log in. Turn it on once: "
+          f"sudo loginctl enable-linger {user}")
+    return False
 
 
 def console_up(H, cfg: dict, home: Path, docker) -> None:
@@ -530,13 +556,22 @@ def device_code(H, args) -> int:
 
 def serve_agent(H, home: Path) -> int:
     """The agent's process (``agent.Agent``): this machine probed as fit sees it, its load, ``./hbp up``
-    to apply, the move steps' landing (``volumes.DockerLanding``)."""
+    to apply, the move steps' landing (``volumes.DockerLanding``); whatever this machine's Python is (without
+    TLS with a pre-shared key, its link's relay in a container of the image: ``link.py``, stopped after)."""
     from . import agent as AG
     from .volumes import DockerLanding
 
-    if not AG.psk_python() == sys.executable:
-        raise SystemExit("the agent's link needs TLS with a pre-shared key: run it with Python 3.13 or newer "
-                         "(./hbp up starts it so when there is one)")
+    from . import link
+
+    relayed = None
+    if not AG.psk_here():
+        # This Python has no TLS with a pre-shared key: the link's relay holds it, in the image's Python (link.py).
+        cfg = H.load(home)
+        why = link.start(cfg, home, H.REPO, H.images_for(cfg), "agent")
+        if why:
+            raise SystemExit(f"the agent's link did not start: this Python has no TLS with a pre-shared key, and its "
+                             f"relay (the image's Python) did not run: {why}")
+        relayed = cfg
     fit = H.fit_module()
 
     def machine() -> Dict[str, object]:
@@ -547,7 +582,11 @@ def serve_agent(H, home: Path) -> int:
         return out
 
     agent = AG.Agent(home, AG.Here(home, H.REPO / "hbp"), machine, views.live_load, landing=DockerLanding(H, home))
-    agent.run()
+    try:
+        agent.run()
+    finally:
+        if relayed is not None:
+            link.stop(relayed, "agent")
     return 0
 
 

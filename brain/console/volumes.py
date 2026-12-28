@@ -179,7 +179,7 @@ class DockerMain(DockerSource):
         if handover.machine == self.name:
             out.append(f"{self.name} is the main machine already")
         if self.door is None:
-            out.append("the agents' link is not running here (it needs Python 3.13 or newer)")
+            out.append("the agents' link is not running here (the console's log says why; ./hbp up starts it again)")
         elif handover.machine not in self.door.connections:
             out.append(f"{handover.machine}'s agent is not connected (./hbp up on it starts it)")
         elif "handover" not in ((self.door.hellos.get(handover.machine) or {}).get("can") or []):

@@ -431,3 +431,173 @@ def test_the_machine_that_takes_the_main_role_fetches_the_lifes_models_with_the_
     answer = landing.prepare({"image": "gpu", "plan": plan, "needs": {"preset": "small-donor"}})
     assert not answer["ok"] and "could not fetch them" in answer["why"] and "internet" in answer["why"]
     assert not landing.prepare({"image": "gpu", "plan": plan, "needs": {"preset": "--all"}})["ok"]
+
+
+# ------------------------------------------------------------------ B2: the agents' link whatever the host's Python
+PYTHON312 = Path("/usr/bin/python3.12")
+
+
+def _paired(tmp_path, key=b"k" * 32):
+    """The main machine's settings with laptop paired (its key), and laptop's own (its agent's settings)."""
+    main, laptop = tmp_path / "main", tmp_path / "laptop"
+    (main / "agents").mkdir(parents=True)
+    (main / "agents" / "laptop.key").write_bytes(b"k" * 32)
+    (laptop / "agent").mkdir(parents=True)
+    (laptop / "agent" / "key").write_bytes(key)
+    return main, laptop
+
+
+def _relays(main, laptop, stopping):
+    """Both relays as the image's Python runs them (this test's Python does TLS with a pre-shared key); the door's
+    port."""
+    import threading
+
+    from brain.console import link
+    from brain.console.agent import MAX_BODY
+
+    ports = []
+    threading.Thread(target=link.serve_door, args=(main, ("127.0.0.1", 0), MAX_BODY, stopping, ports.append),
+                     daemon=True).start()
+    threading.Thread(target=link.serve_agent, args=(laptop, MAX_BODY, stopping), daemon=True).start()
+    for _ in range(100):
+        if ports and (laptop / "link" / "agent.sock").exists():
+            break
+        import time
+        time.sleep(0.05)
+    return ports[0]
+
+
+HOST_SIDE = r"""
+import json, sys, threading, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from brain.console import agent as AG
+main, laptop = Path(sys.argv[2]), Path(sys.argv[3])
+door = AG.Door(main, record=lambda step, data: "", log=lambda text: None)
+door.serve_relayed()
+here = AG.Here(laptop, Path(sys.argv[1]) / "hbp")
+agent = AG.Agent(laptop, here, lambda: {"name": "laptop"}, lambda: {"cpu": 0.1}, log=lambda text: None,
+                 backoff=(0.2, 0.5))
+threading.Thread(target=agent.run, daemon=True).start()
+for _ in range(150):
+    if "laptop" in door.connections:
+        break
+    time.sleep(0.1)
+said = {"psk_here": AG.psk_here(), "python": list(sys.version_info[:2]), "connected": sorted(door.connections),
+        "hello": sorted((door.hellos.get("laptop") or {}).get("can") or [])}
+(main / "agents" / "laptop.key").unlink()                     # removed from the house: its link closes
+for _ in range(60):
+    if "laptop" not in door.connections:
+        break
+    time.sleep(0.1)
+said["after_removal"] = sorted(door.connections)
+agent.stopping.set()
+door.close()
+print(json.dumps(said), flush=True)
+"""
+
+
+@pytest.mark.skipif(not hasattr(__import__("ssl"), "HAS_PSK") or not __import__("ssl").HAS_PSK,
+                    reason="the relays need a Python whose ssl does TLS with a pre-shared key")
+@pytest.mark.parametrize("host_python", ["this", "3.12"])
+def test_the_agents_link_runs_whatever_the_hosts_python_its_tls_in_the_relay(tmp_path, host_python):
+    import threading
+
+    if host_python == "3.12" and not PYTHON312.exists():
+        pytest.skip("no Python 3.12 here to be the host's")
+    main, laptop = _paired(tmp_path)
+    stopping = threading.Event()
+    port = _relays(main, laptop, stopping)
+    (laptop / "agent" / "agent.json").write_text(json.dumps({"name": "laptop", "address": "127.0.0.1", "port": port}))
+    try:
+        if host_python == "3.12":
+            done = subprocess.run([str(PYTHON312), "-S", "-c", HOST_SIDE, str(REPO), str(main), str(laptop)],
+                                  capture_output=True, text=True, timeout=120)
+        else:
+            # The host's side forced through the relays, in this Python: as on a host without TLS-PSK.
+            import brain.console.agent as AG
+
+            done = subprocess.run([sys.executable, "-c", HOST_SIDE.replace(
+                "from brain.console import agent as AG", "from brain.console import agent as AG\nAG.psk_here = lambda: False"),
+                str(REPO), str(main), str(laptop)], capture_output=True, text=True, timeout=120)
+            assert AG.psk_here()
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+    finally:
+        stopping.set()
+    assert said["psk_here"] is False, "the host's own Python has no TLS with a pre-shared key"
+    if host_python == "3.12":
+        assert said["python"] == [3, 12]
+    assert said["connected"] == ["laptop"] and "handover" in said["hello"], done.stderr[-2000:]
+    assert said["after_removal"] == [], "a machine removed from the house: its link closed"
+    assert stat.S_IMODE((main / "link").stat().st_mode) == 0o700, "the sockets reach the owner's processes alone"
+
+
+@pytest.mark.skipif(not getattr(__import__("ssl"), "HAS_PSK", False), reason="the relays need TLS-PSK")
+def test_an_agent_with_the_wrong_key_never_reaches_the_manager_through_the_relays(tmp_path):
+    import threading
+
+    from brain.console import agent as AG
+    from brain.console import link
+
+    main, laptop = _paired(tmp_path, key=b"x" * 32)
+    stopping = threading.Event()
+    port = _relays(main, laptop, stopping)
+    door = AG.Door(main, record=lambda step, data: "", log=lambda text: None)
+    door.serve_relayed()
+    try:
+        (laptop / "agent" / "agent.json").write_text(json.dumps({"name": "laptop", "address": "127.0.0.1", "port": port}))
+        with pytest.raises((ConnectionError, OSError)):
+            link.connect_through(laptop, ("127.0.0.1", port), AG.MAX_BODY)
+        assert not door.connections
+    finally:
+        stopping.set()
+        door.close()
+
+
+def test_the_relay_runs_as_the_owner_with_the_keys_folder_alone_and_nothing_more(tmp_path):
+    from brain.console import link
+
+    cfg = {"project": "hbp", "owner": {"uid": 1000, "gid": 1000}}
+    words = link.words(cfg, tmp_path, REPO, "hbp:gpu", "door", 47478)
+    mounts = [words[i + 1] for i, w in enumerate(words) if w == "-v"]
+    assert mounts == [f"{REPO}:/opt/hbp/host-code:ro", f"{tmp_path / 'agents'}:/hbp/agents:ro",
+                      f"{tmp_path / 'link'}:/hbp/link"], "the keys' folder read-only, never the settings whole"
+    for flag in (["--user", "1000:1000"], ["--network", "host"], ["--cap-drop", "ALL"],
+                 ["--security-opt", "no-new-privileges:true"], ["--read-only"], ["--entrypoint", "python"]):
+        assert any(words[i:i + len(flag)] == flag for i in range(len(words)))
+    assert words[-4:] == ["--home", "/hbp", "--listen", "127.0.0.1:47478"]
+    agent = link.words(cfg, tmp_path, REPO, "hbp:gpu", "agent")
+    assert f"{tmp_path / 'agent'}:/hbp/agent:ro" in agent and "--listen" not in agent
+    ran = []
+
+    def run(command, **kwargs):
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0 if command[:3] != ["docker", "image", "inspect"]
+                                           or command[-1] == "hbp:cpu" else 1, "", "")
+
+    assert link.start(cfg, tmp_path, REPO, ["hbp:gpu", "hbp:cpu"], "agent", run=run) == ""
+    assert ran[0] == ["docker", "rm", "-f", "hbp-link-agent"] and "hbp:cpu" in ran[-1]
+    assert "./hbp build" in link.start(cfg, tmp_path, REPO, [], "agent", run=run)
+
+
+def test_setup_turns_lingering_on_so_the_units_start_at_boot_without_a_login(monkeypatch, capsys):
+    from brain.console import commands as C
+
+    monkeypatch.setattr(C.shutil, "which", lambda name: "/usr/bin/" + name)
+    asked = []
+
+    def run(command, **kwargs):
+        asked.append(command)
+        if command[1] == "show-user":
+            return subprocess.CompletedProcess(command, 0, "Linger=no\n", "")
+        return subprocess.CompletedProcess(command, 0 if allowed else 1, "", "")
+
+    allowed = True
+    assert C.ensure_linger(run=run) is True
+    assert asked[-1][:2] == ["loginctl", "enable-linger"] and "start at boot" in capsys.readouterr().out
+    allowed = False
+    assert C.ensure_linger(run=run) is False
+    assert "sudo loginctl enable-linger" in capsys.readouterr().out
+    hbp_text = (REPO / "hbp").read_text()
+    setup = hbp_text[hbp_text.index("def cmd_setup"):hbp_text.index("def first_placement")]
+    assert "ensure_linger()" in setup

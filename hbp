@@ -2560,6 +2560,10 @@ def cmd_setup(args) -> int:
         code = switch_body(cfg, home, docker, body_switch)
         if code:
             return code
+    if not docker.dry and cfg.get("console", True) and any(r in every for r in ("spark", "world", "gpu", "gateway")):
+        # The console's manager (the main machine) and the agents (every other) are the owner's user units:
+        # started at boot without a login only with lingering on.
+        console_module("commands").ensure_linger()
     if before and set(every) <= set(before):            # set up again: a setting changed
         print("\nNext: ./hbp up   # applies it: what it touches starts again")
         return 0

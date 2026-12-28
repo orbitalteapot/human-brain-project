@@ -390,8 +390,13 @@ the household's voices where the world runs there: `./hbp fetch --missing`), eac
 fetch` takes it. So it needs the internet once for them (a machine cut off with `./hbp offline`:
 `--undo` there first); without them the handover is refused, nothing stopped, saying what is missing.
 A world moved there fetches its voices the same way, at its check.
-The agents' link uses TLS with a pre-shared key: a Python 3.13 or
-newer on each machine (`python3.13`; `./hbp up` says when there is none).
+The agents' link uses TLS with a pre-shared key, which Python's `ssl` does from 3.13 on. Nothing
+needs installing for it: where the machine's own Python is older (Ubuntu 24.04's 3.12), the console's
+manager and the agent still run as your own processes with it, and only the link's TLS runs in a
+small container of the image the machine already has (its Python 3.13: `brain/console/link.py`),
+started and stopped with them. Both are your systemd user units; `./hbp setup` turns lingering on
+(`loginctl enable-linger`, or it says the one `sudo` line to run) so they start at boot, before
+anyone logs in, and keep running after you log out.
 
 **Making another machine the main one.** The main machine is the one with the life, its record and
 its device coordinator, the console's manager and its door, the placement plan, the machines' list

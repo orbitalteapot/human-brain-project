@@ -688,8 +688,8 @@ class Moves:
         if role not in P.STATEFUL:
             raise A.Refused(f"{role} holds nothing of a life: ./hbp place moves it")
         if self.door is None:
-            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
-                            "pre-shared key: ./hbp console install says which Python it found)")
+            raise A.Refused("the agents' link is not running here (the console's log says why: its TLS runs in "
+                            "this Python or in a container of the image; ./hbp up starts it again)")
         if not self._lock.acquire(blocking=False):
             raise A.Refused("another move is running: one at a time")
         try:
@@ -743,8 +743,8 @@ class Moves:
         from . import volumes
 
         if self.door is None:
-            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
-                            "pre-shared key: ./hbp console install says which Python it found)")
+            raise A.Refused("the agents' link is not running here (the console's log says why: its TLS runs in "
+                            "this Python or in a container of the image; ./hbp up starts it again)")
         if not self._lock.acquire(blocking=False):
             raise A.Refused("a move or a handover is running: one at a time")
         try:
@@ -1082,23 +1082,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     backend = Backend(home)
     log = A.Log(home / "console")
     manager = Manager(backend, ensure_token(home), log, args.life_port, args.research_port)
-    door = None
-    from .agent import DOOR, Door, psk_python
-
-    if psk_python() == sys.executable:
-        from .agent import PORT as AGENTS
-        from .rediscover import Announcer
-
-        door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
-        door.serve()
-        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
-        if backend.main_info().get("here") is not False:
-            # Every paired machine hears where the main machine is (its own key signs each), and the devices
-            # the coordinator's beacon: a machine that was off at a handover, or a restore, finds it so.
-            Announcer(home, AGENTS).start()
-    else:
-        print("[console] the machines' agents' link needs TLS with a pre-shared key (Python 3.13 or newer): not running",
-              flush=True)
+    door, relayed = start_door(home, backend)
     Moves(home, backend, door, log).serve(home / CONTROL)
     threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
@@ -1110,7 +1094,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     finally:
         server.server_close()
+        if relayed:
+            from . import link
+
+            link.stop(relayed, "door")
     return 0
+
+
+def start_door(home: Path, backend: Backend) -> Tuple[object, Optional[dict]]:
+    """The machines' agents' link (``agent.Door``) and the main machine's announcements (``rediscover.Announcer``),
+    whatever this machine's Python is: with TLS here where its ``ssl`` does it with a pre-shared key, else through
+    the link's relay in a container of the image (``link.py``, its Python 3.13), which this starts. Returns the
+    door (None where neither can run, said) and, for a relay, this machine's settings (to stop it after)."""
+    from . import link
+    from .agent import DOOR, Door, psk_here
+    from .agent import PORT as AGENTS
+    from .rediscover import Announcer
+
+    door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
+    relayed = None
+    if psk_here():
+        door.serve()
+        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
+    else:
+        H = hbp_module()
+        cfg = H.load(home)
+        door.serve_relayed()
+        why = link.start(cfg, home, H.REPO, H.images_for(cfg), "door", DOOR)
+        if why:
+            door.close()
+            print(f"[console] the machines' agents' link did not start: this Python has no TLS with a pre-shared key, "
+                  f"and its relay (the image's Python) did not run: {why}", flush=True)
+            return None, None
+        relayed = cfg
+        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}, its TLS in the image's Python "
+              f"({link.container(cfg['project'], 'door')})", flush=True)
+    if backend.main_info().get("here") is not False:
+        # Every paired machine hears where the main machine is (its own key signs each), and the devices the
+        # coordinator's beacon: a machine that was off at a handover, or a restore, finds it so.
+        Announcer(home, AGENTS).start()
+    return door, relayed
 
 
 if __name__ == "__main__":

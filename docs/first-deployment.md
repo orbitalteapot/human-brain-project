@@ -156,6 +156,13 @@ docker run --rm --gpus device=1 ubuntu nvidia-smi -L     # the 1070 alone
 git clone <the repository> && cd human-brain-project   # and git, and any Python 3.9 or newer for ./hbp
 ```
 
+Ubuntu 24.04's own Python (3.12) is enough: `./hbp` needs 3.9 or newer, and the one thing that
+needs 3.13 (the machines' agents' link, TLS with a pre-shared key) runs in a small container of the
+image `./hbp setup` builds (its Python 3.13), beside the console's manager and each machine's agent,
+which stay your own processes. Those two are systemd user units; `./hbp setup` turns lingering on for
+you (`loginctl enable-linger`) so they start at boot without anyone logging in. Where it cannot (it
+says so), run once: `sudo loginctl enable-linger $USER`.
+
 The accounts the containers run as (the life, the record's writer, the self-change gate's
 `hbp-selfchange`, ...) are made by `./hbp setup` and `./hbp up` themselves (provisioning,
 [setup.md](setup.md)): nothing to do by hand.

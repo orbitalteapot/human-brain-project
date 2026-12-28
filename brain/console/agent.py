@@ -45,7 +45,9 @@ and ``~/.config/hbp/agent/key`` here, owner-only), never the life's: the manager
 process, is the other end, not the life's coordinator, so nothing the life runs can send an
 assignment, read one, or stand in for either side. The door on the main machine passes the
 link's port (``PORT``) from the home network to the manager on its loopback (``DOOR``).
-TLS-PSK needs Python 3.13 or newer (``psk_python``).
+TLS-PSK needs Python 3.13 or newer (``psk_python``); on a machine whose own Python is older (Ubuntu
+24.04's 3.12), the link's TLS runs in a small container of the image this machine already has, its
+Python 3.13 (``link.py``), and the agent and the manager stay the owner's own processes, as they are.
 """
 
 from __future__ import annotations
@@ -83,10 +85,16 @@ MAX_BODY = 32 << 20
 
 
 # ------------------------------------------------------------------ keys and codes
+def psk_here() -> bool:
+    """Whether this Python's ``ssl`` does TLS with a pre-shared key (3.13 or newer, with OpenSSL's PSK)."""
+    return bool(getattr(ssl, "HAS_PSK", False) and hasattr(ssl.SSLContext, "set_psk_client_callback"))
+
+
 def psk_python() -> str:
     """A Python on this machine whose ``ssl`` does TLS with a pre-shared key (3.13 or newer):
-    this one, else ``python3.14`` or ``python3.13`` on the path; "" when there is none."""
-    if getattr(ssl, "HAS_PSK", False) and hasattr(ssl.SSLContext, "set_psk_client_callback"):
+    this one, else ``python3.14`` or ``python3.13`` on the path; "" when there is none (the link's TLS
+    then runs in the image's Python: ``link.py``)."""
+    if psk_here():
         return sys.executable
     for name in ("python3.14", "python3.13"):
         found = shutil.which(name)
@@ -394,6 +402,12 @@ class Agent:
         self.landing = landing
         self.log = log
         self.stopping = threading.Event()
+        if connect is None and not psk_here():
+            from . import link
+
+            # This Python has no TLS with a pre-shared key: the link's relay (link.py) holds it, with this
+            # machine's own key, in a container of the image.
+            connect = lambda target, identity, key, max_body: link.connect_through(self.home, target, max_body)  # noqa: E731
         if connect is None:
             from ..distributed.transport import connect as connect_
             connect = connect_
@@ -743,6 +757,16 @@ class Door:
                     self._status(name, connected=False)
             connection.close()
 
+    def serve_relayed(self) -> threading.Thread:
+        """Where this machine's Python cannot do TLS with a pre-shared key: serve each agent whose handshake the
+        link's relay completed with its own key (``link.serve_through``, the relay in a container of the image:
+        ``link.py``); send the plan as it changes; close the link of a machine whose key is gone."""
+        from . import link
+
+        self._watch()
+        return link.serve_through(self.home, lambda connection, identity: self.serve_connection(connection, identity),
+                                  lookup(self.home), MAX_BODY, self.stopping)
+
     def serve(self, port: int = DOOR, host: str = "127.0.0.1") -> threading.Thread:
         """Listen on ``host``:``port`` (the loopback: the door passes the home network's to it) and serve
         each agent that completes the handshake with its own key; send the plan as it changes; close the
@@ -772,6 +796,14 @@ class Door:
                 threading.Thread(target=handshake, daemon=True).start()
             listener.close()
 
+        self._watch()
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        return thread
+
+    def _watch(self) -> None:
+        """Every two seconds, until stopped: the plan sent where it changed, and the link of a machine whose key
+        is gone closed."""
         def watch():
             seen = None
             while not self.stopping.wait(2.0):
@@ -788,6 +820,3 @@ class Door:
                         self.log(f"[console] {name} was removed: its link is closed")
 
         threading.Thread(target=watch, daemon=True).start()
-        thread = threading.Thread(target=loop, daemon=True)
-        thread.start()
-        return thread

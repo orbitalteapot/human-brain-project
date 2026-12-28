@@ -1120,6 +1120,21 @@ has a copy (`HBP_DOOR_CERT`, the main machine's own, or `door-cert.pem` beside a
 tokens), that one certificate, its names checked as any. The agents' link (47477) and the device
 links (47475-47476) were TLS end to end already and are unchanged.
 
+**Whatever the host's Python** (found after the review: the link below needs Python 3.13's `ssl`,
+and the recommended Ubuntu 24.04 has 3.12, so the manager started no link at all). The manager and
+the agents stay the owner's own processes with the host's Python, for the reasons above; only the
+link's TLS moves, where the host's `ssl` cannot do it, into a **relay** (`link.py`): a container of
+the image the machine already has (`hbp:TAG`, its Python 3.13), running the owner's checkout's code
+read-only, as the owner's uid, with the host's network (the loopback and the link's port), a
+read-only root, no capability, no new privileges, and of the settings only the keys' folder,
+read-only (`agents/` on the main machine, `agent/` on another): never a container the life runs in,
+never the rest of the settings. It completes each handshake with the same keys, read at each
+handshake (a removed machine's opens nothing), and hands the decrypted frames to the manager or the
+agent over a Unix socket in `~/.config/hbp/link/` (0700: the owner's processes alone reach it),
+each frame checked again on both sides (its size before it is read, its body's digest after). On
+the wire nothing changes: TLS 1.3 with the pre-shared key, as before. Both processes are systemd
+user units, started at boot without a login (`./hbp setup` turns lingering on).
+
 **Who it answers** (`manager.refusal`, `tests/test_console.py`):
 
 * a peer that is the door (loopback), and a client the door says is on the home network and

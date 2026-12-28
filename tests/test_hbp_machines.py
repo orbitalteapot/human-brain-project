@@ -137,8 +137,9 @@ def test_the_one_line_keeps_its_agent_fetches_what_is_missing_and_starts(tmp_pat
 
 
 def test_fetch_missing_asks_only_for_the_models_it_serves_and_nothing_else(tmp_path, monkeypatch):
-    """./hbp fetch --missing (what an agent runs before it starts a part): the models of its hosts, only
-    those not here yet, and no books, assets or images, so a machine with everything needs no network."""
+    """./hbp fetch --missing (what an agent runs before it starts a part): the models of its hosts and the
+    world's voices, only those not here yet, and no books, assets or images, so a machine with everything
+    needs no network."""
     _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
          "--owner-uid", "1000")
     code, ran = _run(tmp_path, monkeypatch, "fetch", "--missing")
@@ -146,8 +147,8 @@ def test_fetch_missing_asks_only_for_the_models_it_serves_and_nothing_else(tmp_p
     said = [" ".join(words) for words in ran]
     models = [line for line in said if "scripts/fetch_models.py" in line]
     assert len(models) == 2 and all(line.endswith("--missing") for line in models)
-    assert not any(token in line for line in said for token in ("fetch_corpora.py", "own_assets.py", "world.voices",
-                                                                  " pull "))
+    assert not any(token in line for line in said for token in ("fetch_corpora.py", "own_assets.py", " pull "))
+    assert [line for line in said if "world.voices" in line], "the world runs here: its voices, where missing"
 
 def test_add_on_the_machine_sets_up_only_what_was_confirmed(tmp_path, monkeypatch, capsys):
     from brain.distributed.devices import Registry
