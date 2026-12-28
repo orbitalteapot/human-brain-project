@@ -187,3 +187,104 @@ def test_the_deadline_is_the_owners_to_set(monkeypatch):
     assert live_deadline() == 0.0                                                # off: as before
     # And a memo given nothing, with no stand-in asked for, still says so (training's way).
     assert FrameMemo().encode(_frames(1), lambda part: None) is None
+
+
+# ------------------------------------------------------------------ where the live senses go
+def _gaming_house():
+    """A Spark, a 32 GB PC (the teacher, and the senses beside it by default) and a 16 GB PC."""
+    from brain.growth import fit
+
+    spark = fit.parse_spec("spark=spark")
+    big = fit.parse_spec("big=gpu:32gb:8.9")
+    small = fit.parse_spec("small=gpu:16gb:8.9")
+    return fit, [spark, big, small]
+
+
+def test_the_senses_go_where_a_live_moment_is_answered_in_time():
+    """Measured, a machine too slow for a live moment (its 95th percentile past the 100 ms deadline)
+    gives the senses to the quickest that can run them (within half of it), and says why; never
+    measured, the cards decide as before."""
+    fit, machines = _gaming_house()
+    before = fit.place(machines).as_dict()
+    first = next(name for name, roles in before["roles"].items() if "senses" in roles)
+    other = "small" if first == "big" else "big"
+    by_name = {m.name: m for m in machines}
+    by_name[first].live_ms = 140.0                                              # Wi-Fi, a game running
+    by_name[other].live_ms = 12.0                                               # wired
+    after = fit.place(machines).as_dict()
+    assert "senses" in after["roles"][other] and "senses" not in after["roles"].get(first, [])
+    assert any("12 ms" in note and "140 ms" in note for note in after["notes"])
+    by_name[other].live_ms = 80.0                                               # no quicker one: said, kept
+    kept = fit.place(machines).as_dict()
+    assert "senses" in kept["roles"][first] and any("past its 100 ms deadline" in n for n in kept["notes"])
+    by_name[first].live_ms = by_name[other].live_ms = None                     # never measured: as before
+    assert fit.place(machines).as_dict()["roles"] == before["roles"]
+
+
+def test_a_machines_card_says_how_its_live_senses_are_answered_and_a_slow_move_is_warned():
+    from brain.console import preview as V
+    from brain.console import views
+
+    assert views.latency_view({}) == {}
+    assert views.latency_view({"median_ms": 9.0, "p95_ms": 14.0, "measured": 40, "late": 0})["verdict"] == "good"
+    assert views.latency_view({"median_ms": 40.0, "p95_ms": 72.0, "measured": 40, "late": 3})["verdict"] == "slow"
+    late = views.latency_view({"median_ms": 90.0, "p95_ms": 140.0, "measured": 40, "late": 31})
+    assert late["verdict"] == "late" and late["late"] == 31
+    from brain.console.demo import DemoBackend
+
+    shown = {m["name"]: m for m in views.machines_view(DemoBackend("owner").status())["machines"]}
+    assert shown["laptop"]["latency"]["verdict"] == "slow" and shown["xeon"]["latency"] == {}
+    # Moving the senses onto a machine measured too slow is the owner's to do, and said.
+    fit, machines = _gaming_house()
+    slow = next(m for m in machines if m.name == "small")
+    slow.live_ms = 140.0
+    result = {"machines": [m.as_dict() for m in machines]}
+    plan = {"version": 1, "roles": {}}
+    said = V.preview(result, plan, "senses", "small", 0)
+    assert said["allowed"] and "140 ms" in said["warning"]
+    slow.live_ms = 20.0
+    result = {"machines": [m.as_dict() for m in machines]}
+    assert "warning" not in V.preview(result, plan, "senses", "small", 0)
+    page = (__import__("pathlib").Path(__file__).resolve().parents[1] / "brain" / "console" / "static" /
+            "console.js").read_text()
+    assert "live senses: " in page and "if (p.warning) out.append(notice(p.warning, \"warn\"))" in page
+
+
+def test_the_life_s_measured_round_trips_reach_status_and_fit(tmp_path, monkeypatch):
+    """The pool writes each host's round trips beside the coordinator's status; ./hbp status keeps
+    them for each machine (machines.json), and fit's machines carry them."""
+    import importlib.machinery
+    import importlib.util
+    import json
+    import sys
+    from pathlib import Path
+
+    from brain.distributed import cli
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    registry.add("gamer")
+    server = _Server()
+    server.registry = registry
+    made = F.FeaturePool(server, frozen.stand_in_specs(image_size=56), "/nonexistent", None, log=lambda line: None)
+    host = _Host(made, "gamer", 0.0)
+    host.worker.live_times.extend([0.010, 0.012, 0.030])
+    assert made.write_status() is not None
+    written = json.loads((tmp_path / "features.json").read_text())
+    assert written["hosts"]["gamer"]["latency"]["measured"] == 3
+    out = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: out.append(" ".join(str(x) for x in a)))
+    cli.main(["--devices", str(tmp_path / "devices.json"), "status", "--json"])
+    rows = json.loads("\n".join(out))
+    assert rows[0]["sense_latency"]["p95_ms"] == 30.0
+    root = Path(__file__).resolve().parents[1]
+    loader = importlib.machinery.SourceFileLoader("hbp_latency", str(root / "hbp"))
+    spec = importlib.util.spec_from_loader("hbp_latency", loader)
+    hbp = importlib.util.module_from_spec(spec)
+    sys.modules["hbp_latency"] = hbp
+    loader.exec_module(hbp)
+    home = tmp_path / "hbp"
+    home.mkdir()
+    (home / "machines.json").write_text(json.dumps({"gamer": {"roles": ["encoders"]}}))
+    kept = hbp.remember_reports(home, rows)
+    assert kept["gamer"]["latency"]["p95_ms"] == 30.0 and kept["gamer"]["latency"]["measured"] == 3

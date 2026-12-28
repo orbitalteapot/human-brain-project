@@ -384,6 +384,15 @@ function machineCard(m, blocks) {
                   followed.t ? h("span", { text: ` · found the main machine again ${ago(followed.t)}` }) : null,
                   !m.agent.connected ? h("span", { text: ` · on ${m.name}: ./hbp up starts it; it finds the main machine by itself` }) : null));
   }
+  const lat = m.latency || {};
+  if (lat.p95_ms !== undefined) {
+    // Its live senses' round trips as the life measured them, against a live moment's deadline.
+    const kind = { good: "good", slow: "warn", late: "bad" }[lat.verdict] || "off";
+    const said = lat.verdict === "late" ? "past the moment's deadline: put it on a wire, or give it the night's work"
+      : lat.verdict === "slow" ? "within the moment's deadline, with little to spare" : "well within a moment";
+    node.append(h("div", { class: "facts" }, status(kind, `live senses: ${Math.round(lat.median_ms)} ms typical, ${Math.round(lat.p95_ms)} ms at worst (95%)`),
+                  h("span", { text: ` · ${said}${lat.late ? ` · ${lat.late} came late` : ""}` })));
+  }
   const load = m.load || {};
   if (load.cpu !== undefined && load.cpu !== null) {
     const queued = load.cpu > 1;
@@ -718,6 +727,7 @@ function learningLine(learned) {
 function moveIntro(p) {
   const out = h("div");
   out.append(h("p", { class: "secondary", text: `From ${placeWords(p.from)} to ${placeWords(p.to)}${p.to.mode ? ", " + MODE_WORDS[p.to.mode] : ""}.` }));
+  if (p.warning) out.append(notice(p.warning, "warn"));
   if (p.memory) {
     out.append(h("h3", { text: `Memory on ${p.memory.on}` }), ...memoryBar(p.memory, p.role),
                h("p", { class: "secondary", text: `It needs ${gb(p.memory.need_gb)}; what is there holds ${gb(p.memory.holds_gb)}; ${gb(p.memory.usable_gb)} is usable (all of it less its headroom). ` +

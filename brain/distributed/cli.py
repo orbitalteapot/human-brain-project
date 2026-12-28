@@ -141,6 +141,7 @@ def cmd_status(args) -> int:
         if device.name in serving and not device.revoked:
             row["connected"] = True
             row["feature_host"] = list(serving[device.name].get("serves") or [])
+            row["sense_latency"] = dict(serving[device.name].get("latency") or {})
         rows.append(row)
     if args.json:
         print(json.dumps(rows, indent=1, default=str))

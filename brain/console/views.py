@@ -156,6 +156,22 @@ def plan_of(status: Dict[str, object]) -> Dict[str, object]:
     return dict(auto, saved=False)
 
 
+#: A live moment's deadline for a sense on another machine (ms), as fit counts it (``brain/growth/fit.py``).
+LIVE_DEADLINE_MS = 100.0
+
+
+def latency_view(latency: Dict[str, object]) -> Dict[str, object]:
+    """A machine's live senses' round trips for its card: the median and 95th percentile (ms), the late
+    answers, and in a word how they stand against a live moment's deadline: ``good`` within half of it,
+    ``slow`` within it, ``late`` past it; {} when the life has not measured it."""
+    p95 = latency.get("p95_ms")
+    if not isinstance(p95, (int, float)):
+        return {}
+    word = "good" if p95 <= LIVE_DEADLINE_MS / 2 else "slow" if p95 <= LIVE_DEADLINE_MS else "late"
+    return {"median_ms": latency.get("median_ms"), "p95_ms": p95, "late": int(latency.get("late") or 0),
+            "measured": int(latency.get("measured") or 0), "verdict": word, "deadline_ms": LIVE_DEADLINE_MS}
+
+
 def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[str, object]:
     """Every machine as a card and every part as a block on it (the module docstring), from
     ``./hbp status --json``'s form."""
@@ -196,6 +212,7 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                     else age_words(now - float(reported)) if reported else "never",
                     "ram_gb": round(float(machine.get("memory") or 0) / GIB, 1), "cpu": cpu,
                     "load": load or {}, "cards": cards, "enrolled_roles": machine.get("roles") or [],
+                    "latency": latency_view(report.get("latency") or {}),
                     "agent": None if machine.get("source") == "here" else
                     {"connected": bool(report.get("connected")), "applied": report.get("applied") or {},
                      "paired": bool(report.get("paired", bool(report))), "followed": report.get("followed") or {},

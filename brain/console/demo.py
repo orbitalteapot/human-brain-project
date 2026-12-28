@@ -188,12 +188,15 @@ def owner_set(now: float) -> Dict[str, object]:
                            ("life", "writer", "selfchange", "page", "door", "world", "people")],
               "fit_machines": machines, "fit_placement": placement,
               "reports": [{"name": "laptop", "connected": True, "t": now - 140, "load": load_l,
-                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}, "can": ["handover", "main", "setup"]},
+                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}, "can": ["handover", "main", "setup"],
+                           # Its live senses' round trips, as the life would have measured them (Wi-Fi).
+                           "latency": {"median_ms": 38.0, "p95_ms": 72.0, "measured": 64, "late": 3}},
                           {"name": "gamer", "connected": True, "t": now - 35, "can": ["handover", "main", "setup"],
                            "load": {"t": now - 35, "cpu": 0.05, "cores": 16, "ram_gib": 125.0, "ram_free_gib": 117.2,
                                     "cards": [{"index": 0, "name": "GeForce RTX 4090", "used_gib": 0.6, "total_gib": 24.0,
                                                "busy": 1.0, "temperature": 38.0}]},
-                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}}],
+                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"},
+                           "latency": {"median_ms": 7.0, "p95_ms": 11.0, "measured": 64, "late": 0}}],
               "plan": plan, "trip": {"history": [], "where": "home"}, "brain_gb": 52.4,
               "backup": {"to": "owner@nas.lan:/volume1/hbp", "nights": nights,
                          "last_good": {"t": now - 5.6 * 3600, "night": "2026-12-25", "bytes": 412e9, "sent": 21.4e9,
@@ -379,7 +382,8 @@ class DemoBackend(Backend):
                                                        cpu={"model": "AMD Ryzen 7", "cores": 8, "ghz": 4.2,
                                                             "flops_per_cycle": 32}))
                 status["reports"].append({"name": name, "connected": True, "t": time.time(),
-                                          "load": {"cpu": 0.04, "cards": []}, "applied": {}})
+                                          "load": {"cpu": 0.04, "cards": []}, "applied": {},
+                                          "latency": {"median_ms": 9.0, "p95_ms": 14.0, "measured": 12, "late": 0}})
         return status
 
     def fit(self, adds: Sequence[str] = (), removes: Sequence[str] = ()) -> Dict[str, object]:

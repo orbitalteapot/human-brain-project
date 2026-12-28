@@ -592,8 +592,10 @@ class FeaturePool:
         if path is None:
             return None
         path = Path(path).with_name(FEATURES_STATUS)
+        latency = self.latency()                  # each host's live round trips, for ./hbp status and the console
         with self._lock:
-            hosts = {w.name: {"serves": sorted(w.encoders), "ready": bool(w.ready)}
+            hosts = {w.name: {"serves": sorted(w.encoders), "ready": bool(w.ready),
+                              "latency": latency.get(w.name) or {}}
                      for w in self.workers.values() if not w.gone}
         try:
             temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")

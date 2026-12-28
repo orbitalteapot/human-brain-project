@@ -96,6 +96,7 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
           border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
 .notice.bad { border-left-color: var(--critical); }
 .notice.good { border-left-color: var(--good); }
+.notice.warn { border-left-color: var(--warning); }
 
 .card { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 12px; padding: 14px 16px; min-width: 0; }
 .card h2 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }

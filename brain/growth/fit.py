@@ -191,6 +191,9 @@ class Machine:
     #: Its CPU (``brain.compute.cpu_info``'s form: model, cores, ghz, flops_per_cycle, bf16), {}
     #: when not known.
     cpu: Dict[str, object] = field(default_factory=dict)
+    #: The 95th percentile of its live senses' round trips as the life measured them (ms), None when not
+    #: measured (``FeaturePool.latency``, kept in machines.json by ``./hbp status``).
+    live_ms: Optional[float] = None
 
     @property
     def card(self) -> Optional[Card]:
@@ -610,6 +613,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
         give(next(m for m in main if m.name == placed["teacher"]), "senses")
     if "asr" not in placed and ("world" in placed or "teacher" in placed):
         give(next(m for m in main if m.name == placed.get("world", placed.get("teacher"))), "asr")
+    senses_by_latency(main + helpers, placed, out)
     others = [m for m in counted if m is not core and m.kind in ("gpu", "cpu") and m.name not in out.shards]
     if others:
         give(next((m for m in others if m.name == placed.get("teacher")), others[0]), "gateway")
@@ -660,6 +664,37 @@ def place(machine_list: Sequence[Machine]) -> Placement:
 #: ``cpu`` preset's plumbing only.
 HOST_MIN_GB = 24.0
 #: The parts a machine that holds the brain in RAM places, strongest card first, in this
+#: A live moment's deadline for a sense on another machine (ms): ``brain/regions/sources.py``'s
+#: ``LIVE_DEADLINE`` (not imported: this module loads without torch).
+LIVE_DEADLINE_MS = 100.0
+
+
+def senses_by_latency(machines: Sequence[Machine], placed: Dict[str, str], out) -> None:
+    """The senses moved off a machine measured too slow for a live moment (its live round trips' 95th
+    percentile past ``LIVE_DEADLINE_MS``) to the quickest machine that can run them and was measured
+    within half of it, with a note saying why. Nothing moves on what was never measured: a machine's
+    cards decide, as before, until the life has measured it."""
+    where = placed.get("senses")
+    current = next((m for m in machines if m.name == where), None)
+    if current is None or current.live_ms is None or current.live_ms <= LIVE_DEADLINE_MS:
+        return
+    quick = [m for m in machines if m is not current and m.live_ms is not None
+             and m.live_ms <= LIVE_DEADLINE_MS / 2 and not m.can("senses") and m.name not in out.shards]
+    if not quick:
+        out.notes.append(f"the senses' machine {current.name} answers a live moment in {current.live_ms:.0f} ms "
+                         f"(95th percentile), past its {LIVE_DEADLINE_MS:.0f} ms deadline, and no other machine "
+                         f"measured quicker can run them: put it on a wire, or move them from the console")
+        return
+    best = min(quick, key=lambda m: m.live_ms)
+    out.roles[current.name].remove("senses")
+    if not out.roles[current.name]:
+        del out.roles[current.name]
+    placed["senses"] = best.name
+    out.roles.setdefault(best.name, []).append("senses")
+    out.notes.append(f"the senses on {best.name} (live round trip {best.live_ms:.0f} ms) rather than {current.name} "
+                     f"({current.live_ms:.0f} ms, past a live moment's {LIVE_DEADLINE_MS:.0f} ms deadline)")
+
+
 #: order: the brain's layers (offload), the world, the teacher, the senses, the speech
 #: recogniser, the household's models (``_place_host``).
 HOST_ORDER = ("world", "teacher", "senses", "asr", "people")

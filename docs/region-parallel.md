@@ -175,7 +175,15 @@ it, so the live path is held to the moment, not to the network (`HostFeatures.en
   counted by sense and said at most once a minute.
 * **Round trips are measured** for every host (`FeaturePool.latency`: median and 95th
   percentile in ms, how many measured, how many answers came late, whether it takes 8-bit
-  frames), for the console.
+  frames). The pool writes them beside the coordinator's status (`features.json`), `./hbp
+  status` keeps them for each machine (`machines.json`'s `latency`), and the console shows them
+  on each machine's card: well within a moment (95th percentile within half the deadline),
+  with little to spare (within it), or past it.
+* **The senses are placed by them.** `./hbp fit` (and the console's *Place every part as fit
+  would*) moves the senses off a machine measured past the deadline to the quickest one
+  that can run them and was measured within half of it, and says so; a machine never
+  measured is placed by its cards as before. Moving the senses by hand onto a machine
+  measured too slow is allowed, with a warning in the preview: it is the owner's choice.
 
 Wired gigabit adds about 15-20 ms to a moment whose sense is on another machine; good Wi-Fi
 80-150 ms with spikes, which the deadline bounds. Put the world PC and the PCs that serve live

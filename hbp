@@ -3205,6 +3205,13 @@ def remember_reports(home: Path, rows: Sequence[dict], now: Optional[float] = No
         if name in listed and name != "this" and isinstance(caps, dict) and caps.get("gpus") is not None:
             listed[name]["reported"] = dict(fit.resources_from_capabilities(caps), at=stamp)
             changed = True
+        latency = row.get("sense_latency") if name in listed and name != "this" else None
+        if isinstance(latency, dict) and latency.get("measured"):
+            # Its live senses' round trips as the life measured them (FeaturePool.latency): what fit places
+            # the senses by, and what the console shows on its card.
+            listed[name]["latency"] = {k: latency.get(k) for k in ("median_ms", "p95_ms", "measured", "late")}
+            listed[name]["latency"]["at"] = stamp
+            changed = True
     if changed:
         save_machines(home, listed)
     return listed
@@ -3236,6 +3243,8 @@ def fit_enrolled(cfg: dict, home: Path, docker: Optional["Docker"], fit) -> list
                 when = 0.0
             machine = fit.from_resources(name, reported, source="enrolled", reported=when,
                                          online=connected if rows else None)
+            p95 = (entry.get("latency") or {}).get("p95_ms")
+            machine.live_ms = float(p95) if isinstance(p95, (int, float)) else None
         elif name in night:
             shard = night[name]
             gib = float(shard.get("memory_gb") or 0.0) * 1e9 / 2**30

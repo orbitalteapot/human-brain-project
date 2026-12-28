@@ -31,6 +31,8 @@ GB = 1e9
 BUDGET = 0.2
 #: The owner's order of preference for holding the brain, best first.
 PREFERENCE = P.MODES
+#: A live moment's deadline for a sense on another machine (ms), as fit counts it (``brain/growth/fit.py``).
+LIVE_DEADLINE_MS = 100.0
 PATH_WORDS = {"resident": "resident on the card", "offload": "in RAM, its heaviest layers on the card",
               "cpu": "in RAM, on the CPU alone"}
 
@@ -221,5 +223,11 @@ def preview(result: Dict[str, object], plan: Dict[str, object], part: str, machi
         out["why"] = (f"it needs {out['memory']['need_gb']:.1f} GB and {out['memory']['on']} has "
                       f"{max(out['memory']['free_gb'], 0):.1f} GB free beside what is there")
         return out
+    live = machine.get("live_ms")
+    if part == "senses" and isinstance(live, (int, float)) and live > LIVE_DEADLINE_MS:
+        # Allowed (the owner's choice), but said: live moments would often see a frame late there.
+        out["warning"] = (f"{machine_name} answers a live moment's senses in {live:.0f} ms (95th percentile), past the "
+                          f"{LIVE_DEADLINE_MS:.0f} ms deadline: its moments would often use the frame before. A wired "
+                          f"machine suits the live senses; this one suits the night's and the helpers' work.")
     out["allowed"] = True
     return out

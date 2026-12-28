@@ -125,6 +125,7 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
         reports.append({"name": name, "connected": bool(agent.get("connected")), "t": when,
                         "load": agent.get("load") or {}, "applied": agent.get("applied") or {},
                         "followed": agent.get("followed") or {}, "can": agent.get("can") or [],
+                        "latency": entry.get("latency") or {},
                         "paired": (home / "agents" / f"{name}.key").exists()})
     try:
         plan = P.load(home, strict=True) or None
