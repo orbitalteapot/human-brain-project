@@ -44,6 +44,10 @@ expected it went, the two quantities the affect anchor pins arousal and valence 
 memory outlet is about what was felt strongly; those are the measurements of "strongly"
 this module already trusts, and they push the head up as readily as down. (Weighting a
 loss by it could not train it: a weight on a positive loss is only ever pushed down.)
+Where it lives in a body, what matters to it counts too (``matters``): how much it hurts,
+and how upset the people it is with are. Those two the appraisal does not hand it, so the
+head has to find them in the moment; the other two it is handed, and a label made of them
+alone was read straight off its inputs (docs/lesions.md, round seven).
 """
 
 from __future__ import annotations
@@ -348,8 +352,18 @@ def salience_weight(salience: torch.Tensor) -> torch.Tensor:
 def salience_target(targets: Dict[str, torch.Tensor]) -> torch.Tensor:
     """How strongly the moment was felt, as measured: the larger of the arousal target
     (unexpectedness) and the valence target's magnitude (how much better or worse than
-    expected), in [0, 1]."""
-    return torch.maximum(targets["arousal"].float(), targets["valence"].float().abs()).clamp(0.0, 1.0)
+    expected), in [0, 1]; and, where it is measured (``targets["matters"]``: a lived moment),
+    what matters to it (how much it hurts, how upset the people it is with are) on top of
+    that, whatever else was felt: ``felt + matters x (1 - felt)``, as the chance of either of
+    two things. As one more term of the larger it would count only where it beat the two
+    appraisals (their larger is 0.6 on the mean in a lived moment): in 2% of the lived moments
+    of the lesion study's rooms with half its days hurting, 0.4% without."""
+    felt = torch.maximum(targets["arousal"].float(), targets["valence"].float().abs()).clamp(0.0, 1.0)
+    matters = targets.get("matters")
+    if matters is not None:
+        matters = matters.float().reshape(felt.shape).to(felt.device).clamp(0.0, 1.0)
+        felt = felt + matters * (1.0 - felt)
+    return felt
 
 
 def salience_loss(affect: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]) -> torch.Tensor:

@@ -117,6 +117,18 @@ class PrefrontalCortex(nn.Module):
             from ..nn import projection_head
 
             self.readout_heads = nn.ModuleDict({stream: projection_head(dim) for stream in senses})
+            # And of how it feels, in a brain with a body (its felt state then is its own and its
+            # body's, row by row): the readout mapped to the felt state's channels. Nothing asked it
+            # to keep them, and where the words or the scene of a moment moved the readout the
+            # length of itself, the felt state's mark on it turned with them (docs/lesions.md,
+            # round seven). Drawn after the senses' heads, so theirs are as they were, and drawn as
+            # theirs are, not zero: it is read in training only, so it changes nothing a moment
+            # computes, and a head of zeros hands the readout no gradient toward a channel it does
+            # not already carry (a 300-round pilot with one: its body's channels read at r 0.0).
+            if modalities.embodied(cfg):
+                from ..selfhood.interoception import CHANNELS
+
+                self.readout_heads["felt"] = nn.Linear(dim, len(CHANNELS))
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:
         index = self.STREAMS.index(stream)

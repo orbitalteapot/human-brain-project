@@ -351,6 +351,39 @@ Three choices in this table need a reason:
     the locus coeruleus silenced costs it nothing counted; `predict` at or below a prediction that
     never changes on all six, decided (0.02 [−0.01, 0.05] at best); no job of the locus coeruleus or
     the cerebellum counted.
+- **Round seven is judged by a rule written before it was trained for the record.** Round six's
+  parts trained together for the first time (the merged code, 0052b77, 900 rounds, seeds 0 to 2)
+  kept `feel` on two seeds and `salience` on one, and on none did silencing the default mode count
+  against `selfreport` (its intact score 0.69 to 0.75, silenced 0.50, q 0.08 to 0.28). Round seven
+  changes training, not a probe (9c1a87d: the workspace's readout keeps how it feels; what hurts and
+  who is upset count in how strongly a moment is felt; half its days begin with a hurt). The rule
+  below was committed before any brain of that code was trained for the record, and is reported
+  whatever it shows.
+  - *The runs.* The round's code trained from scratch, 900 rounds, `scripts/lesion_study.py --seed N
+    --rounds 900 --no-measures`, seeds 0 and 1, and seed 2 if the machine allows (counted with them
+    if it is run; one that is not is said not to be). Each seed against the merged code's own
+    matrix on the same seed. The 300-round pilots that came before are not the record.
+  - *Success, on every seed trained, in its own matrix:* `feel` above chance and the insula's own
+    job; `salience` above chance and the amygdala's own job; `selfreport` above chance and the
+    default mode's own job (what silencing the insula and Broca's area does to it given beside).
+  - *Nothing given up:* every job counted on every seed of the merged code stays counted on every
+    seed trained: `see` (visual cortex), `hear` (auditory cortex), `read` (language cortex),
+    `choose` (basal ganglia), `act` (motor cortex), `drive` (hypothalamus), `learning` and
+    `learning_stability` (VTA), `agency` (parietal cortex), `empathy` (temporoparietal junction).
+  - *Reported either way:* which clause holds and which does not, on which seed; every probe's
+    intact score and every part's own jobs beside the merged code's, seed by seed.
+- **Round seven, continued, is judged by the same rule, written before it was trained for the
+  record.** Round seven's code (9c1a87d) asked the readout to keep how it feels, and it kept its
+  body's channels no more than before: in both seeds' 900-round brains a linear read of energy,
+  rest, warmth, pain and health from the readout or the memory explained R² 0.05 or less, where
+  valence explained 0.79 and 0.98 (results below). The body's channels enter the thalamic relay
+  and the insula's tokens through columns that begin at zero (appended for brains made before
+  them) and stayed near it (norms 0.13 to 0.37 where valence's are 1.0 to 1.2 in the relay, after
+  900 rounds, on every brain measured). Round seven, continued (ebb7736), draws them in a brain made
+  with a body, as the columns beside them were. The rule is round seven's, unchanged, on that code:
+  seeds 0 and 1, 900 rounds, `--no-measures`, and seed 2 if the machine allows; each seed against
+  the merged code's matrix on the same seed; committed before any brain of that code was trained
+  for the record, and reported whatever it shows.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -388,6 +421,142 @@ The findings use these thresholds, set in `lesions.py`:
 | **smeared** | several parts each cost the same job |
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
+
+## Results after round seven: round six's parts together (the ninth round)
+
+Round six's parts (the values for the choice of mind, the world model, the felt body and the decided
+probes) were trained together for the first time on the merged code (0052b77). Round seven took
+apart what that cost and changed training twice, each judged by a rule committed before it was
+trained for the record ([the probes](#the-probes)): round seven (9c1a87d: the workspace's readout
+keeps how it feels; what hurts and who is upset count in how strongly a moment is felt; half its days
+begin with a hurt) and round seven, continued (ebb7736: a brain made with a body feels it from the
+start), both in [training.md](training.md#round-seven-round-sixs-parts-together). No probe changed.
+Nine 900-round matrices (`--no-measures`), one seed each, none in `img/`: the merged code's seeds 0,
+1 and 2 (1,210 to 1,296 s of training; 2,048,325 parameters), and round seven's and round seven,
+continued's seeds 0, 1 and 2 (1,334 to 1,363 s, two at a time on a shared machine; 2,049,885
+parameters, the felt head's 1,560 added). Bold: above chance.
+
+| Probe | Merged, s0 | s1 | s2 | Seven, s0 | s1 | s2 | Continued, s0 | s1 | s2 | Chance |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `see` | **0.78** | **0.97** | **0.88** | **0.81** | **0.75** | 0.16 | **0.88** | **0.81** | **0.69** | 0.06 |
+| `hear` | **1.00** | **0.94** | **0.62** | **0.88** | **1.00** | **0.81** | **1.00** | **0.94** | **0.88** | 0.12 |
+| `read` | **0.75** | **0.92** | **0.83** | **0.58** | **1.00** | **0.46** | **0.83** | **0.38** | **0.46** | 0.08 |
+| `speak` | 0.18 | 0.16 | 0.18 | 0.17 | 0.20 | 0.19 | 0.20 | 0.16 | 0.14 | 0.16 |
+| `recall` | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 |
+| `predict` | −0.05 | −0.26 | −0.06 | −0.19 | −0.05 | −1.56 | −0.24 | −0.09 | −0.97 | 0.00 |
+| `choose` | **1.00** | **0.94** | **1.00** | **1.00** | **1.00** | **1.00** | **1.00** | **1.00** | **1.00** | 0.06 |
+| `drive` | **0.08** | **0.10** | **0.08** | **0.06** | **0.08** | **0.13** | **0.09** | **0.06** | **0.07** | 0.00 |
+| `act` | **0.81** | **0.78** | **0.77** | **0.80** | **0.77** | **0.81** | **0.83** | **0.78** | **0.81** | 0.23 |
+| `feel` | 0.16 | **1.00** | **0.59** | **0.62** | **1.00** | **0.88** | **0.97** | **0.97** | **1.00** | 0.06 |
+| `salience` | **1.00** | 0.50 | 0.00 | 0.50 | 0.50 | 0.00 | 0.31 | 0.44 | 0.75 | 0.50 |
+| `monitor` | **0.89** | **0.71** | **0.73** | **0.88** | **0.89** | **0.92** | **0.82** | **0.90** | **0.72** | 0.50 |
+| `empathy` | **0.46** | **0.53** | **0.43** | **0.47** | **0.47** | **0.39** | **0.44** | **0.46** | **0.42** | 0.00 |
+| `selfother` | **0.90** | 0.65 | 0.60 | **0.80** | 0.60 | 0.65 | 0.70 | 0.70 | 0.65 | 0.50 |
+| `selfref` | 0.10 | 0.20 | **1.00** | 0.10 | 0.20 | 0.60 | **1.00** | 0.70 | 0.00 | 0.50 |
+| `selfmodel` | **0.60** | **0.51** | **0.63** | **0.54** | **0.51** | **0.59** | **0.54** | **0.54** | **0.65** | 0.12 |
+| `selfreport` | **0.69** | **0.70** | **0.75** | 0.59 | **0.79** | **0.84** | **0.81** | **0.82** | **0.82** | 0.50 |
+| `continuity` | 0.06 | 0.12 | 0.19 | 0.25 | 0.12 | 0.38 | **0.50** | **0.44** | **0.44** | 0.12 |
+| `agency` | **0.79** | **0.82** | **0.87** | **0.81** | **0.80** | **0.84** | **0.76** | **0.80** | **0.79** | 0.50 |
+| `learning` | **0.11** | **0.22** | **0.11** | **0.14** | **0.41** | **0.07** | **0.24** | **0.50** | **0.27** | 0.00 |
+| `learning_stability` | **0.85** | **0.89** | **0.87** | **0.86** | **0.83** | **0.84** | **0.86** | **0.84** | **0.88** | 0.50 |
+| `surprise` | 0.49 | 0.51 | 0.50 | 0.47 | 0.51 | 0.51 | **0.56** | 0.53 | **0.56** | 0.50 |
+| `gain` | **0.56** | **0.50** | **0.31** | **0.34** | 0.16 | 0.12 | **0.28** | 0.19 | **0.47** | 0.06 |
+
+**The rule, on round seven.** `feel` holds on every seed: 0.62, 1.00 and 0.88, the insula's own job
+(the merged code's 0.16, 1.00 and 0.59). The report's dependence on its parts holds on seeds 1 and
+2 (`selfreport` 0.79 and 0.84; the default mode silenced 0.50, q 0.022 and 0.009, and the insula and
+Broca's area with it), not on seed 0 (0.59, not above chance). `salience` is 0.50, 0.50 and 0.00,
+above chance on none. Every kept job stays counted on seeds 0 and 1; on seed 2 the visual cortex
+loses `see` (0.16; the merged seed 2 0.88): silencing the scene cortex lifts it to 0.91 (q 0.009).
+The rule does not hold.
+
+**The rule, on round seven, continued.** `feel` holds on every seed (0.97, 0.97 and 1.00, the
+insula's own job, q 0.013, 0.013 and 0.009), and so does the report's dependence on its parts
+(`selfreport` 0.81, 0.82 and 0.82; the default mode silenced 0.50, q 0.013, 0.023 and 0.009, and the
+insula and Broca's area with it). `salience` is 0.31, 0.44 and 0.75 [0.50, 0.94], above chance on
+none (on seed 2 its interval touches chance; silencing the amygdala q 0.40, the language cortex 0.25,
+q 0.051: the words again). Every kept job stays counted on seeds 0 and 2; on seed 1 the language
+cortex loses `read` (0.38; silenced 0.08, q 0.080). The rule does not hold.
+
+**What the merged code had lost, and why** (taken apart on its brains and on the world model's and
+the felt body's own, nothing trained; [training.md](training.md#round-seven-round-sixs-parts-together)):
+
+- *`feel` and `salience` do not trade off; each goes one way or the other by seed.* `feel` falls
+  where the words or the scene move the readout most of its length: where it holds the two
+  surroundings' readouts sit 0.2 to 0.9 apart and the sixteen states spread over them the same way
+  in both (0.99 to 1.00 of the spread the same); on the merged seed 0 they sit 7.4 apart, on seed 2
+  2.8, on the world model's seed 1 8.4 (a readout normed to about 8), and 0.74, 0.98 and 0.82 of the
+  spread is the same. Silencing the language cortex lifts `feel` to 1.00 on the merged seeds 0 and
+  2 (q 0.009 and 0.013): the words did it there, the scene on the world model's.
+- *`salience` reads its label off its inputs.* Its label was the larger of the two appraisals it is
+  handed (novelty and goal congruence); on lived moments it follows that label at r 0.85 and its
+  pain at r 0.03, and in the probe's moments, where both twins appraise alike, it hardly moves (over
+  sixteen calm scenes a spread of at most 0.007). The crying face reaches only the temporoparietal
+  junction's reading of feelings: with her words taken away the crying twin's salience is the calm
+  twin's. A bump that hurts moved it by 0.002 or less. The words "ow! stop it!" moved it by +0.068,
+  −0.014 and −0.018 on the three merged seeds, mostly through how sure it was of its own reading of
+  them; the probe's 1.00, 0.50 and 0.00 are the sign of that.
+- *`selfreport` is above chance and its parts are not counted.* Silencing the default mode, the
+  insula or Broca's area takes it to exactly 0.50 on every merged seed, but from 0.69, 0.70 and 0.75
+  over 64 items that is p 0.046, 0.027 and 0.009, q 0.28, 0.21 and 0.083 (the felt body's 0.90 and
+  0.82 counted at q 0.010 and 0.011). On 96 states of the probe's kind the merged seeds say hungry
+  at 0.57, 0.57 and 0.77 (the felt body's 0.89 and 0.77).
+- *Its body reaches nothing it perceives.* Read linearly within one surroundings, the readout, the
+  memory and the anterior insula's feeling carry valence, arousal and confidence (R² 0.74 to 1.00)
+  and none of energy, rest, warmth, pain or health (0.2 or less), on every brain measured: the
+  body's columns into the thalamic relay and the insula's tokens begin at zero and stay near it.
+
+**What the changes did.** The readout asked to keep how it feels (round seven) brought `feel` back
+on seed 0 and held it on all three, but kept none of its body (R² 0.02 or less). With its body felt
+from the start (continued) the anterior insula's feeling carries its energy, rest, warmth, pain and
+health at R² 0.58 to 0.97, the default mode's write into speech says hunger with it (alone, 0.98 and
+0.89 on seeds 0 and 2, where the merged seed 0's said it the wrong way round, 0.28), and the report
+says hungry at 0.88, 0.73 and 0.69 on 96 states (the merged 0.57, 0.57 and 0.77) and tired at 0.48,
+0.85 and 0.83 (0.52, 0.86 and 0.50). Salience did not come with either: on lived moments it follows
+its pain at r 0.23, 0.27 and −0.08 (continued; 0.03 on the merged seed 0), and in the probe's
+moments a bump that hurts moves it by 0.0001 or less and sixteen calm scenes spread it by 0.0005 or
+less. Its label is still mostly the two appraisals it is handed, and the valence target among them
+(one number per step) is near its ceiling on four of the six brains (|valence| 0.81 to 0.90 on the
+mean; 0.62 and 0.23 on the others), so what matters adds little on top of it.
+
+**What it cost** (each seed against the merged code's same seed):
+
+- *A kept job lost on one seed of each round:* round seven's seed 2 `see` (0.88 to 0.16: the scene
+  swamps sight, as in rounds before) and the continued seed 1 `read` (0.92 to 0.38): silencing the
+  insula's encoder lifts it to 0.92 (q 0.013). The felt state, now with its body in it, crowds the
+  words out of the readout on that seed: the merged code's `feel`, turned round. `read` also fell
+  on seed 2 in both rounds (0.83 to 0.46, still the language cortex's own job).
+- *Fell, not taken apart:* `gain` on five of the six seeds (0.56, 0.50 and 0.31 to 0.34, 0.16 and
+  0.12 in round seven, 0.28, 0.19 and 0.47 continued; below chance on both seeds 1 and round seven's
+  seed 2), `predict` on seed
+  2 (−0.06 to −1.56 and −0.97) and seed 0 (−0.05 to −0.19 and −0.24), `selfother` on seed 0 (0.90 to
+  0.80 and 0.70), `see` on seed 1 (0.97 to 0.75 and 0.81), and `salience` on seed 0 (1.00, the
+  amygdala's own job, to 0.50 and 0.31).
+- *Rose:* `continuity` above chance on all three continued seeds (0.50, 0.44 and 0.44; the merged
+  0.06, 0.12 and 0.19), `learning` on most seeds (continued 0.24, 0.50 and 0.27; the merged 0.11,
+  0.22 and 0.11), `monitor` the cingulate's own job on five of the six seeds (one of three merged),
+  `surprise` above chance on the continued seeds 0 and 2 (0.56 and 0.56; no part counted for it).
+
+**Own jobs at 900 rounds.** The merged code: 12, 11 and 11 (seed 0 with the amygdala's `salience`
+and the cingulate's `monitor`, seeds 1 and 2 with the insula's `feel`). Round seven: 12, 13 and 12
+(the insula's `feel` and the cingulate's `monitor` on all three, the default mode's `selfreport` on
+seeds 1 and 2; no visual cortex on seed 2). Continued: 13, 12 and 12 (`feel` and `selfreport` on all
+three, `monitor` on seeds 0 and 1; no language cortex on seed 1). The amygdala has a job on none of
+the six.
+
+**Left.**
+
+- Salience. Its label is the larger of the two appraisals the amygdala is handed, one of them a
+  single number per step and near its ceiling, and what matters to it counts only on top of them;
+  the crying face reaches only the temporoparietal junction, nothing in its life says "ow! stop
+  it!", and its pain in the probe (0.8) is beyond almost every moment it lives. A salience that
+  tags a bump that hurts and a person in distress needs the felt state and the people's cues to
+  reach the amygdala, and a label about the moment, not the step.
+- The readout's balance. Asked to keep how it feels and given its body, the readout let the felt
+  state crowd out the words on one seed of three, where before the words crowded out the felt state
+  on two; the scene still swamps sight on one. Nothing weighs the streams it keeps against one
+  another.
+- `gain`, `predict` and `selfother` fell on some seeds and were not taken apart.
 
 ## Results after round six, merged: three seeds (the eighth round)
 

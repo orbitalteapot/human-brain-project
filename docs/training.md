@@ -1050,6 +1050,155 @@ fault, with the days.
 
 **Parameters.** None added: the days are the life's, not the brain's.
 
+### Round seven: round six's parts together
+
+Round six's parts were trained together for the first time on the merged code (0052b77: the values
+for the choice of mind, the world model, the felt body and the decided probes; 900 rounds,
+`--no-measures`, seeds 0, 1 and 2). Measured alone, the world model and the felt body each had
+`feel` at 1.00 on seed 0 with the insula owning it, and the felt body had `selfreport` at 0.90 and
+0.82 with silencing the default mode, the insula or Broca's area taking it to chance. Together:
+
+| The merged code, 900 rounds | seed 0 | seed 1 | seed 2 |
+|---|---|---|---|
+| `feel` (the insula's) | 0.16 | **1.00** (own job) | **0.59** (own job) |
+| `salience` (the amygdala's) | **1.00** (own job) | 0.50 | 0.00 |
+| `selfreport` (the default mode's) | **0.69** (silenced 0.50, q 0.28) | **0.70** (q 0.21) | **0.75** (q 0.083) |
+
+What looked like `feel` and `salience` trading off is two things, each of which goes one way or
+the other by seed. Taken apart on these brains and on the world model's and the felt body's own
+(round six's 900-round brains, seeds 0 and 1), nothing trained:
+
+| Found | Done |
+|---|---|
+| **The surroundings turn the felt state's mark on the readout.** `feel` asks whether sixteen felt states seen in two surroundings (one moment of the day with "hello", another with "what is this") are matched by the workspace's readout. Where it holds, the two surroundings' readouts sit 0.2 to 0.9 apart and the states' spread over the readout is the same in both (the share of it that is the same, 0.99 to 1.00); where it falls, they sit 7.4 apart (the merged code's seed 0, a readout normed to about 8), 2.8 (seed 2) and 8.4 (the world model's seed 1), and that share is 0.74, 0.98 and 0.82. The words did it on the merged seeds (the same scene with each text: 0.75 on seed 0; silencing the language cortex lifts `feel` to 1.00 on both, q 0.009 and 0.013), the scene on the world model's (silencing the scene cortex lifts it to 1.00). Nothing asks the readout to keep the felt state: its heads ask it to keep sight, sound and words (`_readout_senses`), and how it feels rides on what else is there | **the readout keeps how it feels** (below) |
+| **Its body never reaches the readout.** Within one surroundings, a linear read of each channel of 128 drawn felt states from the readout: valence, arousal and confidence at R² 0.74 to 1.00 on every brain; its energy, rest, warmth, pain and health at 0.2 or less, from the memory and from the anterior insula's felt vector too. Its body reaches what it says of itself only through the default mode's own read of the channels (`felt_token`) | the readout keeps them too: its target is every channel of the felt state, its body's among them |
+| **Salience reads its label off its inputs.** Its label is the larger of the arousal target and the valence target's size, and the slow appraisal is handed exactly those two as novelty and goal congruence: on 240 lived moments (the merged seed 0, 20 rounds, nothing learnt) salience follows its label at r 0.85, and follows its pain at r 0.03. In the probe's moments (no last prediction, so both twins appraise the same novelty) it barely moves at all: over the sixteen calm scenes its spread is at most 0.007 | **what matters to it counts in the label, never as an appraisal it is handed** (below) |
+| **What moves it in the probe is the words.** The crying face reaches only the temporoparietal junction's reading of how she feels (its cues), not the workspace: with her words taken away the crying twin's salience is its calm twin's. A bump that hurts (pain 0.8) moved it by 0.002 or less on the merged brains. The words "ow! stop it!" moved it by +0.068, −0.014 and −0.018 (the merged seeds 0, 1, 2), −0.013 and −0.053 (the felt body's), +0.038 and +0.187 (the world model's), mostly through how sure it is of its own reading of them (certainty, one of the four appraisals: 0.79 to 0.97 with them on seed 0, 0.77 to 0.55 on seed 1). The probe's verdict is the sign of that: 1.00, 0.50 and 0.00 on the merged seeds | — |
+| **Its body hardly ever hurts, and no one says "ow".** In the rooms its pain is above 0.1 in 1.7% of the lived moments (mean 0.007); in 30 rounds Ada said "ow!" not once; someone in view was upset (mood below −0.3) in 7% of the moments | half its days begin with a hurt (below) |
+| **The report says hunger and tiredness weakly where valence is drawn beside them.** On 96 states of the probe's kind the merged seeds say hungry at 0.57, 0.57 and 0.77, tired at 0.52, 0.86 and 0.50 (the felt body's seed 0: 0.89 and 0.80). Its read of the felt channels carries the report (with the write into speech held at its mean, hungry 0.61 where the whole says 0.57; the write alone says it the wrong way round, 0.28). With valence and sleep pressure held at their lived means it says hungry at 0.73 and tired at 0.75 (seed 0); holding the body's unlived channels (warmth, pain, health) changes nothing | not changed this round |
+
+**What round seven changes** (9c1a87d):
+
+- **The workspace's readout keeps how it feels** (`LifespanTrainer._readout_felt`). In a lived
+  step the readout is read through a head of its own (`readout_heads.felt`, a linear map to the
+  felt state's channels) against each moment's felt state, its body's channels in it, as the
+  default mode reads them (`DefaultMode.against_usual`: against how it usually feels, squashed, read
+  without moving how it usually feels: `RunningStandardiser.scaled`); in the lived windows and in
+  the cue-conflict moment, where the felt state was drawn apart from what is seen, heard and said,
+  so that only the readout's keeping it can answer. The squared error summed over the channels,
+  weighed as one sense more beside the three. A film's step asks nothing of it.
+- **What hurts and who is upset count in how strongly a moment is felt** (`_what_matters`,
+  `affect.salience_target`). In a lived moment salience's label has, on top of the larger of the
+  two appraisals, the larger of its pain and how far below neutral the most upset person in view
+  is (the world's truth, as the reading of feelings learns from it): `felt + matters x (1 − felt)`.
+  It is never an appraisal it is handed, so the amygdala has to find it in the moment.
+- **Half its days begin with a hurt** (`FakeWorld._new_day`): its pain drawn over its range on half
+  of them, fading as pain does (a twentieth a tick), on a generator of its own (each day's energy
+  and rest as they were). With them its pain is above 0.1 in 14% to 22% of the lived moments.
+
+**Parameters.** The felt head: 1,560 in the tiny brain, 49,176 in the spark-donor brain (still
+5.07B; the map regenerated). Its prefix is the readout heads', already in `ADDED_SINCE` and
+`test_anatomy`'s `NEW`. It is drawn as the senses' heads are, not zero: it is read in training only,
+so it changes nothing a moment computes, and a head of zeros hands the readout no gradient toward a
+channel it does not already carry.
+
+**Tried and taken back**, on 300-round pilots (seed 0, the 900-round schedule):
+
+- *The felt head at zero.* After 300 rounds the readout carried none of its body's channels (the
+  head's read of energy and rest on lived moments, r −0.04 and −0.04).
+- *What matters as one more term of the larger* (the label the larger of the two appraisals, its
+  pain and her upset). The two appraisals' larger is 0.6 on the mean in a lived moment, and what
+  matters beat it in 2% of the lived moments with the hurt days (0.4% without): it barely entered
+  the label, and over sixteen calm scenes salience still spread by less than 0.001.
+
+**Round seven, trained for the record** (900 rounds, seeds 0, 1 and 2; the matrices and the rule's
+verdict are in [lesions.md](lesions.md#results-after-round-seven-round-sixs-parts-together-the-ninth-round)):
+`feel` came back on seed 0 (0.62, the insula's own job; the merged code's 0.16) and held on seeds 1
+and 2 (1.00 and 0.88); `selfreport` was counted to the default mode on seeds 1 and 2 (0.79 and 0.84,
+q 0.022 and 0.009) and fell to chance on seed 0 (0.59); `salience` was 0.50, 0.50 and 0.00, the
+amygdala's job on none; and on seed 2 the scene swamped sight (`see` 0.16; silencing the scene cortex
+lifts it to 0.91). Taken apart:
+
+- *The readout kept none of its body.* A linear read of energy, rest, warmth, pain and health from
+  the readout or the memory explained R² 0.02 or less on every seed (valence 0.79, 0.98 and 0.59).
+  On seed 0 the words still moved the readout (the two surroundings 1.9 apart, the states' spread
+  0.85 the same in both; silencing the language cortex lifts `feel` to 0.91, q 0.052).
+- *Salience did not find what matters.* On lived moments it followed its pain at r 0.03, 0.23 and
+  0.08 (15 rounds each, nothing learnt); in the probe's moments the bump moved it by 0.0011 or
+  less, and over sixteen calm scenes it spread by 0.0012 or less.
+
+**Why the readout kept none of its body.** Its body's five channels were appended to the felt
+state after the relay and the insula's tokens were wired, through columns that begin at zero so
+that a brain from before computes what it did (`interoception._grown_linear`; a new brain draws the
+rest of its weights as it did before them). They stayed near zero: after 900 rounds their norms are
+0.13 to 0.37 in every brain measured (the merged code's, the felt body's, round seven's), where
+valence's are 1.0 to 1.2 in the relay and sleep pressure's 2.9 in the insula's "condition" token.
+The default mode reads the channels directly (`felt_token`, `interoceptive`), so what it says of how
+it is could carry its body; nothing it perceived could.
+
+**Round seven, continued** (ebb7736): **a brain made with a body feels it from the start**
+(`embodiment.wiring.feel_the_body`). In a brain made with a body, the body's columns of the relay and
+of the insula's "condition" token are drawn as the columns beside them were (uniform within a
+linear layer's bound for their fan-in), on a generator of its own: every other weight is what it
+was; a brain without a body, and a life that gains one, keep them as they were. No parameter is
+added. On 300-round pilots (seeds 0 and 1) the memory carried its energy at R² 0.75 and 0.61 and its
+pain at 0.61 and 0.37 by round 100.
+
+**Round seven, continued, trained for the record** (900 rounds, seeds 0, 1 and 2):
+
+| 900 rounds | merged, s0 | s1 | s2 | round seven, s0 | s1 | s2 | continued, s0 | s1 | s2 |
+|---|---|---|---|---|---|---|---|---|---|
+| `feel` | 0.16 | **1.00** | **0.59** | **0.62** | **1.00** | **0.88** | **0.97** | **0.97** | **1.00** |
+| `salience` | **1.00** | 0.50 | 0.00 | 0.50 | 0.50 | 0.00 | 0.31 | 0.44 | 0.75 |
+| `selfreport` | **0.69** | **0.70** | **0.75** | 0.59 | **0.79** | **0.84** | **0.81** | **0.82** | **0.82** |
+| its body in the anterior insula's feeling (R², the five channels) | ≤ 0.03 | ≤ 0.18 | ≤ 0.10 | ≤ 0.03 | ≤ 0.16 | ≤ 0.37 | 0.88 to 0.97 | 0.69 to 0.89 | 0.58 to 0.91 |
+| its body in the readout | ≤ 0.04 | ≤ 0.20 | ≤ 0.11 | ≤ 0.01 | < 0 | ≤ 0.01 | ≤ 0.18 | 0.20 to 0.69 | 0.17 to 0.84 |
+| hungry, tired, unsure on 96 states | 0.57, 0.52, 0.68 | 0.57, 0.86, 0.62 | 0.77, 0.50, 0.71 | 0.54, 0.52, 0.67 | 0.57, 0.97, 0.70 | 0.77, 0.51, 0.87 | 0.88, 0.48, 0.72 | 0.73, 0.85, 0.79 | 0.69, 0.83, 0.76 |
+| salience against its pain, lived moments (r) | 0.03 | – | – | 0.03 | 0.23 | 0.08 | 0.23 | 0.27 | −0.08 |
+
+(bold: above chance; the R² read within one surroundings, 128 drawn states, as above; the report's
+AUC on 96 states of the probe's kind; salience over 15 to 20 rounds of lived moments, nothing learnt.)
+
+- *Its body reaches the insula's feeling, and what it says.* The anterior insula's felt vector
+  carries its energy, rest, warmth, pain and health at R² 0.58 to 0.97, and the default mode's
+  write into speech says hunger with it: held alone (its read of the felt channels at their mean)
+  the write says hungry at 0.98 and 0.89 on seeds 0 and 2, where on the merged seed 0 it said it
+  the wrong way round (0.28). `selfreport` is 0.81, 0.82 and 0.82, and silencing the default mode,
+  the insula or Broca's area takes it to chance on all three (q 0.013, 0.023 and 0.009).
+- *`feel` holds on every seed* (0.97, 0.97 and 1.00; the two surroundings' readouts 0.4, 1.0 and
+  0.3 apart, 0.99 of the states' spread the same in both). The readout keeps less of its body than
+  the feeling does (seed 0: 0.18 at most).
+- *`salience` still does not come.* On lived moments it follows its pain on two seeds (r 0.23 and
+  0.27; −0.08 on seed 2), but in the probe's moments a bump that hurts moves it by 0.0001 or less,
+  and over sixteen calm scenes it spreads by 0.0005 or less: its label is still mostly the two
+  appraisals it is handed, and the valence target among them is near its ceiling on seeds 0 and 2
+  (|valence| 0.88 and 0.81 on the mean, one number per step: the step's learning progress against
+  what was expected), so what matters adds little on top of it. The crying twin still differs from
+  its calm twin only by its words (−0.006, −0.002 and +0.001; on seed 2 that sign gave `salience`
+  0.75, its interval touching chance).
+- *`read` falls on seed 1* (0.38; the merged seed 1 0.92, round seven's 1.00): silencing the
+  language cortex takes it to chance (q 0.080, not counted), and silencing the insula's encoder
+  lifts it to 0.92 (q 0.013). The felt state, now with its body in it, crowds the words out of the
+  readout on that seed: the merged code's `feel`, turned round. On seed 2 it falls too (0.83 to
+  0.46), the language cortex's job still.
+
+**Left.**
+
+- Salience. Its label is the larger of two appraisals the amygdala is handed, one of them a single
+  number per step; it reads them, and what matters to it (its pain, her upset) counts only on top of
+  them. The crying face reaches only the temporoparietal junction's reading of feelings; nothing in
+  the life says "ow! stop it!", and its pain in the probe (0.8) is beyond almost every moment it
+  lives. A salience that tags a bump that hurts and a person in distress needs the felt state and
+  the people's cues to reach the amygdala itself, and a label about the moment, not the step.
+- The readout's balance. Asked to keep how it feels, and given its body to keep, the readout lets
+  the felt state crowd out the words on one seed of three (`read` 0.38), where before the words
+  crowded out the felt state (`feel` 0.16 and 0.59); in round seven the scene crowded out sight on
+  one (`see` 0.16). Nothing weighs the streams it keeps against each other.
+- `gain` (acetylcholine's identification of noisy views) fell on five of the six seeds of the two
+  rounds (the merged 0.56, 0.50 and 0.31; round seven 0.34, 0.16 and 0.12; continued 0.28, 0.19 and
+  0.47), `predict` on seed 2 (−0.06 to −1.56 and −0.97) and `selfother` on seed 0 (0.90 to 0.80 and
+  0.70); not taken apart.
+
 ### Round six, merged: three seeds
 
 Each part of round six was measured on the code it began from, which did not yet hold the

@@ -137,6 +137,14 @@ class DefaultMode(nn.Module):
         usual = self.usual(state.float().reshape(-1, state.shape[-1])).reshape(state.shape)
         return self.felt_now(torch.tanh(0.5 * usual).to(self.felt_now.weight.dtype))
 
+    def against_usual(self, state: torch.Tensor) -> torch.Tensor:
+        """The felt state's channels ``state`` ``[B, channels]`` against how it usually feels and
+        squashed, as its read of them takes them (``felt_token``), float32 and without taking them
+        into how it usually feels: what the workspace's readout is asked to keep of how it feels
+        (``LifespanTrainer._readout_senses``)."""
+        flat = state.detach().float().reshape(-1, state.shape[-1])
+        return torch.tanh(0.5 * self.usual.scaled(flat)).reshape(state.shape)
+
     def acted(self, foresight: torch.Tensor, verbs: Optional[torch.Tensor]) -> torch.Tensor:
         """``foresight`` ``[B, channels]`` with what the efference copy of the action its body is
         taking (``verbs`` ``[B]``, indices into ``world.api.VERBS``; None: nothing more) adds."""

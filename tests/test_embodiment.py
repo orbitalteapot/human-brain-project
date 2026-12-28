@@ -130,6 +130,45 @@ def test_the_body_is_felt_and_new_channels_start_with_no_effect():
     assert "cold" in state.describe()
 
 
+def test_a_brain_with_a_body_feels_it_from_the_start(monkeypatch):
+    """Its body's channels were appended to the felt state with columns of zero in the thalamic
+    relay and the insula's tokens, and stayed near zero through a whole life of the lesion study
+    (column norms 0.13 to 0.37 where valence's were 1.0 to 1.2): nothing it perceived or read out
+    carried its body (docs/lesions.md, round seven). A brain made with a body draws them as the
+    columns beside them were, on a generator of its own: every other weight is what it was."""
+    from brain.embodiment import wiring
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.selfhood.interoception import CHANNEL_INDEX
+
+    cfg = tiny("text,scene")
+    torch.manual_seed(0)
+    felt = Brain(cfg).eval()
+    with monkeypatch.context() as patch:
+        patch.setattr(wiring, "feel_the_body", lambda brain: None)
+        torch.manual_seed(0)
+        numb = Brain(cfg).eval()
+    body = [CHANNEL_INDEX[name] for name in INTEROCEPTION]
+    group = list(InteroceptiveEncoder.GROUPS["condition"])
+    drawn = {"thalamus.relay.0.weight": body,
+             "insula.encoder.projections.condition.0.weight": [group.index(name) for name in INTEROCEPTION]}
+    before = numb.state_dict()
+    for name, tensor in felt.state_dict().items():
+        if name in drawn:
+            columns = drawn[name]
+            assert torch.count_nonzero(before[name][:, columns]) == 0             # as it was: zero
+            others = [c for c in range(tensor.shape[1]) if c not in columns]
+            assert torch.equal(tensor[:, others], before[name][:, others])
+            beside = float(tensor[:, others].norm(dim=0).max())
+            assert all(0.25 * beside < float(tensor[:, c].norm()) <= 1.5 * beside for c in columns), name
+        else:
+            assert torch.equal(tensor, before[name]), name
+    calm = InteroceptiveState(confidence=0.7).to_tensor(1)
+    hurt = InteroceptiveState(confidence=0.7, energy=0.0, rest=0.1, warmth=0.1, pain=0.9, health=0.2).to_tensor(1)
+    with torch.no_grad():
+        assert not torch.equal(felt.self_system.tokens(calm), felt.self_system.tokens(hurt))
+        assert torch.equal(numb.self_system.tokens(calm), numb.self_system.tokens(hurt))
+
+
 def test_a_brain_without_the_body_is_made_and_loads_exactly_as_before(monkeypatch):
     """Adding the body changed nothing for a brain without one: the same random draws,
     the same tensors (the five new interoceptive columns zero), and a checkpoint from
@@ -304,6 +343,33 @@ def test_each_day_of_its_life_begins_hungry_or_fed_rested_or_tired():
     assert FakeWorld(seed=3).join("being").body.energy == 1.0
 
 
+def test_half_its_days_begin_with_a_hurt():
+    """In the lesion study's rooms its pain was above 0.1 in 2% of the moments it lived, and never
+    near what the probes ask of it (a bump that hurts at 0.8; the felt states drawn over the whole
+    range): how much it hurts was nothing it could learn to feel or to care about (docs/lesions.md,
+    round seven). With ``day_ticks`` half its days begin with a hurt, its pain drawn over its range,
+    fading as pain does; each day's energy and rest are what they were, and without days it joins
+    unhurt."""
+    world = FakeWorld(seed=3, chatter=0.3, person_moves=0.2, day_ticks=5)
+    first = world.join("being")
+    days = random.Random(3 * 7919 + 0xDA7)
+    starts = [(first.body.energy, first.body.rest, first.body.pain)]
+    for tick in range(1, 200):
+        seen = world.act("being", Action(turn=0.1))
+        if tick % 5 == 0:
+            starts.append((seen.body.energy, seen.body.rest, seen.body.pain))
+        elif tick % 5 == 1 and starts[-1][2] > 0:
+            assert seen.body.pain < starts[-1][2]                  # a hurt fades
+    expected = [(days.random(), days.random()) for _ in starts]
+    for (energy, rest, _), (e, r) in zip(starts, expected):
+        assert abs(energy - e) < 0.02 and abs(rest - r) < 0.02    # its days' needs as they were
+    pains = [p for _, _, p in starts]
+    unhurt = sum(p == 0.0 for p in pains)
+    assert 0.25 * len(pains) < unhurt < 0.75 * len(pains)
+    assert max(pains) > 0.7 and len({p for p in pains if p > 0}) == len(pains) - unhurt
+    assert FakeWorld(seed=3).join("being").body.pain == 0.0
+
+
 # ------------------------------------------------------------------ measures
 def test_the_mark_test_scorer_passes_an_oracle_and_fails_random_and_always_touch():
     from brain.eval.embodied import plumbing
@@ -455,7 +521,9 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
     # A body brings its own regions and the parts of others that read it: the parietal
     # cortex's input from its efference copy, the temporoparietal junction's reading of
     # how someone feels (docs/brain-anatomy.md), the striatum's values of what the body could
-    # aim at and the default mode's foresight, which a body's life scores (docs/training.md).
+    # aim at and the default mode's foresight, which a body's life scores (docs/training.md),
+    # and the workspace's head for what its readout keeps of how it feels, its body's channels
+    # among them (docs/lesions.md, round seven).
     assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
                                              "cerebellum.efference.",
                                              "social.",                       # friendship
@@ -463,7 +531,9 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
                                              "temporoparietal.feeling",
                                              "basal_ganglia.option_",
                                              "default_mode.foresee.",
-                                             "default_mode.foresee_act.")) for m in missing)
+                                             "default_mode.foresee_act.",
+                                             "prefrontal_cortex.readout_heads.felt.")) for m in missing)
+    assert any(m.startswith("prefrontal_cortex.readout_heads.felt.") for m in missing)
     assert "GAINS scene" in capsys.readouterr().out
 
 
