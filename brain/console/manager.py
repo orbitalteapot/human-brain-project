@@ -27,7 +27,8 @@ this page's own origin. Everything but the page's own three files (which hold no
 ``Authorization: Bearer <console token>``: ``~/.config/hbp/console-token``, the owner's alone
 (0600), never given to any container, and not the page token the life's page knows (the life
 holds a copy of that one; this one it never sees). A ``POST`` must be ``application/json`` of
-at most ``MAX_BODY`` bytes. The page's own content security policy lets it load only its own
+at most ``MAX_BODY`` bytes, but a file an action takes (``/api/upload``: a recording of a voice, a photo of
+a face), which is its own type, at most ``MAX_UPLOAD`` bytes, and checked as what it says it is. The page's own content security policy lets it load only its own
 files, talk only to this service, and frame only the life's page (Talk, Mind).
 """
 
@@ -64,11 +65,13 @@ UPSTREAM = 47470
 LIFE_PORT, RESEARCH_PORT = 8080, 8090
 TOKEN_FILE = "console-token"
 MAX_BODY = 64 << 10
+#: The largest file the page uploads for an action (``actions.UPLOAD_KINDS``: a recording, a photo).
+MAX_UPLOAD = max(largest for _, largest in A.UPLOAD_KINDS.values())
 #: Lines of a job's output kept for the page.
 JOB_LINES = 2000
 #: How long a read of ``./hbp`` is kept before it is asked again (seconds).
 FRESH = {"status": 10.0, "nights": 120.0, "research": 60.0, "changes": 30.0, "grow": 300.0, "fit": 1800.0,
-         "backups": 60.0}
+         "backups": 60.0, "participants": 60.0}
 #: The page's files: the only routes without the token (they hold no data).
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"),
          "/console.js": ("console.js", "text/javascript; charset=utf-8")}
@@ -267,6 +270,13 @@ class Backend:
                 return {"error": (err or out).strip()[-600:] or f"./hbp backup --list ended with {code}"}
         return self._kept("backups", make)
 
+    def participants(self) -> Dict[str, object]:
+        """The research registry, as ``./hbp participants list`` says it (read in the owner's container)."""
+        def make():
+            code, out, err = self.output(["participants", "list"], timeout=120)
+            return {"ok": code == 0, "lines": (out or err).strip().splitlines()[-80:]}
+        return self._kept("participants", make)
+
     def device_code(self, name: str) -> str:
         """Machine ``name``'s device code (``./hbp agent code NAME``), for a GPU host placed on it: sent over its
         agent's own link only, never kept or logged here; "" when there is none."""
@@ -280,6 +290,28 @@ class Backend:
                 except ValueError:
                     return ""
         return ""
+
+    def gateway_handoff(self, name: str) -> Dict[str, object]:
+        """What machine ``name`` is sent with its part where the plan gives it its computer's gateway (``./hbp``'s
+        ``gateway_handoff``: the pairing, the code writer's settings): over its agent's own link only, never kept
+        or logged here; {} where the plan does not give it the gateway."""
+        if not P.NAME.match(str(name or "")):
+            return {}
+        H = hbp_module()
+        try:
+            cfg = H.load(self.home)
+        except SystemExit:
+            return {}
+        cfg["_home"] = str(self.home)
+        return H.gateway_handoff(cfg, self.home, name)
+
+    def visitors_text(self) -> str:
+        """The world's visitors file as ``./hbp visitors`` last wrote it here, for a world on another machine
+        ("" for none)."""
+        try:
+            return (self.home / "visitors.json").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
 
     def page_token(self) -> str:
         """The life's page token (``page-token`` in the owner's settings), for Talk and Mind."""
@@ -371,7 +403,9 @@ class Manager:
         self.backend = backend
         self.token = token
         self.log = log
-        self.proposals = A.Proposals()
+        # The files actions take (a voice, a face), uploaded first, kept owner-only beside the console's log.
+        self.uploads = A.Uploads(log.folder / "uploads")
+        self.proposals = A.Proposals(uploads=self.uploads)
         self.jobs: Dict[str, Job] = {}
         self.job: Optional[Job] = None
         self._run_lock = threading.Lock()
@@ -422,6 +456,23 @@ class Manager:
     def data(self) -> Dict[str, object]:
         """The Data section (``views.data_view``)."""
         return views.data_view(self.backend.status())
+
+    def settings(self) -> Dict[str, object]:
+        """The owner's settings the page shows and changes (``views.settings_view``)."""
+        return views.settings_view(self.backend.status())
+
+    def upload(self, kind: str, content_type: str, data: bytes) -> Dict[str, object]:
+        """A file for an action (a voice, a face), checked and kept (``actions.Uploads``); logged without its
+        content."""
+        if self.stepped_down():
+            raise A.Refused(self.stepped_down())
+        try:
+            said = self.uploads.add(kind, content_type, data)
+        except A.Refused as refusal:
+            self.log.write("refused", path="/api/upload", kind=str(kind)[:20], why=str(refusal))
+            raise
+        self.log.write("uploaded", id=said["id"], kind=said["kind"], bytes=said["bytes"])
+        return said
 
     def scale(self, query: Dict[str, List[str]]) -> Dict[str, object]:
         """The Scale section: fit's answer for the what-ifs asked (``with``, ``without``), checked
@@ -533,6 +584,12 @@ class Manager:
         if isinstance(name, str) and name in self.unable():
             raise A.Refused(self.unable()[name])
         extra = {}
+        roles = set((self.backend.status().get("this") or {}).get("roles") or [])
+        if name == "world_settings" and not roles & {"world", "all"}:
+            raise A.Refused("the world does not run on this machine: set its library and its person-runner on the "
+                            "world PC (./hbp setup world there)")
+        if name == "anchors" and not roles & {"spark", "all"}:
+            raise A.Refused("the anchors' machine is the main machine's setting: this is not the main machine")
         if name == "main":
             extra = self.main_preview(body.get("args") or {})
         if name == "remove_machine":
@@ -587,6 +644,9 @@ class Manager:
         summary = next((text for text in reversed(job.lines) if text.strip()), "")[-300:]
         outcome = {"ok": job.code == 0, "code": job.code, "summary": summary if proposal.action != "add_machine" else ""}
         self.log.write("done", id=job.id, action=proposal.action, code=job.code, seconds=round(job.ended - job.began, 1))
+        for name, arg in A.ACTIONS[proposal.action].args.items():
+            if arg.kind == "upload" and proposal.args.get(name):
+                self.uploads.forget(str(proposal.args[name]))       # used: not kept
         self.backend.forget()
         if not self.backend.away():
             why = self.backend.record("done", proposal, outcome)
@@ -611,6 +671,7 @@ class Manager:
             "/api/changes": self.backend.changes, "/api/actions": lambda: {"actions": A.describe()},
             "/api/log": lambda: {"lines": self.log.last(100)}, "/api/backups": self.backend.backups,
             "/api/page-token": lambda: {"token": self.backend.page_token()},
+            "/api/settings": self.settings, "/api/participants": self.backend.participants,
         }
         if path == "/api/scale":
             return self.scale(query)
@@ -996,11 +1057,27 @@ def handler(manager: Manager, trusted: Sequence[str] = ("127.0.0.1", "::1")):
 
         do_HEAD = do_GET
 
+        def _upload(self, size: str) -> None:
+            """``POST /api/upload?kind=voice|face``: a file for an action, its own content type, at most
+            ``MAX_UPLOAD`` bytes (``Manager.upload`` checks it as what it says it is)."""
+            if not size.isdigit() or int(size) > MAX_UPLOAD:
+                self._json(413 if size.isdigit() else 411, {"error": f"a file with a length, at most {MAX_UPLOAD >> 20} MB"})
+                return
+            data = self.rfile.read(int(size))
+            kind = (parse_qs(urlsplit(self.path).query).get("kind") or [""])[0]
+            try:
+                self._json(200, manager.upload(kind, self.headers.get("Content-Type") or "", data))
+            except A.Refused as refused:
+                self._json(400, {"error": str(refused)})
+
         def do_POST(self):
             if not self._checked() or not self._authorized():
                 return
             kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             size = self.headers.get("Content-Length") or ""
+            if urlsplit(self.path).path == "/api/upload":
+                self._upload(size)
+                return
             if kind != "application/json":
                 self._json(415, {"error": "send application/json"})
                 return
@@ -1111,7 +1188,8 @@ def start_door(home: Path, backend: Backend) -> Tuple[object, Optional[dict]]:
     from .agent import PORT as AGENTS
     from .rediscover import Announcer
 
-    door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
+    door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code,
+                gateway=backend.gateway_handoff, visitors=backend.visitors_text)
     relayed = None
     if psk_here():
         door.serve()

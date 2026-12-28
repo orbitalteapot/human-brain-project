@@ -59,15 +59,20 @@ VERSION = 1
 CARDS_FILE = "compose.cards.yaml"
 #: The parts a plan places, in the order they are shown.
 PARTS = ("brain", "teacher", "senses", "world", "asr", "people", "advisor", "gateway")
-#: Each part's own container on its machine ("" for one that is not a service of this project:
-#: the household's models run under llama.cpp's server).
+#: The household's models' service (deploy/compose.people-models.yaml): llama.cpp's own server, one slot
+#: for each of the household's people, on the card or the CPU the plan gives it; its port on the home
+#: network where the world runs on another machine.
+PEOPLE_SERVICE = "people-models"
+PEOPLE_PORT = 8081
+#: Each part's own container on its machine (the household's models: llama.cpp's own server, pinned,
+#: deploy/compose.people-models.yaml).
 PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr", "teacher": "teacher",
-          "people": "", "gateway": "gateway", "advisor": "advisor"}
+          "people": PEOPLE_SERVICE, "gateway": "gateway", "advisor": "advisor"}
 #: Every container a part runs as (deploy/compose.yaml's services): what stops and starts with it.
 SERVICES = {
     "brain": ("life", "writer", "selfchange", "gate", "page", "door", "web-relay", "code-relay", "record-jobs"),
     "teacher": ("teacher",), "senses": ("features",), "world": ("world", "people", "library"), "asr": ("asr",),
-    "people": (), "gateway": ("web-net", "gateway", "searxng", "code-writer"), "advisor": ("advisor",),
+    "people": (PEOPLE_SERVICE,), "gateway": ("web-net", "gateway", "searxng", "code-writer"), "advisor": ("advisor",),
 }
 #: The parts that keep what the life lived: they move with their data (brain/console/move.py),
 #: never by a stop and a start.
@@ -345,8 +350,8 @@ def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
         service = PLACED.get(part)
         if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
             continue
-        if part == "advisor" and str(entry.get("card", "cpu")) == "cpu":
-            continue                          # on the CPU: compose.yaml's own advisor, nothing to pin
+        if part in ("advisor", "people") and str(entry.get("card", "cpu")) == "cpu":
+            continue                          # on the CPU: the service's own (llama.cpp's CPU image), nothing to pin
         out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
     night = night_teacher_here(plan, names)
     if night is not None and str(night.get("card", "cpu")) != "cpu":
@@ -380,6 +385,10 @@ def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
             # experts, which stay in RAM (--cpu-moe): docs/advisor.md.
             entry["image"] = _plans().ADVISOR_RUNTIME["images"]["server-cuda"]
             entry["environment"] = {"LLAMA_ARG_N_GPU_LAYERS": "999", "LLAMA_ARG_CPU_MOE": "1"}
+        if service == PEOPLE_SERVICE:
+            # The household's small model whole on the card, under the same pinned CUDA 12 server.
+            entry["image"] = _plans().ADVISOR_RUNTIME["images"]["server-cuda"]
+            entry["environment"] = {"LLAMA_ARG_N_GPU_LAYERS": "999"}
         if service == "life":
             # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
             entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}

@@ -14,8 +14,8 @@ default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors'
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
-grow, fit, place, move, console, agent, resume, as-life, owner, record, update, backup, restore, trip,
-build, config, compose. `./hbp
+grow, fit, place, move, console, agent, resume, life, code-writer, as-life, owner, record, update, backup,
+restore, trip, build, config, compose. `./hbp
 COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
 training stretch, through the gateway PC (the Spark never goes out itself), and `./hbp trip home`
 brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off the internet once `./hbp
@@ -159,6 +159,9 @@ def defaults() -> dict:
                   # body, through the robot role beside it: deploy/compose.robot.yaml; ./hbp body),
                   # and the robot's body file.
                   "lives_in": "house", "robot_body": "",
+                  # Where the owner's code writer is not there: its home advisor (where it runs beside the life)
+                  # writes small code changes through the same gate (world/home_writer.py; ./hbp code-writer).
+                  "home_writer": True,
                   # What it keeps (docs/data.md): the brain's history ("DAYS,WEEKS,MONTHS", "off";
                   # "" = 7,52,all), its frames ("all" or "sample"; "" = all), and the free space (GB)
                   # under which it pauses ("" = 10). Set here, then ./hbp up.
@@ -166,7 +169,9 @@ def defaults() -> dict:
                   # How far a growth step, a move or new senses may change who it is: this many times
                   # the most an ordinary night changes it ("" = 2; docs/growing-up.md).
                   "continuity_margin": ""},
-        "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
+        # people: the person-runner (the household acting on their own, world/people_host.py): True, False,
+        # or "" for its default, on where the world runs beside the life (one machine).
+        "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": "", "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
         # each serves; setup gives a card older than Turing 8gb-pascal by itself) and the GPU hosts
@@ -286,23 +291,49 @@ def image_tag(cfg: dict) -> str:
     return var
 
 
+def gateway_planned(cfg: dict) -> Optional[str]:
+    """The machine the placement plan runs its computer's gateway on (the console's Machines, ./hbp place
+    gateway), or None where the plan says nothing of it: then this machine's roles say (``./hbp setup``)."""
+    entry = ((cfg.get("placement") or {}).get("roles") or {}).get("gateway")
+    return str(entry["machine"]) if isinstance(entry, dict) and entry.get("machine") else None
+
+
+def gateway_here(cfg: dict) -> bool:
+    """Whether its computer's gateway runs on this machine: where the placement plan puts it, else where its
+    roles say (the gateway role). A machine set up as the gateway PC that the plan no longer names stops it."""
+    planned = gateway_planned(cfg)
+    if planned is None:
+        return "gateway" in roles_of(cfg)
+    return planned.split(".")[0].lower() in here_names(cfg)
+
+
+def gateway_host(cfg: dict) -> str:
+    """The gateway PC as the Spark reaches it: the address of the machine the plan puts the gateway on
+    (``machine_address``), else what ``./hbp setup spark --gateway`` said; "" for none."""
+    planned = gateway_planned(cfg)
+    if planned is not None and not gateway_here(cfg):
+        return machine_address(cfg, planned)
+    return (cfg["spark"].get("gateway") or "").strip()
+
+
 def gateway_mode(cfg: dict) -> str:
     """Where its computer's gateway runs, as this machine sees it: "local" (here, beside the
     life: the life asks it on its socket), "remote" (here, for the Spark on another machine:
-    the gateway PC), "relay" (on another PC: this Spark's web relay asks it), "" (none here)."""
+    the gateway PC), "relay" (on another PC: this Spark's web relay asks it), "" (none here).
+    The placement plan decides where it is (``gateway_here``), else the roles."""
     roles = roles_of(cfg)
-    if "gateway" in roles:
+    if gateway_here(cfg):
         return "local" if "spark" in roles else "remote"
-    if "spark" in roles and (cfg["spark"].get("gateway") or "").strip():
+    if "spark" in roles and gateway_host(cfg):
         return "relay"
     return ""
 
 
 def code_writer_on(cfg: dict) -> bool:
     """Whether the writer of its code changes runs on this machine: beside its gateway, with a
-    key and a model given at setup."""
+    model given (``./hbp code-writer``, the console, or setup) and on."""
     writer = cfg["gateway"].get("code_writer") or {}
-    return "gateway" in roles_of(cfg) and bool(writer.get("enabled")) and bool(str(writer.get("model") or "").strip())
+    return gateway_here(cfg) and bool(writer.get("enabled")) and bool(str(writer.get("model") or "").strip())
 
 
 def code_relay_on(cfg: dict) -> bool:
@@ -545,7 +576,7 @@ def gateway_target(cfg: dict) -> str:
     """The gateway PC's host:port, for the door's relay (empty: none, or the gateway is here)."""
     if gateway_mode(cfg) != "relay":
         return ""
-    return host_port(cfg["spark"]["gateway"].strip().split("://", 1)[-1].split("/", 1)[0], GATEWAY_PORT)
+    return host_port(gateway_host(cfg).split("://", 1)[-1].split("/", 1)[0], GATEWAY_PORT)
 
 
 def code_writer_target(cfg: dict) -> str:
@@ -589,6 +620,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_NET_ADVISOR": nets.get("advisor") or "",
         **(advisor_settings(cfg) if advisor_here(cfg) else {}),
         **(night_teacher_settings(cfg) if night_teacher_here(cfg) else {}),
+        # The household's models (deploy/compose.people-models.yaml), where the plan runs them here.
+        **people_settings(cfg),
         "HBP_NOT_HOME": ",".join(not_home(cfg, docker_nets)),
         "HBP_HOME_NAMES": cfg["spark"].get("home_names") or "",
         # The life's world: beside it on one machine (the door's relay then a name of its own); else, and
@@ -791,6 +824,10 @@ def life_env(cfg: dict) -> Dict[str, object]:
         # Its code changes at night, written by the owner's code writer through the code relay
         # (world/code_relay.py): by night only, within the owner's budget.
         words += ["--code-writer", CODE_SOCKET]
+    if home_writer_on(cfg):
+        # Where the owner's code writer is not there: its home advisor writes small changes, through the same
+        # requests, checks and gate (world/home_writer.py).
+        words += ["--home-writer", f"advisor:http://advisor:{machines().ADVISOR_PORT}"]
     if lives_in_robot(cfg) and spark.get("robot_body"):
         # Its body is the robot's, whatever the house's was (after the owner's own options).
         words += ["--body", spark["robot_body"]]
@@ -963,6 +1000,118 @@ def tls_lines() -> str:
             f"    error_page 497 =307 https://$host:$server_port$request_uri;")
 
 
+#: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).
+LIFE_PAGE_PORT = 8080
+
+
+def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, timeout: float = 3.0) -> Dict[str, object]:
+    """The life's page API (``live_in_world.life_routes``) on this machine, through the door over TLS (its own
+    certificate trusted), with the owner's page token (never on a command line): ``GET path``, or ``POST`` with
+    ``body``; its JSON, or {} where the life is not here, not up, or does not answer."""
+    import urllib.error
+    import urllib.request
+
+    token_file = home / "page-token"
+    if "spark" not in roles_of(cfg) or away(home) or not token_file.exists():
+        return {}
+    bind = cfg.get("bind") or "0.0.0.0"
+    host = "127.0.0.1" if bind in ("0.0.0.0", "::") else bind
+    host = f"[{host}]" if ":" in host else host
+    headers = {"Authorization": f"Bearer {token_file.read_text().strip()}"}
+    data = None
+    if body is not None:
+        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    request = urllib.request.Request(f"https://{host}:{LIFE_PAGE_PORT}{path}", data=data, headers=headers,
+                                     method="POST" if body is not None else "GET")
+    # The door answers only over TLS (``tls_lines``): its own certificate, which ./hbp up made, is trusted.
+    import ssl
+
+    context = ssl.create_default_context()
+    cert = home / DOOR_TLS / "cert.pem"
+    if cert.is_file():
+        context.load_verify_locations(cafile=str(cert))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            said = json.loads(answer.read(1 << 20).decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def life_now(cfg: dict, home: Path, docker: "Docker", timeout: float = 3.0) -> Dict[str, object]:
+    """What its terminal's typed lines say, at once (its page's ``/api/life/now``): ``tick`` (``/latency``: a tick's
+    time, the brain's and the world's part and their shares), ``how``, ``name``, and the embodied measures' last
+    run (``embodied``); {} where the life does not answer."""
+    said = {} if docker.dry else life_page(cfg, home, "/api/life/now", timeout=timeout)
+    if not said:
+        return {}
+    return {"tick": said.get("latency") or {}, "how": str(said.get("how") or ""), "name": str(said.get("name") or ""),
+            "embodied": said.get("embodied") or {}}
+
+
+#: ``./hbp life``'s questions, as the life's page answers them (``live_in_world.life_routes``).
+LIFE_ASKS = {"latency": "/api/life/latency", "how": "/api/life/how", "name": "/api/life/name",
+             "embodied": "/api/life/embodied"}
+
+
+def cmd_life(args) -> int:
+    """./hbp life latency|how|name|embodied: what a terminal's typed lines say (``/latency``, ``/how``, ``/name``,
+    ``/embodied``), asked of the life's page on this machine with your page token: in containers the life has no
+    terminal. ``embodied`` begins the embodied measures (in held-out rooms, recorded) and says each line as it
+    comes, until they end. ``--json``: as JSON. Returns 1 where the life does not answer."""
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp life runs on the main machine, where the life is.")
+    if args.what == "embodied":
+        said = life_page(cfg, home, LIFE_ASKS["embodied"], body={}, timeout=10)
+        if not said:
+            print("The life's page did not answer (is the life up? ./hbp status).", file=sys.stderr)
+            return 1
+        shown = 0
+        while True:
+            lines = list(said.get("lines") or [])
+            for line in lines[shown:]:
+                print(line, flush=True)
+            shown = len(lines)
+            if not said.get("running") and not said.get("begun"):
+                return 0
+            time.sleep(2.0)
+            said = life_page(cfg, home, LIFE_ASKS["embodied"], timeout=10) or {"lines": lines, "running": False}
+    said = life_page(cfg, home, LIFE_ASKS[args.what], timeout=30)
+    if not said:
+        print("The life's page did not answer (is the life up? ./hbp status).", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(said, sort_keys=True))
+    elif args.what == "latency":
+        share = said.get("brain_share")
+        print(f"A tick: {said.get('tick_ms')} ms (the brain {said.get('brain_ms')} ms, the world {said.get('world_ms')} "
+              f"ms" + (f"; the brain's share {share:.0%}" if isinstance(share, (int, float)) else "") +
+              f"), over {said.get('ticks')} ticks; a tick of real time is {said.get('budget_ms')} ms.")
+    else:
+        print(said.get("text") or "")
+    return 0
+
+
+def console_settings(cfg: dict, home: Path) -> Dict[str, object]:
+    """What the console shows of this machine's settings beside what runs (``./hbp status --json``): who writes
+    its code changes (``writer_status``), the world's library and person-runner, the household's models and
+    where each person's mind points, and the anchors' machine with the key to let in there (a public key)."""
+    key = home / "anchor-key.pub"
+    entry = people_entry(cfg)
+    return {"writer": writer_status(cfg, home),
+            "world": {"here": "world" in roles_of(cfg), "library": cfg["world"].get("library") or "",
+                      "people": people_runner_on(cfg) if "world" in roles_of(cfg) else None,
+                      "people_chosen": cfg["world"].get("people") if isinstance(cfg["world"].get("people"), bool)
+                      else None},
+            "people": {"machine": (entry or {}).get("machine") or "", "card": (entry or {}).get("card") or "",
+                       "url": people_url(cfg)},
+            "anchors": {"target": (cfg["spark"].get("anchors") or "") if "spark" in roles_of(cfg) else "",
+                        "key": key.read_text().strip() if key.exists() and "spark" in roles_of(cfg) else ""},
+            "gateway": {"mode": gateway_mode(cfg), "here": gateway_here(cfg), "planned": gateway_planned(cfg) or ""}}
+
+
 def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     """nginx's rules for the door (deploy/compose.yaml, service door). The pages that carry a token (the life's
     page and its research API, the research page, the console) are served over TLS with the door's certificate
@@ -1121,7 +1270,7 @@ audit_log = "/var/lib/hbp-web/web.jsonl"
 """
     if mode == "relay":
         return f"""# Its computer's web relay on the Spark (world/web_remote.py, docs/computer.md): the gateway
-# runs on {cfg['spark']['gateway']}. Written by ./hbp from hbp.json. It answers the life and you on the
+# runs on {gateway_host(cfg)}. Written by ./hbp from hbp.json. It answers the life and you on the
 # gateway's socket, strips the names (the registry's, the household's, web-names.txt beside
 # this file), emails and phones here, refuses your blocklist (web-blocklist.txt), and asks the
 # gateway PC over TLS with the pre-shared key from ./hbp pair gateway, through the door.
@@ -1246,6 +1395,8 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
                                      "part uses here.\n" + json.dumps(overlay, indent=1, sort_keys=True) + "\n"))
     elif (home / CARDS_FILE).exists():
         (home / CARDS_FILE).unlink()
+    if gateway_mode(cfg) == "relay":
+        ensure_gateway_pairing(cfg, home)      # the gateway the plan put on another machine: its key, made for it
     if gateway_mode(cfg):
         written.append(write_private(home / "web-gateway.toml", gateway_toml(cfg)))
     for name, on, text in (("code-writer.toml", code_writer_on(cfg), code_writer_toml),
@@ -1264,6 +1415,12 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
                 written.append(write_private(live / name, (home / name).read_text()))
             elif (live / name).exists():
                 (live / name).unlink()
+    if world_here(cfg):
+        # Each person's "mind": the household's models where the plan runs them (provisioning gives the world
+        # and the person-runner the file).
+        changed = household_minds(cfg, home)
+        if changed is not None:
+            written.append(changed)
     # The owner's own files: the welfare rules and the names to strip where the life is; the
     # sites to block wherever its computer's gateway or relay is.
     owned = [n for n in OWNER_FILES if "spark" in roles or (n == "web-blocklist.txt" and gateway_mode(cfg))]
@@ -1334,6 +1491,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.gpu.yaml")
         if "spark" in roles_of(cfg) and life_gpu(cfg):
             files.append(DEPLOY / ("compose.life-cdi.yaml" if life_gpu(cfg) == "cdi" else "compose.life-gpu.yaml"))
+    if people_models_here(cfg) or world_here(cfg):
+        files.append(DEPLOY / "compose.people-models.yaml")   # the household's models, and their minds' digest
     if single(cfg):
         files.append(DEPLOY / "compose.all.yaml")
     if advisor_here(cfg):
@@ -2137,7 +2296,7 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("night-teacher")       # its teacher by night: the advisor's model (brain/night_teacher.py)
         if lives_in_robot(cfg):
             out.append("robot")
-    if "gateway" in roles:
+    if gateway_here(cfg):                     # where the placement plan puts it, else the gateway role
         out.append("gateway")
         if code_writer_on(cfg):
             out.append("code-writer")
@@ -2147,10 +2306,12 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("code-relay")
     if "world" in roles:
         out.append("world")
-        if cfg["world"].get("people"):
+        if people_runner_on(cfg):
             out.append("people")
         if cfg["world"].get("library"):
             out.append("library")
+    if people_models_here(cfg):
+        out.append("people-models")           # the household's models, where the plan runs them
     if "gpu" in roles:
         hosts = gpu_hosts(cfg)
         if "asr" in hosts:
@@ -2734,10 +2895,65 @@ def read_gateway_key(home: Path) -> Optional[Tuple[str, bytes]]:
     return (identity, key) if identity and len(key) == 32 else None
 
 
-def write_gateway_key(home: Path, identity: str, key: bytes) -> Path:
-    """Writes the gateway's identity and pre-shared key to ``home``'s gateway.key, owner-only."""
+def write_gateway_key(home: Path, identity: str, key: bytes, machine: str = "") -> Path:
+    """Writes the gateway's identity and pre-shared key to ``home``'s gateway.key, owner-only, with the machine
+    the placement plan gave the gateway when the key was made for it (``ensure_gateway_pairing``)."""
     home.mkdir(parents=True, exist_ok=True)
-    return write_private(home / GATEWAY_KEY, json.dumps({"identity": identity, "key": key.hex()}) + "\n")
+    data = {"identity": identity, "key": key.hex(), **({"machine": machine} if machine else {})}
+    return write_private(home / GATEWAY_KEY, json.dumps(data) + "\n")
+
+
+def ensure_gateway_pairing(cfg: dict, home: Path) -> Optional[Tuple[str, bytes]]:
+    """On the main machine, where the placement plan puts its computer's gateway on another machine: the key
+    its web relay and that machine share, made anew whenever the plan gives the gateway to another machine than
+    the key was made for (so the old one's stops working); (identity, key), or None where the plan does not
+    put the gateway elsewhere."""
+    planned = gateway_planned(cfg)
+    if "spark" not in roles_of(cfg) or planned is None or gateway_here(cfg):
+        return None
+    found = read_gateway_key(home)
+    try:
+        made_for = str(json.loads((home / GATEWAY_KEY).read_text()).get("machine") or "")
+    except (OSError, ValueError, AttributeError):
+        made_for = ""
+    if found is None or made_for != planned:
+        import secrets
+
+        found = ("hbp-spark-" + secrets.token_hex(4), secrets.token_bytes(32))
+        write_gateway_key(home, *found, machine=planned)
+        print(f"A new key for its computer's gateway on {planned}: {home / GATEWAY_KEY} (owner-only); its machine "
+              f"agent takes it with its part.")
+    return found
+
+
+def gateway_handoff(cfg: dict, home: Path, name: str) -> Dict[str, object]:
+    """On the main machine: what the machine ``name`` the plan gives its computer's gateway is sent with its part,
+    over its agent's own link (brain/console/agent.py ``gateway_step``): the key the two share
+    (``ensure_gateway_pairing``), this machine's addresses as ``name`` sees them (the only ones the gateway will
+    answer), the code writer's settings kept here, and the owner's API key for it where it is here (the code
+    writer goes with the gateway). {} where the plan does not give ``name`` the gateway."""
+    if gateway_planned(cfg) != name:
+        return {}
+    found = ensure_gateway_pairing(cfg, home)
+    if found is None:
+        return {}
+    host = machine_address(cfg, name)
+    addresses: List[str] = []
+    for address in [source_address(host) or "", *addresses_of_quietly(cfg["spark"].get("address") or "")]:
+        if address and address not in addresses and not ipaddress.ip_address(address).is_loopback:
+            addresses.append(address)
+    if not addresses:
+        return {}
+    writer = {k: v for k, v in (cfg["gateway"].get("code_writer") or {}).items()
+              if k in ("enabled", "model", "requests", "input_tokens", "output_tokens", "price_in", "price_out")}
+    out: Dict[str, object] = {"identity": found[0], "key": found[1].hex(), "from": addresses[:8], "writer": writer}
+    try:
+        api = (home / CODE_WRITER_KEY).read_text().strip()
+    except OSError:
+        api = ""
+    if api:
+        out["writer_key"] = api
+    return out
 
 
 def addresses_of(text: str) -> List[str]:
@@ -2850,7 +3066,7 @@ def setup_code_writer(cfg: dict, home: Path, args) -> None:
     given = {k: v for k, v in flags.items() if v not in (None, "")}
     if not given and not getattr(args, "no_code_writer", False):
         return
-    if "gateway" not in roles_of(cfg):
+    if not gateway_here(cfg):
         raise SystemExit("The code writer runs beside its computer's gateway, on the gateway PC: there, "
                          "./hbp setup gateway --code-writer-key-file PATH --code-writer-model MODEL.")
     if getattr(args, "no_code_writer", False):
@@ -2886,6 +3102,120 @@ def setup_code_writer(cfg: dict, home: Path, args) -> None:
         print(f"The code writer writes its code changes at night with {model}; {code_writer_cost(writer)[1]}.")
 
 
+#: A model's name as the code writer takes it (the owner's choice: there is no default).
+WRITER_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,79}$")
+
+
+def home_writer_on(cfg: dict) -> bool:
+    """Whether the life is given its home advisor as the writer of its code changes where the owner's code
+    writer is not there (world/home_writer.py): on the machine that holds the life, where the advisor runs
+    beside it, unless the owner turned it off (``./hbp code-writer --no-home``)."""
+    return "spark" in roles_of(cfg) and advisor_here(cfg) is not None and cfg["spark"].get("home_writer", True) is not False
+
+
+def writer_status(cfg: dict, home: Path) -> Dict[str, object]:
+    """Who writes its code changes at night, as this machine knows it (``./hbp code-writer``, the console's
+    Nights, ``./hbp status --json``): the owner's code writer's settings (never its key: only whether it is
+    here), where its gateway runs, whether its home advisor writes where the code writer is not there, and in
+    a sentence who writes (``writes``: ``claude``, ``advisor`` or "" for no one) and why."""
+    writer = dict(cfg["gateway"].get("code_writer") or {})
+    model = str(writer.get("model") or "").strip()
+    on = bool(writer.get("enabled")) and bool(model)
+    mode = gateway_mode(cfg)
+    key_here = (home / CODE_WRITER_KEY).exists()
+    where = "this machine" if gateway_here(cfg) else (gateway_planned(cfg) or gateway_host(cfg))
+    home_on = home_writer_on(cfg)
+    budget = {k: int(writer.get(k) or CODE_WRITER_BUDGET[k]) for k in CODE_WRITER_BUDGET}
+    if "spark" in roles_of(cfg) and self_change_mode(cfg) == "off":
+        writes, words = "", "Self-change is off: you switched it off (--self-change off in the life's options)."
+    elif on and mode and (key_here or not gateway_here(cfg)):
+        writes = "claude"
+        words = (f"The code writer ({model}) writes its code changes at night, beside its gateway on {where}"
+                 + ("" if key_here or gateway_here(cfg) else " (your API key must be there: ./hbp check there)")
+                 + (", its home advisor where the code writer cannot." if home_on else "."))
+    elif home_on:
+        writes = "advisor"
+        words = ("Its home advisor writes its code changes at night: small ones, through the same gate. "
+                 + ("The code writer is on but has no API key here: give it at the terminal (./hbp code-writer "
+                    "--key-file PATH)." if on else "The code writer (a Claude model, for any change) is off."))
+    else:
+        writes = ""
+        why = ("it has no gateway, and no advisor runs beside the life" if not mode else
+               "the code writer is on but has no API key: give it at the terminal (./hbp code-writer --key-file PATH)"
+               if on else "the code writer is off, and no advisor runs beside the life to write in its place")
+        words = f"Self-change is off: nothing writes its code changes ({why})."
+    return {"enabled": bool(writer.get("enabled")), "model": model, **budget,
+            "price_in": float(writer.get("price_in") if writer.get("price_in") is not None else CODE_WRITER_PRICES["price_in"]),
+            "price_out": float(writer.get("price_out") if writer.get("price_out") is not None else CODE_WRITER_PRICES["price_out"]),
+            "cost": code_writer_cost(writer)[1], "gateway": mode, "where": where, "key_here": key_here,
+            "home": home_on, "home_possible": "spark" in roles_of(cfg) and advisor_here(cfg) is not None,
+            "home_chosen": cfg["spark"].get("home_writer", True) is not False, "writes": writes, "words": words}
+
+
+def cmd_code_writer(args) -> int:
+    """./hbp code-writer: who writes its code changes at night, said (``--json`` for the console). ``--on`` and
+    ``--off``, its model (``--model``: the Claude model you chose; there is no default) and its budget a night
+    (``--requests``, ``--input-tokens``, ``--output-tokens``, ``--prices``), and ``--home``/``--no-home`` (its
+    home advisor where the code writer is not there): saved in this machine's settings, then applied with
+    ``./hbp up`` here (the life starts again where who writes changes), and on the gateway's machine by its
+    agent, which takes the settings with its part. ``--key-file PATH``: your API key's file (0600), copied here
+    owner-only, at the terminal only (the console never takes a key); it goes with the gateway to the machine
+    that runs it. Returns 0, or SystemExit saying what to fix."""
+    cfg, home, docker = prepared(args)
+    writer = cfg["gateway"]["code_writer"]
+    before = json.dumps([writer, cfg["spark"].get("home_writer", True)], sort_keys=True)
+    if "spark" not in roles_of(cfg) and not gateway_here(cfg):
+        raise SystemExit("./hbp code-writer runs on the main machine (or where its gateway runs).")
+    if args.on and args.off:
+        raise SystemExit("--on or --off, not both")
+    keyed = False
+    if args.key_file:
+        key = read_api_key(Path(args.key_file).expanduser())
+        write_private(home / CODE_WRITER_KEY, key + "\n")
+        keyed = True
+        print(f"Your API key is in {home / CODE_WRITER_KEY} (owner-only): the code writer alone gets a copy, where its "
+              f"gateway runs.")
+    for name in ("requests", "input_tokens", "output_tokens"):
+        value = getattr(args, name)
+        if value is not None:
+            if int(value) < 1:
+                raise SystemExit(f"--{name.replace('_', '-')} is at least 1")
+            writer[name] = int(value)
+    if args.prices:
+        try:
+            writer["price_in"], writer["price_out"] = (float(v) for v in str(args.prices).split(","))
+        except ValueError:
+            raise SystemExit("--prices IN,OUT: dollars per million input and output tokens (4,20)") from None
+    if args.model is not None:
+        if not WRITER_MODEL.match(args.model.strip()):
+            raise SystemExit(f"--model {args.model[:40]!r}: a model's name, as its maker writes it")
+        writer["model"] = args.model.strip()
+    if args.on:
+        if not str(writer.get("model") or "").strip():
+            raise SystemExit("--on needs a model: --model MODEL, the Claude model you chose (there is no default).")
+        writer["enabled"] = True
+    if args.off:
+        writer["enabled"] = False
+    if args.home is not None:
+        cfg["spark"]["home_writer"] = bool(args.home)
+    changed = keyed or json.dumps([writer, cfg["spark"].get("home_writer", True)], sort_keys=True) != before
+    if changed:
+        save(cfg, home)
+        render(cfg, home, docker_subnets(docker))
+    status = writer_status(cfg, home)
+    if args.json:
+        print(json.dumps(status, sort_keys=True))
+    else:
+        print(status["words"])
+        if status["model"]:
+            print(f"Its model: {status['model']} ({'on' if status['enabled'] else 'off'}); {status['cost']}.")
+    if changed and not args.no_apply:
+        print("Applying it here (./hbp up): what it touches starts again." + (
+            "" if gateway_here(cfg) else f" On {status['where']}: its machine agent takes the settings with its part."))
+        return cmd_up(parser().parse_args(["up"] + (["--dry-run"] if args.dry_run else [])))
+    return 0
+
+
 def copy_token(source: Path, target: Path) -> None:
     """Copies a token the owner gives (one line, at least 32 characters) into their settings,
     owner-only; ./hbp stops if ``source`` holds none."""
@@ -2917,7 +3247,7 @@ def provision(cfg: dict, home: Path, docker: Docker) -> None:
     to give files their owners): the volumes' folders and owners, the tokens and keys. The Spark's
     comes last. Refused while the owner would be root."""
     for role in ("world", "gpu", "gateway", "spark"):
-        if role in roles_of(cfg):
+        if role in roles_of(cfg) if role != "gateway" else gateway_here(cfg):
             if owner_problem(cfg):
                 raise SystemExit(owner_problem(cfg))
             docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps",
@@ -2997,7 +3327,8 @@ def cmd_up(args) -> int:
 
 #: The containers of the parts that keep nothing of a life (brain/placement.py SERVICES, all but the life's
 #: and the world's): where this machine no longer runs one, ./hbp up removes its container.
-STATELESS_SERVICES = ("features", "teacher", "asr", "advisor", "web-net", "gateway", "searxng", "code-writer")
+STATELESS_SERVICES = ("features", "teacher", "asr", "advisor", "web-net", "gateway", "searxng", "code-writer",
+                      "people-models")
 
 
 def remove_moved_away(cfg: dict, docker: Docker) -> List[str]:
@@ -3977,11 +4308,6 @@ HELPER_GIB = 6.0
 CARDS = ("32gb", "16gb", "12gb", "8gb-pascal")
 #: ./hbp add's roles that are GPU hosts ./hbp setup gpu runs, by the host's name there.
 HOST_OF_ROLE = {"encoders": "features", "teacher": "teacher", "asr": "asr"}
-#: The household's models on a helper card: llama.cpp's own CUDA 12 server image (its CUDA 13
-#: one has no code for cards older than Turing), the model docs/setup.md names, a 4,096-token
-#: slot for each of the household's four people (brain/machines.py HOUSEHOLD).
-PEOPLE_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"
-PEOPLE_MODEL = "qwen3-1.7b-q4_k_m.gguf"
 
 
 def machines_path(home: Path) -> Path:
@@ -4214,21 +4540,20 @@ def choose_roles(resources: dict, given: Sequence[str], yes: bool) -> List[str]:
 
 
 def people_words(resources: dict) -> str:
-    """What ./hbp add says to run for the household's models on this machine's card: llama.cpp's own
-    CUDA 12 server image (``PEOPLE_IMAGE``: its code for older cards is compiled for the card on its
-    first start), one 4,096-token slot for each of the household's people, and where each person's
-    'mind' then points. Said, never run: the model file is the owner's to fetch."""
+    """What ./hbp add says of the household's models on this machine: the deployment runs them (the
+    ``people-models`` service, llama.cpp's own server pinned by digest, deploy/compose.people-models.yaml)
+    wherever the placement plan puts them, its model made by ``./hbp fetch``; the plan places them here
+    from the main machine (its console's Machines, or ./hbp place people), and each person's "mind"
+    follows by itself."""
     plan = machines()
     people, context = plan.HOUSEHOLD["people"], plan.HOUSEHOLD["context"]
-    return (f"\nThe household's models: llama.cpp's server on this card (~{plan.household_gb():.1f} GB and its "
-            f"CUDA context: {plan.HOUSEHOLD['model']} in Q4_K_M, {people} people x {context:,} tokens). Put the "
-            f"model file ({PEOPLE_MODEL}, ~1.1 GB) in ~/models, then:\n\n"
-            f"  docker run -d --name hbp-people-models --restart unless-stopped --gpus all -p 8080:8080 \\\n"
-            f"      -v ~/models:/models:ro {PEOPLE_IMAGE} -m /models/{PEOPLE_MODEL} -ngl 99 "
-            f"-c {people * context} -np {people}\n\n"
-            f"and on each person's card in ~/.config/hbp/household.json on the world PC: \"mind\": {{\"url\": "
-            f"\"http://THIS_MACHINE:8080/v1\", \"model\": \"qwen3-1.7b\"}} (docs/setup.md, the world PC). "
-            f"{card_words(resources) or 'Its card'}; its NVIDIA driver must run CUDA 12.8's code: 570 or newer.")
+    return (f"\nThe household's models: llama.cpp's server (~{plan.household_gb():.1f} GB and its CUDA context on a "
+            f"card: {plan.HOUSEHOLD['model']} in Q4_K_M, {people} people x {context:,} tokens), run by ./hbp up "
+            f"wherever the placement plan puts them. On the main machine: drag the household's models onto this "
+            f"machine in the console's Machines (or ./hbp place people THIS_MACHINE:0); its agent fetches the model "
+            f"(made from its maker's own files, checked) and starts it, and the world's household.json names it "
+            f"for each person by itself. {card_words(resources) or 'Its card'}; its NVIDIA driver must run CUDA "
+            f"12.8's code: 570 or newer.")
 
 
 def card_of(resources: dict) -> str:
@@ -4795,6 +5120,202 @@ def addresses_of_quietly(text: str) -> List[str]:
         return []
 
 
+# ------------------------------------------------------------------ the household's models
+#: What marks a person's "mind" (and a household file) as ./hbp's own, written from the placement plan:
+#: a mind without it is the owner's (a phone's, a PC of theirs), and is never changed.
+PEOPLE_MIND_BY = "./hbp: the household's models (people-models)"
+#: The household file ./hbp writes for the world beside it (provisioning copies it into the world's and the
+#: person-runner's volumes), from the repository's own.
+HOUSEHOLD_SOURCE = REPO / "world" / "household.json"
+
+
+def people_maker():
+    """scripts/people_model.py, loaded by its path: where the household's model is, its name and its checks."""
+    return _by_path("hbp_people_model", REPO / "scripts" / "people_model.py")
+
+
+def people_runner_on(cfg: dict) -> bool:
+    """Whether the person-runner (the household acting on their own: world/people_host.py) runs with the world
+    here: as ``./hbp setup world --people``/``--no-people`` said, else where the world runs beside the life
+    (one machine)."""
+    chosen = cfg["world"].get("people")
+    if isinstance(chosen, bool):
+        return chosen
+    return single(cfg) and "world" in roles_of(cfg)
+
+
+def people_entry(cfg: dict) -> Optional[dict]:
+    """The plan's entry for the household's models (machine and card), or None where the plan places them
+    nowhere (on the owner's phones, or no plan)."""
+    entry = ((cfg.get("placement") or {}).get("roles") or {}).get("people")
+    return entry if isinstance(entry, dict) and entry.get("machine") else None
+
+
+def people_models_here(cfg: dict) -> Optional[dict]:
+    """The household's models' entry where the plan runs them on this machine, else None."""
+    entry = placed_here(cfg).get("people")
+    return entry if entry and entry.get("machine") else None
+
+
+def machine_address(cfg: dict, name: str) -> str:
+    """How the home network reaches the machine ``name``: its agent's own address as it last said it
+    (``agents/NAME.json``, on the main machine), the address the main machine sent with this machine's part
+    of the plan (the plan's ``addresses``), else its name."""
+    home = Path(cfg.get("_home") or hbp_home())
+    try:
+        said = json.loads((home / "agents" / f"{name}.json").read_text()).get("address")
+    except (OSError, ValueError, AttributeError):
+        said = ""
+    sent = ((cfg.get("placement") or {}).get("addresses") or {}).get(name)
+    for address in (said, sent):
+        if isinstance(address, str) and address.strip():
+            return address.strip()
+    return name
+
+
+def people_url(cfg: dict) -> str:
+    """The household's models' API as the world here reaches it: their service's name on the world's network
+    where they run here, else their machine's address on the home network; "" where the plan places them
+    nowhere."""
+    entry = people_entry(cfg)
+    if entry is None:
+        return ""
+    host = placement_module().PEOPLE_SERVICE if people_models_here(cfg) else machine_address(cfg, entry["machine"])
+    host = f"[{host}]" if ":" in host else host
+    return f"http://{host}:{placement_module().PEOPLE_PORT}/v1"
+
+
+def people_settings(cfg: dict) -> Dict[str, object]:
+    """compose.env's settings of the household's models (deploy/compose.people-models.yaml): where the world
+    runs here, the digest of its people's minds (``HBP_MINDS``: the world and the person-runner start again
+    when it changes); where the plan runs the models here, llama.cpp's image (its CUDA one on a card), the
+    model's file and name, its threads (four of the CPU at most, two beside a card), one slot for each person
+    and where its port answers (this machine alone where the world is here, else the home network)."""
+    out: Dict[str, object] = {}
+    if world_here(cfg):
+        import hashlib
+
+        url = people_url(cfg)
+        out["HBP_MINDS"] = hashlib.sha256(url.encode()).hexdigest()[:16] if url else ""
+    entry = people_models_here(cfg)
+    if entry is None:
+        return out
+    plan, maker = machines(), people_maker()
+    on_card = str(entry.get("card", "cpu")) != "cpu"
+    people, context = int(plan.HOUSEHOLD["people"]), int(plan.HOUSEHOLD["context"])
+    threads = 2 if on_card else max(2, min(4, (os.cpu_count() or 8) // 4))
+    return {**out, "HBP_PEOPLE_IMAGE": plan.ADVISOR_RUNTIME["images"]["server-cuda" if on_card else "server"],
+            "HBP_PEOPLE_MODEL": f"{maker.FOLDER}/{maker.file_name()}", "HBP_PEOPLE_ALIAS": maker.ALIAS,
+            "HBP_PEOPLE_THREADS": threads, "HBP_PEOPLE_CONTEXT": people * context, "HBP_PEOPLE_SLOTS": people,
+            "HBP_PEOPLE_PORT": placement_module().PEOPLE_PORT,
+            "HBP_PEOPLE_BIND": "127.0.0.1" if world_here(cfg) else (cfg.get("bind") or "0.0.0.0")}
+
+
+def household_minds(cfg: dict, home: Path) -> Optional[Path]:
+    """The world's household file (``household.json`` in the settings; provisioning gives the world and the
+    person-runner a copy) with each person's "mind" the household's models the plan runs (``people_url``):
+    where the file is ./hbp's own (or there is none yet) it is the repository's household with those minds,
+    written anew each time (so it follows the repository); where it is the owner's own, only the minds ./hbp
+    wrote change. A mind of the owner's (a phone's: one without ./hbp's mark) is never changed. Where the plan
+    places the models nowhere, ./hbp's minds are taken out (the people then talk with templates, or through the
+    owner's phones). The file's path when it changed, else None."""
+    path = home / "household.json"
+    url = people_url(cfg)
+    current = None
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            print(f"NOTE: {path} does not read ({error}): the household's minds are not written into it.",
+                  file=sys.stderr)
+            return None
+    if current is None and not url:
+        return None
+    ours = current is None or (isinstance(current, dict) and current.get("written_by") == PEOPLE_MIND_BY)
+    data = json.loads(HOUSEHOLD_SOURCE.read_text(encoding="utf-8")) if ours else current
+    alias = people_maker().ALIAS
+    for card in data.get("household") or []:
+        if not isinstance(card, dict):
+            continue
+        mind = card.get("mind") if isinstance(card.get("mind"), dict) else {}
+        if str(mind.get("url") or "").strip() and mind.get("by") != PEOPLE_MIND_BY:
+            continue                                       # the owner's own: a phone's, a PC of theirs
+        card["mind"] = {"url": url, "model": alias, "by": PEOPLE_MIND_BY} if url else {}
+    if ours:
+        data["written_by"] = PEOPLE_MIND_BY
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if current is not None and path.read_text(encoding="utf-8") == text:
+        return None
+    return write_private(path, text, 0o600)
+
+
+def people_status(docker: "Docker", script: Sequence[str]) -> dict:
+    """What scripts/people_model.py (``script``: the command up to its name) says is in the models volume."""
+    done = docker.run([*script, "status"], check=False, capture=True)
+    lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
+    try:
+        return json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        return {}
+
+
+#: The household's model's maker in the owner's tools container (scripts/people_model.py).
+PEOPLE_SCRIPT = ["fetch", "run", "python", "scripts/people_model.py"]
+
+
+def fetch_people(cfg: dict, home: Path, docker: "Docker", base: Sequence[str]) -> int:
+    """./hbp fetch's household's model, where the plan runs it here: made once, as the advisor's is
+    (``fetch_advisor``), unless it is made already. The maker's own files at their pinned revision, each
+    checked against its pinned size and SHA-256 (the tools container, with the internet), then in llama.cpp's
+    own full image with no network: its converter (bf16), its quantizer (Q4_K_M), its header read and a sample
+    asked of it (it must say Oslo); then put in place with its manifest, the intermediate and the source
+    removed. Nonzero when any step failed."""
+    plan, maker = machines(), people_maker()
+    known = {} if docker.dry else people_status(docker, [*base, *PEOPLE_SCRIPT])
+    if known.get("verified"):
+        print(f"The household's model is made already: {known.get('file')}.")
+        return 0
+    where = maker.paths()
+    print(f"Making the household's model, {maker.MODEL} in {maker.QUANT}: about {sum(maker.need_gb().values()):.0f} GB "
+          f"of disk at its peak, {maker.need_gb()['gguf']:.1f} GB kept; a few minutes after the download.")
+    steps = [("download", [*base, *PEOPLE_SCRIPT, "download"]),
+             ("llama.cpp's image", ["docker", "pull", plan.ADVISOR_RUNTIME["images"]["full"]]),
+             ("convert", [*advisor_tool(cfg, "full"), "--convert", "--outtype", "bf16", "--outfile", where["bf16"],
+                          where["source"]]),
+             ("quantize", [*advisor_tool(cfg, "full"), "--quantize", where["bf16"], where["part"], maker.QUANT,
+                           str(max(2, (os.cpu_count() or 4) // 2))]),
+             ("inspect", [*base, *PEOPLE_SCRIPT, "inspect", where["part"]])]
+    for name, command in steps:
+        print(f"household's model: {name}...", flush=True)
+        if docker.run(command, check=False).returncode != 0:
+            print(f"The household's model was not made: its {name} failed (above). ./hbp fetch again makes it.",
+                  file=sys.stderr)
+            return 1
+    sample = docker.run([*advisor_tool(cfg, "full", models_ro=True), "--run-legacy", "-m", where["part"], "-p",
+                         advisor_maker().SAMPLE_PROMPT, "-n", "12", "-no-cnv", "--temp", "0"], check=False, capture=True)
+    said = (sample.stdout or "").strip()
+    if docker.run([*base, *PEOPLE_SCRIPT, "record", "--sample", said or "(nothing)"], check=False).returncode:
+        return 1
+    return docker.run([*base, *PEOPLE_SCRIPT, "clean"], check=False).returncode
+
+
+def check_people_models(cfg: dict, home: Path, docker: "Docker", report: "Report") -> None:
+    """./hbp check's household's models, where the plan runs them here: their model made and verified, and
+    their server answering (its health), with where the world reaches it."""
+    script = ["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_models:/srv/hbp/models:ro",
+              "-w", "/opt/hbp/code", f"hbp:{image_tag(cfg)}", "run", "python", "scripts/people_model.py"]
+    known = {} if docker.dry else people_status(docker, script)
+    report.add("household's models: the model", bool(known.get("verified")),
+               f"{known.get('file')}, made from its maker's own files and checked" if known.get("verified") else
+               "; ".join(known.get("problems") or ["not read"]) + " (./hbp fetch makes it)")
+    info = inspect(docker, cfg, home, placement_module().PEOPLE_SERVICE)
+    state = (info or {}).get("State", {})
+    health = state.get("Health", {}).get("Status")
+    report.add("household's models: the server", bool(state.get("Running")) and health in (None, "healthy", "starting"),
+               f"{'running' if state.get('Running') else 'not running (./hbp up)'}{', ' + health if health else ''}; "
+               f"each person's mind: {people_url(cfg) or 'none'}")
+
+
 # ------------------------------------------------------------------ people
 RECORD_SUBCOMMANDS = ("add", "token", "consent", "visitors")
 
@@ -4843,7 +5364,8 @@ def fetch_visitors(cfg: dict, home: Path, docker: Docker) -> None:
         print("The world's visitors file is up to date (it reads it again by itself).")
     else:
         print(f"The visitors file: {home / 'visitors.json'}. Copy it to the world PC's ~/.config/hbp/ and run "
-              f"./hbp visitors --install there.")
+              f"./hbp visitors --install there; where the world PC's machine agent is connected (it was added with "
+              f"./hbp add), it takes the file with the world's part and installs it by itself.")
 
 
 def cmd_visitors(args) -> int:
@@ -5386,9 +5908,13 @@ def cmd_fetch(args) -> int:
     if advisor_here(cfg):
         # The advisor's model, made once from its maker's own files with llama.cpp's own tools.
         code |= fetch_advisor(cfg, home, docker, base)
+    if people_models_here(cfg):
+        # The household's model, where the plan runs it here: made the same way, every file checked.
+        code |= fetch_people(cfg, home, docker, base)
     # The images that come from a registry (the door's nginx; the gateway's SearXNG; the advisor's
     # llama.cpp server), so that ./hbp up needs no internet afterwards and the machine can be cut off.
-    pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if "gateway" in roles else []),
+    pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if gateway_here(cfg) else []),
+             *([placement_module().PEOPLE_SERVICE] if people_models_here(cfg) else []),
              *(["advisor"] if advisor_here(cfg) else [])]
     if pulls:
         code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
@@ -5422,12 +5948,13 @@ def gpu_fetch_words(cfg: dict, roles: Sequence[str]) -> List[str]:
 
 def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str], home: Optional[Path] = None) -> int:
     """``./hbp fetch --missing``: only the models this machine serves that are not here yet, and nothing
-    else (no books, no assets, no images): what a machine's agent runs before it starts a part the
-    console placed on it, and what a machine that takes the main role runs before anything stops on the
-    main machine (``volumes.DockerLanding.prepare``). The life's (its teacher's tokenizer, its donor), the
-    GPU hosts', the household's voices where the world runs here, and the advisor's model where the plan
-    places the advisor here. With everything here it reaches no network. Returns nonzero when one could
-    not be fetched."""
+    else (no books, no assets; an image only for the household's models placed here, and only where it is
+    not here yet): what a machine's agent runs before it starts a part the console placed on it, and what a
+    machine that takes the main role runs before anything stops on the main machine
+    (``volumes.DockerLanding.prepare``). The life's (its teacher's tokenizer, its donor), the GPU hosts', the
+    household's voices where the world runs here, the advisor's model where the plan places the advisor here,
+    and the household's models where the plan places them here. With everything here it reaches no network.
+    Returns nonzero when one could not be fetched."""
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5443,6 +5970,13 @@ def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[st
     if advisor_here(cfg):
         # The advisor's model: made once (``fetch_advisor`` asks first whether it is made already).
         code |= fetch_advisor(cfg, Path(home or hbp_home()), docker, base)
+    if people_models_here(cfg):
+        # The household's models placed here (from the console): their model made where it is missing, and
+        # llama.cpp's image pulled where it is not here yet.
+        code |= fetch_people(cfg, Path(home or cfg.get("_home") or hbp_home()), docker, base)
+        image = str(people_settings(cfg)["HBP_PEOPLE_IMAGE"])
+        if docker.dry or docker.run(["docker", "image", "inspect", image], check=False, capture=True).returncode:
+            code |= docker.run(["docker", "pull", image], check=False).returncode
     print("Its models are here." if code == 0 else "A model it serves could not be fetched: its reason is above "
           "(this machine needs the internet once for it).")
     return code
@@ -6607,9 +7141,9 @@ def trip_route(cfg: dict, via: str = "") -> List[str]:
     given one: its connection goes to the gateway PC over the home network, and from there out
     (``-J``: ssh's ProxyJump, end to end encrypted, nothing stored there). Only a machine that is
     its own gateway (it runs the gateway role) goes out directly."""
-    if "gateway" in roles_of(cfg) and not via:
+    if gateway_here(cfg) and not via:
         return []
-    jump = (via or cfg["spark"].get("gateway") or "").strip()
+    jump = (via or gateway_host(cfg) or "").strip()
     if not jump:
         raise SystemExit("The Spark has no way to the internet, and no gateway PC is set to go through: ./hbp setup "
                          "spark --gateway HOST (the gateway PC), or --via USER@HOST (a machine on the home network "
@@ -8092,13 +8626,29 @@ RELAY_CODE_PROBE = ["python", "-m", "world.code_relay", "probe", "--config", "/e
 
 
 def code_writer_off(cfg: dict) -> str:
-    """./hbp check's word where the code writer could run and does not (beside its gateway, no
-    key or model given), and no relay asks another PC's: "" anywhere else."""
-    if code_writer_on(cfg) or code_relay_on(cfg) or "gateway" not in roles_of(cfg):
+    """./hbp check's word where a gateway runs here without the code writer beside it (none set up, or
+    turned off), and no relay asks another PC's: "" anywhere else."""
+    if code_writer_on(cfg) or code_relay_on(cfg) or not gateway_here(cfg):
         return ""
-    return ("off: its nights change no code (they still practise, tune and write the helpers it knows); "
-            f"./hbp setup {'all' if single(cfg) else 'gateway'} --code-writer-key-file PATH --code-writer-model "
-            "MODEL turns it on (docs/self-change.md)")
+    return ("off: its nights change no code (they still practise, tune and write the helpers it knows); ./hbp "
+            "code-writer --on --model MODEL --key-file PATH turns it on (or ./hbp setup "
+            f"{'all' if single(cfg) else 'gateway'} --code-writer-key-file PATH --code-writer-model MODEL; the model "
+            "and its budget also from the console's Nights, your API key at the terminal only; docs/self-change.md)")
+
+
+def check_writer(cfg: dict, report: "Report") -> None:
+    """./hbp check's row for who writes its code changes where a gateway runs here without the code writer:
+    red where nothing writes them (its nights change no code), a note where its home advisor writes in its
+    place (``home_writer_on``)."""
+    off = code_writer_off(cfg)
+    if not off:
+        return
+    if home_writer_on(cfg):
+        report.note("code writer", "off beside its gateway: its home advisor writes small code changes in its place, "
+                                   "through the same gate (world/home_writer.py); for any change, ./hbp code-writer "
+                                   "--on --model MODEL --key-file PATH (docs/self-change.md)")
+    else:
+        report.add("code writer", False, f"{off}. Nothing writes its code changes: self-change is off.")
 
 
 def check_code_relay(cfg: dict, home: Path, docker: Docker, report: Report, key: bool = False) -> None:
@@ -8126,7 +8676,7 @@ def check_code_relay(cfg: dict, home: Path, docker: Docker, report: Report, key:
                                               else " on its socket") if status.get("reachable") else
                f"{status.get('why') or 'no answer'}: is it up there (./hbp up)?")
     if status.get("reachable"):
-        report.add("code writer: configured", True if status.get("configured") else None,
+        report.add("code writer: configured", True if status.get("configured") else (None if home_writer_on(cfg) else False),
                    f"{status.get('model')} on {where}; open in the night ({status.get('window')}) by the relay's clock"
                    if status.get("configured") else f"not on {where} ({status.get('why')}): its nights change no code; "
                    "./hbp setup gateway --code-writer-key-file PATH --code-writer-model MODEL there")
@@ -8174,7 +8724,7 @@ def check_offline(cfg: dict, home: Path, docker: Docker, report: Report,
     internet: a note to close it (./hbp offline), or closed."""
     name = machine_name(cfg)
     keeps = " (its computer's gateway keeps its own way out: ./hbp offline leaves it that)" \
-        if "gateway" in roles_of(cfg) else ""
+        if gateway_here(cfg) else ""
     found = (reached or internet_reached)()
     if found:
         report.note(f"{name}: the internet",
@@ -8234,7 +8784,7 @@ def offline_rules(cfg: dict, dns: Sequence[str] = (), ntp: bool = False) -> str:
     sends itself (output) and what its containers send (forward). Where its computer's gateway
     runs, its namespace (the web network) keeps its way out, behind its own wall, and so do the
     names it asks this machine's resolver for (``dns``: the resolver's upstream servers)."""
-    gateway = "gateway" in roles_of(cfg)
+    gateway = gateway_here(cfg)
     web = cfg.get("nets", {}).get("web") if gateway else None
     public_dns = [a for a in dns if not any(ipaddress.ip_address(a) in ipaddress.ip_network(n)
                                             for n in (*OFFLINE_HOME4, *OFFLINE_HOME6)
@@ -8301,7 +8851,7 @@ def cmd_offline(args) -> int:
     computer's gateway, where it runs); --apply does it here, as root; --undo opens it again."""
     cfg, home, docker = prepared(args)
     name = machine_name(cfg)
-    rules = offline_rules(cfg, upstream_dns() if "gateway" in roles_of(cfg) else (), ntp=args.ntp)
+    rules = offline_rules(cfg, upstream_dns() if gateway_here(cfg) else (), ntp=args.ntp)
     path = write_private(home / "offline.nft", rules, 0o644)
     nft = shutil.which("nft") or "/usr/sbin/nft"
     if args.apply or args.undo:
@@ -8340,14 +8890,14 @@ and the assets are then on this machine; ./hbp update and ./hbp build need it op
    Its computer's gateway keeps its own way out: the web network (its namespace, behind its own wall that
    refuses the house) and the names it asks this machine's resolver for""" + (f" ({', '.join(upstream_dns())})"
                                                                               if upstream_dns() else "") + "."
-                     if "gateway" in roles_of(cfg) else "") + """
+                     if gateway_here(cfg) else "") + """
    The clock: this machine keeps time from a time server; give it the router's (most serve NTP:
    NTP=192.168.1.1 in /etc/systemd/timesyncd.conf), or --ntp keeps NTP to the internet open.
 
 2. Or at the router (it also covers what this machine's firewall cannot see): block this machine's address
    from the internet ("parental controls", "access control", or a firewall rule for its address or MAC). Give
    it a fixed address first (a DHCP reservation)."""
-          + ("" if "gateway" not in roles_of(cfg) else " Not this one: it runs its computer's gateway (use 1).")
+          + ("" if not gateway_here(cfg) else " Not this one: it runs its computer's gateway (use 1).")
           + f"""
 
 The rules ({path}):
@@ -8463,9 +9013,9 @@ def cmd_check(args) -> int:
         check_code_writer(cfg, home, docker, report, key=getattr(args, "code_writer", False))
     if code_relay_on(cfg):
         check_code_relay(cfg, home, docker, report, key=getattr(args, "code_writer", False))
-    off = code_writer_off(cfg)
-    if off:
-        report.note("code writer", off)
+    check_writer(cfg, report)                           # a gateway without its writer: red, unless the advisor writes
+    if people_models_here(cfg):
+        check_people_models(cfg, home, docker, report)  # the household's models, where the plan runs them
     if not args.no_internet_check:
         check_offline(cfg, home, docker, report)
     if lives_in_robot(cfg):
@@ -8665,7 +9215,7 @@ SERVICES_BY_PROFILE = {
     "code-writer": ("code-writer",), "code-relay": ("code-relay",),
     "world": ("world", "voices"), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
-    "robot": ("robot",), "advisor": ("advisor",),
+    "robot": ("robot",), "advisor": ("advisor",), "people-models": ("people-models",),
 }
 
 
@@ -9361,6 +9911,27 @@ anew). --without NAME, this, or all."""))
                     help="a GPU PC's card: the Spark's preset is offered to follow it")
     pr.add_argument("--yes", action="store_true", help="take the preset its card serves without asking")
     pr.set_defaults(func=cmd_pair)
+    li = common(sub.add_parser("life", help="what its terminal's typed lines say, from its page: latency, how, name, "
+                                            "embodied (the measures, run and recorded)"))
+    li.add_argument("what", choices=list(LIFE_ASKS))
+    li.add_argument("--json", action="store_true", help="as JSON")
+    li.set_defaults(func=cmd_life)
+    cw = common(sub.add_parser("code-writer", help="who writes its code changes at night: said; on or off, its model "
+                                                    "and budget; your API key's file (here only)"))
+    cw.add_argument("--on", action="store_true", help="the code writer on (with a model)")
+    cw.add_argument("--off", action="store_true", help="the code writer off (your key kept)")
+    cw.add_argument("--model", default=None, help="the Claude model it uses (yours to choose: there is no default)")
+    cw.add_argument("--requests", type=int, default=None, help=f"requests a night (default {CODE_WRITER_BUDGET['requests']})")
+    cw.add_argument("--input-tokens", type=int, default=None, help="input tokens a night")
+    cw.add_argument("--output-tokens", type=int, default=None, help="output tokens a night")
+    cw.add_argument("--prices", default=None, metavar="IN,OUT", help="dollars per million input and output tokens")
+    cw.add_argument("--key-file", default=None, metavar="PATH",
+                    help="your Anthropic API key's file (0600): copied here owner-only (never through the console)")
+    cw.add_argument("--home", action=argparse.BooleanOptionalAction, default=None,
+                    help="its home advisor writes small changes where the code writer is not there (on by default)")
+    cw.add_argument("--json", action="store_true", help="as JSON (the console reads it)")
+    cw.add_argument("--no-apply", action="store_true", help="save it; apply it later (./hbp up)")
+    cw.set_defaults(func=cmd_code_writer)
     r = common(sub.add_parser("resume", help="lift the welfare pause (the reason is kept in the record)"))
     r.add_argument("--reason", required=True)
     r.add_argument("--who", default="")

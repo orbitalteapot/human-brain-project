@@ -77,6 +77,16 @@ the same rules, the same whole test suite on a copy, contained, kept only if eve
 passes, never a protected path. The borrowed model is the writer of changes the night has
 decided to make, never someone it talks with.
 
+**Until you give it a key: its home advisor, small changes only** (`world/home_writer.py`). A first
+deployment has no API key, and without any writer self-change cannot happen at all. Where the
+advisor runs beside the life (docs/advisor.md), `./hbp` gives the life `--home-writer` and the night
+asks the advisor instead: the same two request shapes, the same checks before and after, the same
+gate. It takes only files small enough for its 8,192-token context (about 7,000 characters), at most
+six requests a night, none on a night the advisor yields its memory to training, and nothing leaves
+the house. Your Claude writer, once set up, is always asked first. `./hbp code-writer` (or the
+console's Nights, "Who writes its code changes") turns either on or off, and sets the model and the
+budget; the API key is given only at the gateway PC's terminal.
+
 ```
  ── the Spark (offline) ────────────────────────────────────    ── the gateway PC ───────────────────────────
  the night (hbp-life)            code-relay (hbp-code-relay)       web-net: the public internet, never the house

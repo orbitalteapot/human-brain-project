@@ -503,7 +503,8 @@ def test_every_llama_cpp_flag_hbp_uses_is_one_the_pinned_release_has(tmp_path, m
         if tool == "convert":
             assert tail[tail.index("--outtype") + 1] in ("f32", "f16", "bf16", "q8_0", "tq1_0", "tq2_0", "auto")
         used += 1
-    assert used == 4                                    # convert, quantize, the sample, the bench
+    # convert, quantize and the sample for the advisor and for the household's model, and the bench
+    assert used == 7
     overlay = hbp.placement_module().cards_overlay(
         {"roles": {"advisor": {"machine": "owner", "card": "1"}}}, {"owner"}, "pascal")
     assert set(overlay["services"]["advisor"]["environment"]) <= {"LLAMA_ARG_N_GPU_LAYERS", "LLAMA_ARG_CPU_MOE"}

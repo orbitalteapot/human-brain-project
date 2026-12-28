@@ -172,6 +172,41 @@ def latency_view(latency: Dict[str, object]) -> Dict[str, object]:
             "measured": int(latency.get("measured") or 0), "verdict": word, "deadline_ms": LIVE_DEADLINE_MS}
 
 
+def tick_view(tick: Dict[str, object]) -> Dict[str, object]:
+    """The life's tick for the card of the machine that holds it (``./hbp status --json``'s ``life.tick``, its
+    page's ``/api/life/latency``): a tick's time, the brain's and the world's part and share, against a tick of
+    real time; {} before the life has lived a tick here."""
+    if not isinstance(tick, dict) or not tick.get("ticks"):
+        return {}
+    out = {k: tick.get(k) for k in ("ticks", "tick_ms", "brain_ms", "world_ms", "brain_share", "world_share",
+                                    "budget_ms", "lockstep", "t")}
+    budget = float(tick.get("budget_ms") or 200.0)
+    out["real_time"] = float(tick.get("tick_ms") or 0.0) <= budget
+    return out
+
+
+def fixed_why(role: str, entry: Dict[str, object], status: Dict[str, object]) -> str:
+    """Why a part cannot be moved from the page now, in words ("" when it can): the life and the world while the
+    life is away on a trip (they move when it is home); a teacher by night on the senses' card, whose place is
+    the night teacher's (Nights)."""
+    if role in P.STATEFUL and (status.get("trip") or {}).get("where") == "away":
+        return "the life is away on a training trip: it moves when it is home"
+    if role == "teacher" and entry.get("night_only"):
+        return "it is its teacher by night on the senses' card: its place is chosen in Nights (its teacher by night)"
+    return ""
+
+
+def settings_view(status: Dict[str, object]) -> Dict[str, object]:
+    """The owner's settings the console shows and changes (``./hbp status --json``'s ``settings``: who writes its
+    code changes, the world's library and person-runner, the household's models, the anchors), with the life's
+    tick and the welfare pause's place in it."""
+    settings = dict(status.get("settings") or {})
+    settings["tick"] = tick_view((status.get("life") or {}).get("tick") or {})
+    settings["here"] = str((status.get("this") or {}).get("name") or "")
+    settings["roles"] = list((status.get("this") or {}).get("roles") or [])
+    return settings
+
+
 def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[str, object]:
     """Every machine as a card and every part as a block on it (the module docstring), from
     ``./hbp status --json``'s form."""
@@ -223,14 +258,24 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                         status)["parts_gb"],
                     "problems": [f"{s.get('service')}: {s.get('state')}{' (' + str(s.get('health')) + ')' if s.get('health') else ''}"
                                  for s in problems]})
+    life = status.get("life") or {}
+    tick = tick_view(life.get("tick") or {})
+    for machine in out:
+        if machine["name"] == (roles.get("brain") or {}).get("machine"):
+            if tick:
+                machine["tick"] = tick             # its tick: the brain's and the world's share
+            if life.get("name") or life.get("how"):
+                machine["life"] = {"name": str(life.get("name") or ""), "how": str(life.get("how") or "")}
     blocks = [{"role": role, "words": P.WORDS[role], "machine": w.get("machine"), "card": w.get("card"),
-               "mode": w.get("mode"), "stateful": role in P.STATEFUL, "services": list(P.SERVICES.get(role, ()))}
+               "mode": w.get("mode"), "stateful": role in P.STATEFUL, "services": list(P.SERVICES.get(role, ())),
+               "fixed": fixed_why(role, w, status)}
               for role, w in roles.items()]
     fitted = status.get("fit_placement") or {}
     unplaced = [{"role": r, "words": P.WORDS[r],
                  "why": (fitted.get("unplaced") or {}).get(r) or
-                 ("on the phones: each person's model under llama-server (docs/setup.md, phones and small PCs); a card "
-                  "here can take them instead" if r in (fitted.get("phones") or []) else "")}
+                 ("on the phones: each person's model under llama-server (docs/setup.md, phones and small PCs); drag "
+                  "them onto a card or a CPU here and the house runs them instead" if r in (fitted.get("phones") or [])
+                  else "")}
                 for r in P.PARTS if r not in roles]
     from .. import night_teacher
 

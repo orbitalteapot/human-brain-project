@@ -66,7 +66,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 
 
@@ -300,14 +300,32 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
 
 
 def code_writer_of(args):
-    """The owner's writer of its code changes (``--code-writer``: the code relay's socket,
-    ``world/code_relay.py``), or None: then its voice writes them, if it has one."""
+    """Who writes its code changes at night: the owner's code writer (``--code-writer``: the code relay's
+    socket, ``world/code_relay.py``) where it can; its home advisor (``--home-writer advisor:URL``,
+    ``world/home_writer.py``: small changes, through the same requests, checks and gate) where the owner's is
+    not there; or None: then its voice writes them, if it has one."""
     where = getattr(args, "code_writer", None)
-    if not where:
-        return None
-    from world.code_relay import CodeWriterClient
+    home = str(getattr(args, "home_writer", None) or "")
+    first = second = None
+    if where:
+        from world.code_relay import CodeWriterClient
 
-    return CodeWriterClient(where)
+        first = CodeWriterClient(where)
+    kind, _, url = home.partition(":")
+    if kind == "advisor" and url:
+        from world.home_writer import HomeWriter
+
+        try:
+            second = HomeWriter(url, repo=Path(__file__).resolve().parent)
+        except ValueError as error:                  # off the home network: refused, said
+            print(f"[improve] --home-writer {home}: {error}")
+    elif home:
+        print(f"[improve] --home-writer {home}: expected advisor:http://HOST:PORT")
+    if first is not None and second is not None:
+        from world.home_writer import EitherWriter
+
+        return EitherWriter(first, second)
+    return first or second
 
 
 # >>> research ------------------------------------------------------------------------
@@ -1854,6 +1872,19 @@ class Living:
                 "tick_ms": 1000 * t["seconds"] / n, "world_ms": 1000 * t["world_seconds"] / n,
                 "brain_ms": 1000 * t["brain_seconds"] / n}
 
+    def tick_shares(self) -> Dict[str, object]:
+        """``latency`` for the owner's page and the console (``/api/life/latency``): its figures rounded, the
+        brain's and the world's share of a tick (0..1), and the tick's budget in real time (``TICK_SECONDS``)."""
+        from world.api import TICK_SECONDS
+
+        out: Dict[str, object] = {k: round(v, 3) if isinstance(v, float) else v for k, v in self.latency().items()}
+        whole = float(out["brain_ms"]) + float(out["world_ms"])
+        out.update(brain_share=round(float(out["brain_ms"]) / whole, 3) if whole > 0 else None,
+                   world_share=round(float(out["world_ms"]) / whole, 3) if whole > 0 else None,
+                   budget_ms=round(1000 * TICK_SECONDS, 1), lockstep=bool(getattr(self.args, "lockstep", False)),
+                   t=round(time.time(), 3))
+        return out
+
     def _hear_sound(self) -> None:
         """Voices as sound (a world that sends them, to a brain that hears): the owner's, and
         the household's (``world/voices.py``). PCM16 the world delivered with this
@@ -1934,30 +1965,40 @@ class Living:
                 return count
         return ticks
 
+    def embodied(self, say: Callable[[str], None] = print) -> List[str]:
+        """The embodied self-awareness measures in held-out rooms (mirror mark, contingency, agency,
+        ownership), each line said as it comes, recorded as a ``measure``; its lines."""
+        from brain.eval.embodied import embodied_command
+
+        say("Measuring in held-out rooms (mirror mark, contingency, agency, ownership)...")
+        with self.lock:
+            lines = []
+            for text in embodied_command(self.model, self.cfg, age_years=self.session.state.age_years):
+                say(text)
+                lines.append(text)
+            self.model.eval()
+        if self.research is not None:                                   # research
+            self.research.measure("embodied", lines=lines)
+        return lines
+
+    def how(self) -> str:
+        """How it is, in its own words where it has a Mind, else its body's."""
+        with self.lock:
+            return self.mind.how_are_you() if self.mind is not None else self.body.describe()
+
     def command(self, line: str) -> None:
         """One typed line: /quit, /embodied (measured in held-out rooms, and recorded), /how,
         /name, /latency, /improve-status; anything else is said to it by the fake world's person, where
-        there is one."""
+        there is one. The page's API answers the same (``life_routes``), with its page token."""
         line = line.strip()
         if not line:
             return
         if line in ("/quit", "/exit"):
             self.running = False
         elif line == "/embodied":
-            from brain.eval.embodied import embodied_command
-
-            print("Measuring in held-out rooms (mirror mark, contingency, agency, ownership)...")
-            with self.lock:
-                lines = []
-                for text in embodied_command(self.model, self.cfg,
-                                             age_years=self.session.state.age_years):
-                    print(text)
-                    lines.append(text)
-                self.model.eval()
-            if self.research is not None:                               # research
-                self.research.measure("embodied", lines=lines)
+            self.embodied()
         elif line == "/how":
-            print(self.mind.how_are_you() if self.mind is not None else self.body.describe())
+            print(self.how())
         elif line == "/name":                                           # life
             print(self.identity.describe())
         elif line == "/latency":                                        # life
@@ -2063,6 +2104,65 @@ class Living:
                                         nights=len(self.nights))
                 if self._owns_research:
                     self.research.close()
+
+
+def life_routes(app, living) -> None:
+    """The typed lines a terminal gives (``Living.command``), on the life's page for the owner and the console:
+    in containers the life has no terminal. Behind the page's own checks (the owner's page token, the home
+    network, its own origin: brain/interface/server.py):
+
+    * ``GET /api/life/latency``: a tick's time, the brain's and the world's part and their shares (``/latency``);
+    * ``GET /api/life/how``: how it is (``/how``); ``GET /api/life/name``: its name and who gave it (``/name``);
+    * ``GET /api/life/now``: all of these at once (``./hbp status --json`` reads it);
+    * ``POST /api/life/embodied``: the embodied measures begun, on a thread of their own (``/embodied``: in
+      held-out rooms, recorded); ``GET /api/life/embodied``: whether they run, and their lines so far."""
+    if not callable(getattr(app, "get", None)):
+        return                                       # a stand-in page that serves no routes
+    measured: Dict[str, object] = {"running": False, "lines": [], "began": None, "ended": None}
+
+    @app.get("/api/life/latency")
+    def latency_now():
+        """A tick's time and its shares."""
+        return living.tick_shares()
+
+    @app.get("/api/life/how")
+    def how_now():
+        """How it is."""
+        return {"text": living.how()}
+
+    @app.get("/api/life/name")
+    def name_now():
+        """Its name."""
+        return {"text": living.identity.describe()}
+
+    @app.get("/api/life/embodied")
+    def embodied_now():
+        """The embodied measures: running or not, and their lines."""
+        return dict(measured, lines=list(measured["lines"]))
+
+    @app.get("/api/life/now")
+    def all_now():
+        """Its tick, how it is, its name and the embodied measures at once (``./hbp status --json``)."""
+        return {"latency": living.tick_shares(), "how": living.how(), "name": living.identity.describe(),
+                "embodied": dict(measured, lines=list(measured["lines"]))}
+
+    @app.post("/api/life/embodied")
+    def embodied_begin():
+        """The embodied measures begun (once at a time)."""
+        if measured["running"]:
+            return dict(measured, lines=list(measured["lines"]), begun=False)
+        measured.update(running=True, lines=[], began=time.time(), ended=None)
+
+        def run() -> None:
+            try:
+                living.embodied(say=measured["lines"].append)
+            except Exception as error:  # noqa: BLE001 — the page hears of it, whatever it was
+                measured["lines"].append(f"[embodied] it could not be measured: {type(error).__name__}: {error}")
+            finally:
+                measured.update(running=False, ended=time.time())
+
+        threading.Thread(target=run, name="embodied", daemon=True).start()
+        return dict(measured, lines=[], begun=True)
 
 
 def save_and_close(living) -> None:
@@ -2202,6 +2302,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="who writes its code changes at night: the code relay's socket (world/code_relay.py; "
                              "the Claude model the owner chose, on the gateway PC; ./hbp sets it). Without it its "
                              "voice writes them, if it has one")
+    parser.add_argument("--home-writer", default=None, metavar="advisor:URL",
+                        help="where the owner's code writer is not there: its home advisor writes small code changes "
+                             "through the same gate (world/home_writer.py; ./hbp sets it where the advisor runs "
+                             "beside it)")
     # <<< improve
     parser.add_argument("--consult", action="append", default=[])
     parser.add_argument("--web-socket", default=None,
@@ -2297,6 +2401,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         app = create_app(session=living.session, mode="live", mind=living.mind,
                          checkpoint=args.checkpoint, research=living.research,  # research
                          learn_every=args.learn_every, page_token=page_token(root))
+        life_routes(app, living)                     # its typed lines, on its page (the page token)
         print(f"The owner's page token: {Path(root) / PAGE_TOKEN_NAME} (readable only by you)")
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 

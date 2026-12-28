@@ -1,0 +1,73 @@
+# The household's small models (docs/setup.md, "The household's models"): one llama.cpp server for the
+# household's people, a slot of 4,096 tokens for each of the four (brain/machines.py HOUSEHOLD), on the
+# card or the CPU the placement plan gives the household's models (./hbp place people MACHINE[:CARD], or
+# the console's Machines). ./hbp adds this file where the plan runs them, or where the world runs (the
+# world and the person-runner start again when their "minds" change: HBP_MINDS, the digest of what ./hbp
+# wrote into household.json).
+#
+# llama.cpp's own server image, pinned by its release's tag and digest (brain/machines.py ADVISOR_RUNTIME;
+# its CUDA 12 one where the plan gives it a card: compose.cards.yaml); the GGUF ./hbp fetch made from the
+# maker's own files and checked (scripts/people_model.py), read-only. As the advisor: no tools, no UI,
+# nothing kept, its own account, a quarter of the CPU weight. On the world's network, where the world and
+# the person-runner beside it ask it (http://people-models:8081/v1); where the world runs on another
+# machine, also on this machine's home-network address (HBP_PEOPLE_BIND), port 8081, which the world's
+# household.json then names.
+services:
+  people-models:
+    image: ${HBP_PEOPLE_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13719@sha256:39d531ef01cf30b251ab62fcab590bd8476e8a47f03f371ac6b0830859759365}
+    profiles: [people-models]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "${HBP_LOG_SIZE:-20m}"
+        max-file: "${HBP_LOG_FILES:-5}"
+    tmpfs: ["/tmp:size=64m"]
+    user: "10016:10016"
+    cpu_shares: 256
+    # Until ./hbp fetch has made (and verified) its model, it waits for it rather than failing.
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; exec /app/llama-server --model \"$$0\" \"$$@\""]
+    command:
+      - "${HBP_PEOPLE_MODEL:-/srv/hbp/models/people/Qwen3-1.7B-Q4_K_M.gguf}"
+      - "--alias"
+      - "${HBP_PEOPLE_ALIAS:-qwen3-1.7b}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8081"
+      - "--threads"
+      - "${HBP_PEOPLE_THREADS:-4}"
+      - "--ctx-size"
+      - "${HBP_PEOPLE_CONTEXT:-16384}"
+      - "--parallel"
+      - "${HBP_PEOPLE_SLOTS:-4}"
+      - "--reasoning"
+      - "off"
+      - "--no-webui"
+    environment:
+      HOME: /tmp
+    volumes:
+      - models:/srv/hbp/models:ro
+    networks:
+      world:
+        aliases: [people-models]
+    ports: ["${HBP_PEOPLE_BIND:-127.0.0.1}:${HBP_PEOPLE_PORT:-8081}:8081"]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 5m
+
+  # The world and the person-runner read the household's "minds" when they start: a change ./hbp wrote
+  # (the models moved) starts them again.
+  world:
+    environment:
+      HBP_MINDS: ${HBP_MINDS:-}
+  people:
+    environment:
+      HBP_MINDS: ${HBP_MINDS:-}

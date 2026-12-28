@@ -827,11 +827,11 @@ def test_removing_a_machine_is_refused_while_it_holds_the_life_or_the_world_and_
     assert "laptop" not in {m["name"] for m in manager.machines()["machines"]}
 
 
-def test_a_restore_from_the_page_says_what_is_lost_and_over_a_life_asks_for_the_stronger_word(tmp_path):
+def test_a_restore_from_the_page_says_what_it_keeps_aside_and_over_a_life_asks_for_the_stronger_word(tmp_path):
     manager, backend = _manager(tmp_path)
     plain = manager.propose({"action": "restore", "args": {"backup": "hbp-2026-12-20"}})
     assert plain["typed"] == "hbp-2026-12-20" and plain["command"] == "./hbp restore --backup hbp-2026-12-20"
-    assert "everything it lived since is lost" in plain["words"]
+    assert "kept aside, not lost" in plain["words"] and "is lost" not in plain["words"].replace("not lost", "")
     over = manager.propose({"action": "restore", "args": {"night": "2026-12-24", "replace": True}})
     assert over["typed"] == "replace the life" and over["command"] == "./hbp restore --night 2026-12-24 --force"
     for bad in ({}, {"backup": "hbp-2026-12-20", "night": "2026-12-24"}, {"backup": "../../etc"}, {"night": "yesterday"}):

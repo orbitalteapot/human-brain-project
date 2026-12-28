@@ -184,17 +184,23 @@ def test_two_helper_roles_on_one_1080_are_refused_with_the_numbers(tmp_path, mon
     assert not (tmp_path / "hbp" / "hbp.json").exists()
 
 
-def test_the_households_models_on_a_1080_are_said_not_run(tmp_path, monkeypatch, capsys):
+def test_the_households_models_on_a_1080_are_run_by_the_deployment_once_placed_there(tmp_path, monkeypatch, capsys):
+    """The household's models are the deployment's own service (people-models), run where the plan places them:
+    ./hbp add --roles people on a 1080 says so, and asks nothing to be run by hand (no docker run line, no model
+    file to fetch oneself, no mind to write on a card)."""
     join = _join(tmp_path)
     monkeypatch.setattr(hbp, "machine_resources", lambda: dict(GTX1080))
     code, ran = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "people", "--yes",
                      "--no-build")
-    assert code == 0 and not ran                                   # nothing of this project's runs for it
+    assert code == 0 and not ran                                   # placed from the main machine, then run
     out = capsys.readouterr().out
-    # llama.cpp's own CUDA 12 server image (its CUDA 13 one has no Pascal code), four slots.
-    assert hbp.PEOPLE_IMAGE + " -m /models/" + hbp.PEOPLE_MODEL in out and hbp.PEOPLE_IMAGE.endswith(":server-cuda")
-    assert "-c 16384 -np 4" in out and '"mind"' in out and "570 or newer" in out
+    assert "docker run" not in out and "place people" in out and "570 or newer" in out
+    assert "fetches the model" in out and "names it" in out
     assert not (tmp_path / "hbp" / "hbp.json").exists()           # no ./hbp setup gpu
+    # On a card, its server is llama.cpp's own CUDA 12 image (code for Pascal), pinned by digest.
+    overlay = hbp.placement_module().cards_overlay({"roles": {"people": {"machine": "gtx1", "card": "0"}}}, {"gtx1"},
+                                                   "pascal")
+    assert overlay["services"]["people-models"]["image"] == hbp.machines().ADVISOR_RUNTIME["images"]["server-cuda"]
 
 
 def test_the_spark_refuses_to_enrol_a_1080_for_what_it_cannot_run(tmp_path, monkeypatch, capsys):

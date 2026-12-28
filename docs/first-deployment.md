@@ -289,8 +289,9 @@ The life starts with `--compute offload:cuda:0,cuda:1 --lockstep` (or `cpu`): it
 (the 1080), and by night and in its infancy, while the world draws nothing, the 1070 too. The world
 starts with `--pace lockstep --quality medium --rest-render` (what the 1070's 8 GB holds), on its own
 card by day. Its page:
-`https://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
-`/latency` prints a tick's time: the brain's and the world's share.
+`https://owner:8080/mind` (the token in `~/.config/hbp/page-token`). In its container the life has no
+terminal: `./hbp life latency` says a tick's time, the brain's and the world's share (`./hbp life how`,
+`name` and `embodied` the other typed lines), and the console's Machines shows it on the PC's card.
 
 ## 7. Its backups (the same day, before its first night ends)
 
@@ -356,12 +357,29 @@ printed the anchors' key (`~/.config/hbp/anchor-key.pub`). On that machine, then
 ./hbp setup all --anchors laptop && ./hbp up                                       # on the PC
 ```
 
-**The household's models** (optional): the people in the house talk with templates until a
-model answers for them. On the PC's CPU, one llama.cpp server for the four of them, as
-[setup.md](setup.md#phones-and-small-pcs-the-peoples-models) says for a small PC (`llama-server
--m qwen3-1.7b-q4_k_m.gguf --host 0.0.0.0 --port 8081 -c 16384 -np 4 -t 4`: four of the twelve
-cores; ~3.4 GB of RAM), its address (`http://<the PC's address>:8081/v1`) on each person's card
-in `~/.config/hbp/household.json`, then `./hbp up`.
+**The household's models** need nothing of you: `./hbp fit` placed them on the PC's CPU, `./hbp
+fetch` (step 2) made their model (Qwen3-1.7B from Qwen's own files, every file checked), and `./hbp
+up` runs them (`people-models`: one llama.cpp server for the four of them, four of the twelve cores,
+~3.4 GB of RAM) and names them in each person's card; the person-runner (the people acting on their
+own) is on, as the world is beside the life. `./hbp check` shows "household's models: the model" and
+"the server". To give them the laptop's card instead, drag them there in the console's Machines (its
+agent fetches their model and starts them; the world's household file follows by itself).
+
+**Its changes to its own code.** Its nights may change its own code, through the self-change gate
+(the whole test suite, contained). On this PC its home advisor writes those changes, small ones
+(the console's Nights says so under "Who writes its code changes"). For any change, a Claude model
+writes them beside its web gateway: once, at this PC's terminal, with an API key you created in the
+Claude Console (a workspace of its own, with a spend limit) saved in a file only you read:
+
+```bash
+./hbp code-writer --on --model MODEL --key-file ~/anthropic.key   # MODEL: the Claude model you chose
+rm ~/anthropic.key                                                 # copied, owner-only
+./hbp check                                                        # "code writer: configured", "reachable"
+```
+
+Its budget a night (5 requests, $2.20 at the defaults' cap) and turning it off are in Nights; the key
+itself is never given through the page. Without both, `./hbp check` is red on "code writer" and
+self-change is off.
 
 ## Its infancy: on a rented GPU (recommended on this hardware)
 

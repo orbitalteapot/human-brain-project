@@ -172,6 +172,14 @@ one file, so its weights are in RAM once. The life asks it only while what it co
 training is within the limit `./hbp fit --measure` sets. `./hbp place night-teacher owner:cpu` (or
 `owner:1`, or `off`) changes it; `./hbp fit` shows it under the advisor.
 
+### Its model as the writer of small code changes
+
+Until the owner gives the code writer an API key, the night asks the advisor to write the code
+changes it decided on (`world/home_writer.py`; docs/self-change.md, "Who writes its code changes"):
+small files only (its 8,192-token context), at most six requests a night, through the same checks
+and the same gate, and never on a night it yields its memory. `./hbp code-writer --no-home` turns
+it off.
+
 ## Making its file (`./hbp fetch`)
 
 Qwen publishes no GGUF of these models, so the file is made from the maker's own safetensors with

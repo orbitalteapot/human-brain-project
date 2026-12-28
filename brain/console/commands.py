@@ -141,7 +141,8 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
             "backup_target": (cfg.get("backup") or {}).get("to") if isinstance(cfg.get("backup"), dict) else None,
             "backup_folder": H.backup_folder(cfg), "restored": _json_file(home / H.RESTORED) or None,
             "main": _json_file(home / "main.json"),
-            "disk": _disk(H, home, docker), "images_behind": H.images_behind(cfg, docker)}
+            "disk": _disk(H, home, docker), "images_behind": H.images_behind(cfg, docker),
+            "settings": H.console_settings(cfg, home)}
 
 
 def _life(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
@@ -151,7 +152,8 @@ def _life(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
         return {}
     done = docker.run(H.as_life_command(cfg, home, docker, ["test", "-e", H.LIFE_CHECKPOINT], interactive=False),
                       check=False, capture=True)
-    return {"newborn": done.returncode == 1, "growing": H.life_growing(cfg, home, docker)}
+    # What its terminal's typed lines say, from its page: its tick, how it is, its name, the embodied measures.
+    return {"newborn": done.returncode == 1, "growing": H.life_growing(cfg, home, docker), **H.life_now(cfg, home, docker)}
 
 
 def _with_cpu(machine) -> Dict[str, object]:
