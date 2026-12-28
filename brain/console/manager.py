@@ -319,15 +319,15 @@ class Backend:
 def bootstrap(repository: str) -> List[str]:
     """What a new machine runs once before it joins (docs/setup.md, "What every machine needs"): Docker
     with Compose v2, on a machine with an NVIDIA card its driver and the container toolkit, this
-    repository, then ``./hbp add --join`` with the code the console shows."""
+    repository, then the one line the console shows (``./hbp add --join CODE --agent AGENTCODE --yes``)."""
     return ["# Docker with Compose v2 (docs/setup.md), and your account in its group; then log in again:",
             "sudo apt install -y docker.io docker-compose-v2 git python3 && sudo usermod -aG docker $USER",
             "# With an NVIDIA card: its driver (580 for a GTX 10xx) and the NVIDIA Container Toolkit:",
             "sudo apt install -y nvidia-driver-580 nvidia-container-toolkit && sudo nvidia-ctk runtime configure "
             "--runtime=docker && sudo systemctl restart docker",
             f"git clone {repository or '<this repository>'} ~/human-brain-project && cd ~/human-brain-project",
-            "./hbp add --join CODE        # the two lines the console shows once, after Pair it:",
-            "./hbp agent join AGENTCODE   # its agent, through which parts are moved onto it"]
+            "# then the one line the console shows once, after Pair it (joins, sets up, fetches, starts):",
+            "./hbp add --join CODE --agent AGENTCODE --yes"]
 
 
 # ------------------------------------------------------------------ the manager

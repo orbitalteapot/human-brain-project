@@ -4170,12 +4170,18 @@ def cmd_add(args) -> int:
         say_core_shard(cfg, args.name, code, shard_address, roles)
         return 0
     agent = console_module("agent").pair(home, args.name, address)       # the console's agent there
-    print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run:\n\n"
-          f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n"
-          f"  ./hbp agent join {agent}\n\n"
-          "It reads what it has (GPU, memory, cores), suggests what it can run, and asks you; its agent lets the "
-          "console move parts onto it. " + password)
+    print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run this one line:\n\n"
+          f"  {join_line(code, agent, roles)}\n\n"
+          "It reads what it has (GPU, memory, cores) and sets up the roles named, else what it suggests (never the "
+          "gateway or a core shard unless named; without --yes it asks you), fetches the models they need, starts, "
+          "and connects its agent: it then shows in the console, where parts are moved onto it. " + password)
     return 0
+
+
+def join_line(code: str, agent: str, roles: Sequence[str]) -> str:
+    """The one line a new machine runs (what ``./hbp add NAME`` prints, and the console shows): it joins the
+    brain and the console's agent, sets up its roles, fetches what they serve and starts."""
+    return f"./hbp add --join {code} --agent {agent} --yes" + (f" --roles {','.join(roles)}" if roles else "")
 
 
 def add_here(args) -> int:
@@ -4183,7 +4189,9 @@ def add_here(args) -> int:
     it could run; --detect stops there. Otherwise the roles given or confirmed are recorded in its
     machines' list (as "this", with the Spark it joined) and set up: the encoders, the teacher and a
     core shard through ./hbp setup gpu, run in this same process; the gateway and an aux brain are
-    said, to be done by hand. Returns the setup's exit status."""
+    said, to be done by hand. With --agent (the one line ./hbp add NAME prints) the console's agent is
+    kept too, and what its hosts serve is fetched and started (``agent_and_start``). Returns the
+    exit status of what it ran."""
     resources = machine_resources()
     print(f"This machine: {resources['host']}: {describe_resources(resources)}")
     suggested = suggest_roles(resources)
@@ -4267,9 +4275,37 @@ def add_here(args) -> int:
         print("\nIts core shard (deploy/compose.core-shard.yaml) waits at the Spark's core door on the core "
               "link alone, from ./hbp up on. ./hbp check here says whether the link is up, and the "
               "Spark's ./hbp check whether it is reachable, admitted, and how fast.")
+    if args.agent:
+        code |= agent_and_start(args, home, gpu, code)
     print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
           "and what it gives the brain.")
     return code
+
+
+def agent_and_start(args, home: Path, gpu: Sequence[str], code: int) -> int:
+    """The rest of the one line (``--agent CODE``): the console's agent kept here (as ``./hbp agent join``),
+    then, unless ``--no-build`` or a step before failed, the models its hosts serve fetched where missing and
+    ``./hbp up``, which starts the hosts and the agent, so the machine shows in the console. Returns the
+    exit status of what it ran (0 when it ran nothing)."""
+    try:
+        settings = console_module("agent").join(home, args.agent)
+    except ValueError as error:
+        raise SystemExit(f"the agent's code: {error}") from None
+    print(f"\nIts agent: this machine is {settings['name']} to the main machine at "
+          f"{settings['address']}:{settings['port']}.")
+    if args.no_build or code:
+        print("Then ./hbp up here starts it" + (" (after ./hbp fetch --missing)" if gpu else "") + ".")
+        return 0
+    if not (home / "hbp.json").exists():
+        print("Nothing here runs in containers yet: ./hbp up starts its agent once a role is set up here.")
+        return 0
+    dry = ["--dry-run"] if getattr(args, "dry_run", False) else []
+    done = main(["fetch", "--missing", *dry]) if gpu else 0
+    if done:
+        print("Not started: a model its hosts serve could not be fetched (above). Run the line again once this "
+              "machine reaches the internet.")
+        return done
+    return main(["up", *dry])
 
 
 # ------------------------------------------------------------------ machines: what each gives
@@ -5067,6 +5103,8 @@ def cmd_fetch(args) -> int:
     ca = ["-v", f"{Path(args.ca_file).resolve()}:/hbp-ca.pem:ro", "-e", "SSL_CERT_FILE=/hbp-ca.pem",
           "-e", "REQUESTS_CA_BUNDLE=/hbp-ca.pem", "-e", "PIP_CERT=/hbp-ca.pem"] if args.ca_file else []
     base = [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *ca]
+    if getattr(args, "missing", False):
+        return fetch_missing(cfg, roles, docker, base)
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5080,17 +5118,7 @@ def cmd_fetch(args) -> int:
                                 "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", *corpora],
                                check=False).returncode
     if "gpu" in roles:
-        hosts = gpu_hosts(cfg)
-        preset = cfg["gpu"].get("preset") or machines().PRESET_FOR_CARD.get(gpu_card(cfg), "")
-        words = ["--role", "gpu-pc"] if set(hosts) >= {"features", "teacher", "asr"} else \
-            [word for host in hosts for word in ("--role", host)]
-        if "spark" in roles and (cfg["spark"].get("preset") or ""):
-            preset = cfg["spark"]["preset"]
-        if preset:
-            words += ["--preset", preset]
-        if "asr" in hosts and machines().GPU_PCS[gpu_card(cfg)].get("asr"):
-            words += ["--asr", machines().GPU_PCS[gpu_card(cfg)]["asr"]]
-        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *words],
+        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles)],
                            check=False).returncode
     if "world" in roles and cfg["world"].get("kind") != "reference":
         # Nothing is downloaded for the world: the house is drawn as the project draws it. The
@@ -5124,6 +5152,40 @@ def cmd_fetch(args) -> int:
         if ok is not None:
             print(f"\nIts nights' books: {words}" if ok else f"\nWARNING: {words}")
     print("Fetched." if code == 0 else "Something was not fetched: its reason is above.")
+    return code
+
+
+def gpu_fetch_words(cfg: dict, roles: Sequence[str]) -> List[str]:
+    """``scripts/fetch_models.py``'s words for a GPU PC: the roles of the hosts it runs (``gpu-pc`` for all
+    three), the preset they serve (the Spark's where it is one too) and its card's speech recogniser."""
+    hosts = gpu_hosts(cfg)
+    preset = cfg["gpu"].get("preset") or machines().PRESET_FOR_CARD.get(gpu_card(cfg), "")
+    words = ["--role", "gpu-pc"] if set(hosts) >= {"features", "teacher", "asr"} else \
+        [word for host in hosts for word in ("--role", host)]
+    if "spark" in roles and (cfg["spark"].get("preset") or ""):
+        preset = cfg["spark"]["preset"]
+    if preset:
+        words += ["--preset", preset]
+    if "asr" in hosts and machines().GPU_PCS[gpu_card(cfg)].get("asr"):
+        words += ["--asr", machines().GPU_PCS[gpu_card(cfg)]["asr"]]
+    return words
+
+
+def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str]) -> int:
+    """``./hbp fetch --missing``: only the models this machine serves that are not here yet, and nothing
+    else (no books, no assets, no images): what a machine's agent runs before it starts a part the
+    console placed on it. With everything here it reaches no network. Returns nonzero when a model
+    could not be fetched."""
+    code = 0
+    if "spark" in roles:
+        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
+                            "--preset", cfg["spark"].get("preset") or "spark-donor", "--missing"],
+                           check=False).returncode
+    if "gpu" in roles:
+        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles),
+                            "--missing"], check=False).returncode
+    print("Its models are here." if code == 0 else "A model it serves could not be fetched: its reason is above "
+          "(this machine needs the internet once for it).")
     return code
 
 
@@ -8098,6 +8160,8 @@ def parser() -> argparse.ArgumentParser:
                                                           "(fetch_corpora.py --all)")
     f.add_argument("--no-corpora", action="store_true", help="spark: not even the books (its nights then cannot "
                                                              "consolidate: put a text corpus in its corpora/ yourself)")
+    f.add_argument("--missing", action="store_true", help="only the models it serves that are not here yet, nothing "
+                                                           "else (no network when none is missing)")
     f.add_argument("--ca-file", default=None)
     f.set_defaults(func=cmd_fetch)
 
@@ -8235,6 +8299,8 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                                            "machine (what it has, the roles it can run, you confirm)"))
     ad.add_argument("name", nargs="?", default="", help="on the Spark: the new machine's name")
     ad.add_argument("--join", default="", help="on the new machine: the code ./hbp add NAME printed")
+    ad.add_argument("--agent", default="", help="on the new machine: its agent's code from the same line; with it the "
+                                                "line also fetches what it serves and starts (./hbp up)")
     ad.add_argument("--roles", default="", help=f"comma-separated, instead of being asked ({', '.join(MACHINE_ROLES)})")
     ad.add_argument("--detect", action="store_true", help="only show what this machine has and could run")
     ad.add_argument("--address", default="", help="on the Spark: its address as the new machine reaches it")

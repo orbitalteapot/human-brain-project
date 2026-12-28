@@ -302,7 +302,9 @@ def test_the_sections_json_has_the_shapes_the_page_draws(served):
     port, _, _, _ = served
     info = _ask(port, "GET", "/api/info")[1]
     assert info["demo"] is True and info["budget"] == V.BUDGET and {a["name"] for a in info["actions"]} == set(A.ACTIONS)
-    assert info["bootstrap"][-2].startswith("./hbp add --join") and info["bootstrap"][-1].startswith("./hbp agent join")
+    # One line on the new machine, the console's own (it joins, sets up, fetches and starts): not two.
+    assert info["bootstrap"][-1] == "./hbp add --join CODE --agent AGENTCODE --yes"
+    assert not any(line.startswith("./hbp agent join") for line in info["bootstrap"])
     machines = _ask(port, "GET", "/api/machines")[1]
     xeon = next(m for m in machines["machines"] if m["name"] == "xeon")
     assert xeon["here"] and xeon["ram_gb"] == 128.0 and [c["name"] for c in xeon["cards"]] == ["GeForce GTX 1080",
@@ -602,3 +604,24 @@ def test_the_pages_script_is_valid():
         pytest.skip("no node to check the script's syntax")
     done = subprocess.run(["node", "--check", str(STATIC / "console.js")], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
+
+
+def test_pairing_from_the_page_shows_one_line_and_the_machine_then_joins(monkeypatch):
+    """Adding a machine works from the console alone, but for one line on the new machine: Pair it prints
+    that line (the join code, the agent's code, --yes), and once it has run there the machine is listed with
+    its agent connected, so its parts are moved onto it from the page (the demonstration joins by itself)."""
+    backend = DemoBackend("owner", pace=0.0)
+    said = []
+    assert backend.run(A.command("add_machine", {"name": "gamer-a"})[2], said.append) == 0
+    joins = [line.strip() for line in said if line.strip().startswith("./hbp add --join")]
+    assert len(joins) == 1 and " --agent hbpagent1." in joins[0] and joins[0].endswith(" --yes")
+    assert not any("./hbp agent join" in line for line in said)
+    assert "gamer-a" not in {m["name"] for m in views.machines_view(backend.status())["machines"]}
+    monkeypatch.setattr(time, "time", lambda real=time.time: real() + 60)
+    joined = next(m for m in views.machines_view(backend.status())["machines"] if m["name"] == "gamer-a")
+    assert joined["agent"]["connected"] and joined["cards"][0]["name"] == "GeForce RTX 4070"
+    # The page follows it: the Pair dialog's line, a Copy that works on plain http, the wait for its agent.
+    page = (STATIC / "console.js").read_text()
+    assert 'now.action === "add_machine" && now.ok) joinDialog(now)' in page
+    assert "function joinDialog(job)" in page and 'document.execCommand("copy")' in page
+    assert 'm.agent.connected' in page.split("function joinDialog(job)")[1].split("function copyText")[0]

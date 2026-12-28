@@ -14,7 +14,8 @@ holds one connection to the main machine's manager and does only two things it i
   needs none), and refuses the whole assignment, saying why, if any part cannot run here, or if
   it would bring a part that keeps what the life lived (the life, the world: those come only by a
   move, with their data). Otherwise it writes the plan's copy and this machine's card overlay,
-  sets the GPU hosts it runs (``gpu.hosts``) and applies it with ``./hbp up``, and answers what it
+  sets the GPU hosts it runs (``gpu.hosts``), fetches the models they serve where any is missing
+  (``./hbp fetch --missing``) and applies it with ``./hbp up``, and answers what it
   did. Every assignment it applies or refuses is logged here (``agent/applied.jsonl``) and, by the
   manager, in the research record as the owner's.
 * ``move``: one step of a move of a part with its data to this machine (``move.py``: check,
@@ -226,12 +227,22 @@ class Here:
 
     def up(self) -> Tuple[int, List[str]]:
         """``./hbp up`` here; its exit status and its last lines."""
+        return self._hbp(["up"], 3600)
+
+    def fetch(self) -> Tuple[int, List[str]]:
+        """``./hbp fetch --missing`` here: the models its hosts serve that are not here yet (no network when
+        none is missing); its exit status and its last lines."""
+        return self._hbp(["fetch", "--missing"], 4 * 3600)
+
+    def _hbp(self, words: List[str], timeout: float) -> Tuple[int, List[str]]:
+        """One fixed ``./hbp`` command here, as the owner, with this machine's settings; its exit status and
+        its last lines (124 when it took longer than ``timeout`` seconds)."""
         try:
-            done = subprocess.run([self.python, str(self.hbp), "up"], stdin=subprocess.DEVNULL, capture_output=True,
-                                  text=True, cwd=str(self.hbp.parent), timeout=3600,
+            done = subprocess.run([self.python, str(self.hbp), *words], stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, cwd=str(self.hbp.parent), timeout=timeout,
                                   env=dict(os.environ, HBP_HOME=str(self.home)))
         except subprocess.TimeoutExpired:
-            return 124, ["./hbp up took more than an hour"]
+            return 124, [f"./hbp {' '.join(words)} took more than {timeout / 3600:.0f} h"]
         return done.returncode, (done.stdout + done.stderr).strip().splitlines()[-20:]
 
 
@@ -246,7 +257,9 @@ def log_line(home: Path, entry: Dict[str, object]) -> None:
 
 def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[str, object], here: Here) -> Dict[str, object]:
     """An assignment, checked (``check``) and only then applied whole: the plan's copy and the card
-    overlay, the GPU hosts, ``./hbp up``. ``{"ok", "problems", "changed", "code", "lines"}``; logged."""
+    overlay, the GPU hosts, the models they serve where any is missing (``./hbp fetch --missing``: a part
+    placed from the console never starts without its model), ``./hbp up``.
+    ``{"ok", "problems", "changed", "code", "lines"}``; logged."""
     problems = check(assignment, machine, here.roles())
     if problems or P.check(plan):
         out = {"ok": False, "problems": problems or P.check(plan), "changed": [], "code": None, "lines": []}
@@ -256,6 +269,14 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
     here.keep_plan(plan, str(machine["name"]))
     if "gpu" in here.roles() and here.set_hosts(hosts_of(assignment)):
         changed.append(f"gpu.hosts: {hosts_of(assignment) or 'the plan'}")
+    if "gpu" in here.roles() and not hosts_of(assignment):
+        code, lines = here.fetch()
+        if code:
+            out = {"ok": False, "problems": [f"the models its parts serve could not be fetched (./hbp fetch --missing "
+                                             f"ended with {code}): this machine needs the internet once for them"],
+                   "changed": changed, "code": code, "lines": lines}
+            log_line(here.home, {"step": "not fetched", "assignment": assignment, "code": code})
+            return out
     code, lines = here.up()
     out = {"ok": code == 0, "problems": [] if code == 0 else [f"./hbp up ended with {code}"], "changed": changed,
            "code": code, "lines": lines}

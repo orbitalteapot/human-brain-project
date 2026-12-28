@@ -146,3 +146,28 @@ def test_the_pipeline_fetches_its_models_once_at_the_start():
     assert [str(part) for part in local.model_command()][-1] == "Qwen/Qwen3.5-2B"
     plain = runner.Pipeline(runner.build_parser().parse_args([]))
     assert plain.model_command() is None
+
+
+def test_missing_fetches_only_what_is_not_here_and_a_full_machine_needs_no_network(monkeypatch, tmp_path, capsys):
+    """``fetch_models.py --missing`` (what a machine's agent runs before it starts a part placed from the
+    console): a model already here whole is only named, the others fetched; with everything here nothing is
+    asked of the network. Without ``--missing`` every model is fetched, as before."""
+    fetch = _fetch_models()
+    here = {"maker/one"}
+    got = []
+    monkeypatch.setattr(fetch, "present", lambda name, what: name in here)
+    monkeypatch.setattr(fetch, "check", lambda name, what: "loads")
+    monkeypatch.setattr(hub, "fetch", lambda name, patterns=None, revision=None: got.append(name) or str(tmp_path))
+    wanted = [("maker/one", fetch.WHOLE, "a sense"), ("maker/two", fetch.WHOLE, "the teacher")]
+    assert fetch.fetch_all(wanted, missing=True) == 0 and got == ["maker/two"]
+    assert "maker/one (whole): already here" in capsys.readouterr().out
+    here.add("maker/two")
+    got.clear()
+    assert fetch.fetch_all(wanted, missing=True) == 0 and got == []
+    assert "nothing fetched" in capsys.readouterr().out
+    assert fetch.fetch_all(wanted) == 0 and got == ["maker/one", "maker/two"]
+
+
+def test_a_model_not_in_the_cache_is_missing_without_a_connection(no_network):
+    fetch = _fetch_models()
+    assert fetch.present(ABSENT, fetch.WHOLE) is False and fetch.present(ABSENT, fetch.TOKENIZER) is False

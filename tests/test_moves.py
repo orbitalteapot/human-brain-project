@@ -39,11 +39,12 @@ def _machines():
 
 
 class Here(AG.Here):
-    """This machine, but ./hbp up only counted."""
+    """This machine, but ./hbp up and ./hbp fetch --missing only counted (``fetched``: its exit status)."""
 
-    def __init__(self, home: Path, roles):
+    def __init__(self, home: Path, roles, fetched: int = 0):
         super().__init__(home, Path("/nonexistent/hbp"))
-        self._roles, self.ups = list(roles), 0
+        self._roles, self.ups, self.fetches, self.fetched = list(roles), 0, 0, fetched
+        self.order = []
         (home / "hbp.json").write_text(json.dumps({"roles": self._roles, "gpu": {"hosts": "features"}}))
 
     def roles(self):
@@ -51,7 +52,13 @@ class Here(AG.Here):
 
     def up(self):
         self.ups += 1
+        self.order.append("up")
         return 0, ["up"]
+
+    def fetch(self):
+        self.fetches += 1
+        self.order.append("fetch")
+        return self.fetched, ["fetch"]
 
 
 # ------------------------------------------------------------------ the agent
@@ -85,6 +92,28 @@ def test_the_agent_applies_its_part_and_refuses_one_its_cards_cannot_run(tmp_pat
     log = [json.loads(line) for line in (laptop.home / "agent" / "applied.jsonl").read_text().splitlines()]
     assert [entry["step"] for entry in log] == ["applied", "applied", "refused", "refused", "refused", "refused"]
 
+
+
+def test_a_part_placed_from_the_console_starts_only_with_its_models_here(tmp_path):
+    """Placed from the page, a GPU host's part never starts without its model: the agent fetches what is
+    missing (./hbp fetch --missing, no network when nothing is) before ./hbp up, and if that fails it says
+    so and starts nothing. A part that needs no model there (none of its hosts) fetches nothing."""
+    machines, plan = _machines()
+    (tmp_path / "laptop").mkdir()
+    laptop = Here(tmp_path / "laptop", ["gpu"])
+    moved = P.assign(plan, "asr", machines["laptop"], None)
+    out = AG.apply(P.assignment(moved, "laptop"), moved, machines["laptop"], laptop)
+    assert out["ok"] and laptop.order == ["fetch", "up"]
+    (tmp_path / "offline").mkdir()
+    offline = Here(tmp_path / "offline", ["gpu"], fetched=1)
+    out = AG.apply(P.assignment(moved, "laptop"), moved, machines["laptop"], offline)
+    assert not out["ok"] and offline.ups == 0 and "internet once" in out["problems"][0]
+    assert json.loads((offline.home / "agent" / "applied.jsonl").read_text().splitlines()[-1])["step"] == "not fetched"
+    # Its hosts taken away (no GPU host part left here): nothing to fetch, ./hbp up only.
+    (tmp_path / "bare").mkdir()
+    bare = Here(tmp_path / "bare", ["gpu"])
+    out = AG.apply({"machine": "laptop", "roles": {}, "shard": False}, plan, machines["laptop"], bare)
+    assert out["ok"] and bare.order == ["up"]
 
 def test_the_agent_takes_assignments_and_move_steps_and_refuses_anything_else(tmp_path):
     machines, plan = _machines()

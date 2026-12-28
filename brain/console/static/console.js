@@ -235,6 +235,7 @@ function follow(job) {
       if (!now.running) {
         clearInterval(state.timers.job);
         load(state.section, true);
+        if (now.action === "add_machine" && now.ok) joinDialog(now);
       }
     } catch (error) { /* keep the last lines on the screen */ }
   }, 1000);
@@ -639,10 +640,10 @@ function addMachine() {
     const cardPlan = h("select", { "aria-label": "Its card" }, h("option", { value: "", text: "it reads its own card when it joins" }),
                        ...["32gb", "16gb", "12gb", "8gb-pascal"].map((c) => h("option", { value: c, text: c })));
     const boxes = roles.map((r) => h("label", { class: "check" }, h("input", { type: "checkbox", value: r }), r));
-    box.append(h("p", { class: "secondary", text: "The main machine pairs it: a join code is shown once, with the line to run on the new machine. Once it has joined it appears here, and its parts can be moved onto it." }),
+    box.append(h("p", { class: "secondary", text: "The main machine pairs it and shows one line to run on the new machine, once, with a Copy button. When it has joined it appears here, and its parts are moved onto it from this page." }),
                h("label", { text: "Its name on the home network" }), name,
                h("label", { text: "Its card's plan (optional)" }), cardPlan,
-               h("label", { text: "What it may run (optional: it suggests and asks when it joins)" }), h("div", { class: "checks" }, ...boxes),
+               h("label", { text: "What it may run (optional: otherwise it takes what its card can run, never the gateway or a core shard)" }), h("div", { class: "checks" }, ...boxes),
                h("h3", { text: "On the new machine, once" }),
                h("pre", { text: bootstrap() }),
                h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }),
@@ -657,6 +658,59 @@ function addMachine() {
 function bootstrap() {
   // What a new machine runs once, as the manager says it (its repository's address included).
   return ((state.info && state.info.bootstrap) || []).join("\n");
+}
+function joinDialog(job) {
+  // After Pair it: the one line ./hbp add printed, to run on the new machine, and its join followed here
+  // until its agent connects. The line holds the join code, shown once: it is never kept by the page.
+  const lines = job.lines || [];
+  const line = (lines.find((l) => l.trim().startsWith("./hbp add --join")) || "").trim();
+  const name = ((lines.join("\n").match(/Enrolled (\S+?)\./) || [])[1]) || "the new machine";
+  if (!line) return;
+  let timer = null;
+  const close = dialog(`Run this once on ${name}`, (box, done) => {
+    const copy = h("button", { class: "primary", text: "Copy" });
+    copy.addEventListener("click", () => copyText(line, copy));
+    const waiting = h("p", {}, status("warn", `Waiting for ${name} to join…`));
+    const then = h("div");
+    box.append(h("p", { class: "secondary", text: `In ${name}'s copy of this repository, as you. It joins, sets up what its card can run, fetches the models those need, starts, and connects its agent. Nothing else needs typing there.` }),
+               h("pre", { text: line }),
+               h("div", { class: "actions" }, copy),
+               h("details", {}, h("summary", { text: `First time on ${name}: Docker, its driver, this repository` }), h("pre", { text: bootstrap() })),
+               waiting, then,
+               h("div", { class: "actions" }, h("button", { text: "Close", onclick: () => { clearInterval(timer); done(); } })));
+    timer = setInterval(async () => {
+      if (!box.isConnected) { clearInterval(timer); return; }
+      try {
+        const view = await api("/api/machines");
+        const m = (view.machines || []).find((x) => x.name === name);
+        if (!m || !m.agent || !m.agent.connected) return;
+        clearInterval(timer);
+        clear(waiting).append(status("good", `${name} has joined: its agent is connected.`));
+        clear(then).append(h("p", { class: "secondary", text: "Move parts onto it in Machines, or let fit place every part across the machines there are now." }),
+                           h("div", { class: "actions" }, h("button", { class: "primary", text: "Place every part as fit would",
+                             onclick: () => { done(); act("place_auto", {}); } })));
+      } catch (error) { /* keep waiting */ }
+    }, 3000);
+  });
+  return close;
+}
+async function copyText(text, button) {
+  // The clipboard API needs a secure page; the console on the home network is plain http, so a hidden
+  // field is selected and copied the older way, and failing that the owner is asked to copy it.
+  const said = (word) => { button.textContent = word; setTimeout(() => { button.textContent = "Copy"; }, 1800); };
+  try {
+    await navigator.clipboard.writeText(text);
+    said("Copied");
+    return;
+  } catch (error) { /* not a secure page: below */ }
+  const area = h("textarea", { readonly: true, "aria-hidden": "true", style: "position:fixed;opacity:0;left:0;top:0" });
+  area.value = text;
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+  area.remove();
+  said(ok ? "Copied" : "Select it and copy");
 }
 
 // ---------------------------------------------------------------- Scale

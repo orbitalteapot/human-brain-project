@@ -87,6 +87,68 @@ def test_add_on_the_spark_pairs_it_as_the_life(tmp_path, monkeypatch, capsys):
     assert machines["pc32"]["roles"] == ["teacher", "encoders"]
 
 
+
+def test_add_on_the_spark_prints_one_line_that_joins_sets_up_and_starts_it(tmp_path, monkeypatch, capsys):
+    """What the console's Pair it shows: one line for the new machine, holding the brain's join code and
+    its agent's code, taking what it can run without asking (--yes), not two lines to type there."""
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
+         "--no-build", "--cpu", "--owner-uid", "1000")
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "gamer-a", "--roles", "encoders")
+    assert code == 0
+    out = capsys.readouterr().out
+    lines = [row.strip() for row in out.splitlines() if row.strip().startswith("./hbp")]
+    assert len(lines) == 1, lines
+    assert lines[0].startswith("./hbp add --join ") and " --agent hbpagent1." in lines[0]
+    assert lines[0].endswith(" --yes --roles encoders")
+
+
+def test_the_one_line_keeps_its_agent_fetches_what_is_missing_and_starts(tmp_path, monkeypatch, capsys):
+    """On the new machine the one line does everything the console then needs: its roles set up, the
+    console's agent kept, the models its hosts serve fetched where missing, ./hbp up (which starts the
+    agent). With --no-build only the settings are written, the agent's among them."""
+    from brain.console import agent as AG
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("pc32"), "spark.lan:47475")
+    agent = AG.pair(tmp_path / "spark", "pc32", "spark.lan")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(PC32))
+    monkeypatch.setattr(hbp, "owner_problem", lambda cfg: "")      # the suite may run as root; a build is dry here
+    code, ran = _run(tmp_path / "pc", monkeypatch, "--dry-run", "add", "--join", join, "--agent", agent, "--yes")
+    assert code == 0
+    kept = json.loads((tmp_path / "pc" / "hbp" / "agent" / "agent.json").read_text())
+    assert kept["name"] == "pc32" and kept["address"] == "spark.lan"
+    words = [" ".join(c) for c in ran]
+    fetch = [i for i, w in enumerate(words) if "scripts/fetch_models.py" in w]
+    up = [i for i, w in enumerate(words) if " up -d " in w + " "]
+    assert fetch and up and fetch[-1] < up[0]
+    assert words[fetch[-1]].endswith("--missing") and "--role features --role teacher" in words[fetch[-1]]
+    out = capsys.readouterr().out
+    assert "its machine agent would start" in out and "this machine is pc32" in out
+    # Only the settings, the agent's too, with --no-build: nothing fetched, nothing started.
+    code, ran = _run(tmp_path / "pc2", monkeypatch, "--dry-run", "add", "--join", join, "--agent", agent, "--yes",
+                     "--no-build")
+    assert code == 0 and (tmp_path / "pc2" / "hbp" / "agent" / "agent.json").exists()
+    assert not any("--missing" in " ".join(c) for c in ran) and not any(" up -d " in " ".join(c) + " " for c in ran)
+    with pytest.raises(SystemExit, match="the agent's code"):
+        _run(tmp_path / "pc3", monkeypatch, "--dry-run", "add", "--join", join, "--agent", "not-a-code", "--yes",
+             "--no-build")
+
+
+def test_fetch_missing_asks_only_for_the_models_it_serves_and_nothing_else(tmp_path, monkeypatch):
+    """./hbp fetch --missing (what an agent runs before it starts a part): the models of its hosts, only
+    those not here yet, and no books, assets or images, so a machine with everything needs no network."""
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    code, ran = _run(tmp_path, monkeypatch, "fetch", "--missing")
+    assert code == 0
+    said = [" ".join(words) for words in ran]
+    models = [line for line in said if "scripts/fetch_models.py" in line]
+    assert len(models) == 2 and all(line.endswith("--missing") for line in models)
+    assert not any(token in line for line in said for token in ("fetch_corpora.py", "own_assets.py", "world.voices",
+                                                                  " pull "))
+
 def test_add_on_the_machine_sets_up_only_what_was_confirmed(tmp_path, monkeypatch, capsys):
     from brain.distributed.devices import Registry
 

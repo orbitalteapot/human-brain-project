@@ -7,6 +7,7 @@
     python scripts/fetch_models.py Qwen/Qwen3.5-9B   # named models, whole
     python scripts/fetch_models.py --tokenizer Qwen/Qwen3.5-9B   # a tokenizer and config only
     python scripts/fetch_models.py --role gpu-pc --list          # what it would fetch, nothing more
+    python scripts/fetch_models.py --role gpu-pc --missing       # only what is not here yet (no network if none)
 
 The being is kept isolated: once its machines are set up, nothing in the running system
 reaches the internet. Every model is read from the machine's Hugging Face cache with the
@@ -156,6 +157,25 @@ def check(name: str, what: str) -> str:
     return f"{type(config).__name__}"
 
 
+def present(name: str, what: str) -> bool:
+    """Whether ``name`` is already in this machine's cache as ``what`` asks: it loads back with the hub
+    offline and, for a whole model, its weights are there. Anything that fails counts as missing, so
+    ``--missing`` fetches it again (a fetch that was cut off is finished, not trusted)."""
+    from brain import hub
+
+    try:
+        check(name, what)
+        if what == TOKENIZER:
+            return True
+        from huggingface_hub import snapshot_download
+
+        with hub.offline():
+            folder = Path(snapshot_download(name, local_files_only=True))
+        return any(folder.rglob("*.safetensors")) or any(folder.rglob("*.bin"))
+    except Exception:  # noqa: BLE001 - not loadable from the cache is "missing", whatever the reason
+        return False
+
+
 def licence_lines(folder: str) -> str:
     """The licence lines of a fetched model's card (``README.md``), or a word to check its page."""
     card = Path(folder) / "README.md"
@@ -166,11 +186,20 @@ def licence_lines(folder: str) -> str:
     return " / ".join(lines[:3]) if lines else "(no licence line on the card: check its page)"
 
 
-def fetch_all(wanted: Sequence[Tuple[str, str, str]]) -> int:
+def fetch_all(wanted: Sequence[Tuple[str, str, str]], missing: bool = False) -> int:
     """Fetch each model into the cache and load it back with the hub offline, saying where it is and its
-    licence; one failure does not stop the others. Returns 1 when any failed."""
+    licence; one failure does not stop the others. ``missing``: a model already here (``present``) is
+    only named, so a machine with everything needs no network. Returns 1 when any failed."""
     from brain import hub
 
+    if missing:
+        here = [(name, what) for name, what, _ in wanted if present(name, what)]
+        for name, what in here:
+            print(f"{name} ({'tokenizer and config' if what == TOKENIZER else 'whole'}): already here")
+        wanted = [row for row in wanted if (row[0], row[1]) not in here]
+        if not wanted:
+            print("Everything it serves is already here: nothing fetched.")
+            return 0
     failed = 0
     for name, what, why in wanted:
         print(f"{name} ({'tokenizer and config' if what == TOKENIZER else 'whole'}): {why}")
@@ -205,6 +234,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--tokenizer", action="append", default=[], metavar="NAME",
                         help="fetch only this model's tokenizer and config")
     parser.add_argument("--list", action="store_true", help="say what would be fetched, and stop")
+    parser.add_argument("--missing", action="store_true",
+                        help="fetch only what is not already here whole (no network when nothing is missing)")
     args = parser.parse_args(argv)
 
     wanted = plan(args.role, args.preset, args.teacher, args.asr) if args.role else []
@@ -226,7 +257,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for name, what, why in wanted:
             print(f"{name:40s} {what:9s} {why}")
         return 0
-    return fetch_all(wanted)
+    return fetch_all(wanted, missing=args.missing)
 
 
 if __name__ == "__main__":

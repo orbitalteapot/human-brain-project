@@ -1161,7 +1161,9 @@ it is never in an assignment's path and can neither send one, read one, nor stan
 side. The door passes the link's port (47477) from the home network to the manager's loopback
 (47478), Docker's networks denied first. An agent takes two kinds of frame and nothing else: an
 assignment, which it checks against its own cards (`placement.refusal`, `brain/machines.py`'s
-rules) and applies whole with `./hbp up` or refuses whole, and a move's step, each a fixed
+rules) and applies whole with `./hbp up` or refuses whole (before `./hbp up`, when it gives the
+machine a GPU host, `./hbp fetch --missing`: the models those hosts serve, only where missing,
+from their makers as `./hbp fetch` takes them; nothing in the frame names what is fetched), and a move's step, each a fixed
 operation on its own volumes; it never runs a command or loads code it is sent, and any other
 frame closes the link. A part that keeps what the life lived (the life, the world) never arrives
 by an assignment, only by a move.

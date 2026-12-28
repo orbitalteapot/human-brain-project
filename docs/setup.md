@@ -352,10 +352,18 @@ cards (a teacher never on a card older than Turing, a gateway never on a card), 
 and applied here with `./hbp up`, each GPU container on its card. The brain (the life itself) and the
 world keep what they lived: they move to another machine with their data, never by a stop and a start.
 
-**Other machines, and moving parts between them.** `./hbp add NAME` on the main machine prints two
-lines for the new one: `./hbp add --join CODE` (what it runs) and `./hbp agent join CODE` (its
-machine agent, which `./hbp up` there keeps running as you, and through which the console moves
-parts onto it: [security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)).
+**Other machines, and moving parts between them.** In the console, Machines, *Add a machine*: its
+name, and optionally its card and what it may run; *Pair it* runs `./hbp add NAME` and shows one line
+for the new machine, with a Copy button, and then waits for it. That line,
+`./hbp add --join CODE --agent AGENTCODE --yes`, is all that is typed there (after Docker, its
+driver and this repository, once: the dialog lists them): it joins, sets up the roles its card can
+run (the ones named, else its suggestions, never the gateway or a core shard unless named), keeps
+its machine agent (which `./hbp up` there keeps running as you, and through which the console moves
+parts onto it: [security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)),
+fetches the models those roles serve and starts. When its agent connects the console says so and
+offers to place every part as `./hbp fit` would; from then on everything about that machine is done
+from the page. A machine cannot be added from the page alone: nothing joins a house its owner did
+not run that line on.
 A part that keeps nothing of the life (the senses, the speech recogniser, the teacher, the
 household's models, the web gateway) moves by the plan: each machine's agent stops or starts its
 part. The brain (the life) and the world move with everything they keep, `./hbp move brain laptop:0` or
@@ -662,20 +670,23 @@ left. Moving the house is `locale.json`.
 
 ## Adding a machine
 
-One command for any machine you add later — a GPU PC, a CPU PC, a second Spark:
+One command for any machine you add later — a GPU PC, a CPU PC, a second Spark — from the
+console's *Add a machine* (above) or here:
 
 ```bash
-./hbp add pc32                    # on the Spark: enrols it and prints the line to run on it
-./hbp add --join brain1.…         # on pc32, in its clone of this repository
+./hbp add pc32                    # on the Spark: enrols it and prints the one line to run on it
+./hbp add --join brain1.… --agent hbpagent1.… --yes   # on pc32, in its clone of this repository
 ```
 
 On the new machine `./hbp add --join` reads what it has (cores, memory, NVIDIA GPUs),
 suggests what it can run — the senses' encoders, the teacher, an aux brain, its computer's
-internet gateway, a core shard — says why, and asks you about each; it sets up the ones you
-confirm (`./hbp setup gpu` for the encoders, the teacher and a core shard, for its own card;
-the gateway's own role) and prints the exact command for an aux brain. `--roles encoders,teacher` instead
-of being asked; `--yes` takes the suggestions but never the gateway or a core shard unless
-named; `--detect` only shows. Then `./hbp up` there, and on the Spark `./hbp status` lists
+internet gateway, a core shard — says why, and sets up the ones you confirm (`./hbp setup gpu`
+for the encoders, the teacher and a core shard, for its own card; the gateway's own role) and
+prints the exact command for an aux brain. `--yes` takes the suggestions but never the gateway
+or a core shard unless named; `--roles encoders,teacher` names them; without either it asks you
+about each; `--detect` only shows. With `--agent` (the line `./hbp add` prints) it also keeps the
+console's agent, fetches the models its hosts serve where missing (`./hbp fetch --missing`) and
+runs `./hbp up`, so it shows in the console; `--no-build` only writes the settings. On the Spark `./hbp status` lists
 every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
 brains, its measured link). `./hbp fit` then says which brain the machines hold with it, where each
 part runs and how its nights train (`./hbp fit --with gpu:32gb` asks it before you buy one).

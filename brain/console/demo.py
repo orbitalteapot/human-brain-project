@@ -325,12 +325,23 @@ class DemoBackend(Backend):
             self.data["night"] = {"night": {}}
         else:
             self.data["status"]["life"] = {"newborn": False, "growing": ""}
+        #: Machines paired here, and when each joins (its owner running the one line there, in the story).
+        self.joining: Dict[str, float] = {}
 
     def status(self) -> Dict[str, object]:
-        """The set's status, its loads moving a little, as a living machine's do."""
+        """The set's status, its loads moving a little, as a living machine's do; a machine paired here joins
+        a few seconds later, as a gaming PC (an RTX 4070, 12 GB) with its agent connected."""
         status = copy.deepcopy(self.data["status"])
         wobble = (time.time() % 60) / 600
         status["this"]["load"]["cpu"] = round(status["this"]["load"]["cpu"] + wobble, 3)
+        for name, at in self.joining.items():
+            if time.time() >= at and name not in {m["name"] for m in status["fit_machines"]}:
+                status["fit_machines"].append(_machine(name, "gpu", 32, [_card("GeForce RTX 4070", 12, "8.9")],
+                                                       reported=time.time(), roles=["encoders"],
+                                                       cpu={"model": "AMD Ryzen 7", "cores": 8, "ghz": 4.2,
+                                                            "flops_per_cycle": 32}))
+                status["reports"].append({"name": name, "connected": True, "t": time.time(),
+                                          "load": {"cpu": 0.04, "cards": []}, "applied": {}})
         return status
 
     def fit(self, adds: Sequence[str] = (), removes: Sequence[str] = ()) -> Dict[str, object]:
@@ -404,12 +415,15 @@ class DemoBackend(Backend):
                 line(text)
         elif words[:1] == ["add"]:
             time.sleep(self.pace)
-            line(f"Enrolled {words[1]}. On it, as its owner, in its copy of this repository, run:")
+            roles = words[words.index("--roles") + 1].split(",") if "--roles" in words else []
+            line(f"Enrolled {words[1]}. On it, as its owner, in its copy of this repository, run this one line:")
             line("")
-            line("  ./hbp add --join hbpj1.DEMO-NOT-A-REAL-CODE-7f3a9c")
-            line("  ./hbp agent join hbpagent1.DEMO-NOT-A-REAL-KEY.0c1d")
+            line("  ./hbp add --join brain1.DEMO-NOT-A-REAL-CODE-7f3a9c --agent hbpagent1.DEMO-NOT-A-REAL-KEY.0c1d "
+                 "--yes" + (f" --roles {','.join(roles)}" if roles else ""))
             line("")
-            line("It reads what it has (GPU, memory, cores), suggests what it can run, and asks you.")
+            line("It reads what it has, sets up what it can run, fetches the models those need, starts, and connects "
+                 "its agent. (In this demonstration it joins by itself in a few seconds.)")
+            self.joining[words[1]] = time.time() + 8.0
         else:
             for _ in range(3):
                 time.sleep(self.pace)
