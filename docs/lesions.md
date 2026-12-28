@@ -384,6 +384,43 @@ Three choices in this table need a reason:
   seeds 0 and 1, 900 rounds, `--no-measures`, and seed 2 if the machine allows; each seed against
   the merged code's matrix on the same seed; committed before any brain of that code was trained
   for the record, and reported whatever it shows.
+- **Round eight is judged by a rule written before it was trained for the record.** Round seven,
+  continued (525897d) counted `feel` and `selfreport` on all three seeds and `salience` on none, and
+  lost `read` on one seed where round seven had lost `see` on one. Round eight (a42f9f0) changes the
+  wiring and training, not a probe: the amygdala's lateral nucleus takes in the felt body from the
+  insula and the people in view (their faces, voices and the temporoparietal junction's reading of
+  them); salience's label is about the moment (something new, its pain, the most upset person's
+  distress, the hurt the moment brought), not the step's learning progress; the streams the
+  workspace's readout keeps are weighed against each other; and its own voice is told by what it
+  did, not by a label (the voice token's `own` flag and the "me:" of its heard text are gone, the
+  efference copy carries what it said and when, and the cerebellum's forward model of its voice is
+  taken from what it hears), with who is speaking reaching borrowed hearing. The rule below was
+  committed before any brain of that code was trained for the record, and is reported whatever it
+  shows.
+  - *The runs.* The round's code, 900 rounds, `scripts/lesion_study.py --seed N --rounds 900
+    --no-measures`, seeds 0, 1 and 2, each its own full matrix; and the study's 300-round brain with
+    the experiment's measures (seed 0). The 300-round pilots that came before are not the record.
+  - *Success, on all three seeds, each in its own matrix:* `salience` above chance and the amygdala's
+    own job; `feel` above chance and the insula's own job; `selfreport` above chance and the default
+    mode's own job, with silencing the insula and silencing Broca's area each a counted deficit on it
+    (q < 0.05, deficit at least 0.25); and each of `see` (visual cortex), `hear` (auditory cortex),
+    `read` (language cortex), `choose` (basal ganglia), `act` (motor cortex), `drive` (hypothalamus),
+    `learning` and `learning_stability` (VTA), `agency` (parietal cortex) and `empathy`
+    (temporoparietal junction) above chance and its part's own job.
+  - *Nothing given up without a diagnosis:* every other job counted on a seed by round seven,
+    continued (its three 900-round matrices) and not counted on that seed here is named, and why
+    it was lost is written down.
+  - *Its own voice* (the experiment's measure, `brain/eval/own_voice.py`, on the study's 300-round
+    brain): above chance, and the double (another speaking in its voice) told apart, carried by the
+    efference copy: its auditory or self pathway above chance with the true copy and not with the
+    copy shuffled. Before: the committed study (the merged code, `img/lesions.json`): 1.00, carried
+    by the sound; the double 0.54, at chance, carried by nothing.
+  - *Not a probe change, but said here because it bears on one:* `selfother` asks whether its own
+    words are told from the same words said by the person, and the moments it builds came to it
+    marked "me:" and with the voice token's `own` flag; neither is perceived now. Its items are as
+    they were.
+  - *Reported either way:* each clause on each seed, every probe's intact score and every part's
+    own jobs beside round seven, continued's.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
