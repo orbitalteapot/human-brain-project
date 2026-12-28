@@ -52,10 +52,11 @@ import math
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence
 
-import torch
-import torch.nn as nn
+if TYPE_CHECKING:                       # torch only where it measures: ./hbp reads the record without it
+    import torch
+    import torch.nn as nn
 
 #: Each objective a training step reports, and the region whose own job it is.
 OBJECTIVES: Dict[str, str] = {
@@ -231,6 +232,8 @@ def ledger_of(trainer, checkpoint=None) -> Ledger:
 def effective_rank(rows: torch.Tensor) -> float:
     """The effective rank of ``rows`` ``[N, width]``, centred: the exponential of the entropy of
     their normalised singular values (between 1 and ``min(N, width)``)."""
+    import torch
+
     x = rows.detach().float()
     x = x - x.mean(dim=0, keepdim=True)
     values = torch.linalg.svdvals(x)
@@ -262,7 +265,9 @@ class Measured:
     terms: Dict[str, float] = field(default_factory=dict)
 
 
-def _flat(value) -> Optional[torch.Tensor]:
+def _flat(value) -> Optional["torch.Tensor"]:
+    import torch
+
     if isinstance(value, (tuple, list)):
         value = value[0] if value else None
     if isinstance(value, dict):
@@ -293,12 +298,21 @@ def _watched(model: nn.Module) -> Dict[str, nn.Module]:
     return out
 
 
-@torch.no_grad()
-def measure(trainer, windows: Sequence[torch.Tensor], gate: float, batch_size: int = 4,
+def measure(trainer, windows: Sequence["torch.Tensor"], gate: float, batch_size: int = 4,
             max_rows: int = MAX_ROWS) -> Measured:
     """One pass over ``windows`` read as moments (``connectome_training.moments``, eval mode, no
     gradients, nothing of its life changed), with every part's output collected: its saturation,
     the rows each site carried a step, which regions the pass reached, and the moments' terms."""
+    import torch
+
+    with torch.no_grad():
+        return _measure(trainer, windows, gate, batch_size, max_rows)
+
+
+def _measure(trainer, windows, gate: float, batch_size: int, max_rows: int) -> Measured:
+    """``measure``'s pass, under no gradients."""
+    import torch
+
     from ..connectome_training import _quiet, moments
 
     model = trainer.model
@@ -466,7 +480,7 @@ def describe(found: Sequence[Need], limit: int = 4) -> str:
     shown = [n for n in found if n.score > 0][:limit]
     if not shown:
         return "need: nothing measured needs to grow"
-    return "need: " + "; ".join(f"{WORDS.get(n.part, n.part)} {n.score:.2f} ({n.asks})" for n in shown)
+    return "need: " + "; ".join(f"{WORDS.get(n.part, 'its ' + n.part)} {n.score:.2f} ({n.asks})" for n in shown)
 
 
 # ------------------------------------------------------------------ when everything is full
@@ -537,7 +551,7 @@ def full_lines(entry: Optional[Dict[str, object]]) -> List[str]:
     """The record of being full, in lines for ``./hbp fit``, ``./hbp grow --status`` and the console."""
     if not entry:
         return []
-    wanted = ", ".join(f"{WORDS.get(w.get('part', ''), w.get('part', ''))} ({w.get('asks')})"
+    wanted = ", ".join(f"{WORDS.get(w.get('part', ''), 'its ' + str(w.get('part', '')))} ({w.get('asks')})"
                        for w in entry.get("wanted") or [])
     return [f"full: the last night could not grow {wanted or 'anything'} ({entry.get('why', '')})",
             f"next: {entry.get('next', '')}"]

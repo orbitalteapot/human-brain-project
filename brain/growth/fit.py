@@ -2012,6 +2012,14 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     grown = _grown(row, filling) if row["night"]["mode"] in ("whole", "across") else None
     out["grow"] = grown
     out["asked"] = owner.status(path)
+    # What its nights said when nothing they needed fitted, and what would let it grow (need.py).
+    from . import need, regions
+
+    out["full"] = need.read_full(path)
+    out["grown_regions"] = regions.describe(cfg)
+    if grown is None:
+        budget = row["_budget"]
+        out["next"] = need.next_step(budget, float(getattr(budget, "layer_cost", 0.0) or 0.0))
     return out
 
 
@@ -2661,7 +2669,14 @@ def brain_lines(brain: Optional[Dict[str, object]]) -> List[str]:
         out.append(f"  room to grow: to {grow['words']}, in {grow['steps']} steps (./hbp grow --plan shows it; "
                    f"./hbp grow asks for it)")
     else:
-        out.append("  room to grow: none (it is the largest these machines allow)")
+        out.append("  room to grow: none on these machines (no size caps it: their room does)")
+    if not grow and brain.get("next"):
+        out.append(f"  next: {brain['next']}; it resumes by itself when they are added")
+    for line in brain.get("grown_regions") or []:
+        out.append(f"  grown at night where it was needed: {line}")
+    from .need import full_lines
+
+    out.extend(f"  {line}" for line in full_lines(brain.get("full")))
     out.append(f"  the growth you asked for: {brain.get('asked') or 'none'}")
     out.append("  It is never cut down to fit: what it learned stays, and its nights train what fits.")
     return out

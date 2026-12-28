@@ -459,9 +459,10 @@ def test_a_new_card_beside_old_ones_is_the_brains_and_the_old_cards_take_the_res
 
 
 def test_a_one_card_pc_still_shares_its_card_as_before():
+    """Its parts share the brain's card, as before; the card is named now (the card way fills ``cards``)."""
     pc = fit.parse_spec("pc=gpu:32gb:8.9")
     placed = fit.place([pc]).as_dict()
-    assert not placed["cards"].get("pc") and {"world", "senses"} <= set(placed["on_core"])
+    assert placed["cards"]["pc"] == {"0": ["brain"]} and {"world", "senses"} <= set(placed["on_core"])
 
 
 # ------------------------------------------------------------------ the senses, both ways, several cards
@@ -654,3 +655,20 @@ def test_the_card_way_places_every_part_card_by_card_across_the_machines():
     # Never a compute-only card for the world.
     rented = fit.place([fit.parse_spec("pc=cpu:64gb+5090+p40")])
     assert rented.cards["pc"].get("1", []) != ["world"] and "world" not in rented.cards["pc"].get("1", [])
+
+
+def test_a_living_brain_that_is_full_is_told_what_would_let_it_grow():
+    """No size caps it: when nothing more fits these machines fit says so, what would let it grow, what
+    its nights grew where they were needed, and what the last night said when it was full."""
+    brain = {"checkpoint": "life.pt", "trainable_b": 8.17, "layers": 16, "hidden": 9216, "language_words": "yes",
+             "lives": True, "day_gb": 41.0, "device_gb": 80.0,
+             "night": {"mode": "whole", "words": "trains the whole brain", "reason": "it fits"}, "grow": None,
+             "next": "about 3 GB more for its training state: add a card of 3 GB or more beside H100",
+             "grown_regions": ["cerebellum.passive_world_model: 96 to 128 units"],
+             "full": {"wanted": [{"part": "cerebellum", "asks": "deepen"}], "why": "it does not fit",
+                      "next": "about 3 GB more"}}
+    lines = fit.brain_lines(brain)
+    assert any("room to grow: none on these machines (no size caps it" in line for line in lines)
+    assert any(line.strip().startswith("next: about 3 GB") and "resumes by itself" in line for line in lines)
+    assert any("grown at night where it was needed: cerebellum" in line for line in lines)
+    assert any("full: the last night could not grow its cerebellum (deepen)" in line for line in lines)
