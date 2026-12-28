@@ -687,6 +687,7 @@ def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_pa
     ``learn: false`` session does not carry into its next day."""
     import datetime as dt
 
+    from brain.agency.night import house_clock
     from brain.research.record import ResearchRecord
 
     from world.locale import load_locale
@@ -702,6 +703,9 @@ def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_pa
         with ResearchRecord(root, clock=lambda ago=ago: now - ago, provenance_of={}) as record:
             began[title] = record.begin(title, learn=learn)
     living = _living(tmp_path, monkeypatch, window=window, research_max_session_hours=0.5)
+    # Its night keeps the house's clock too, by which the window has passed: the suite's own
+    # (midday, conftest) is inside it when the suite runs between 13:00 and 14:00 there.
+    living.night.clock = house_clock
     assert living._learning is True                                    # neither learn:false one is left
     assert set(living.research.record.open_sessions) == {began["fresh"]}
     living.args.research_max_session_hours = 0.05                      # 3 minutes: fresh is too long now
