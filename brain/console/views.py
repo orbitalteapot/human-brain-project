@@ -7,8 +7,11 @@
   RAM and CPU, its load, its health and its last report; an absent one with when it last
   reported) and every part as a block on the machine and card that runs it, from ``./hbp status
   --json`` (``status``) and the placement plan.
-* ``data_view``: the last good backup and the restore points, the disk and the days left, the
-  trip.
+* ``data_view``: the last good backup and the restore points, where backups go (the nightly backup's
+  machine, the folder for full backups), a restore that waits for the life to start, the disk and the
+  days left, the trip.
+* ``main_view``: which machine is the main one, and after a handover (or a restore elsewhere) each
+  other machine as it finds the main one again.
 
 Only the standard library: ``./hbp`` (on the host) and the manager use it.
 """
@@ -194,7 +197,9 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                     "ram_gb": round(float(machine.get("memory") or 0) / GIB, 1), "cpu": cpu,
                     "load": load or {}, "cards": cards, "enrolled_roles": machine.get("roles") or [],
                     "agent": None if machine.get("source") == "here" else
-                    {"connected": bool(report.get("connected")), "applied": report.get("applied") or {}},
+                    {"connected": bool(report.get("connected")), "applied": report.get("applied") or {},
+                     "paired": bool(report.get("paired", bool(report))), "followed": report.get("followed") or {},
+                     "can": list(report.get("can") or [])},
                     "cpu_roles": [r for r, w in roles.items() if w.get("machine") == name and w.get("card") is None],
                     "cpu_parts_gb": _estimates([r for r, w in roles.items() if w.get("machine") == name and (
                         w.get("card") is None or (r == "brain" and w.get("mode") == "offload"))], None, roles,
@@ -226,7 +231,28 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                 machine["by_night"] = night_teacher.words(dict(beside, limit=night.get("limit")))
     return {"machines": out, "blocks": blocks, "unplaced": unplaced, "shards": plan.get("shards") or [],
             "plan": {k: plan.get(k) for k in ("written", "by", "saved", "preset", "pace")}, "here": here,
-            "trip": status.get("trip") or {}, "night_teacher": night}
+            "trip": status.get("trip") or {}, "night_teacher": night, "main": main_view(status, out, now)}
+
+
+def main_view(status: Dict[str, object], machines: List[Dict[str, object]], now: Optional[float] = None) -> Dict[str, object]:
+    """Which machine is the main one (``main.json``) and, since the main role came here (a handover, a restore on
+    a new machine), each other machine with an agent as it finds it again: ``back`` once its agent is connected
+    here (it followed by itself, told or by the announcements), with when it last followed."""
+    now = time.time() if now is None else now
+    known = dict(status.get("main") or {})
+    if not known:
+        return {}
+    since = float(known.get("t") or 0.0)
+    rows = []
+    for machine in machines:
+        agent = machine.get("agent")
+        if machine.get("here") or not agent:
+            continue
+        followed = agent.get("followed") or {}
+        rows.append({"name": machine["name"], "back": bool(agent.get("connected")),
+                     "followed": bool(followed.get("t")) and float(followed.get("t") or 0) >= since - 60,
+                     "when": age_words(now - float(followed["t"])) if followed.get("t") else ""})
+    return dict(known, machines=rows, waiting=[r["name"] for r in rows if not r["back"]])
 
 
 def data_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[str, object]:
@@ -245,6 +271,7 @@ def data_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[st
     away = trip.get("where") == "away"
     return {
         "backup": {"set_up": bool(backup) or bool(status.get("backup_target")), "to": backup.get("to") or status.get("backup_target"),
+                   "folder": status.get("backup_folder") or "", "restored": status.get("restored") or None,
                    "last_good": good, "last_try": tried,
                    "age_hours": round((now - float(good["t"])) / 3600, 1) if good and good.get("t") else None,
                    "failed": bool(tried and not tried.get("ok")), "nights": list(backup.get("nights") or []),

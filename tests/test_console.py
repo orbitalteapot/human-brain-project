@@ -55,10 +55,12 @@ hbp = _load("hbp_console_cli", REPO / "hbp")
 # ------------------------------------------------------------------ the allow-list
 def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
     assert set(A.ACTIONS) == {"place", "move", "place_auto", "fit_apply", "grow", "trip_out", "trip_home",
-                              "backup_now", "changes_approve", "changes_undo", "add_machine", "night_teacher"}
+                              "backup_now", "changes_approve", "changes_undo", "add_machine", "night_teacher",
+                              "main", "remove_machine", "restore", "start", "backup_folder_now", "backup_nightly",
+                              "backup_folder"}
     assert A.command("night_teacher", {"machine": "xeon", "card": 1})[2] == ["place", "night-teacher", "xeon:1", "--yes"]
     assert A.command("night_teacher", {"machine": "off"})[2] == ["place", "night-teacher", "off", "--yes"]
-    for name in ("up", "down", "compose", "as-life", "owner", "restore", "rm -rf /", "", None, 7, ["place"]):
+    for name in ("up", "down", "compose", "as-life", "owner", "rm -rf /", "", None, 7, ["place"]):
         with pytest.raises(A.Refused, match="does not do"):
             A.command(name, {})
     action, args, words = A.command("place", {"role": "senses", "machine": "xeon", "card": 1})
@@ -127,7 +129,7 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
     with pytest.raises(A.Refused, match="expired"):
         waiting.take(late.id, "c-1")
     assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "move", "trip_out", "trip_home", "changes_approve",
-                                                   "changes_undo"}
+                                                   "changes_undo", "main", "remove_machine", "restore"}
     assert waiting.add("move", {"role": "brain", "machine": "laptop", "card": 0}).public()["command"] == \
         "./hbp move brain laptop:0 --yes"
     with pytest.raises(A.Refused):

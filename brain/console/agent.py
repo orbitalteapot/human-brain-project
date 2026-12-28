@@ -19,12 +19,24 @@ holds one connection to the main machine's manager and does only two things it i
   did. Every assignment it applies or refuses is logged here (``agent/applied.jsonl``) and, by the
   manager, in the research record as the owner's.
 * ``move``: one step of a move of a part with its data to this machine (``move.py``: check,
-  receive, land, verify, swap, start, running, discard), each a fixed operation on this machine's
-  own volumes, never anything else.
+  receive, land, verify, swap, start, running, discard), and of a handover of the main role to it
+  (``handover.py``: prepare, settings_receive, settings_verify, settings_apply), each a fixed
+  operation on this machine's own volumes and settings, never anything else.
+* ``main``: the main machine is now another one (a handover): its name, its address on the home
+  network, its agents' port, the handover's id; nothing else. The agent connects there with its own
+  key, and only once that handshake completes does it keep the address and follow it
+  (``rediscover.follow``). Where its link is down it listens for the main machine's announcements
+  (``rediscover.py``), signed under its own key, and does the same.
 
 It runs no command it is sent and loads no code it is sent: a frame of any other type is refused
 and the connection closed. It reports this machine's load and its containers' health every
 ``REPORT`` seconds, which the console shows.
+
+**A part its machine was not set up for** (a GPU host on a machine joined for another role, or none):
+the agent sets the host up itself as a fixed operation (``./hbp setup gpu --yes --no-build --hosts H``)
+where its card can run the part (``placement.refusal``), and a host that reaches the life's coordinator
+takes the device code the main machine sends with the assignment, over this same link, into its
+settings (never on a command line, never in a log).
 
 **The link** is the device link's (``brain/distributed/transport.py``): TLS 1.3 with a pre-shared
 key, framed, every body checked by its SHA-256. Its key is the agent's own (32 random bytes, made
@@ -51,7 +63,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .. import placement as P
 
@@ -60,8 +72,11 @@ PORT, DOOR = 47477, 47478
 CODE_PREFIX = "hbpagent1."
 IDENTITY = "agent:"
 #: Frames an agent takes, and frames it sends.
-TO_AGENT = ("assign", "move")
-TO_MAIN = ("hello", "report", "applied", "moved", "refused")
+TO_AGENT = ("assign", "move", "main")
+TO_MAIN = ("hello", "report", "applied", "moved", "noted", "refused")
+#: What this agent can do beyond an assignment and a move (said in its hello): take the main role, follow
+#: the main machine, set a host up it was not set up for.
+CAN = ("handover", "main", "setup")
 REPORT = 30.0
 #: The largest frame on the link: a piece of a moved volume and its header.
 MAX_BODY = 32 << 20
@@ -159,7 +174,8 @@ def lookup(home: Path) -> Callable[[str], Optional[bytes]]:
 def check(assignment: Dict[str, object], machine: Dict[str, object], roles_here: List[str]) -> List[str]:
     """Why this machine (fit's form of it, as it probes itself) cannot take ``assignment``, in words;
     empty when it can. ``roles_here``: what it is set up for (``./hbp``'s roles), so a part that keeps
-    what the life lived never arrives by an assignment."""
+    what the life lived never arrives by an assignment. A GPU host it was not set up for is no reason (the
+    agent sets it up: ``apply``), where its card can run it."""
     problems = []
     if not isinstance(assignment, dict) or assignment.get("machine") != machine.get("name"):
         return [f"this is not {machine.get('name')}'s assignment"]
@@ -183,10 +199,12 @@ def check(assignment: Dict[str, object], machine: Dict[str, object], roles_here:
         why = P.refusal(role, machine, P.card_on(where, machine, role), str(where.get("mode") or ""))
         if why:
             problems.append(f"{P.WORDS[role]}: {why}")
-        elif role in P.HOSTS and "gpu" not in roles_here:
-            problems.append(f"{P.WORDS[role]}: this machine has no GPU hosts set up (./hbp add --join CODE "
-                            f"sets them up)")
     return problems
+
+
+#: The GPU hosts that reach the life's coordinator with this machine's device code, by part: the setting
+#: of hbp.json that holds it (``gpu.features_join``, ``gpu.teacher_join``).
+JOINED = {"senses": "features", "teacher": "teacher"}
 
 
 def hosts_of(assignment: Dict[str, object]) -> str:
@@ -203,13 +221,23 @@ class Here:
     def __init__(self, home: Path, hbp: Path, python: str = sys.executable):
         self.home, self.hbp, self.python = Path(home), Path(hbp), python
 
+    def _settings(self) -> Dict[str, object]:
+        """hbp.json as it is now ({} without one)."""
+        try:
+            value = json.loads((self.home / "hbp.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
     def roles(self) -> List[str]:
         """What this machine is set up for (hbp.json's roles, ``all`` spelled out)."""
-        try:
-            roles = json.loads((self.home / "hbp.json").read_text()).get("roles") or []
-        except (OSError, ValueError):
-            return []
+        roles = self._settings().get("roles") or []
         return sorted({r for role in roles for r in (("spark", "world", "gpu", "gateway") if role == "all" else (role,))})
+
+    def joins(self) -> List[str]:
+        """The GPU hosts here that hold a device code for the life's coordinator (``features``, ``teacher``)."""
+        gpu = self._settings().get("gpu") or {}
+        return [host for host in ("features", "teacher") if str(gpu.get(f"{host}_join") or "").strip()]
 
     def set_hosts(self, hosts: str) -> bool:
         """Its GPU hosts set to ``hosts`` in hbp.json; whether they changed."""
@@ -220,6 +248,27 @@ class Here:
         cfg.setdefault("gpu", {})["hosts"] = hosts
         _private(file, (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
         return True
+
+    def set_join(self, hosts: Sequence[str], code: str) -> List[str]:
+        """The device code ``code`` (sent by the main machine with the assignment) kept for each of ``hosts``
+        that has none yet (``gpu.HOST_join``), owner-only; the hosts that took it. Never logged."""
+        from ..distributed.devices import JoinCode
+
+        JoinCode.decode(code)                              # a code, whole, or ValueError
+        file = self.home / "hbp.json"
+        cfg = json.loads(file.read_text())
+        gpu = cfg.setdefault("gpu", {})
+        taken = [h for h in hosts if not str(gpu.get(f"{h}_join") or "").strip()]
+        for host in taken:
+            gpu[f"{host}_join"] = code.strip()
+        if taken:
+            _private(file, (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
+        return taken
+
+    def setup_gpu(self, hosts: Sequence[str]) -> Tuple[int, List[str]]:
+        """This machine set up for GPU hosts, where it was not (``./hbp setup gpu --yes --no-build --hosts``:
+        its card's plan, as it probes itself; nothing secret on the command line); exit status and lines."""
+        return self._hbp(["setup", "gpu", "--yes", "--no-build", "--hosts", ",".join(hosts) or "none"], 600)
 
     def keep_plan(self, plan: Dict[str, object], name: str) -> None:
         """The plan's copy here (``./hbp up`` reads this machine's parts from it, and pins each to its card)."""
@@ -233,6 +282,17 @@ class Here:
         """``./hbp fetch --missing`` here: the models its hosts serve that are not here yet (no network when
         none is missing); its exit status and its last lines."""
         return self._hbp(["fetch", "--missing"], 4 * 3600)
+
+    def follow(self, address: str, port: int, name: str = "", ident: str = "") -> List[str]:
+        """This machine follows the main machine to ``address`` (``rediscover.follow``), and ``./hbp up`` when
+        its settings changed (its GPU hosts reach the life's coordinator there); what changed, in words."""
+        from . import rediscover
+
+        changed = rediscover.follow(self.home, address, port, name, ident)
+        if len(changed) > 1 and (self.home / "hbp.json").exists():
+            code, _ = self.up()
+            changed.append("./hbp up: " + ("done" if code == 0 else f"ended with {code}"))
+        return changed
 
     def _hbp(self, words: List[str], timeout: float) -> Tuple[int, List[str]]:
         """One fixed ``./hbp`` command here, as the owner, with this machine's settings; its exit status and
@@ -255,17 +315,45 @@ def log_line(home: Path, entry: Dict[str, object]) -> None:
         handle.write(json.dumps(dict(entry, t=time.time()), default=str) + "\n")
 
 
-def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[str, object], here: Here) -> Dict[str, object]:
-    """An assignment, checked (``check``) and only then applied whole: the plan's copy and the card
-    overlay, the GPU hosts, the models they serve where any is missing (``./hbp fetch --missing``: a part
-    placed from the console never starts without its model), ``./hbp up``.
-    ``{"ok", "problems", "changed", "code", "lines"}``; logged."""
+def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[str, object], here: Here,
+          join: str = "") -> Dict[str, object]:
+    """An assignment, checked (``check``) and only then applied whole: a GPU host this machine was not set up
+    for set up (``Here.setup_gpu``) and the device code ``join`` the main machine sent kept for the hosts
+    that reach the coordinator and have none (``Here.set_join``); the plan's copy and the card overlay, the
+    GPU hosts, the models they serve where any is missing (``./hbp fetch --missing``: a part placed from
+    the console never starts without its model), ``./hbp up``.
+    ``{"ok", "problems", "changed", "code", "lines", "waiting"}`` (``waiting``: a host that reaches the life's
+    coordinator and has no device code yet, neither kept here nor sent: it does not start until one comes);
+    logged (never the code)."""
     problems = check(assignment, machine, here.roles())
     if problems or P.check(plan):
         out = {"ok": False, "problems": problems or P.check(plan), "changed": [], "code": None, "lines": []}
         log_line(here.home, {"step": "refused", "assignment": assignment, "problems": out["problems"]})
         return out
     changed = []
+    parts = assignment.get("roles") or {}
+    hosts = [P.HOSTS[r] for r in P.PARTS if r in parts and r in P.HOSTS]
+    if hosts and "gpu" not in here.roles():
+        code, lines = here.setup_gpu(hosts)
+        if code or "gpu" not in here.roles():
+            out = {"ok": False, "problems": [f"this machine could not be set up for {', '.join(hosts)} (./hbp setup "
+                                             f"gpu ended with {code}): {(lines or [''])[-1]}"],
+                   "changed": changed, "code": code, "lines": lines}
+            log_line(here.home, {"step": "not set up", "assignment": assignment, "code": code})
+            return out
+        changed.append(f"set up for {', '.join(hosts)} (./hbp setup gpu)")
+    wanted = [JOINED[r] for r in parts if r in JOINED]
+    if join and wanted:
+        try:
+            taken = here.set_join(wanted, join)
+        except ValueError:
+            taken = []
+            out = {"ok": False, "problems": ["the device code the main machine sent does not read"], "changed": changed,
+                   "code": None, "lines": []}
+            log_line(here.home, {"step": "refused", "assignment": assignment, "problems": out["problems"]})
+            return out
+        if taken:
+            changed.append(f"its device code for {', '.join(taken)} (from the main machine)")
     here.keep_plan(plan, str(machine["name"]))
     if "gpu" in here.roles() and here.set_hosts(hosts_of(assignment)):
         changed.append(f"gpu.hosts: {hosts_of(assignment) or 'the plan'}")
@@ -278,19 +366,27 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
             log_line(here.home, {"step": "not fetched", "assignment": assignment, "code": code})
             return out
     code, lines = here.up()
+    held = here.joins()
+    waiting = [f"{P.WORDS[r]}: no device code here for the life's coordinator yet (the main machine sends it with the "
+               f"part)" for r in parts if r in JOINED and JOINED[r] not in held]
     out = {"ok": code == 0, "problems": [] if code == 0 else [f"./hbp up ended with {code}"], "changed": changed,
-           "code": code, "lines": lines}
-    log_line(here.home, {"step": "applied", "assignment": assignment, "ok": out["ok"], "changed": changed, "code": code})
+           "code": code, "lines": lines, **({"waiting": waiting} if waiting else {})}
+    log_line(here.home, {"step": "applied", "assignment": assignment, "ok": out["ok"], "changed": changed, "code": code,
+                         **({"waiting": waiting} if waiting else {})})
     return out
 
 
 # ------------------------------------------------------------------ the agent's side of the link
 class Agent:
-    """The agent's loop: connect, say hello, take ``assign`` and ``move`` frames (nothing else), report.
-    ``machine``: this machine as fit's form of it; ``landing``: the move steps' handler (or None)."""
+    """The agent's loop: connect, say hello, take ``assign``, ``move`` and ``main`` frames (nothing else),
+    report; where the link is down, listen for the main machine's announcements (``rediscover.py``).
+    ``machine``: this machine as fit's form of it; ``landing``: the move steps' handler (or None);
+    ``listen``: makes the announcements' listener for a ``rediscover.Hearing`` (tests give their own port);
+    ``backoff``: the shortest and longest pause after a failed link, in seconds."""
 
     def __init__(self, home: Path, here: Here, machine: Callable[[], Dict[str, object]],
-                 load: Callable[[], Dict[str, object]], landing=None, connect=None, log: Callable[[str], None] = print):
+                 load: Callable[[], Dict[str, object]], landing=None, connect=None, log: Callable[[str], None] = print,
+                 listen: Optional[Callable[[object], object]] = None, backoff: Tuple[float, float] = (2.0, 60.0)):
         settings = json.loads((Path(home) / "agent" / "agent.json").read_text())
         self.home, self.here, self.machine, self.load = Path(home), here, machine, load
         self.name, self.address, self.port = settings["name"], settings["address"], int(settings["port"])
@@ -302,34 +398,74 @@ class Agent:
             from ..distributed.transport import connect as connect_
             connect = connect_
         self._connect = connect
+        #: Where the main machine said, or was heard to say, it is now: tried before the address kept, and
+        #: kept only once the handshake there completes. ``told``: its name and the handover's id.
+        self.pending: Optional[Tuple[str, int]] = None
+        self.told: Dict[str, str] = {}
+        self._tries = 0
+        self._listen = listen
+        self._listener = None
+        self.backoff = backoff
 
     def handle(self, header: Dict[str, object], body: bytes) -> Tuple[str, Dict[str, object]]:
-        """One frame from the manager: an ``assign`` applied, a ``move`` step done; anything else refused.
-        Returns the answer's type and its fields (sent as a JSON body). A move's step names itself in the
-        header; its data is the body (JSON), but for ``receive``, whose body is a piece of a volume."""
+        """One frame from the manager: an ``assign`` applied, a ``move`` step done, a ``main`` noted (the main
+        machine's new address, tried next); anything else refused. Returns the answer's type and its fields
+        (sent as a JSON body). A move's step names itself in the header; its data is the body (JSON), but for
+        a piece of a volume or of the settings (``receive``, ``settings_receive``), whose body is the piece."""
         kind = header.get("type")
         if kind == "assign":
             try:
                 data = json.loads(body or b"{}")
             except ValueError:
                 return "applied", {"ok": False, "problems": ["not JSON"]}
-            result = apply(dict(data.get("assignment") or {}), dict(data.get("plan") or {}), self.machine(), self.here)
-            return "applied", {"seq": data.get("seq"), **result}
+            join = data.get("join") if isinstance(data.get("join"), str) else ""
+            result = apply(dict(data.get("assignment") or {}), dict(data.get("plan") or {}), self.machine(), self.here,
+                           join=join)
+            return "applied", {"seq": data.get("seq"), **result, "joins": self.here.joins()}
         if kind == "move" and self.landing is not None:
             step = str(header.get("step") or "")
+            pieces = step in ("receive", "settings_receive")
             try:
-                data = json.loads(header.get("data") or "{}") if step == "receive" else json.loads(body or b"{}")
+                data = json.loads(header.get("data") or "{}") if pieces else json.loads(body or b"{}")
             except ValueError:
                 return "moved", {"ok": False, "why": "not JSON"}
-            answer = self.landing.step(step, data, body if step == "receive" else b"")
+            answer = self.landing.step(step, data, body if pieces else b"")
             log_line(self.home, {"step": f"move {step}", "ok": answer.get("ok"), "why": answer.get("why")})
             return "moved", answer
+        if kind == "main":
+            try:
+                said = json.loads(body or b"{}")
+            except ValueError:
+                said = None
+            why = main_problem(said)
+            log_line(self.home, {"step": "told", "ok": not why, "why": why,
+                                 **({} if why else {"main": said["name"], "address": said["address"]})})
+            if why:
+                return "noted", {"ok": False, "why": why}
+            self.pending = (str(said["address"]), int(said["port"]))
+            self.told = {"name": str(said["name"]), "id": str(said.get("id") or "")}
+            self._tries = 0
+            return "noted", {"ok": True}
         log_line(self.home, {"step": "refused", "frame": str(kind)[:40]})
-        return "refused", {"why": f"an agent takes {' and '.join(TO_AGENT)} frames only, not {str(kind)[:40]!r}"}
+        return "refused", {"why": f"an agent takes {', '.join(TO_AGENT)} frames only, not {str(kind)[:40]!r}"}
+
+    def hello(self) -> Dict[str, object]:
+        """What this machine says as it connects: itself, its load, what it can do, which hosts hold a device
+        code, its own address on the home network (an announcement comes there too), and when it last
+        followed the main machine."""
+        from .rediscover import sender_toward
+
+        try:
+            settings = json.loads((self.home / "agent" / "agent.json").read_text())
+        except (OSError, ValueError):
+            settings = {}
+        return {"machine": self.machine(), "load": self.load(), "can": list(CAN), "joins": self.here.joins(),
+                "address": sender_toward(self.address), "followed": settings.get("followed") or {}}
 
     def session(self, connection) -> None:
-        """One connection: hello, then frames in, answers and reports out, until it ends."""
-        connection.send("hello", "", json.dumps({"machine": self.machine(), "load": self.load()}).encode())
+        """One connection: hello, then frames in, answers and reports out, until it ends (or the main machine
+        says it is elsewhere now: then at once, to go there)."""
+        connection.send("hello", "", json.dumps(self.hello(), default=str).encode())
         last = 0.0
         while not self.stopping.is_set():
             if time.monotonic() - last >= REPORT:
@@ -341,44 +477,124 @@ class Agent:
                 return
             kind, answer = self.handle(header, body)
             connection.send(kind, str(header.get("id") or ""), json.dumps(answer, default=str).encode())
-            if kind == "refused":
+            if kind == "refused" or (kind == "noted" and answer.get("ok")):
+                connection.close()
+                return
+            if getattr(self.landing, "retiring", False):
+                # A handover to this machine is done: the console's manager runs here now; the agent stops.
+                log_line(self.home, {"step": "retired", "why": "this machine is the main one now"})
+                self.stopping.set()
+                self.landing.retire()
                 connection.close()
                 return
 
+    def adopt(self, target: Tuple[str, int]) -> List[str]:
+        """The handshake at ``target`` completed: the main machine is there. This machine keeps it and follows
+        it (``Here.follow``); what changed, in words."""
+        told = self.told if self.pending == target else {}
+        changed = self.here.follow(target[0], target[1], told.get("name", ""), told.get("id", ""))
+        self.address, self.port = target
+        log_line(self.home, {"step": "followed", "to": f"{target[0]}:{target[1]}", "changed": changed})
+        self.log(f"[agent] the main machine is at {target[0]}:{target[1]} now: " + "; ".join(changed))
+        return changed
+
+    def listen(self, seconds: float) -> None:
+        """Wait ``seconds`` (the pause after a failed link), hearing the main machine's announcements meanwhile:
+        one believed (``rediscover.Hearing``) that names another address is tried next."""
+        from . import rediscover
+
+        if self._listener is None:
+            try:
+                hearing = rediscover.Hearing(self.name, self.key)
+                self._listener = (self._listen or rediscover.Listener)(hearing)
+            except OSError as error:
+                self.log(f"[agent] cannot hear the main machine's announcements here ({error})")
+                self._listener = False
+        if not self._listener:
+            self.stopping.wait(seconds)
+            return
+        found = self._listener.wait(seconds)
+        if found and found != (self.address, self.port) and found != self.pending:
+            self.pending, self.told, self._tries = found, {}, 0
+            self.log(f"[agent] heard the main machine at {found[0]}:{found[1]}")
+
     def run(self) -> None:
-        """Connect and serve until stopped, connecting again after a pause when the link breaks."""
+        """Connect and serve until stopped: where the main machine said, or was heard, it is now (``pending``),
+        else where it was; after a failed link, listen for its announcements while waiting."""
         failures = 0
         while not self.stopping.is_set():
+            target = self.pending or (self.address, self.port)
             try:
-                connection = self._connect((self.address, self.port), IDENTITY + self.name, self.key,
-                                           max_body=MAX_BODY)
-                failures = 0
-                self.log(f"[agent] connected to the main machine at {self.address}:{self.port}")
-                self.session(connection)
+                connection = self._connect(target, IDENTITY + self.name, self.key, max_body=MAX_BODY)
             except (OSError, ConnectionError, ValueError) as error:
                 failures += 1
-                self.log(f"[agent] the link to {self.address}:{self.port}: {error}")
-            self.stopping.wait(min(60.0, 2.0 * 2 ** min(failures, 5)))
+                self.log(f"[agent] the link to {target[0]}:{target[1]}: {error}")
+                if self.pending == target:
+                    self._tries += 1
+                    if self._tries >= 3:                  # not there: where it was, and listen again
+                        self.pending, self.told, self._tries = None, {}, 0
+                self.listen(min(self.backoff[1], self.backoff[0] * 2 ** min(failures, 5)))
+                continue
+            failures = 0
+            if target != (self.address, self.port):
+                self.adopt(target)
+            self.pending, self.told, self._tries = None, {}, 0
+            self.log(f"[agent] connected to the main machine at {target[0]}:{target[1]}")
+            try:
+                self.session(connection)
+            except (OSError, ConnectionError, ValueError) as error:
+                self.log(f"[agent] the link to {target[0]}:{target[1]}: {error}")
+            if self.pending is None:
+                self.stopping.wait(self.backoff[0])
+        if self._listener:
+            self._listener.close()
+
+
+def main_problem(said: object) -> str:
+    """Why a ``main`` frame's body is not one to try (it is fixed: the main machine's ``name``, its
+    ``address`` on the home network, its agents' ``port``, the handover's ``id``, nothing else); "" when it is."""
+    from .rediscover import home_address
+
+    if not isinstance(said, dict) or not set(said) <= {"name", "address", "port", "id"}:
+        return "a main frame holds a name, an address, a port and an id, nothing else"
+    if not P.NAME.match(str(said.get("name") or "")):
+        return "the main machine's name is not a name"
+    if not home_address(said.get("address")):
+        return "the main machine's address is not one on the home network"
+    port = said.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
+        return "the main machine's port is not a port"
+    if not isinstance(said.get("id", ""), str) or len(str(said.get("id", ""))) > 80:
+        return "the handover's id is not one"
+    return ""
 
 
 # ------------------------------------------------------------------ the manager's side of the link
 class Door:
-    """The manager's end of the agents' links: who is connected, their reports (``agents/NAME.json``),
-    the plan's assignments sent as it changes, their answers logged and recorded, and a move's steps
-    asked of one of them (``ask``)."""
+    """The manager's end of the agents' links: who is connected and what each said (``agents/NAME.json``),
+    the plan's assignments sent as it changes (with a machine's device code where a part it is given needs
+    one it does not hold: ``codes``), their answers logged and recorded, a move's or a handover's steps
+    asked of one of them (``ask``), the main machine's new address told (``tell``), and a link closed when
+    its machine's key is gone (removed from the house)."""
 
-    def __init__(self, home: Path, record: Callable[[str, Dict[str, object]], str], log: Callable[[str], None] = print):
+    def __init__(self, home: Path, record: Callable[[str, Dict[str, object]], str], log: Callable[[str], None] = print,
+                 codes: Optional[Callable[[str], str]] = None):
         self.home = Path(home)
         self.record = record
         self.log = log
+        self.codes = codes
         self.connections: Dict[str, object] = {}
+        self.hellos: Dict[str, Dict[str, object]] = {}
         self.sent: Dict[str, str] = {}
         self.waiting: Dict[str, Tuple[threading.Event, list]] = {}
         self._lock = threading.Lock()
         self.stopping = threading.Event()
 
     def _status(self, name: str, **changes) -> None:
-        """Keep what is known of agent ``name`` (``agents/NAME.json``, owner-only) for ``./hbp status --json``."""
+        """Keep what is known of agent ``name`` (``agents/NAME.json``, owner-only) for ``./hbp status --json``;
+        nothing for a machine whose key is gone (it was removed)."""
+        if not key_path(self.home, name).exists():
+            return
         file = self.home / "agents" / f"{name}.json"
         try:
             known = json.loads(file.read_text())
@@ -388,11 +604,20 @@ class Door:
         _private(file, json.dumps(known, default=str).encode())
 
     def assignment_for(self, name: str) -> Optional[Dict[str, object]]:
-        """``name``'s part of the saved plan, with the plan, as an ``assign`` frame's body; None without a plan."""
+        """``name``'s part of the saved plan, with the plan, as an ``assign`` frame's body; None without a plan.
+        Where a part it is given reaches the life's coordinator (``JOINED``) and its hello said it holds no
+        device code for it, the code (``codes``) goes with it."""
         plan = P.load(self.home)
         if not plan:
             return None
-        return {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written")}
+        body: Dict[str, object] = {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written")}
+        held = (self.hellos.get(name) or {}).get("joins")
+        wanted = [JOINED[r] for r in body["assignment"]["roles"] if r in JOINED]
+        if self.codes is not None and wanted and isinstance(held, list) and not set(wanted) <= set(held):
+            code = self.codes(name)
+            if code:
+                body["join"] = code
+        return body
 
     def push(self) -> None:
         """Send each connected agent its part of the plan where it changed since it was last sent."""
@@ -409,27 +634,58 @@ class Door:
             except (OSError, ConnectionError):
                 continue
 
-    def ask(self, name: str, step: str, data: Dict[str, object], body: bytes = b"",
-            timeout: float = 3600.0) -> Dict[str, object]:
-        """One step of a move, asked of agent ``name``; its answer (``{"ok": False, "why"}`` when it is not
-        connected, or does not answer within ``timeout``)."""
+    def _ask(self, name: str, kind: str, body: bytes, fields: Dict[str, object], timeout: float) -> Dict[str, object]:
+        """One frame of ``kind`` to agent ``name``, and its answer (``{"ok": False, "why"}`` when it is not
+        connected, the link broke, or it did not answer within ``timeout``)."""
         connection = self.connections.get(name)
         if connection is None:
             return {"ok": False, "why": f"{name}'s agent is not connected (./hbp up on it starts it)"}
-        ident = f"move-{os.urandom(6).hex()}"
+        ident = f"{kind}-{os.urandom(6).hex()}"
         event, box = threading.Event(), []
         with self._lock:
             self.waiting[ident] = (event, box)
         try:
-            if step == "receive":
-                connection.send("move", ident, body, step=step, data=json.dumps(data, default=str))
-            else:
-                connection.send("move", ident, json.dumps(data, default=str).encode(), step=step)
+            connection.send(kind, ident, body, **fields)
         except (OSError, ConnectionError) as error:
             return {"ok": False, "why": f"the link to {name} broke: {error}"}
         if not event.wait(timeout):
-            return {"ok": False, "why": f"{name} did not answer {step} within {timeout:.0f} s"}
+            return {"ok": False, "why": f"{name} did not answer {fields.get('step') or kind} within {timeout:.0f} s"}
         return box[0] if box else {"ok": False, "why": "no answer"}
+
+    def ask(self, name: str, step: str, data: Dict[str, object], body: bytes = b"",
+            timeout: float = 3600.0) -> Dict[str, object]:
+        """One step of a move (or a handover) asked of agent ``name``; its answer (``{"ok": False, "why"}`` when
+        it is not connected, or does not answer within ``timeout``). A piece of a tar travels as the body."""
+        if step in ("receive", "settings_receive"):
+            return self._ask(name, "move", body, {"step": step, "data": json.dumps(data, default=str)}, timeout)
+        return self._ask(name, "move", json.dumps(data, default=str).encode(), {"step": step}, timeout)
+
+    def tell(self, name: str, main: Dict[str, object], timeout: float = 60.0) -> Dict[str, object]:
+        """Tell agent ``name`` the main machine is now ``main`` (its ``name``, ``address``, ``port``, ``id``:
+        nothing else); its answer. It goes there with its own key, and keeps it once the handshake is done."""
+        body = {k: main[k] for k in ("name", "address", "port", "id") if k in main}
+        return self._ask(name, "main", json.dumps(body).encode(), {}, timeout)
+
+    def forget(self, name: str) -> bool:
+        """Close machine ``name``'s link (its key is gone: it was removed from the house); whether it was open."""
+        with self._lock:
+            connection = self.connections.pop(name, None)
+            self.hellos.pop(name, None)
+            self.sent.pop(name, None)
+        if connection is not None:
+            connection.close()
+        if not key_path(self.home, name).exists():
+            (self.home / "agents" / f"{name}.json").unlink(missing_ok=True)       # what it reported goes with it
+        return connection is not None
+
+    def close(self) -> None:
+        """Stop for good: no new link, every link closed, nothing more kept of any (this machine handed the
+        main role over: its machines are told, and go to the new main machine)."""
+        self.stopping.set()
+        with self._lock:
+            connections, self.connections = list(self.connections.values()), {}
+        for connection in connections:
+            connection.close()
 
     def serve_connection(self, connection, identity: str) -> None:
         """One agent's link: its hello, its assignment, then its frames until it ends."""
@@ -443,11 +699,16 @@ class Door:
             with self._lock:
                 old = self.connections.get(name)
                 self.connections[name] = connection
+                self.hellos[name] = hello if isinstance(hello, dict) else {}
                 self.sent.pop(name, None)
             if old is not None:
                 old.close()
+            from .rediscover import home_address
+
+            address = str(hello.get("address") or "") if isinstance(hello, dict) else ""
             self._status(name, connected=True, t=time.time(), load=hello.get("load") or {},
-                         machine=hello.get("machine") or {})
+                         machine=hello.get("machine") or {}, can=list(hello.get("can") or []),
+                         followed=hello.get("followed") or {}, **({"address": address} if home_address(address) else {}))
             self.log(f"[console] {name}'s agent connected from {connection.peer}")
             self.push()
             while not self.stopping.is_set():
@@ -457,16 +718,19 @@ class Door:
                     self._status(name, connected=True, t=time.time(), load=json.loads(body or b"{}").get("load") or {})
                 elif kind == "applied":
                     said = json.loads(body or b"{}")
-                    fields = {k: said.get(k) for k in ("seq", "ok", "problems", "changed", "code")}
+                    fields = {k: said.get(k) for k in ("seq", "ok", "problems", "changed", "code", "waiting")
+                              if k in said or k != "waiting"}
                     self._status(name, applied=fields, t=time.time())
+                    if isinstance(said.get("joins"), list) and isinstance(self.hellos.get(name), dict):
+                        self.hellos[name]["joins"] = said["joins"]        # a code it took: not sent again
                     why = self.record("applied", {"machine": name, **fields})
                     self.log(f"[console] {name} {'applied' if fields.get('ok') else 'refused'} its part of the plan"
                              + ("" if not why else f" (not in the record: {why})"))
-                elif kind in ("moved", "refused") and header.get("id") in self.waiting:
+                elif kind in ("moved", "noted", "refused") and header.get("id") in self.waiting:
                     with self._lock:
                         event, box = self.waiting.pop(str(header["id"]))
                     said = json.loads(body or b"{}")
-                    box.append(said if kind == "moved" else {"ok": False, "why": said.get("why", "refused")})
+                    box.append(said if kind != "refused" else {"ok": False, "why": said.get("why", "refused")})
                     event.set()
                 else:
                     break
@@ -481,7 +745,8 @@ class Door:
 
     def serve(self, port: int = DOOR, host: str = "127.0.0.1") -> threading.Thread:
         """Listen on ``host``:``port`` (the loopback: the door passes the home network's to it) and serve
-        each agent that completes the handshake with its own key; and send the plan as it changes."""
+        each agent that completes the handshake with its own key; send the plan as it changes; close the
+        link of a machine whose key is gone."""
         from ..distributed.transport import accept
 
         listener = socket.create_server((host, port))
@@ -513,10 +778,14 @@ class Door:
                 try:
                     stamp = P.path(self.home).stat().st_mtime
                 except OSError:
-                    continue
+                    stamp = seen
                 if stamp != seen:
                     seen = stamp
-                    self.push()
+                    self.push()          # first: a machine being removed is sent the empty part it is left with
+                for name in list(self.connections):
+                    if not key_path(self.home, name).exists():
+                        self.forget(name)
+                        self.log(f"[console] {name} was removed: its link is closed")
 
         threading.Thread(target=watch, daemon=True).start()
         thread = threading.Thread(target=loop, daemon=True)

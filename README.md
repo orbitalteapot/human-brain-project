@@ -404,7 +404,11 @@ Godot world. Machine by machine, with the first-day checklist:
 `./hbp add NAME` on the Spark: either gives one line to paste on the new machine, which enrols
 it, reads what it has, sets up the roles its card can run (encoders, teacher, aux brain;
 the internet gateway and a core shard only when named), fetches their models and starts it;
-the console then places parts on it. `./hbp status` lists every machine and what it gives. The core grows only inside a memory budget measured on the Spark every night
+the console then places parts on it, whatever it joined for. Any machine can be made the main
+one from the console (the life with everything it keeps and the console with every key go there,
+checked, by backup and restore over its own link; on any failure all stays as it was), or removed;
+every other machine finds the main one again by itself, nothing paired again. Backups are seen,
+made and restored from there too. `./hbp status` lists every machine and what it gives. The core grows only inside a memory budget measured on the Spark every night
 — deeper, wider, or remembering more, each without changing what it computes at that moment
 — and after new hardware `./hbp grow --plan` shows the largest brain it now allows and
 `./hbp grow` asks for it, over the next nights. Its workspace can also be pipelined over a

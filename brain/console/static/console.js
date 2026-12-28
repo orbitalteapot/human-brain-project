@@ -236,8 +236,21 @@ function follow(job) {
         clearInterval(state.timers.job);
         load(state.section, true);
         if (now.action === "add_machine" && now.ok) joinDialog(now);
+        if (now.action === "main") {
+          mainDone(now);
+          state.info = await api("/api/info").catch(() => state.info);
+          $("where").textContent = state.info.machine ? `console · ${state.info.machine}` : "console";
+        }
       }
-    } catch (error) { /* keep the last lines on the screen */ }
+    } catch (error) {
+      // Keep the last lines on the screen. After a handover from here this console's door goes away: say where it is.
+      const last = state.job || {};
+      if (last.action === "main" && !state.toldMoved && (last.lines || []).some((l) => l.startsWith("[main] start:"))) {
+        state.toldMoved = true;
+        clearInterval(state.timers.job);
+        mainDone(Object.assign({}, last, { ok: true, lines: [...(last.lines || []), `[main] done: ${((last.command || "").split(" ")[2] || "").split(":")[0]} is the main machine`] }));
+      }
+    }
   }, 1000);
 }
 function drawJob(job) {
@@ -365,9 +378,11 @@ function machineCard(m, blocks) {
   if (!m.counted) node.append(h("div", { class: "facts", text: m.why }));
   if (m.agent && m.counted) {
     const applied = m.agent.applied || {};
+    const followed = m.agent.followed || {};
     node.append(h("div", { class: "facts" }, m.agent.connected ? status("good", "its agent is connected") : status("warn", "its agent is not connected"),
                   applied.ok === false ? h("span", { text: ` · it refused its last part: ${(applied.problems || []).join("; ")}` }) : null,
-                  !m.agent.connected ? h("span", { text: ` · on ${m.name}: ./hbp up starts it (paired by ./hbp agent pair ${m.name})` }) : null));
+                  followed.t ? h("span", { text: ` · found the main machine again ${ago(followed.t)}` }) : null,
+                  !m.agent.connected ? h("span", { text: ` · on ${m.name}: ./hbp up starts it; it finds the main machine by itself` }) : null));
   }
   const load = m.load || {};
   if (load.cpu !== undefined && load.cpu !== null) {
@@ -384,7 +399,121 @@ function machineCard(m, blocks) {
   if (m.by_night) node.append(h("div", { class: "facts", text: m.by_night }));   // its teacher by night
   m.cards.forEach((c) => node.append(laneNode(m, c.index, c, blocks.filter((b) => b.machine === m.name && b.card === c.index))));
   if (m.counted) node.append(laneNode(m, null, null, blocks.filter((b) => b.machine === m.name && (b.card === null || b.card === undefined))));
+  if (!m.here) {
+    // The machine itself: the main role handed to it, or the machine taken out of the house.
+    const mainOk = m.agent && m.agent.connected && m.counted;
+    node.append(h("div", { class: "row machine-do" },
+      h("button", { text: "Make it the main machine", disabled: mainOk ? null : true,
+                    title: mainOk ? `The life, its record and the console go to ${m.name}; every other machine follows` : `${m.name}'s agent is not connected`,
+                    onclick: () => makeMain(m, blocks) }),
+      h("span", { class: "spacer" }),
+      h("button", { class: "danger quiet", text: "Remove", onclick: () => removeMachine(m, blocks) })));
+  }
   return node;
+}
+
+// ---------------------------------------------------------------- the main machine: handed over, found again
+function mainBanner(view) {
+  // Since the main role came here (a handover, or a restore on a new machine): each other machine as it finds it.
+  const main = view.main || {};
+  if (!main.here || !main.from) return null;
+  const rows = main.machines || [];
+  const waiting = rows.filter((r) => !r.back);
+  if (!waiting.length && main.t && Date.now() / 1000 - main.t > 86400) return null;
+  const box = h("div", { class: `notice ${waiting.length ? "" : "good"}`, role: "status", "aria-live": "polite" });
+  box.append(h("div", { text: `${main.name} has been the main machine since ${when(main.t)}, from ${main.from}${main.restored ? " (restored here)" : ""}: ` +
+                                (waiting.length ? `${rows.length - waiting.length} of ${rows.length} machines have found it again.` : "every machine has found it again.") }));
+  const list = h("div", { class: "row found" });
+  for (const r of rows) {
+    list.append(r.back ? status("good", `${r.name}${r.when ? " · " + r.when : ""}`)
+      : status("warn", `${r.name}: not yet (off or asleep: it finds it when it starts)`));
+  }
+  box.append(list);
+  return box;
+}
+function steppedDown() {
+  // This console's machine handed the main role over: the console is on the new main machine now.
+  const main = (state.info && state.info.main) || {};
+  if (main.here !== false) return null;
+  return h("div", { class: "notice bad" }, `This machine is no longer the main one: ${main.name} is, since ${main.since || "the handover"}. Its console: `,
+           h("a", { href: main.console, text: main.console }), " (the same console token). Nothing is done from here.");
+}
+async function makeMain(m, blocks) {
+  // Choose where the life is held there (a card, or the CPU), then the proposal: its preview, its typed word.
+  const choices = [...m.cards.map((c) => ({ card: c.index, words: `card ${c.index}: ${c.name} (${c.memory_gb} GB)` })),
+                   { card: null, words: "its CPU and RAM alone" }];
+  dialog(`Make ${m.name} the main machine`, (box, close) => {
+    const pick = h("select", { "aria-label": "Where the brain is held there" }, ...choices.map((c, i) => h("option", { value: String(i), text: c.words })));
+    const out = h("div");
+    const go = h("button", { class: "primary", text: "Continue" });
+    box.append(h("p", { class: "secondary", text: `The life with everything it keeps, the console with its token and every machine's key, the placement plan and the machines' list go to ${m.name}, at a quiet moment (never in its night). Every other machine finds it by itself, with the keys it has: nothing is paired again.` }),
+               h("label", { text: "Where the brain is held there" }), pick, out,
+               h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }), go));
+    go.addEventListener("click", async () => {
+      const chosen = choices[Number(pick.value)];
+      let p;
+      try {
+        p = await api("/api/preview", { role: "brain", machine: m.name, card: chosen.card });
+      } catch (error) { clear(out).append(notice(error.message, "bad")); return; }
+      if (!p.allowed && p.why !== "it is there already") { clear(out).append(notice(p.why, "bad")); return; }
+      close();
+      act("main", { machine: m.name, card: chosen.card, ...(p.to && p.to.mode ? { mode: p.to.mode } : {}) },
+          (proposal) => mainIntro(proposal.preview || p), `Make ${m.name} the main machine`);
+    });
+  });
+}
+function mainIntro(p) {
+  const main = p.main || {};
+  const out = moveIntro(p);
+  for (const said of out.querySelectorAll(".notice")) said.remove();      // said below, for the whole main role
+  out.append(h("h3", { text: "What happens" }),
+             h("ol", { class: "steps" }, ...["It checks: a quiet moment, its room, its own address; it builds the life's image there first if it is missing.",
+                                              "The life pauses here (it saves as it stops); its volumes and your settings, keys included, are packed with every file's digest.",
+                                              `They go to ${main.to} over its own encrypted link, are landed and checked there: every file, the record's chain, the checkpoint loading.`,
+                                              `${main.to} takes the main role and starts the life and the console (the same console token).`,
+                                              "Every other machine is told the new address; one that is off finds it by itself when it starts."].map((x) => h("li", { text: x }))));
+  if ((main.stays || []).length) out.append(h("p", { class: "secondary", text: `Stays on ${main.from}: ${main.stays.join(", ")}. ${main.from} becomes an ordinary machine of the house, its copy of the life kept there, stopped.` }));
+  for (const n of main.notes || []) out.append(h("p", { class: "secondary", text: n }));
+  if ((main.follow || []).length) out.append(h("p", { class: "secondary", text: `They find it by themselves: ${main.follow.join(", ")}.` }));
+  out.append(notice(`Any failure before the life runs on ${main.to} leaves everything here exactly as it was. Afterwards the console is at ${main.console} (this page tells you).`));
+  return out;
+}
+function mainDone(job) {
+  // The handover's last lines say where the console is now.
+  const text = (job.lines || []).join("\n");
+  const url = (text.match(/the console is (http:\/\/\S+?\/)[;,. ]/) || text.match(/its console: (http:\/\/\S+?\/)/) || [])[1] || "";
+  const name = (text.match(/\[main\] done: (\S+) is the main machine/) || [])[1] || "";
+  if (!job.ok || !name) return;
+  dialog(`${name} is the main machine now`, (box, close) => {
+    box.append(h("p", { text: `The life runs on ${name}, with everything it keeps. Its console is on ${name}, with the same console token; every other machine finds it by itself.` }),
+               url ? h("p", {}, h("a", { href: url, text: url })) : null,
+               state.info && state.info.demo ? h("p", { class: "secondary", text: "In this demonstration the same page goes on as its console: Machines shows each machine as it comes back." }) : null,
+               h("div", { class: "actions" }, h("button", { class: "primary", text: "Close", onclick: close })));
+  });
+}
+function removeMachine(m, blocks) {
+  const parts = blocks.filter((b) => b.machine === m.name);
+  const kept = parts.filter((b) => b.stateful);
+  if (kept.length) {
+    dialog(`Remove ${m.name}`, (box, close) => {
+      box.append(notice(`${m.name} holds ${kept.map((b) => b.words).join(" and ")}: move ${kept.length > 1 ? "them" : "it"} to another machine first, with what ${kept.length > 1 ? "they keep" : "it keeps"} (drag it, or make another machine the main one), then remove ${m.name}.`, "bad"),
+                 h("div", { class: "actions" }, h("button", { onclick: close, text: "Close" })));
+    });
+    return;
+  }
+  dialog(`Remove ${m.name} from the house`, (box, close) => {
+    const fit = h("input", { type: "radio", name: "parts", value: "fit", checked: true });
+    const none = h("input", { type: "radio", name: "parts", value: "none" });
+    box.append(h("p", { class: "secondary", text: parts.length ? `It runs ${parts.map((b) => b.words).join(", ")}.` : "It runs no part now." }),
+               parts.length ? h("div", { class: "checks" }, h("label", { class: "check" }, fit, "place its parts as fit would, on the machines that stay"),
+                                h("label", { class: "check" }, none, "place them nowhere for now (I place them myself)")) : null,
+               h("p", { class: "secondary", text: `Its device and its agent's key are revoked and it leaves the list: it can be added again later (paired anew). Its own data there is not touched.` }),
+               h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }),
+                 h("button", { class: "primary danger", text: "Continue", onclick: () => {
+                   close();
+                   act("remove_machine", { name: m.name, parts: none.checked ? "none" : "fit" }, null, `Remove ${m.name}`);
+                 } })));
+  });
 }
 function meterLine(what, percent, words, level) {
   const bar = h("span");
@@ -400,6 +529,10 @@ function drawMachines(view) {
   const trip = view.trip || {};
   if (trip.where === "away") body.append(notice(`The life is away on a training trip to ${trip.host}: the machines at home wait. Moves wait until it is home.`));
   const plan = view.plan || {};
+  const down = steppedDown();
+  if (down) body.append(down);
+  const banner = mainBanner(view);
+  if (banner) body.append(banner);
   const top = h("div", { class: "row" });
   const online = view.machines.filter((m) => m.online && m.counted).length;
   top.append(h("span", { class: "secondary", text: `${view.machines.length} machine${view.machines.length === 1 ? "" : "s"}, ${online} reporting. ` +
@@ -629,6 +762,12 @@ async function openMove(block, machine, card, mode = "") {
     return;
   }
   const crossing = p.stateful && p.from && p.from.machine && p.from.machine !== machine;
+  if (crossing && block.role === "brain") {
+    // The life goes to another machine with the main role: the console, the plan and every key with it.
+    act("main", { machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) }, (proposal) => mainIntro(proposal.preview || p),
+        `Make ${machine} the main machine`);
+    return;
+  }
   act(crossing ? "move" : "place", { role: block.role, machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) },
       (proposal) => moveIntro(proposal.preview || p),
       `Move ${ROLE_NAME[block.role] || block.role} to ${placeWords({ machine, card })}${crossing ? ", with all it keeps" : ""}`);
@@ -1112,27 +1251,54 @@ function drawData(d) {
                    h("div", { class: "note" }, trip.away ? status("warn", `training on ${trip.host}`) : status("good", "at home")),
                    h("div", { class: "note", text: trip.away ? `since ${trip.since || "?"}${trip.until ? ", until " + trip.until : ", until you bring it home"}` : trip.growing ? trip.growing : trip.newborn ? "its infancy is ahead of it: here, or on a rented GPU" : trip.last ? `last trip: ${trip.last.host}, ${trip.last.left} to ${trip.last.returned}` : "it has never left" })));
   body.append(grid);
+  const down = steppedDown();
+  if (down) body.insertBefore(down, body.firstChild);
+  if (b.restored) {
+    body.insertBefore(h("div", { class: "notice bad", role: "status" },
+      h("div", { text: `Restored from ${b.restored.from} (${when(b.restored.t)}): the life has not started again. Before it does, run again every withdrawal made since that backup (the forgotten are back in it), and re-baseline the anchors (docs/operations.md, section 9).` }),
+      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "primary", text: "Start it",
+        onclick: () => act("start", {}, () => notice("Everything this machine runs starts again, the life on the restored copy. Only once the withdrawals made since the backup are run again.")) }))),
+      body.firstChild);
+  }
   const g2 = h("div", { class: "grid" });
-  const points = card("c8", "Nights you can go back to", "Each night's backup, whole and checked; the newest marked. ./hbp restore --from … --night DATE brings one back.");
+  const points = card("c8", "Nights you can go back to", "Each night's backup, whole and checked; the newest marked. Choose one to bring the life back to it.");
   const nights = b.nights || [];
   if (nights.length) {
     const strip = h("div", { class: "nights-strip", role: "list" });
     nights.forEach((n, i) => {
-      const sq = h("span", { class: i === nights.length - 1 ? "last" : "", role: "listitem", "aria-label": `the night of ${n}` });
-      hoverable(sq, () => n, () => i === nights.length - 1 ? "the newest restore point" : "a restore point");
+      const sq = h("button", { class: `night${i === nights.length - 1 ? " last" : ""}`, type: "button", role: "listitem",
+                               "aria-label": `the night of ${n}: bring it back`, onclick: () => restoreDialog({ night: n, words: `the night of ${n}`, t: Date.parse(n.split(".")[0]) / 1000 + 86400 + 5 * 3600, keys: false }) });
+      hoverable(sq, () => n, () => i === nights.length - 1 ? "the newest restore point: choose to bring it back" : "a restore point: choose to bring it back");
       strip.append(sq);
     });
     points.append(strip, h("p", { class: "secondary", text: `${nights.length} nights, ${nights[0]} to ${nights[nights.length - 1]}` }));
   } else points.append(h("p", { class: "empty", text: "None yet." }));
+  const fulls = (state.backups && state.backups.folder) || {};
+  points.append(h("h2", { class: "gap", text: "Full backups, the keys included" }),
+                h("p", { class: "sub", text: fulls.path ? `In ${fulls.path}. Each holds every volume and your settings with every machine's key: restored on a new machine, no machine is paired again.` : "No folder for them yet (below: where backups go)." }));
+  if ((fulls.backups || []).length) {
+    const table = h("table", { class: "plain" }, h("thead", {}, h("tr", {}, ...["Made", "Size", "Holds", ""].map((x) => h("th", { text: x })))));
+    const rows = h("tbody");
+    for (const f of fulls.backups.slice().reverse()) {
+      rows.append(h("tr", {}, h("td", { text: `${f.name} · ${ago(f.t)}` }), h("td", { class: "n", text: gb(f.bytes / 1e9, 0) }),
+                    h("td", { text: `${f.volumes.length} volumes${f.settings ? " + settings and keys" : ""}` }),
+                    h("td", {}, h("button", { text: "Restore…", onclick: () => restoreDialog({ backup: f.name, words: f.name, t: f.t, keys: f.settings }) }))));
+    }
+    table.append(rows);
+    points.append(h("div", { class: "scrollx" }, table));
+  } else if (fulls.path) points.append(h("p", { class: "empty", text: "None there yet." }));
   if (disk.total) {
     const used = disk.total - (disk.free || 0);
     points.append(h("h2", { text: "The disk the life is on" }), meterLine("Used", used / disk.total * 100, `${gb(used / 1e9, 0)} of ${gb(disk.total / 1e9, 0)}`, disk.warn ? "bad" : used / disk.total > 0.85 ? "warn" : ""));
   }
   g2.append(points);
   const doing = card("c4", "Do", "Each asks before it does anything, and is written to the record.");
-  doing.append(h("div", { class: "row" }, h("button", { class: "primary", text: "Back up now", disabled: (state.info.unable || {}).backup_now ? true : null,
-                                                       title: (state.info.unable || {}).backup_now || null, onclick: () => act("backup_now", {}) })));
+  doing.append(h("div", { class: "row" }, h("button", { class: "primary", text: "Back up now", disabled: (state.info.unable || {}).backup_now || !b.to ? true : null,
+                                                       title: (state.info.unable || {}).backup_now || (!b.to ? "no nightly backup set: below" : null), onclick: () => act("backup_now", {}) }),
+                                          h("button", { text: "Full backup now", disabled: fulls.path ? null : true, title: fulls.path ? "into " + fulls.path : "no folder set: below",
+                                                        onclick: () => act("backup_folder_now", {}, () => notice("The life pauses at this quiet moment (never in its night) while every volume and your settings, the keys among them, are written; then it runs again.")) })));
   if ((state.info.unable || {}).backup_now) doing.append(h("p", { class: "secondary", text: state.info.unable.backup_now }));
+  doing.append(backupWhere(b, fulls));
   if (trip.away) {
     doing.append(h("div", { class: "row" }, h("button", { text: "Bring it home", onclick: () => act("trip_home", {}) })));
   } else if (trip.newborn) {
@@ -1155,6 +1321,39 @@ function drawData(d) {
   }
   g2.append(doing);
   body.append(g2);
+}
+
+function backupWhere(b, fulls) {
+  // Where the backups go: the nightly backup's machine (USER@HOST:PATH, on the home network), and the folder for full ones.
+  const out = h("div");
+  const to = h("input", { type: "text", placeholder: "me@nas.lan:/volume1/hbp", value: b.to || "", "aria-label": "The nightly backup's machine and folder (USER@HOST:PATH)" });
+  const folder = h("input", { type: "text", placeholder: "/mnt/backup/hbp", value: fulls.path || "", "aria-label": "The folder for full backups (absolute)" });
+  out.append(h("h2", { class: "gap", text: "Where backups go" }),
+             h("p", { class: "sub", text: "Every night, after the night: another machine of the house (no keys in it). Full backups, the keys included: a folder of yours on the main machine (a disk, a NAS mounted there)." }),
+             h("label", { class: "secondary", text: "Nightly, to" }), h("div", { class: "row" }, to,
+               h("button", { text: "Save", onclick: () => to.value.trim() && act("backup_nightly", { to: to.value.trim() },
+                 () => notice("It makes the backup's own key and shows the one line to let it in on that machine, once.")) }),
+               b.to ? h("button", { class: "quiet", text: "Off", onclick: () => act("backup_nightly", { off: true }) }) : null),
+             h("label", { class: "secondary", text: "Full backups, into" }), h("div", { class: "row" }, folder,
+               h("button", { text: "Save", onclick: () => folder.value.trim() && act("backup_folder", { folder: folder.value.trim() }) })));
+  return out;
+}
+function restoreDialog(chosen) {
+  // A restore: what it brings back, what is lost (everything lived since), refused over the life here unless replaced.
+  dialog(`Bring the life back to ${chosen.words}`, (box, close) => {
+    const replace = h("input", { type: "checkbox" });
+    box.append(notice(`Everything the life lived since ${chosen.t ? when(chosen.t) : chosen.words} is lost: its memories, what it learned, what it said and saw, the record's rows since. It goes back in its life; nothing of it comes back later.`, "bad"),
+               h("p", { class: "secondary", text: chosen.keys ? "It holds your settings and every machine's key: on this machine they stay as they are." : "A night holds no keys: the ones here stay as they are, so no machine is paired again." }),
+               h("p", { class: "secondary", text: "Everyone forgotten since is in it again: before the life starts, run every withdrawal made since again (this page then offers Start)." }),
+               h("label", { class: "check" }, replace, "There is a life here now: replace it (refused without this)"),
+               h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }),
+                 h("button", { class: "primary danger", text: "Continue", onclick: () => {
+                   close();
+                   act("restore", { ...(chosen.backup ? { backup: chosen.backup } : { night: chosen.night }), ...(replace.checked ? { replace: true } : {}) },
+                       () => notice(replace.checked ? `It replaces the life that is here with ${chosen.words}: everything it lived since is lost.` : `Refused, before anything stops, if a life is here (then check "replace it").`, replace.checked ? "bad" : ""),
+                       `Restore ${chosen.words}`);
+                 } })));
+  });
 }
 
 // ---------------------------------------------------------------- Research
@@ -1211,7 +1410,10 @@ async function load(section, quiet) {
     if (section === "machines") { state.machines = await api("/api/machines"); drawMachines(state.machines); }
     if (section === "scale") await loadScale();
     if (section === "nights") { drawn.nights = await api("/api/nights"); drawNights(drawn.nights); }
-    if (section === "data") { drawn.data = await api("/api/data"); drawData(drawn.data); }
+    if (section === "data") {
+      [drawn.data, state.backups] = await Promise.all([api("/api/data"), api("/api/backups").catch(() => ({}))]);
+      drawData(drawn.data);
+    }
     if (section === "research") { const [r, log] = await Promise.all([api("/api/research"), api("/api/log")]); drawResearch(r, log); }
   } catch (error) {
     if (!quiet) clear($(`${section}-body`)).append(notice(error.message, "bad"));

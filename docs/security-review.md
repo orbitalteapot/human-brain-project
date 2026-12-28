@@ -1080,8 +1080,9 @@ The console (`brain/console/`, [setup.md](setup.md#the-owners-console)) is one p
 browser for everything the owner does: talking to the life, its mind, its machines, its size,
 its nights, its data. It can do things no other page here can: move a part of the life to
 another machine, set the size a new brain is born with, ask for growth, send the whole life on a
-training trip and bring it home, back it up, approve or undo the being's changes to its own code,
-pair a new machine. So it is held to more than the pages.
+training trip and bring it home, back it up and restore it, approve or undo the being's changes to its
+own code, pair a new machine, remove one, hand the main role (the life, the console and every key)
+to another machine. So it is held to more than the pages.
 
 **What runs where.** The page runs nothing: its three files hold no data, and everything it
 shows or asks goes to the **manager** (`manager.py`), one small process on the main machine
@@ -1115,17 +1116,24 @@ container cannot reach it) and hands it each client's own address in `X-Forwarde
 
 **What it does.** Only the fixed list in `actions.py`: `place`, `place_auto`, `fit_apply`, `grow`,
 `trip_out` (a newborn's infancy too, `--infancy --days N`), `trip_home`, `backup_now`, `changes_approve`,
-`changes_undo`, `add_machine`, `move`. Each
+`changes_undo`, `add_machine`, `move`, `main` (another machine made the main one), `remove_machine`,
+`restore` (a full backup by its name, or a night), `start` (`./hbp up`, after a restore),
+`backup_folder_now`, `backup_nightly` (where the nightly backup goes, or off), `backup_folder` (where
+full backups go). Each
 argument is checked against its own rule (a part from a fixed set, a machine's name by pattern,
-a card's index in range, a number in range, `USER@HOST` by pattern, a change's id by pattern) and
+a card's index in range, a number in range, `USER@HOST` by pattern, a change's id by pattern, a
+backup's name and a night by pattern, the backup machine's `[USER@]HOST:PATH` and the folder's
+absolute path by pattern, never with `..` nor a leading `-`) and
 only then made into `./hbp` words, which are run as a list, never through a shell. Nothing else
 can be asked: no command, no path, no option the rules did not make (the trip's
-`--include-all-biometrics` and `--force`, `trip home --now`, `restore`, `down`, `as-life`, `owner`
-cannot be reached from the page at all: they stay at the terminal). Every action takes **two
+`--include-all-biometrics` and `--force`, `trip home --now`, `down`, `as-life`, `owner`
+cannot be reached from the page at all: they stay at the terminal; a restore names a backup in the
+folder set for them, or a night of the backup machine set, never a path). Every action takes **two
 steps**: a proposal (checked, shown with its exact command and, for a move, its preview) and a
 confirmation of that proposal's id, once, within five minutes; the ones that cost something
-(a stateful part's move, a trip out or home, approving or undoing a change of its code) need a
-word typed exactly (the machine's name, "send it away", the change's id). One action runs at a
+(a stateful part's move, a trip out or home, approving or undoing a change of its code, the main
+role handed over, a machine removed, a restore) need a word typed exactly (the machine's name, "send
+it away", the change's id, the backup's name; over the life that is here, "replace the life"). One action runs at a
 time. Every step is appended to the console's own log (`~/.config/hbp/console/actions.jsonl`,
 0600, never rewritten), and the decision ("asked", before it runs) and its outcome ("done") are
 written to the research record as the owner's `owner.console` rows, through the owner's tools
@@ -1163,10 +1171,17 @@ side. The door passes the link's port (47477) from the home network to the manag
 assignment, which it checks against its own cards (`placement.refusal`, `brain/machines.py`'s
 rules) and applies whole with `./hbp up` or refuses whole (before `./hbp up`, when it gives the
 machine a GPU host, `./hbp fetch --missing`: the models those hosts serve, only where missing,
-from their makers as `./hbp fetch` takes them; nothing in the frame names what is fetched), and a move's step, each a fixed
-operation on its own volumes; it never runs a command or loads code it is sent, and any other
-frame closes the link. A part that keeps what the life lived (the life, the world) never arrives
-by an assignment, only by a move.
+from their makers as `./hbp fetch` takes them; nothing in the frame names what is fetched), a move's
+or a handover's step, each a fixed operation on its own volumes and settings, and a `main` frame (below);
+it never runs a command or loads code it is sent, and any other frame closes the link. A part that
+keeps what the life lived (the life, the world) never arrives by an assignment, only by a move or a
+handover. A GPU host it was not set up for is set up by one fixed command (`./hbp setup gpu --yes
+--no-build --hosts H`, where its card can run it by `placement.refusal`; what it cannot run is
+refused, with why), and a host that reaches the life's coordinator takes the machine's own device
+code from the assignment frame: read from the life's registry on the main machine by the image's
+code as the life (`./hbp agent code NAME`, as pairing is), sent only where the agent said in its hello
+it holds none, over its own link, written to its settings (owner-only), never on a command line,
+never logged.
 
 **Moves with data** (`move.py`, `volumes.py`). The life and the world go to another machine only
 whole and checked, never by a stop and a start: never in the night; the part stopped after the
@@ -1178,9 +1193,56 @@ swapped into the part's volumes there only when they are empty (a life there is 
 overwritten); done only when it runs there and writes its first new rows. Any failure first
 discards the copy there and starts the part again where it was, from volumes nothing touched;
 after a move, the old volumes are kept (nothing deletes them) and `./hbp up` no longer starts the
-part there, so the life never runs twice. What remains: a move of the life makes the other
-machine the main one, and the devices' join codes name the old address (the console says so;
-they are paired again from the new one).
+part there, so the life never runs twice.
+
+**The main role handed over** (`handover.py`, `./hbp main`, the console's *Make it the main machine*;
+a move of the life is one). The life goes as a move goes (the steps above), and with it the
+management: the owner's settings folder (the console token, every agent's key, the backup's ssh key,
+the tokens, the machines' list, the console's log), packed into a tar by the owner's own process on
+the main machine, never by a container, every file's digest written down; a new key for the old
+main machine's own agent, and where the gateway ran beside the life a new key between it and the new
+main machine, each made there and then. It travels only over the new machine's own agent link (TLS
+1.3 with its pre-shared key: never in plain text), in pieces checked by digest, and lands in a folder
+of the owner's there (0700), where the agent (the owner's process) checks it whole (every file's
+digest; no link, no path outside, nothing that each machine writes for itself) before it writes
+anything, sets that machine's own settings aside, and takes the main role into them (owner-only, the
+modes they had). No step logs a key: the agent logs each step's name and outcome only. Any failure
+before the life runs there puts that machine's settings back and starts the life where it was; the
+keys made for the attempt are removed. After it, the old main machine's door closes its links, its
+agents' keys and console token are set aside in `handover/ID/before` (0700, never deleted), its
+console's manager stops, and its agent connects to the new main machine with the key it made.
+
+**Finding the main machine again** (`rediscover.py`). A machine is redirected in two ways, and in
+neither by the frame or the datagram alone:
+
+* *Told*, at the handover: a `main` frame over its own link from the main machine it trusted until
+  then, of a fixed shape (the new main machine's name, its address on the home network, its agents'
+  port, the handover's id; nothing else, each checked: any other shape is refused as it comes).
+* *Heard*, when its link is down: the main machine's announcement, a UDP datagram it sends every ten
+  seconds to the home network's broadcast address and to the address each machine last reported,
+  one per paired machine, signed (HMAC-SHA256) under a key derived from that machine's own agent key
+  (never the link's key itself, and never one shared between machines: a datagram for one machine
+  says nothing to another, and a revoked machine's key signs nothing anyone else believes). It is
+  believed only if its MAC verifies, it names this machine, it is at most 30 s old (nor from the
+  future), its nonce is new, and the address it names is on the home network; a listener never answers.
+
+Either way the agent then connects to that address with its own key, and keeps it (and changes
+anything of its machine: its GPU hosts' device codes readdressed, the same device and secret; the
+gateway PC's one address; the anchors' `from` where it was the old main machine's) only once the TLS
+handshake there completes: only a holder of that machine's key, the main machine's manager, can
+complete it. A forged, replayed or wrong-key announcement, or a told address where something else
+listens, redirects nothing (`tests/test_main_machine.py`). Nothing joins on its own: a machine never
+paired holds no key to hear with, and the main machine announces only to those it holds one for.
+The devices' workers that run by hand (phones, small PCs) hear the coordinator's own beacon, which
+the manager also sends on the home network under the registry's beacon key: `./hbp up` reads it from
+the life's registry as the life (image's code) into `device-beacon.key` (owner-only; the nightly
+backup leaves `*.key` out); it is a hint, as before (`discovery.py`), the device link's own handshake
+deciding.
+
+**A machine removed** (`./hbp remove`, *Remove* on its card): refused for the main machine and for one
+that holds the life or the world. Its parts are placed again first (its agent is sent the empty part
+it is left with), then its device is revoked in the life's registry (the beacon key turns), its agent's
+key and what it reported are removed, and the door closes its link within two seconds.
 
 **What remains.**
 
@@ -1197,6 +1259,16 @@ they are paired again from the new one).
   any `X-Forwarded-For`; it still needs the console token.
 * *The life's page, framed,* could draw something misleading inside its own frame (it is the
   being's page, as it was before); it cannot reach the console's frame, storage or manager.
+* *A full backup holds every key of the house.* Its folder (`./hbp backup --folder`) is the owner's
+  alone (0700, each archive 0600), as the settings folder is, and nothing encrypts it: keep it
+  encrypted, at home (operations.md, section 9). The nightly backup still holds no key.
+* *The announcements say the machines' names* on the home network (in the clear, as their hello
+  does on the link, which is encrypted); someone there learns that a main machine announces to
+  "laptop", nothing more. Accepted.
+* *The old main machine keeps the keys it set aside* after a handover (`handover/ID/before`, 0700),
+  inert there (no manager runs); the owner may delete them once the new main machine is trusted.
+* *A backup machine that lets the backup's key in only `from=` the old main machine's address*
+  refuses the new one until the owner lets it in from there too, once (the console says so).
 
 ## For the research API merge (`service.py`, `client.py`, `brain/interface/server.py`)
 
@@ -1277,6 +1349,16 @@ to `net_server.gd` are confined to these:
 ## Tests
 
 The owner's console (found after the review): `tests/test_console.py` — only the allow-list's actions are taken and every argument is checked (a part, a name, an index, a number, `USER@HOST`, an id; no option a value could become); an action runs only after its proposal is confirmed, once, within five minutes, with the typed word where one is asked; the manager answers the door (loopback) alone, binds loopback alone, refuses a client off the home network or in Docker's networks, an internet name in `Host`, another origin, no token or the wrong one, a body that is not JSON or too large, any other method; each action is logged (0600) and its decision and outcome written to the record as the owner's `owner.console` rows, and not while the life is away; the console token is 0600, refused when others may read it, and in no compose file; the door serves the console to the home network and the manager on loopback; the page's files load nothing from elsewhere and insert no markup. `tests/test_security_pages.py`: the life's two pages may be framed by the console on the same host alone, every other route still `DENY`.
+
+The main role and finding it again (found after the review): `tests/test_main_machine.py` — a handover end
+to end over the real agents' links between stand-in machines (the old main machine, the new one, one told,
+one off then that finds it by an announcement); a failure injected at every step leaves the old main
+machine's life, volumes and settings exactly as they were and the new machine's settings put back; the
+settings' tar refuses a link, a path outside, a file that stays, one changed; an announcement under
+another key, for another machine, stale, replayed, changed or off the home network is dropped; a told
+address where something holds another key redirects nothing; a device code goes only where it is lacking,
+never into a log; a removed machine's link is closed; backups and restores from the page take only names
+the rules allow, and over a living life only with the stronger word.
 
 The welfare pause (H1, found after the review): `tests/test_security_welfare_pause.py` — a
 night report at 14:00 leaves the pause in place, kept as a plain row with a note saying so;

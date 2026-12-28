@@ -870,9 +870,25 @@ them again. `./hbp restore DIR` puts them back (it refuses a volume that is not 
 `--force`); then re-baseline the anchors (below, with `./hbp record --net python -m
 brain.research.anchor ...`) before the life starts. Both stop the life: inside its night
 window, the night it was in is not slept again (section 4). On a new machine (the disk was lost):
-clone the repository, `./hbp restore DIR` (it brings your settings and tokens back first,
-when there are none), `./hbp build` (it says so), `./hbp restore DIR` again, then `./hbp up`.
-Everything below about forgetting and restoring holds the same.
+clone the repository, `./hbp restore DIR` (it brings your whole settings folder back first,
+when there are none: your settings and tokens, the console token, every machine's agent key, the
+backup's key, the console's log; and this machine's own address), `./hbp build` (it says so),
+`./hbp restore DIR` again, then `./hbp up`. No machine is paired again: each finds the new main
+machine by itself, with the key it holds (setup.md, "When the main machine is gone"). Everything
+below about forgetting and restoring holds the same.
+
+**From the console** (Data): set the folder full backups go to (`./hbp backup --set-folder
+/mnt/backup/hbp`: a disk of yours, or a NAS mounted on the main machine), and *Full backup now*
+(`./hbp backup --folder`: as above, at a quiet moment, never in the life's night; the door stays up,
+so the page follows it). Every full backup and every night is listed with *Restore…*: it says
+plainly that everything the life lived since is lost, asks you to type the backup's name, and over
+the life that is here it is refused unless you tick *replace it* and type `replace the life`
+(`./hbp restore --backup hbp-2027-01-10 [--force]`, `./hbp restore --night 2027-01-14 [--force]`).
+A restore stops the containers but the door (the page's way in) and leaves the life stopped: the
+page then says what is still to do (every withdrawal made since that backup, again, and the
+anchors re-baselined) and offers *Start it* (`./hbp up`). Where the nightly backup goes is set there
+too (`./hbp backup --schedule nightly --to USER@HOST:PATH`; it shows the one line to let its key in
+on that machine).
 
 **Every night, by itself** ([data.md](data.md), "The nightly backup"): `./hbp backup
 --schedule nightly --to me@nas.lan:/volume1/hbp` (another machine of the house, on the home
@@ -884,8 +900,12 @@ the night before, checks it (the files sent, the whole record by checksum, the r
 on the backup's own copy), and keeps the last 30 nights. `./hbp status` says when the last good
 one was, and warns when one failed or it is older than 36 hours; the record gets a note too.
 Any night comes back with `./hbp restore --from me@nas.lan:/volume1/hbp --night 2027-01-14`
-(on a new disk, your settings first), with everything below about forgetting and restoring.
-It does not stop the life: files it writes during the copy are sent again.
+(`--from` is the one set here when left out; on a new disk, your settings first), with everything
+below about forgetting and restoring. A night restored on the machine it came from keeps the keys
+and tokens that machine has (the devices' registry, the record's tokens, the anchor key, which a
+night never holds), so nothing is paired again; restored on a new machine, they are made or paired
+again, as `./hbp restore` says: keep full backups for that. It does not stop the life: files it
+writes during the copy are sent again.
 
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/

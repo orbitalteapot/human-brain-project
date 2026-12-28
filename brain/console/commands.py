@@ -6,8 +6,9 @@ and ``./hbp`` keeps only a line for each:
 
 * ``status_json``: ``./hbp status --json`` (schema ``hbp-status/1``): this machine (its roles, its
   load now), its containers, every machine as ``./hbp fit`` lists them and where fit places each
-  part, what each enrolled machine last reported, the placement plan, the trip, the nightly
-  backup's outcome and the disk the volumes are on.
+  part, what each enrolled machine last reported (and when it last found the main machine again),
+  the placement plan, the trip, the nightly backup's outcome, the folder for full backups, a restore
+  waiting for the life to start, which machine is the main one, and the disk the volumes are on.
 * ``place``: ``./hbp place [PART MACHINE[:CARD] [--mode M] | --auto]``: the placement plan
   (``brain/placement.py``) changed one part at a time (or as fit places it), checked by
   ``brain/machines.py``'s rules, saved, and applied: on this machine by ``./hbp up`` (its GPU hosts
@@ -122,7 +123,9 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
             except ValueError:
                 when = 0.0
         reports.append({"name": name, "connected": bool(agent.get("connected")), "t": when,
-                        "load": agent.get("load") or {}, "applied": agent.get("applied") or {}})
+                        "load": agent.get("load") or {}, "applied": agent.get("applied") or {},
+                        "followed": agent.get("followed") or {}, "can": agent.get("can") or [],
+                        "paired": (home / "agents" / f"{name}.key").exists()})
     try:
         plan = P.load(home, strict=True) or None
         plan_error = ""
@@ -135,6 +138,8 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
             "reports": reports, "plan": plan, "plan_error": plan_error,
             "trip": H.trip_state(home), "backup": _json_file(home / "backup" / "status.json"),
             "backup_target": (cfg.get("backup") or {}).get("to") if isinstance(cfg.get("backup"), dict) else None,
+            "backup_folder": H.backup_folder(cfg), "restored": _json_file(home / H.RESTORED) or None,
+            "main": _json_file(home / "main.json"),
             "disk": _disk(H, home, docker), "images_behind": H.images_behind(cfg, docker)}
 
 
@@ -402,7 +407,10 @@ def install(H, cfg: dict, home: Path, docker, quiet: bool = False, agent: bool =
 
 
 def console_up(H, cfg: dict, home: Path, docker) -> None:
-    """``./hbp up`` on the main machine: the console's manager started (``install``) and where the page is."""
+    """``./hbp up`` on the main machine: the console's manager started (``install``) and where the page is; on
+    any other machine its agent. A machine that handed the main role over (no life here any more, an agent
+    paired with the new main machine) has its manager's unit stopped and disabled, unless the manager itself
+    asked for this ``./hbp up`` (``HBP_KEEP_CONSOLE``: it stops itself after)."""
     agent = "spark" not in H.roles_of(cfg) and (Path(home) / "agent" / "agent.json").exists()
     if not cfg.get("console", True) or ("spark" not in H.roles_of(cfg) and not agent):
         return
@@ -413,6 +421,18 @@ def console_up(H, cfg: dict, home: Path, docker) -> None:
     install(H, cfg, home, docker, quiet=True, agent=agent)
     if not agent:
         print(f"The console: {url(H, cfg)} (your console token: {M.token_path(home)})")
+    elif not os.environ.get("HBP_KEEP_CONSOLE"):
+        retire_console(agent=False)
+
+
+def retire_console(agent: bool = False) -> bool:
+    """The console's manager's unit (or, with ``agent``, the machine agent's) stopped and disabled, where it
+    is installed: after a handover, the old main machine's manager, and the new main machine's agent.
+    Whether systemd did it (False where there is no user manager, or no such unit)."""
+    name = AGENT_UNIT if agent else UNIT
+    if not (Path.home() / ".config" / "systemd" / "user" / name).exists() or shutil.which("systemctl") is None:
+        return False
+    return _systemctl("disable", "--now", name).returncode == 0
 
 
 def url(H, cfg: dict) -> str:
@@ -473,10 +493,35 @@ def agent(H, args) -> int:
         return 0
     if args.action == "serve":
         return serve_agent(H, home)
+    if args.action == "code":
+        return device_code(H, args)
     print(json.dumps({"agent": _json_file(home / "agent" / "agent.json"),
                       "last": (home / "agent" / "applied.jsonl").read_text().splitlines()[-1:]
                       if (home / "agent" / "applied.jsonl").exists() else []}, indent=1))
     return 0
+
+
+def device_code(H, args) -> int:
+    """``./hbp agent code NAME`` on the main machine: the device code of machine ``NAME`` (enrolled by ``./hbp
+    add``), for a GPU host placed on it that reaches the life's coordinator, as JSON on standard output
+    (``{"join": CODE}``) for the console's manager to send over that machine's own link (never printed
+    elsewhere). Read from the life's registry as the life, with the image's code (``brain.distributed code``),
+    addressed to this machine's address for the devices (``device_address``)."""
+    if not P.NAME.match(args.value or ""):
+        raise SystemExit("./hbp agent code NAME: the machine's name")
+    cfg, home, docker = H.prepared(args)
+    if "spark" not in H.roles_of(cfg):
+        raise SystemExit("./hbp agent code runs on the main machine, where the life's registry is")
+    address = H.device_address(cfg, args.value, "", docker, here=())
+    done = docker.run(H.as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "code", args.value,
+                                                            "--address", f"{address}:47475"],
+                                        cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    for line in reversed((done.stdout or "").splitlines()):
+        if line.startswith("{"):
+            print(line)
+            return 0
+    print(json.dumps({"join": "", "why": (done.stderr or "").strip()[-300:] or f"no code ({done.returncode})"}))
+    return 1
 
 
 def serve_agent(H, home: Path) -> int:
@@ -499,6 +544,52 @@ def serve_agent(H, home: Path) -> int:
 
     agent = AG.Agent(home, AG.Here(home, H.REPO / "hbp"), machine, views.live_load, landing=DockerLanding(H, home))
     agent.run()
+    return 0
+
+
+def main(H, args) -> int:
+    """``./hbp main MACHINE[:CARD] [--mode M]``: the main role, with the life and all it keeps and the whole
+    management, handed over to another machine of the house (``handover.py``), by the console's manager here;
+    each step said as it happens. ``--step-down``: finish making this machine an ordinary one after a
+    handover whose last step did not end here."""
+    home = H.hbp_home()
+    if args.step_down:
+        return step_down_again(H, home)
+    if not args.target:
+        raise SystemExit("./hbp main MACHINE[:CARD]: the machine that becomes the main one")
+    try:
+        machine, card = P.parse_target(args.target)
+    except P.PlanError as error:
+        raise SystemExit(str(error)) from None
+    print(f"Making {machine} the main machine: the life with everything it keeps, and the console with its keys, "
+          f"go there at a quiet moment; every other machine follows. If anything fails before the life runs "
+          f"there, everything stays here, as it was.")
+    if not (args.yes or (H.tty() and H.confirm(f"Make {machine} the main machine?", False, False))):
+        print("Nothing handed over (--yes hands it over without asking).")
+        return 1
+    return M.ask_move(home, "main", machine, card, args.mode or "", op="main")
+
+
+def step_down_again(H, home: Path) -> int:
+    """``./hbp main --step-down``: the newest handover from here whose life runs elsewhere now, and this
+    machine still without its agent: its step down done again (``volumes.DockerMain.step_down``)."""
+    from . import rediscover as R
+    from .handover import Handover
+    from .volumes import DockerMain
+
+    known = R.main_of(home)
+    if known.get("here") is not False or (Path(home) / "agent" / "agent.json").exists():
+        raise SystemExit("Nothing to finish: this machine did not hand the main role over, or it stepped down already.")
+    said = _json_file(Path(home) / "handover" / str(known.get("id")) / "handover.json")
+    if not said:
+        raise SystemExit(f"The handover {known.get('id')}'s own files are not here: pair this machine again from the "
+                         f"new main machine (Add a machine).")
+    cfg = H.load(home)
+    handover = Handover(str(said["id"]), str(said["machine"]), there=dict(said.get("there") or {}))
+    source = DockerMain(H, cfg, home, lambda step, data: "", None, str(said.get("from") or ""))
+    for line in source.step_down(handover):
+        print(f"  {line}")
+    print("Done: ./hbp up starts this machine's agent; it connects to the new main machine.")
     return 0
 
 

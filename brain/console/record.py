@@ -7,7 +7,8 @@ Run by the console's manager as the owner, in the owner's tools container (``./h
 the owner's account, the record's writer's socket), as ``./hbp resume`` and ``./hbp trip`` write
 their rows: the writer reads who asks from the socket itself, so the row is the owner's and can
 be no one else's. ``asked`` is written before the action runs (the decision, with its
-arguments and the command), ``done`` after it (its outcome); a machine agent's ``applied`` the
+arguments and the command), ``done`` after it (its outcome); a machine agent's ``applied``, a move's
+``moved``, a handover's ``main`` (the main role to another machine) and a machine's ``removed`` the
 same way. Prints the row's sequence number and hash as JSON.
 """
 
@@ -20,7 +21,7 @@ from typing import Optional, Sequence
 
 #: The row's kind (not one of the writer's own: ``brain/research/recorder.py`` RESERVED).
 KIND = "owner.console"
-STEPS = ("asked", "done", "applied", "moved")
+STEPS = ("asked", "done", "applied", "moved", "main", "removed")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

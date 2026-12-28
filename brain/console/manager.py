@@ -67,7 +67,8 @@ MAX_BODY = 64 << 10
 #: Lines of a job's output kept for the page.
 JOB_LINES = 2000
 #: How long a read of ``./hbp`` is kept before it is asked again (seconds).
-FRESH = {"status": 10.0, "nights": 120.0, "research": 60.0, "changes": 30.0, "grow": 300.0, "fit": 1800.0}
+FRESH = {"status": 10.0, "nights": 120.0, "research": 60.0, "changes": 30.0, "grow": 300.0, "fit": 1800.0,
+         "backups": 60.0}
 #: The page's files: the only routes without the token (they hold no data).
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"),
          "/console.js": ("console.js", "text/javascript; charset=utf-8")}
@@ -140,10 +141,10 @@ class Backend:
         """The full command line for ``./hbp WORDS`` (never through a shell)."""
         return [self.python, str(self.hbp), *words]
 
-    def run(self, words: Sequence[str], line: Callable[[str], None]) -> int:
+    def run(self, words: Sequence[str], line: Callable[[str], None], env: Optional[Dict[str, str]] = None) -> int:
         """``./hbp WORDS``, each line of its output (both streams) to ``line``; its exit status. No
         terminal: ./hbp asks nothing and takes its defaults (its --yes where an action needs it)."""
-        env = dict(os.environ, HBP_HOME=str(self.home), PYTHONUNBUFFERED="1")
+        env = dict(os.environ, HBP_HOME=str(self.home), PYTHONUNBUFFERED="1", **(env or {}))
         process = subprocess.Popen(self.words(words), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, cwd=str(self.hbp.parent), env=env)
         for text in process.stdout:
@@ -255,6 +256,31 @@ class Backend:
             return {"ok": code == 0, "lines": lines[-60:], "ids": ids}
         return self._kept("changes", make)
 
+    def backups(self) -> Dict[str, object]:
+        """Where the backups go and which there are (``./hbp backup --list --json``): the nightly backup's
+        machine and its nights, the folder for full backups and the ones in it."""
+        def make():
+            code, out, err = self.output(["backup", "--list", "--json"], timeout=120)
+            try:
+                return json.loads(out)
+            except ValueError:
+                return {"error": (err or out).strip()[-600:] or f"./hbp backup --list ended with {code}"}
+        return self._kept("backups", make)
+
+    def device_code(self, name: str) -> str:
+        """Machine ``name``'s device code (``./hbp agent code NAME``), for a GPU host placed on it: sent over its
+        agent's own link only, never kept or logged here; "" when there is none."""
+        if not P.NAME.match(str(name or "")):
+            return ""
+        code, out, _ = self.output(["agent", "code", name], timeout=300)
+        for text in reversed(out.splitlines()):
+            if text.startswith("{"):
+                try:
+                    return str(json.loads(text).get("join") or "")
+                except ValueError:
+                    return ""
+        return ""
+
     def page_token(self) -> str:
         """The life's page token (``page-token`` in the owner's settings), for Talk and Mind."""
         try:
@@ -308,6 +334,12 @@ class Backend:
                 return "" if said.get("ok") else str(said.get("error") or "not written")
         return (err or out).strip()[-300:] or f"not written ({code})"
 
+    def main_info(self) -> Dict[str, object]:
+        """What this machine knows of the main machine (``rediscover.main_of``: ``main.json``)."""
+        from . import rediscover as R
+
+        return R.main_of(self.home)
+
     def away(self) -> bool:
         """Whether the life is away on a trip (its record goes with it: nothing is written here then)."""
         try:
@@ -360,7 +392,25 @@ class Manager:
         return {"machine": (status.get("this") or {}).get("name"), "roles": (status.get("this") or {}).get("roles"),
                 "life_port": self.life_port, "research_port": self.research_port, "demo": self.backend.demo,
                 "actions": A.describe(), "unable": self.unable(), "bootstrap": bootstrap(self.backend.repository()),
-                "budget": V.BUDGET}
+                "budget": V.BUDGET, "main": self.main()}
+
+    def main(self) -> Dict[str, object]:
+        """Which machine is the main one, as this one knows it (``rediscover.main_of``): ``here`` (this one, since
+        when and from which, after a handover), or another, with where its console is now."""
+        known = self.backend.main_info()
+        if known.get("here") is False:
+            address = str(known.get("address") or known.get("name") or "")
+            host = f"[{address}]" if ":" in address else address
+            return dict(known, console=f"http://{host}:{PORT}/")
+        return known
+
+    def stepped_down(self) -> str:
+        """Why this console takes no action (this machine handed the main role over), "" when it does."""
+        known = self.main()
+        if known.get("here") is False:
+            return (f"this machine is no longer the main one: {known.get('name')} is, since {known.get('since')}; its "
+                    f"console is {known.get('console')} (the same console token)")
+        return ""
 
     def machines(self) -> Dict[str, object]:
         """The Machines section (``views.machines_view``)."""
@@ -419,14 +469,74 @@ class Manager:
         out["counted"] = fitted.get("state")
         return out
 
+    def main_preview(self, given: object) -> Dict[str, object]:
+        """What making a machine the main one would do: where the life goes (``preview.preview`` of the life
+        there), which machines follow (those with agents now), what stays here; refused when the life cannot
+        run there (its cards), when it is the main machine already, or when it has no agent."""
+        if not isinstance(given, dict) or not P.NAME.match(str(given.get("machine") or "")):
+            raise A.Refused("main: a machine's name")
+        machine = str(given["machine"])
+        view = self.machines()
+        found = next((m for m in view.get("machines") or [] if m.get("name") == machine), None)
+        if found is None:
+            raise A.Refused(f"no machine called {machine}")
+        if found.get("here"):
+            raise A.Refused(f"{machine} is the main machine already")
+        if not (found.get("agent") or {}).get("connected"):
+            raise A.Refused(f"{machine}'s agent is not connected: the main role goes only to a machine whose agent is "
+                            f"(./hbp up on {machine} starts it)")
+        out = self.preview({"role": "brain", "machine": machine, "card": given.get("card"), "mode": given.get("mode") or ""})
+        if not out.get("allowed") and out.get("why") != "it is there already":
+            raise A.Refused(out.get("why") or f"the life cannot run on {machine}")
+        from . import handover as HO
+
+        here = next((m for m in view.get("machines") or [] if m.get("here")), {})
+        status = self.backend.status()
+        target = next((m for m in status.get("fit_machines") or [] if m.get("name") == machine), None)
+        plan = {k: v for k, v in views.plan_of(status).items() if k != "saved"}
+        try:
+            planned, notes = HO.plan_for(plan, target, given.get("card"), str(given.get("mode") or out["to"].get("mode")
+                                                                                 or ""), str(here.get("name") or ""))
+        except P.PlanError as error:
+            raise A.Refused(str(error)) from None
+        stays = [P.WORDS[r] for r, e in P.entries(planned).items() if e.get("machine") == here.get("name")]
+        follow = [m["name"] for m in view.get("machines") or [] if not m.get("here") and m["name"] != machine]
+        return dict(out, main={"to": machine, "from": here.get("name"), "stays": stays, "follow": follow,
+                               "notes": notes, "console": f"http://{machine}:{PORT}/"})
+
+    def remove_preview(self, given: object) -> Dict[str, object]:
+        """What removing a machine would do: the parts it runs (placed again, as fit would or nowhere); refused for
+        the main machine, and for one that holds the life or the world (they move first, with what they keep)."""
+        if not isinstance(given, dict) or not P.NAME.match(str(given.get("name") or "")):
+            raise A.Refused("remove_machine: a machine's name")
+        name = str(given["name"])
+        view = self.machines()
+        found = next((m for m in view.get("machines") or [] if m.get("name") == name), None)
+        if found is None:
+            raise A.Refused(f"no machine called {name}")
+        if found.get("here"):
+            raise A.Refused(f"{name} is the main machine: make another machine the main one first, then remove it there")
+        parts = [b for b in view.get("blocks") or [] if b.get("machine") == name]
+        kept = [b["words"] for b in parts if b.get("stateful")]
+        if kept:
+            raise A.Refused(f"{name} holds {' and '.join(kept)}: move {'them' if len(kept) > 1 else 'it'} to another "
+                            f"machine first, with what {'they keep' if len(kept) > 1 else 'it keeps'}, then remove {name}")
+        return {"remove": {"name": name, "parts": [b["words"] for b in parts]}}
+
     # -------------------------------------------------------------- actions
     def propose(self, body: Dict[str, object]) -> Dict[str, object]:
         """Check an action (``actions.command``) and keep it for its confirmation; the proposal, with
         the preview for a move. Refused while another action runs, or when this machine cannot do it."""
         name = body.get("action")
+        if self.stepped_down():
+            raise A.Refused(self.stepped_down())
         if isinstance(name, str) and name in self.unable():
             raise A.Refused(self.unable()[name])
         extra = {}
+        if name == "main":
+            extra = self.main_preview(body.get("args") or {})
+        if name == "remove_machine":
+            extra = self.remove_preview(body.get("args") or {})
         if name in ("place", "move"):
             given = body.get("args") or {}
             extra = self.preview({k: given.get(k) for k in ("role", "machine", "card", "mode")} if isinstance(given, dict)
@@ -499,7 +609,7 @@ class Manager:
             "/api/nights": self.nights, "/api/grow": self.backend.grow_plan,
             "/api/research": lambda: {**self.backend.research(), "research_port": self.research_port},
             "/api/changes": self.backend.changes, "/api/actions": lambda: {"actions": A.describe()},
-            "/api/log": lambda: {"lines": self.log.last(100)},
+            "/api/log": lambda: {"lines": self.log.last(100)}, "/api/backups": self.backend.backups,
             "/api/page-token": lambda: {"token": self.backend.page_token()},
         }
         if path == "/api/scale":
@@ -545,9 +655,13 @@ class AgentDestination:
     def __init__(self, door, name: str):
         self.door, self.name = door, name
 
+    #: The steps that take longer than an hour there: the life's image built (a handover's ``prepare``), and
+    #: ``./hbp up`` with the main role (images built where missing, the life and the console's manager started).
+    LONG = {"prepare": 6 * 3600.0, "start": 3 * 3600.0}
+
     def ask(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
         """One step, asked of the destination's agent."""
-        return self.door.ask(self.name, step, data, body)
+        return self.door.ask(self.name, step, data, body, timeout=self.LONG.get(step, 3600.0))
 
 
 class Moves:
@@ -558,12 +672,18 @@ class Moves:
     def __init__(self, home: Path, backend: Backend, door, log: A.Log):
         self.home, self.backend, self.door, self.log = Path(home), backend, door, log
         self._lock = threading.Lock()
+        self.retiring: Optional[threading.Thread] = None
 
     def run(self, role: str, machine: str, card: Optional[int], mode: str, say: Callable[[str], None]) -> str:
-        """Move ``role`` to ``machine`` (``card``, ``mode``); its outcome, ``done`` or ``failed``."""
+        """Move ``role`` to ``machine`` (``card``, ``mode``); its outcome, ``done`` or ``failed``. The life goes
+        to another machine with the main role (``handover``): the console, the plan and every key with it."""
         from . import move as MV
         from . import volumes
 
+        if role == "brain":
+            say(f"[main] the life goes to {machine} with the main role: the console, the plan and every machine's key "
+                f"go with it (./hbp main {machine})")
+            return self.handover(machine, card, mode, say)
         if role not in P.STATEFUL:
             raise A.Refused(f"{role} holds nothing of a life: ./hbp place moves it")
         if self.door is None:
@@ -613,10 +733,77 @@ class Moves:
         finally:
             self._lock.release()
 
+    def handover(self, machine: str, card: Optional[int], mode: str, say: Callable[[str], None]) -> str:
+        """Make ``machine`` the main one (``handover.py``): the life there at ``card`` in ``mode``, the whole
+        management with it, every other machine told; its outcome, ``done`` or ``failed``. Done, this manager
+        steps down a moment later (``retire``): this machine's ``./hbp up`` (its agent, its other parts), then
+        its own unit stopped."""
+        from . import handover as HO
+        from . import volumes
+
+        if self.door is None:
+            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
+                            "pre-shared key: ./hbp console install says which Python it found)")
+        if not self._lock.acquire(blocking=False):
+            raise A.Refused("a move or a handover is running: one at a time")
+        try:
+            status = self.backend.status()
+            target = next((m for m in status.get("fit_machines") or [] if m.get("name") == machine), None)
+            if target is None:
+                raise A.Refused(f"no machine called {machine}")
+            here = str((status.get("this") or {}).get("name") or "")
+            plan = views.plan_of(status)
+            saved = {k: v for k, v in plan.items() if k != "saved"}
+            planned, notes = HO.plan_for(saved, target, card, mode, here)        # the cards allow it
+            H = hbp_module()
+            cfg = H.load(self.home)
+            source = volumes.DockerMain(H, cfg, self.home, self.backend.record_row, self.door, here)
+            # The same handover asked again (it failed after its copy of the life was put in place there) goes by
+            # the id it had, so that the copy there is known as its own and replaced.
+            begun = volumes.pending(self.home).get("main") or {}
+            ident = str(begun["id"]) if begun.get("machine") == machine and begun.get("id") else HO.new_id(machine)
+            handover = HO.Handover(ident, machine, card, mode, plan=planned, notes=notes)
+            if (cfg.get("backup") or {}).get("to"):
+                notes.append(f"the nightly backup goes from {machine} from now: where its key was let in on "
+                             f"{str(cfg['backup']['to']).split(':')[0]} only from this machine's address (from=...), let it "
+                             f"in from {machine}'s too, once (Data says when the next one fails)")
+            self.log.write("main", id=handover.id, to=machine, card=card)
+            for note in notes:
+                say(f"[main] {note}")
+            HO.run(handover, source, AgentDestination(self.door, machine), self.home / "handover" / handover.id / "pack",
+                   say=say)
+            self.log.write("main done", id=handover.id, state=handover.state,
+                           last=handover.steps[-1]["words"] if handover.steps else "")
+            placed = any(s["step"] == "swap" and s["ok"] for s in handover.steps)
+            volumes.set_pending(self.home, "main", {"id": handover.id, "machine": machine}
+                                if handover.state != "done" and placed else None)
+            self.backend.forget()
+            if handover.state == "done":
+                self.retiring = threading.Thread(target=self.retire, args=(handover,), daemon=True)
+                self.retiring.start()
+            return handover.state
+        finally:
+            self._lock.release()
+
+    #: How long the old main machine's manager waits after a handover before it steps down (the page reads
+    #: the handover's last lines, with where the console is now, in that time).
+    RETIRE_AFTER = 20.0
+
+    def retire(self, handover) -> None:
+        """After a handover from here: this machine's ``./hbp up`` as an ordinary one of the house (the life's
+        containers and the door removed, its volumes kept; its agent started, which connects to the new main
+        machine), then this manager's own unit stopped and disabled."""
+        from .commands import retire_console
+
+        time.sleep(self.RETIRE_AFTER)
+        self.log.write("stepping down", id=handover.id, to=handover.machine)
+        self.backend.run(["up"], lambda text: None, env={"HBP_KEEP_CONSOLE": "1"})
+        retire_console(agent=False)
+
     def serve(self, path: Path) -> threading.Thread:
         """The control socket at ``path`` (0600, its folder 0700): one JSON request a connection,
-        ``{"op": "move", "role", "machine", "card", "mode"}``, answered line by line; only the owner's
-        account (``SO_PEERCRED``)."""
+        ``{"op": "move", "role", "machine", "card", "mode"}`` or ``{"op": "main", "machine", "card", "mode"}``,
+        answered line by line; only the owner's account (``SO_PEERCRED``)."""
         import socket
         import struct
 
@@ -645,12 +832,15 @@ class Moves:
                 try:
                     request = json.loads(stream.readline(65536) or "{}")
                     card = request.get("card")
-                    if request.get("op") != "move" or (card is not None and not isinstance(card, int)) or \
+                    if request.get("op") not in ("move", "main") or (card is not None and not isinstance(card, int)) or \
                             not P.NAME.match(str(request.get("machine") or "")) or \
                             str(request.get("mode") or "") not in ("", *P.MODES):
                         raise A.Refused("a move: its role, machine, card and mode")
-                    state = self.run(str(request.get("role")), str(request["machine"]), card,
-                                     str(request.get("mode") or ""), say)
+                    if request.get("op") == "main":
+                        state = self.handover(str(request["machine"]), card, str(request.get("mode") or ""), say)
+                    else:
+                        state = self.run(str(request.get("role")), str(request["machine"]), card,
+                                         str(request.get("mode") or ""), say)
                     stream.write(json.dumps({"done": state}) + "\n")
                 except (A.Refused, P.PlanError, ValueError) as refused:
                     stream.write(json.dumps({"error": str(refused)}) + "\n")
@@ -673,9 +863,9 @@ CONTROL = "console/control.sock"
 
 
 def ask_move(home: Path, role: str, machine: str, card: Optional[int], mode: str,
-             say: Callable[[str], None] = print) -> int:
-    """``./hbp move``'s side of the control socket: the request, each line said as it comes; 0 when it
-    moved, 1 when it failed (and runs where it was), 2 when it was refused."""
+             say: Callable[[str], None] = print, op: str = "move") -> int:
+    """``./hbp move``'s (and ``./hbp main``'s, ``op``) side of the control socket: the request, each line said as
+    it comes; 0 when it moved, 1 when it failed (and runs where it was), 2 when it was refused."""
     import socket
 
     path = Path(home) / CONTROL
@@ -687,7 +877,7 @@ def ask_move(home: Path, role: str, machine: str, card: Optional[int], mode: str
         return 2
     with client:
         stream = client.makefile("rw", encoding="utf-8")
-        stream.write(json.dumps({"op": "move", "role": role, "machine": machine, "card": card, "mode": mode}) + "\n")
+        stream.write(json.dumps({"op": op, "role": role, "machine": machine, "card": card, "mode": mode}) + "\n")
         stream.flush()
         for text in stream:
             said = json.loads(text)
@@ -847,6 +1037,30 @@ def serve(manager: Manager, host: str = "127.0.0.1", port: int = UPSTREAM,
     return server
 
 
+def record_arrival(backend: Backend, log: A.Log, tries: int = 20, every: float = 30.0,
+                   sleep: Callable[[float], None] = time.sleep) -> bool:
+    """On a machine the main role came to (a handover, or a restore here): the record, which came with the life,
+    gets the owner's row that it is the main machine now (``main``, done: from which machine, the handover's
+    id), once (``main.json``'s ``recorded``), as soon as its writer answers. Whether it was written."""
+    from . import rediscover as R
+
+    known = backend.main_info()
+    if known.get("here") is not True or known.get("recorded"):
+        return False
+    data = {"step": "arrived", "from": known.get("from"), "id": known.get("id"), "since": known.get("since"),
+            "restored": bool(known.get("restored"))}
+    for attempt in range(tries):
+        why = backend.record_row("main", data)
+        if not why:
+            R.set_main(backend.home, recorded=True)
+            log.write("recorded", of="main", id=known.get("id"), result="the main role here: in the record")
+            return True
+        if attempt + 1 < tries:
+            sleep(every)
+    log.write("recorded", of="main", id=known.get("id"), result=f"the main role here: NOT in the record ({why})")
+    return False
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``./hbp console serve``'s process: the manager for this machine's ./hbp, until stopped."""
     parser = argparse.ArgumentParser(prog="python -m brain.console.manager", description=__doc__.splitlines()[0])
@@ -867,13 +1081,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .agent import DOOR, Door, psk_python
 
     if psk_python() == sys.executable:
-        door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True))
+        from .agent import PORT as AGENTS
+        from .rediscover import Announcer
+
+        door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
         door.serve()
         print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
+        if backend.main_info().get("here") is not False:
+            # Every paired machine hears where the main machine is (its own key signs each), and the devices
+            # the coordinator's beacon: a machine that was off at a handover, or a restore, finds it so.
+            Announcer(home, AGENTS).start()
     else:
         print("[console] the machines' agents' link needs TLS with a pre-shared key (Python 3.13 or newer): not running",
               flush=True)
     Moves(home, backend, door, log).serve(home / CONTROL)
+    threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
     print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
           flush=True)
