@@ -252,7 +252,11 @@ def test_the_policy_inputs_queued_by_turns_in_the_world_are_bounded(tmp_path, mo
     living.run(ticks=40)
     mind = living.mind
     assert len(living.replies) > 3, "it was spoken to and answered"
-    assert len(mind._pending_states) == len(mind._pending_actions) == len(mind._pending_rewards) <= 3
+    # Every queue bounded alike, which words it heard too (bounded without them, they ran ahead
+    # of the states and the next step of the policy stopped there).
+    assert "_pending_heard" in type(mind).PENDING
+    assert len({len(getattr(mind, queued)) for queued in type(mind).PENDING}) == 1
+    assert len(mind._pending_states) <= 3
     living.close()
 
 
@@ -591,14 +595,27 @@ def test_turns_in_the_world_train_the_policy_unless_a_session_asks_not_to(tmp_pa
     seen = len(living.replies)
     quiet = living.research.begin("a quiet visit", learn=False)
     updates = living.policy_updates
-    steps = int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"])
+    # How many steps the policy's optimizer has taken: of the parts a turn trains (where values
+    # for its actions of mind choose, the values and the critic, not the head; BasalGanglia's
+    # ``policy_loss``), so of any part it has stepped.
+
+    def stepped():
+        return max((int(state["step"]) for state in mind.optimizer.state.values() if "step" in state),
+                   default=0)
+
+    steps = stepped()
+    assert steps > 0
     living.run(ticks=60)
     assert len(living.replies) > seen, "it was spoken to in the quiet session"
     assert living.policy_updates == updates, "nothing trained it in the quiet session"
-    assert int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"]) == steps
+    assert stepped() == steps
     living.research.end(quiet)
+    assert len(mind._pending_states) == 0                       # the quiet turns were dropped
+    decided = len(mind.decisions)
     living.run(ticks=2)
-    assert len(mind._pending_states) <= 2                       # the quiet turns were dropped
+    # What is queued is what it chose since: a turn may take more than one choice of mind (with
+    # values for them, it may replay a memory before it attends to who spoke).
+    assert 0 < len(mind._pending_states) <= len(mind.decisions) - decided
     living.run(ticks=60)
     assert living.policy_updates > updates
     living.close()

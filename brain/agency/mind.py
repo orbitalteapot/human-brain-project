@@ -622,6 +622,12 @@ class Mind:
     autobiography. Consultants the owner named are never let go.
     """
 
+    #: The policy's inputs queued a turn at a time for ``improve``, one entry each a turn, so they
+    #: stay aligned: whatever bounds or clears them (``live_in_world``'s) takes them all from here.
+    #: Which words it heard joined them with the values for the choice of mind; bounded without
+    #: it, the heard ran ahead of the states and the next step of the policy stopped there.
+    PENDING = ("_pending_states", "_pending_heard", "_pending_actions", "_pending_rewards")
+
     def __init__(
         self,
         session,
@@ -1558,10 +1564,8 @@ class Mind:
         torch.nn.utils.clip_grad_norm_(ganglia.parameters(), 1.0)
         self.optimizer.step()
         ganglia.eval()
-        self._pending_states.clear()
-        self._pending_heard.clear()
-        self._pending_actions.clear()
-        self._pending_rewards.clear()
+        for queued in self.PENDING:
+            getattr(self, queued).clear()
         self._improvements += 1
         return {k: float(v.detach()) for k, v in terms.items()}
 

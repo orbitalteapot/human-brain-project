@@ -1719,7 +1719,7 @@ class Living:
                 day.freeze("research", "a research session asked not to be learned from")
         if self.mind is not None:
             self.mind.journal = self._journal_now(self._journal)
-            for queued in ("_pending_states", "_pending_actions", "_pending_rewards"):
+            for queued in getattr(self.mind, "PENDING", ()):
                 pending = getattr(self.mind, queued, None)
                 if hasattr(pending, "clear"):
                     pending.clear()
@@ -1744,9 +1744,9 @@ class Living:
             self.policy_updates += 1
 
     def _bound_pending(self) -> None:
-        """The policy inputs the Mind queued, at most ``PENDING_TURNS`` of the newest (the
-        three queues grow together, one entry a turn, so they stay aligned)."""
-        for queued in ("_pending_states", "_pending_actions", "_pending_rewards"):
+        """The policy inputs the Mind queued, at most ``PENDING_TURNS`` of the newest (its queues,
+        ``Mind.PENDING``, grow together, one entry a turn, so they stay aligned)."""
+        for queued in getattr(self.mind, "PENDING", ()):
             pending = getattr(self.mind, queued, None)
             if isinstance(pending, list) and len(pending) > self.PENDING_TURNS:
                 del pending[:-self.PENDING_TURNS]
