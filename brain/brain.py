@@ -539,6 +539,26 @@ class Brain(nn.Module):
             return None
         return self.feature_source.encode(modality, raw, long=long)
 
+    def _speaker(self, features: Dict[str, object], audio: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """Who is speaking in this moment's window (round eight): the frozen speaker model's
+        embedding ``[B, W]``, given with the moment (``features["speaker"]["embedding"]``) or asked
+        of the attached feature source for the raw window when it serves the speaker model
+        (``frozen.voice_specs``); None where neither has it (the hearing pathway then hears as
+        before) or the brain hears through no ``voice`` pathway."""
+        if getattr(self.auditory_cortex, "voice", None) is None:
+            return None
+        given = (features or {}).get("speaker")
+        if isinstance(given, dict):
+            given = given.get("embedding")
+        if given is None and audio is not None and self.feature_source is not None:
+            from .regions.frozen import SPEAKER
+
+            available = getattr(self.feature_source, "available", None)
+            if available is None or available(SPEAKER):
+                fetched = self._fetch(SPEAKER, audio)
+                given = None if fetched is None else fetched.get("embedding")
+        return given
+
     def _borrowed_senses(self, video, audio, features, audio_lengths, mask_audio,
                          decode_visual, batch, device, dtype):
         """Both borrowed senses for one moment: ``(visual, seen, acoustic, heard,
@@ -562,7 +582,8 @@ class Brain(nn.Module):
             hearing = self._fetch("hearing", audio)
         if hearing is not None and hears:
             acoustic = self.auditory_cortex(audio, lengths=audio_lengths,
-                                            mask_input=mask_audio, features=hearing)
+                                            mask_input=mask_audio, features=hearing,
+                                            speaker=self._speaker(features, audio))
             heard = sense_tokens.hearing_tokens(acoustic)
         # A sense it was made without is absent, not unavailable: no tokens at all.
         for name, value, has in (("vision", seen, sees), ("hearing", heard, hears)):
@@ -663,6 +684,7 @@ class Brain(nn.Module):
                     batch, device, dtype)
                 seen = own_seen if seen is None else seen
                 heard = own_heard if heard is None else heard
+            heard = embodied.discharge(self, heard, world)               # embodiment: its own voice
             # Attention at the relay, before the workspace: the frozen encoders cannot
             # be modulated, so the context sets a gain on each sense's tokens here.
             attended_seen, attended_heard = self.thalamus.attend(seen, heard, context)
@@ -675,6 +697,7 @@ class Brain(nn.Module):
                     audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
                 )
                 heard = sense_tokens.hearing_tokens(acoustic)
+            heard = embodied.discharge(self, heard, world)               # embodiment: its own voice
             attended_seen, attended_heard = seen, heard
 
         # A fully closed gate means the language cortex does not run. Zero-weighting it
@@ -900,6 +923,10 @@ class Brain(nn.Module):
                 "audio_padding": heard["padding_mask"],
                 "prosody": heard["prosody"],
             })
+            if "expected_sound" in heard:
+                # What it expected to hear of its own voice, and the sound as it came (round eight).
+                output["expected_sound"] = heard["expected_sound"]
+                output["heard_sound"] = heard["heard_sound"]
         output.update({
             "text": language["latent"],
             "text_tokens": language["tokens"],
@@ -952,6 +979,10 @@ class Brain(nn.Module):
             output["unavailable"] = tuple(unavailable)
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
+        if interoception is not None:
+            # The felt state as the insula holds it (``Insula.carry``), its body's channels in it:
+            # what the amygdala's lateral nucleus weighs of the body (``Amygdala.weigh``).
+            output["felt_state"] = interoception
         embodied.finish(output, workspace, scene)                       # embodiment
         if "scene_things" in output and getattr(self.basal_ganglia, "option_key", None) is not None:
             # The striatum's value of each thing the body could aim at, now (nothing is the

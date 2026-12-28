@@ -1064,6 +1064,12 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
              pairs=[pair("prefrontal_cortex", "hippocampus")])
     svg.path([(300, yr), (300, mem.y - 1)], pairs=[pair("prefrontal_cortex", "hippocampus")])
     svg.path([(178, yr), (178, pred.y - 1)], pairs=[pair("prefrontal_cortex", "cerebellum")])
+    if m.has("cerebellum", "thalamus"):
+        # Its own voice (round eight): the sound it expects of what it says, from the cerebellum's
+        # forward model, taken from what the auditory cortex hands the relay and the workspace.
+        svg.path([(120, pred.y), (120, bar_bottom + 1)], "topdown",
+                 pairs=[pair("cerebellum", "thalamus"), pair("cerebellum", "prefrontal_cortex")])
+        lay(126, pred.y - 14, ["its own voice, expected:", "taken from what it hears"], size=11)
     svg.path([(912, yr), (912, motor.y + 26), (motor.x - 1, motor.y + 26)],
              pairs=[pair("prefrontal_cortex", "motor_cortex")])
     lay(320, yr - 6, [f"the readout, LayerNorm(CLS): {dims(readout)} → memory, prediction, motor; "
@@ -1141,9 +1147,12 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     svg.path([(action.x + 20, action.y), (action.x + 20, lane34), (16, lane34), (16, pred.y + 30),
               (pred.x - 1, pred.y + 30)],
              pairs=[pair("action", "cerebellum"), pair("scene_cortex", "cerebellum"), pair("social", "cerebellum"),
-                    pair("world", "cerebellum")])
+                    pair("world", "cerebellum")]
+             + ([pair("lexicon", "cerebellum")] if m.has("lexicon", "cerebellum") else []))
     lay(30, lane34 + 15, [f"efference copy {dims(efference)} → the cerebellum's efference model "
-                          f"(with the scene's things and its body)"], size=11)
+                          f"(with the scene's things and its body)"
+                          + ("; what it said, through the lexicon, and when → its own voice expected"
+                             if m.has("lexicon", "cerebellum") else "")], size=11)
     # 8. instruments it picks up, its teacher
     picks = [b[k] for k in ("advisers", "tools", "computer") if k in b]
     if picks:

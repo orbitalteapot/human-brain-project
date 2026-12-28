@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5068663855,
-  "trainable": 5068663855,
-  "grown": 1126943247,
+  "parameters": 5073917011,
+  "trainable": 5073917011,
+  "grown": 1132196403,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -625,11 +625,11 @@
    "band": "senses",
    "does": "a small transformer over frozen Whisper positions; spells by CTC",
    "uncatalogued": false,
-   "parameters": 159427332,
-   "grown": 159427332,
+   "parameters": 160477956,
+   "grown": 160477956,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 159427332,
+   "trainable": 160477956,
    "status": "grown",
    "where": "Spark",
    "stacks": [
@@ -869,6 +869,23 @@
      ],
      "parameters": 2048,
      "status": "grown"
+    },
+    {
+     "name": "voice.weight",
+     "shape": [
+      2048,
+      512
+     ],
+     "parameters": 1048576,
+     "status": "grown"
+    },
+    {
+     "name": "voice.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -919,6 +936,13 @@
      "type": "MultiheadAttention",
      "describe": "attention d 2048, 16 heads",
      "parameters": 16785408,
+     "status": "grown"
+    },
+    {
+     "path": "voice",
+     "type": "Linear",
+     "describe": "Linear 512 \u2192 2048",
+     "parameters": 1050624,
      "status": "grown"
     },
     {
@@ -3518,11 +3542,11 @@
    "band": "self",
    "does": "fast salience of percepts; appraisal into valence, arousal, salience",
    "uncatalogued": false,
-   "parameters": 6971919,
-   "grown": 6971919,
+   "parameters": 6971955,
+   "grown": 6971955,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 6971919,
+   "trainable": 6971955,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -3729,6 +3753,40 @@
      ],
      "parameters": 1,
      "status": "grown"
+    },
+    {
+     "name": "lateral.body.weight",
+     "shape": [
+      1,
+      24
+     ],
+     "parameters": 24,
+     "status": "grown"
+    },
+    {
+     "name": "lateral.body.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "lateral.others.weight",
+     "shape": [
+      1,
+      10
+     ],
+     "parameters": 10,
+     "status": "grown"
+    },
+    {
+     "name": "lateral.others.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -3744,6 +3802,13 @@
      "type": "ModuleDict",
      "describe": "4 parts",
      "parameters": 4204546,
+     "status": "grown"
+    },
+    {
+     "path": "lateral",
+     "type": "ModuleDict",
+     "describe": "2 parts",
+     "parameters": 36,
      "status": "grown"
     }
    ]
@@ -4350,11 +4415,11 @@
    "band": "self",
    "does": "predicts the next workspace; its error is surprise",
    "uncatalogued": false,
-   "parameters": 209008887,
-   "grown": 209008887,
+   "parameters": 213211383,
+   "grown": 213211383,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 209008887,
+   "trainable": 213211383,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4714,6 +4779,23 @@
      ],
      "parameters": 726,
      "status": "grown"
+    },
+    {
+     "name": "speech.predict.weight",
+     "shape": [
+      2048,
+      2051
+     ],
+     "parameters": 4200448,
+     "status": "grown"
+    },
+    {
+     "name": "speech.predict.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -4750,6 +4832,13 @@
      "type": "EfferenceModel",
      "describe": "EfferenceModel (copy, context, thing, body, \u2026)",
      "parameters": 34296823,
+     "status": "grown"
+    },
+    {
+     "path": "speech",
+     "type": "SpeechForward",
+     "describe": "SpeechForward (predict)",
+     "parameters": 4202496,
      "status": "grown"
     }
    ]
@@ -7122,6 +7211,109 @@
    ]
   },
   {
+   "from": "world",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    32
+   ],
+   "shapes": {
+    "1": [
+     16,
+     32
+    ],
+    "2": [
+     16,
+     32
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "cerebellum",
+   "via": "SpeechForward (speech)",
+   "arg": "words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "cerebellum",
+   "via": "SpeechForward (speech)",
+   "arg": "words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "cerebellum",
+   "via": "SpeechForward (speech)",
+   "arg": "timing",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    3
+   ],
+   "shapes": {
+    "1": [
+     3
+    ],
+    "2": [
+     3
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "text",
    "to": "language_cortex",
    "via": "LanguageCortex.forward",
@@ -8046,6 +8238,29 @@
   },
   {
    "from": "auditory_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "audio_frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     25,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "cerebellum",
    "to": "prefrontal_cortex",
    "via": "PrefrontalCortex.forward",
    "arg": "audio_frames",
@@ -9790,34 +10005,6 @@
    ]
   },
   {
-   "from": "world",
-   "to": "lexicon",
-   "via": "Embedding (embedding)",
-   "arg": "input",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    32
-   ],
-   "shapes": {
-    "1": [
-     16,
-     32
-    ],
-    "2": [
-     16,
-     32
-    ]
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
    "from": "prefrontal_cortex",
    "to": "temporoparietal",
    "via": "TemporoparietalJunction.read",
@@ -10474,6 +10661,52 @@
    ]
   },
   {
+   "from": "body_state",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "locus_coeruleus",
    "to": "amygdala",
    "via": "Amygdala.appraise",
@@ -10544,6 +10777,87 @@
    },
    "batched": true,
    "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "temporoparietal",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "others.cues",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    10
+   ],
+   "shapes": {
+    "1": [
+     16,
+     10
+    ],
+    "2": [
+     16,
+     10
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "others.cues",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    10
+   ],
+   "shapes": {
+    "1": [
+     16,
+     10
+    ],
+    "2": [
+     16,
+     10
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "others.present",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
    "moments": [
     1,
     2
@@ -11465,6 +11779,29 @@
    ]
   },
   {
+   "from": "cerebellum",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "heard.frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     25,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
    "from": "action",
    "to": "scene_cortex",
    "via": "SceneCortex.forward",
@@ -12127,6 +12464,27 @@
    "shape": [],
    "shapes": {
     "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "body",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
    },
    "batched": true,
    "dtype": "float32",
@@ -13092,6 +13450,26 @@
    }
   },
   {
+   "region": "lexicon",
+   "via": "Embedding (embedding)",
+   "outputs": {
+    "out": [
+     16,
+     32,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
+   "via": "SpeechForward (speech)",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
    "region": "thalamus",
    "via": "Thalamus.attend",
    "outputs": {
@@ -13468,17 +13846,6 @@
    "outputs": {
     "out": [
      2816
-    ]
-   }
-  },
-  {
-   "region": "lexicon",
-   "via": "Embedding (embedding)",
-   "outputs": {
-    "out": [
-     16,
-     32,
-     2048
     ]
    }
   },
@@ -13909,6 +14276,19 @@
     25,
     20
    ],
+   "world->lexicon|Embedding (embedding)|input|0|0": [
+    9,
+    32
+   ],
+   "lexicon->cerebellum|SpeechForward (speech)|words|0|0": [
+    48
+   ],
+   "world->cerebellum|SpeechForward (speech)|words|0|0": [
+    48
+   ],
+   "world->cerebellum|SpeechForward (speech)|timing|0|0": [
+    3
+   ],
    "text->language_cortex|LanguageCortex.forward|tokens|0|0": [
     24
    ],
@@ -14033,6 +14413,10 @@
     48
    ],
    "auditory_cortex->prefrontal_cortex|PrefrontalCortex.forward|audio_frames|0|0": [
+    25,
+    48
+   ],
+   "cerebellum->prefrontal_cortex|PrefrontalCortex.forward|audio_frames|0|0": [
     25,
     48
    ],
@@ -14250,10 +14634,6 @@
    "hypothalamus->basal_ganglia|BasalGanglia.option_values|needs|0|0": [
     5
    ],
-   "world->lexicon|Embedding (embedding)|input|0|0": [
-    9,
-    32
-   ],
    "prefrontal_cortex->temporoparietal|TemporoparietalJunction.read|tokens|0|0": [
     9,
     48
@@ -14334,10 +14714,27 @@
     40
    ],
    "locus_coeruleus->amygdala|Amygdala.appraise|arousal_drive|0|0": [],
+   "body_state->amygdala|Amygdala.appraise|body|0|0": [
+    24
+   ],
+   "world->amygdala|Amygdala.appraise|body|0|0": [
+    24
+   ],
    "locus_coeruleus->amygdala|Amygdala.appraise|novelty|0|0": [],
    "vta->amygdala|Amygdala.appraise|goal_congruence|0|0": [],
    "anterior_cingulate->amygdala|Amygdala.appraise|certainty|0|0": [],
    "parietal->amygdala|Amygdala.appraise|control|0|0": [],
+   "temporoparietal->amygdala|Amygdala.appraise|others.cues|0|0": [
+    9,
+    10
+   ],
+   "world->amygdala|Amygdala.appraise|others.cues|0|0": [
+    9,
+    10
+   ],
+   "world->amygdala|Amygdala.appraise|others.present|0|0": [
+    9
+   ],
    "amygdala->locus_coeruleus|LocusCoeruleus.explore|felt|0|0": [
     514
    ],
@@ -14449,6 +14846,10 @@
     25,
     48
    ],
+   "cerebellum->thalamus|Thalamus.attend|heard.frames|0|0": [
+    25,
+    48
+   ],
    "action->scene_cortex|SceneCortex.forward|world.efference|1|0": [
     33
    ],
@@ -14544,6 +14945,9 @@
     48
    ],
    "cerebellum->locus_coeruleus|LocusCoeruleus.phasic|surprise|0|0": [],
+   "insula->amygdala|Amygdala.appraise|body|1|0": [
+    24
+   ],
    "cerebellum->event_segmenter|event_segmenter|surprise|0|0": [],
    "cerebellum->curiosity|curiosity|surprise|0|0": [],
    "episodic_store->episodic_store|episodic_store|store|1|0": [

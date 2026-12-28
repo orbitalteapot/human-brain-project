@@ -292,6 +292,17 @@ class BorrowedAuditoryCortex(nn.Module):
         self.summary_query = nn.Parameter(torch.randn(1, 1, dim) * 0.02)
         self.summary = nn.MultiheadAttention(dim, cfg.transformer_heads,
                                              dropout=cfg.dropout, batch_first=True)
+        # Who is speaking (round eight): the frozen speaker model's embedding of the window
+        # (``frozen.voice_specs``: WavLM Base+'s x-vector, served by the feature hosts as the other
+        # frozen encoders are), into every token of what it hears. Its voice prints were kept by the
+        # people memory alone (``brain/memory/voiceprint.py``); now whose voice it is is perceived.
+        # Zero at first, on a generator of its own: a brain from before hears what it did.
+        voices = frozen.voice_specs(cfg)
+        if voices:
+            with torch.random.fork_rng(devices=[]):
+                self.voice = nn.Linear(frozen.feature_width(next(iter(voices.values()))), dim)
+                nn.init.zeros_(self.voice.weight)
+                nn.init.zeros_(self.voice.bias)
 
     def frames_for(self, samples: int) -> int:
         """Hearing positions a waveform of ``samples`` yields (before CTC upsampling)."""
@@ -311,9 +322,12 @@ class BorrowedAuditoryCortex(nn.Module):
     def forward(self, waveform: Optional[torch.Tensor] = None,
                 lengths: Optional[torch.Tensor] = None, mask_input: bool = True,
                 modulation: Optional[torch.Tensor] = None,
-                features: Optional[Dict[str, torch.Tensor]] = None) -> Dict[str, torch.Tensor]:
+                features: Optional[Dict[str, torch.Tensor]] = None,
+                speaker: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
         """``features["frames"]`` ``[B, F, W]`` from the frozen encoder; ``waveform`` (if
-        given) is only measured, for prosody and the dashboard."""
+        given) is only measured, for prosody and the dashboard. ``speaker`` ``[B, W']``: the
+        frozen speaker model's embedding of the same window (who is speaking), added to every
+        token through ``voice`` (zero at first); None: as before."""
         if modulation is not None:
             raise ValueError("a borrowed sense is not modulated; the top-down context "
                              "is the thalamus's (Thalamus.attend)")
@@ -322,6 +336,9 @@ class BorrowedAuditoryCortex(nn.Module):
         weight = self.feature_in[1].weight
         target = _cast(features, weight)["frames"]
         tokens = self.feature_in(target)
+        if speaker is not None and getattr(self, "voice", None) is not None:
+            heard = speaker.reshape(tokens.shape[0], -1).to(self.voice.weight.device, self.voice.weight.dtype)
+            tokens = tokens + self.voice(heard).to(tokens.dtype).unsqueeze(1)
         if mask_input:
             tokens, mask = self._mask(tokens)
         else:

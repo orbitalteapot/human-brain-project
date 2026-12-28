@@ -38,16 +38,19 @@ present it must predict the prosody of what was heard, which is measurable direc
 from the waveform. The second objective is what the original design intended
 ``prosody_weight`` for; that config field weights it (``SelfWeights.prosody``).
 
-Salience has a label of its own (``salience_loss``): how strongly the moment was felt,
-as measured — the larger of its unexpectedness and how much better or worse than
-expected it went, the two quantities the affect anchor pins arousal and valence to. A
-memory outlet is about what was felt strongly; those are the measurements of "strongly"
-this module already trusts, and they push the head up as readily as down. (Weighting a
-loss by it could not train it: a weight on a positive loss is only ever pushed down.)
-Where it lives in a body, what matters to it counts too (``matters``): how much it hurts,
-and how upset the people it is with are. Those two the appraisal does not hand it, so the
-head has to find them in the moment; the other two it is handed, and a label made of them
-alone was read straight off its inputs (docs/lesions.md, round seven).
+Salience has a label of its own (``salience_loss``): what in this moment matters, each
+row its own (``salience_target``). Something new: its surprise against what it usually
+meets, the quantity arousal is anchored to. And where it lives in a body, what matters to
+it (``matters``): how much it hurts, how upset the most upset person in view is, and the
+hurt the moment brings (a threat). A memory outlet is about what mattered; these push the
+head up as readily as down. (Weighting a loss by it could not train it: a weight on a
+positive loss is only ever pushed down.) How much better or worse than expected the step
+went is not in it: that is one number for every moment of a step, near its ceiling in a
+lived one, and beside it what mattered in the moment counted for little (docs/lesions.md,
+round eight). What hurts and who is upset the appraisal does not hand it: they reach the
+amygdala by pathways of their own, the insula's felt body and the people's faces, voices
+and the temporoparietal junction's reading of them (``salience_drive``,
+``regions/amygdala.py``).
 """
 
 from __future__ import annotations
@@ -231,11 +234,14 @@ class AffectCore(nn.Module):
     def forward(
         self, memory: torch.Tensor, appraisal: torch.Tensor,
         arousal_drive: Optional[torch.Tensor] = None,
+        salience_drive: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """``memory`` ``[B, memory_dim]``, ``appraisal`` ``[B, 4]``. ``arousal_drive`` ``[B]``:
         the locus coeruleus's burst (``LocusCoeruleus.arouse``), added to arousal before its
         sigmoid, so what the trunk makes of the moment shapes arousal around it; None: arousal
-        is the trunk's alone, as it was."""
+        is the trunk's alone, as it was. ``salience_drive`` ``[B]``: what the amygdala's lateral
+        nucleus makes of the felt body and the people in view (``Amygdala.weigh``), added to
+        salience before its sigmoid; None: salience is the trunk's alone, as it was."""
         if appraisal.shape[-1] != len(APPRAISALS):
             raise ValueError(
                 f"expected {len(APPRAISALS)} appraisal variables {APPRAISALS}, "
@@ -251,11 +257,16 @@ class AffectCore(nn.Module):
         arousal = self.arousal_head[1](logit)
         # Everything the affect *does*, it does through valence and arousal.
         felt = torch.cat([hidden, valence.unsqueeze(-1), arousal.unsqueeze(-1)], dim=-1)
+        # The head's linear layer, then its sigmoid, with the lateral nucleus's drive between
+        # them: the same salience as before when there is none.
+        tagged = self.salience_head[0](felt).squeeze(-1)
+        if salience_drive is not None:
+            tagged = tagged + salience_drive.to(tagged.dtype).reshape(tagged.shape)
         out = {
             "valence": valence,
             "arousal": arousal,
             "appraisal_forecast": self.appraisal_forecast(hidden),
-            "salience": self.salience_head(felt).squeeze(-1),
+            "salience": self.salience_head[1](tagged),
             # What the outlets read: the locus coeruleus reads it for the temperature.
             "felt": felt,
         }
@@ -276,9 +287,10 @@ class AffectCore(nn.Module):
         certainty: torch.Tensor,
         control: torch.Tensor,
         arousal_drive: Optional[torch.Tensor] = None,
+        salience_drive: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """Convenience wrapper taking the appraisal variables by name (and the locus
-        coeruleus's drive of arousal, ``forward``'s)."""
+        coeruleus's drive of arousal and the lateral nucleus's of salience, ``forward``'s)."""
         appraisal = torch.stack(
             [
                 novelty.reshape(-1),
@@ -288,7 +300,7 @@ class AffectCore(nn.Module):
             ],
             dim=-1,
         )
-        out = self(memory, appraisal, arousal_drive)
+        out = self(memory, appraisal, arousal_drive, salience_drive)
         out["appraisal"] = appraisal
         return out
 
@@ -350,25 +362,28 @@ def salience_weight(salience: torch.Tensor) -> torch.Tensor:
 
 
 def salience_target(targets: Dict[str, torch.Tensor]) -> torch.Tensor:
-    """How strongly the moment was felt, as measured: the larger of the arousal target
-    (unexpectedness) and the valence target's magnitude (how much better or worse than
-    expected), in [0, 1]; and, where it is measured (``targets["matters"]``: a lived moment),
-    what matters to it (how much it hurts, how upset the people it is with are) on top of
-    that, whatever else was felt: ``felt + matters x (1 - felt)``, as the chance of either of
-    two things. As one more term of the larger it would count only where it beat the two
-    appraisals (their larger is 0.6 on the mean in a lived moment): in 2% of the lived moments
-    of the lesion study's rooms with half its days hurting, 0.4% without."""
-    felt = torch.maximum(targets["arousal"].float(), targets["valence"].float().abs()).clamp(0.0, 1.0)
+    """What in this moment matters, as measured, each row its own, in [0, 1]: something new (the
+    arousal target: its surprise against what it usually meets, ``targets["arousal"]``) and,
+    where it is measured (``targets["matters"]``, ``[B, k]``: a lived moment), what matters to
+    it in the moment (how much it hurts, how upset the most upset person in view is, the hurt
+    the moment brings: ``LifespanTrainer._what_matters``), as the chance of any of them:
+    ``1 - (1 - new) x prod(1 - matters)``. The valence target is not in it: how much better or
+    worse than expected the step went is one number for every moment of a step, near its
+    ceiling in a lived one (|valence| 0.81 to 0.90 on the mean in round seven's brains), and
+    as the larger of it and the arousal target the label was that number, with what mattered
+    in the moment adding little on top (docs/lesions.md, round eight)."""
+    new = targets["arousal"].float().reshape(-1).clamp(0.0, 1.0)
+    quiet = 1.0 - new
     matters = targets.get("matters")
     if matters is not None:
-        matters = matters.float().reshape(felt.shape).to(felt.device).clamp(0.0, 1.0)
-        felt = felt + matters * (1.0 - felt)
-    return felt
+        matters = matters.float().to(new.device).reshape(new.shape[0], -1).clamp(0.0, 1.0)
+        quiet = quiet * (1.0 - matters).prod(dim=-1)
+    return 1.0 - quiet
 
 
 def salience_loss(affect: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]) -> torch.Tensor:
-    """Salience against how strongly the moment was felt (``salience_target``): a squared error,
-    so the head is pushed up where the moment was felt strongly and down where it was not."""
+    """Salience against what in the moment mattered (``salience_target``): a squared error, so
+    the head is pushed up where the moment mattered and down where it did not."""
     return F.mse_loss(affect["salience"].float(), salience_target(targets).detach())
 
 

@@ -326,8 +326,11 @@ def test_a_world_without_voices_is_as_it_was():
 def test_own_voice_recognition_says_what_carries_it_against_a_shuffled_efference_copy():
     """By ear alone (the words' text left out), with the efference copy shuffled as the control:
     its voice unlike the other's is told apart by the sound, the copy shuffled or not; the double
-    (the other in its own voice, at one level) leaves only the copy, which an untrained brain
-    has not learnt to use. Nothing in what it perceived marks a voice as its own."""
+    (the other in its own voice, at one level) leaves only the copy. Until round eight the copy was
+    one bit on the moment after it spoke, and an untrained brain could not use it (the double at
+    chance, 0.54 on the lesion study's brain); now it carries what it said and when, and the sound
+    the cerebellum expects of it is taken from what it hears, so the double is told apart by the
+    copy alone. Nothing in what it perceived marks a voice as its own."""
     from brain.brain import Brain
     from brain.eval.awareness import awareness_lines
     from brain.eval.own_voice import live, recognition
@@ -345,7 +348,9 @@ def test_own_voice_recognition_says_what_carries_it_against_a_shuffled_efference
     assert sound["efference_shuffled"]["verdict"] == ABOVE and sound["carried_by"].startswith("the sound")
     assert plain["chance"] == 0.5 and set(plain["control"]) == {"auditory", "self"}
     double = recognition(model, cfg, live(cfg, double=True))
-    assert double["double"] and double["pathways"]["auditory"]["efference_shuffled"]["verdict"] != ABOVE
+    heard = double["pathways"]["auditory"]
+    assert double["double"] and heard["efference_shuffled"]["verdict"] != ABOVE
+    assert heard["intact"]["verdict"] == ABOVE and heard["carried_by"].startswith("its efference copy")
     report = awareness_lines({"own_voice": plain, "own_voice_double": double})
     assert any("own voice (double)" in line and "carried by" in line for line in report)
 
@@ -626,3 +631,113 @@ def test_in_the_godot_world_a_being_speaks_aloud_heard_by_itself_and_the_owners_
     finally:
         server.close()
         service.close()
+
+
+# ------------------------------------------------------------------ round eight: what it did, not a label
+def test_nothing_it_hears_says_a_voice_is_its_own():
+    """Its own lines came back as text marked "me: ..." and as a voice token with an ``own`` flag:
+    labels its world gave it, which told its voice from others' without its having done anything
+    (docs/lesions.md, round eight). Now each line is the speaker's as its world names them, its own
+    as anyone's, and a voice token says where it came from and how loud, never whose."""
+    from types import SimpleNamespace as N
+
+    from brain.embodiment.senses import GEOMETRY, Perceiver
+    from world.api import Heard
+
+    body = N(position=(1.0, 1.0, 0.0), heading=0.0, gaze=(0.0, 0.0), posture="standing", speed=0.0,
+             holding=None, touching=[], energy=1.0, rest=1.0, health=1.0, warmth=0.5, pain=0.0,
+             asleep=False, marks=[])
+    own = Heard(speaker="kit", text="hello", own=True)
+    other = Heard(speaker="Ada", text="hello", distance=1.5, bearing=0.4)
+    obs = N(agent="kit", tick=3, seen=[], heard=[own, other], sounds=[], events=[], body=body,
+            depth=None, camera={})
+    moment = Perceiver().moment(obs)
+    assert moment.heard_text == "kit: hello Ada: hello" and "me:" not in moment.heard_text
+    voices = [t for t in moment.tokens if t.type == "voice"]
+    assert len(voices) == 2 and all(t.features[GEOMETRY.index("own")] == 0.0 for t in voices)
+
+
+def test_the_efference_copy_carries_what_it_said_and_when():
+    """The efference copy carried one bit, on the moment after it spoke: not the words, not how
+    long they take to say (``brain/eval/own_voice.py``). Its speech's own copy carries the line and
+    how many ticks have passed since its sound could begin, by its plan (a quarter second a word at
+    its pace), and each moment's ``world`` holds the part of it the window its ear hears should
+    hold, and when: speaking, how much of the window, how far through the line."""
+    from types import SimpleNamespace as N
+
+    from brain.data.tokenizer import tokenizer_for
+    from brain.embodiment.senses import SPEECH_TIMING, Perceiver, speech_copy, stack
+    from test_embodiment import tiny
+    from world.api import Action
+
+    cfg = tiny("text,hearing,scene")
+    tokenizer = tokenizer_for(cfg)
+    body = N(position=(1.0, 1.0, 0.0), heading=0.0, gaze=(0.0, 0.0), posture="standing", speed=0.0,
+             holding=None, touching=[], energy=1.0, rest=1.0, health=1.0, warmth=0.5, pain=0.0,
+             asleep=False, marks=[])
+
+    def obs(tick):
+        return N(agent="kit", tick=tick, seen=[], heard=[], sounds=[], events=[], body=body, depth=None,
+                 camera={})
+    perceiver = Perceiver()
+    line = "the quick brown fox jumps over the lazy dog"            # nine words: 11.25 ticks
+    quiet = perceiver.moment(obs(4), Action())
+    assert quiet.speech is None
+    first = perceiver.moment(obs(5), Action(say=line))
+    again = perceiver.moment(obs(5), Action(say=line))           # the same observation: the same copy
+    assert first.speech == again.speech and first.speech.elapsed == 0
+    assert first.speech.ticks == pytest.approx(9 * 0.25 / 0.2)
+    later = [perceiver.moment(obs(5 + n), Action()) for n in (3, 30)]
+    words, timing = speech_copy([quiet, first] + later, tokenizer, cfg)
+    window = cfg.audio_samples / cfg.sample_rate / 0.2
+    assert timing[0].tolist() == [0.0] * len(SPEECH_TIMING)
+    assert timing[1, 0] == 1.0 and timing[1, 1] == pytest.approx(1.0 / window)
+    assert timing[1, 2] == pytest.approx(1.0 / first.speech.ticks)
+    assert tokenizer.decode(words[1].tolist()).strip() == line[: round(len(line) / first.speech.ticks)].strip()
+    assert timing[2, 0] == 1.0 and timing[2, 2] == pytest.approx(4.0 / first.speech.ticks)
+    assert timing[3, 0] == 0.0                                     # its sound long out of the window
+    assert torch.equal(stack([first], tokenizer, cfg)["speech_timing"], timing[1:2])
+
+
+def test_its_own_voice_is_heard_against_what_it_expected():
+    """The cerebellum's forward model of its own voice turns the efference copy of its speech into
+    the sound it expects, and the hearing pathway takes it from what it hears: its own voice heard as
+    the difference from what it expected, another's whole (Houde et al. 2002; Knolle et al. 2012).
+    Live in a new brain, zero for a life from before it (it hears what it did); where its ear holds
+    sound while it speaks, the forward model learns the sound of its own voice."""
+    import brain_map
+    from brain.brain import Brain
+    from brain.checkpoint import QUIET_FOR_A_LIFE, load_compatible
+    from brain.embodiment.objective import _own_voice
+    from test_embodiment import tiny
+
+    cfg = tiny("text,hearing,scene")
+    torch.manual_seed(0)
+    brain = Brain(cfg).eval()
+    assert "cerebellum.speech." in QUIET_FOR_A_LIFE and float(brain.cerebellum.speech.predict.weight.abs().sum()) > 0
+    inputs = brain_map.moment_inputs(cfg, "cpu", 2, torch.Generator().manual_seed(0))
+    quiet = dict(inputs, world=dict(inputs["world"], speech_timing=torch.zeros_like(inputs["world"]["speech_timing"])))
+    with torch.no_grad():
+        speaking, still = brain.encode(**inputs), brain.encode(**quiet)
+    assert torch.allclose(speaking["audio"], speaking["heard_sound"] - speaking["expected_sound"])
+    assert float((speaking["audio"] - speaking["heard_sound"]).abs().max()) > 1e-3
+    assert torch.equal(still["audio"], still["heard_sound"])                  # not speaking: as it came
+    # A life from before it: zero, so it hears what it did.
+    old = {k: v for k, v in brain.state_dict().items() if not k.startswith("cerebellum.speech.")}
+    gained = Brain(cfg).eval()
+    load_compatible(gained, old)
+    with torch.no_grad():
+        out = gained.encode(**inputs)
+    assert torch.equal(out["audio"], out["heard_sound"])
+    # Where its ear held sound while it spoke, the forward model learns the sound of its voice.
+    brain.train()
+    state = brain.encode(**inputs)
+    batch = {"audio_present": torch.tensor([[True], [False]]),
+             "world": {"speech_timing": inputs["world"]["speech_timing"].unsqueeze(1)}}
+    metrics = {}
+    loss = _own_voice([state], batch, torch.device("cpu"), metrics)
+    assert loss is not None and metrics["own_voice_forward"] > 0
+    grad = torch.autograd.grad(loss, brain.cerebellum.speech.predict.weight)[0]
+    assert float(grad.abs().sum()) > 0
+    assert _own_voice([state], {**batch, "audio_present": torch.zeros(2, 1, dtype=torch.bool)},
+                      torch.device("cpu"), {}) is None

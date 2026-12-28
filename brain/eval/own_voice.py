@@ -4,9 +4,12 @@ A child learns early to tell its own voice from others', and the cue it has that
 voice brings is the efference copy of its own speaking: the motor plan that preceded the sound.
 The being speaks aloud (``world/voices.py``: its own voice, the being file's) and hears itself
 through its own ears as it hears anyone: nothing in the sound, or beside it, says whose voice it
-is. What it has is what a person has: the efference copy of its last action (``senses.
-efference``), whose ``say`` channel is 1 on the moment after it sent words, and which reaches
-the scene cortex's efference encoder and the cerebellum.
+is (nor in what it perceives: its voice token carried an ``own`` flag and its heard text "me:",
+both removed in round eight). What it has is what a person has: the efference copy of its last
+action (``senses.efference``) and of its speech (``senses.speech_copy``, round eight): what it
+said and when, the words its ear's window should hold by its plan, which the cerebellum's
+forward model of its own voice turns into the sound it expects, taken away from what it hears
+(``embodiment.wiring.discharge``).
 
 **The measure.** A being lives a stretch in the reference house with a person beside it,
 the two taking turns to speak aloud, the same lines (``live``). Each moment is labelled, from
@@ -14,8 +17,8 @@ the world's side (never shown to the brain), by whose voice its ear's window hol
 another's, or neither (``Lived.labels``); a window that holds both is left out, so what one
 moment hears is one voice. The moments are then perceived again
 (``replay``), **by ear alone**: the words' text is left out of every moment, so the text path's
-own label (it has always heard its own lines back as text marked as its own: "me: ..." and the
-voice token's ``own`` feature) cannot answer. Two pathways are read, each by a regularised linear
+own label could not answer (until round eight it heard its own lines back as text marked as its
+own, "me: ...", and its voice token carried an ``own`` feature; neither is perceived now). Two pathways are read, each by a regularised linear
 reader cross-validated over folds of moments (``awareness.fit_reader``), scored as AUROC (chance
 0.5), its verdict from a permutation of the labels:
 
@@ -25,7 +28,7 @@ reader cross-validated over folds of moments (``awareness.fit_reader``), scored 
   life carries it).
 
 **The control.** The same moments perceived again with the efference copies shuffled across
-them: the copy no longer goes with what was said. **Carried by**: a pathway that tells the
+them, the action's and the speech's together: the copy no longer goes with what was said. **Carried by**: a pathway that tells the
 voices apart with the copy shuffled as well as without carries it in the sound (its voice is
 unlike the other's: that is telling voices apart, not knowing its own); one that tells them
 apart only with the true copy carries it in the efference copy (it knows its voice by having
@@ -37,11 +40,13 @@ a cue of the sound, not of knowing it), so the sound alone cannot tell them apar
 efference copy can. That is the condition that tests self-recognition rather than voice
 identity, as a mirror test's control does for a face.
 
-What the efference copy carries, said here because the measure rests on it: the speaking
-decision, one bit, on the moment after the words were sent; not the words, not how long they
-take to say, and not when their sound begins (it begins when the voice has made it: at once
-from the cache, or some moments later). Relating the bit to the sound that follows is the
-brain's own to learn, across those moments, in its memory.
+What the efference copy carries, said here because the measure rests on it: until round eight,
+the speaking decision, one bit, on the moment after the words were sent; not the words, not how
+long they take to say. Since then also the speech's own copy (``senses.SpeechCopy``): the words,
+and when by its plan they sound (from the moment after they were sent, a quarter second a word
+at its pace), aligned to each window its ear hears. Not when their sound truly begins (it begins
+when the voice has made it: at once from the cache, or some moments later): the plan, as a motor
+plan is.
 """
 
 from __future__ import annotations
@@ -174,10 +179,11 @@ def replay(model, cfg, lived: Lived, efference: Optional[Sequence[int]] = None,
     previous = None
     felt = InteroceptiveState().to_tensor(1, device, dtype)
     order = list(efference) if efference is not None else list(range(len(lived.moments)))
-    copies = [lived.moments[i].efference for i in order]
+    # The whole efference copy goes together: the action's and its speech's (round eight).
+    copies = [(lived.moments[i].efference, getattr(lived.moments[i], "speech", None)) for i in order]
     readings: Dict[str, List[torch.Tensor]] = {name: [] for name in PATHWAYS}
     for index, moment in enumerate(lived.moments):
-        moment = dataclasses.replace(moment, efference=copies[index])
+        moment = dataclasses.replace(moment, efference=copies[index][0], speech=copies[index][1])
         inputs, _, _ = encode_inputs(
             cfg, device, tokenizer, [moment], [lived.being], memory=memory, narrative=None,
             drives=torch.zeros(1, cfg.drive_dim), telemetry=torch.zeros(1, cfg.telemetry_dim),

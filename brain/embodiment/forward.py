@@ -163,3 +163,33 @@ def efference_loss(out: Dict[str, torch.Tensor], change: torch.Tensor, mask: tor
         body = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none").mean(-1) * rows).sum()
                    / rows.sum().clamp_min(1.0) for k in ("body", "body_null"))
     return 0.5 * (things + body)
+
+
+class SpeechForward(nn.Module):
+    """The cerebellum's forward model of its own voice (round eight): from the efference copy of
+    its speech (``senses.speech_copy``: the words its ear's window should hold by its plan, read
+    through its own lexicon, and when), the sound it expects to hear of itself, ``[B, D]`` in the
+    space of the auditory cortex's pooled output; zero where it is not speaking. The hearing
+    pathway takes it away from what it hears (``wiring.discharge``): its own voice, expected, is
+    heard as the difference from what it expected; another's, or a double's in its voice, unasked,
+    whole. Motor-to-auditory prediction and the suppression of self-generated sound: Houde et al.
+    2002, Eliades & Wang 2008; the cerebellum makes the prediction (Knolle et al. 2012: cerebellar
+    lesions take away the attenuation of self-made sounds). Live in a new brain (drawn on a
+    generator of its own, so every other weight is what it was); zero for a life from before it
+    (``checkpoint.QUIET_FOR_A_LIFE``). It learns to predict its own voice where its ear hears it
+    (``objective``'s ``speech`` term)."""
+
+    def __init__(self, dim: int, timing: int):
+        super().__init__()
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0x5BEEC) % 2**63)
+            self.predict = nn.Linear(int(dim) + int(timing), int(dim))
+
+    def forward(self, words: torch.Tensor, timing: torch.Tensor) -> torch.Tensor:
+        """``words`` ``[B, D]`` (the pooled lexicon rows of what it said that the window holds),
+        ``timing`` ``[B, len(senses.SPEECH_TIMING)]``: the sound it expects ``[B, D]``, zero where
+        ``timing``'s first column (speaking) is 0."""
+        dtype = self.predict.weight.dtype
+        timing = timing.to(dtype)
+        expected = self.predict(torch.cat([words.to(dtype), timing], dim=-1))
+        return expected * timing[:, :1]

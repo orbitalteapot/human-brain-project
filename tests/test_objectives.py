@@ -1300,7 +1300,9 @@ def test_what_hurts_and_who_is_upset_count_in_how_strongly_a_moment_is_felt():
     world["mood_mask"][1, 1] = torch.tensor([1.0, 0.0, 1.0, 0.0])     # the second is no one it sees
     from brain.training import LifespanTrainer
 
-    assert LifespanTrainer._what_matters({"world": world}, 1).tolist() == pytest.approx([0.7, 0.4])
+    # (round eight: each its own column, the hurt the moment brought beside them; below)
+    matters = LifespanTrainer._what_matters({"world": world}, 1)
+    assert matters[:, :2].flatten().tolist() == pytest.approx([0.7, 0.0, 0.0, 0.4])
     assert LifespanTrainer._what_matters({}, 1) is None
     # The self-loop takes it into the label and not into what it appraises.
     cfg = tiny()
@@ -1314,7 +1316,7 @@ def test_what_hurts_and_who_is_upset_count_in_how_strongly_a_moment_is_felt():
     trainer.model.train()
     assert "matters" not in plain["affect_targets"]
     assert torch.equal(plain["affect"]["appraisal"], hurt["affect"]["appraisal"])
-    assert hurt["affect_targets"]["matters"].tolist() == [1.0, 0.0]
+    assert hurt["affect_targets"]["matters"].tolist() == [[1.0], [0.0]]
     # And a lived step's training hands it over, window by window (living the stretch does not).
     batch = life_for(trainer, count=2).rollout()
     seen = []
@@ -1325,4 +1327,137 @@ def test_what_hurts_and_who_is_upset_count_in_how_strongly_a_moment_is_felt():
         return observe(memory, **kwargs)
     system.observe = spy
     trainer.step("world", batch)
-    assert len(seen) == cfg.sequence_length and all(m is not None and m.shape == (2,) for m in seen)
+    assert len(seen) == cfg.sequence_length and all(m is not None and m.shape == (2, 3) for m in seen)
+
+
+# ------------------------------------------------------------------ round eight: salience's pathways, the readout's balance
+def test_salience_is_about_the_moment_not_the_step():
+    """Salience's label was the larger of the arousal target and the valence target's size, and the
+    valence target is one number for every moment of a step (its learning progress against what was
+    expected), near its ceiling in a lived one: the label was that number, and what mattered in the
+    moment added little (docs/lesions.md, round eight). It is about the moment now, each row its own:
+    something new (the arousal target), and in a lived moment its pain, the most upset person's
+    distress and the hurt the moment brought, as the chance of any of them."""
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.selfhood.affect import salience_target
+
+    targets = {"arousal": torch.tensor([0.2, 0.6]), "valence": torch.tensor([-0.9, -0.9])}
+    assert salience_target(targets).tolist() == pytest.approx([0.2, 0.6])          # not 0.9: the step's
+    matters = torch.tensor([[0.5, 0.0, 0.0], [0.0, 0.5, 0.5]])
+    assert salience_target({**targets, "matters": matters}).tolist() == pytest.approx([0.6, 0.9])
+    # The hurt a moment brought is the threat column; a stretch that does not say leaves it at 0.
+    world = {"interoception": torch.zeros(2, 3, len(INTEROCEPTION)), "hurt": torch.zeros(2, 3)}
+    world["hurt"][1, 2] = 0.25
+    assert LifespanTrainer._what_matters({"world": world}, 2).flatten().tolist() == pytest.approx([0, 0, 0, 0, 0, 0.25])
+    del world["hurt"]
+    assert LifespanTrainer._what_matters({"world": world}, 2)[:, 2].tolist() == [0.0, 0.0]
+
+
+def test_a_tick_records_the_hurt_it_brought():
+    """What a threat in the moment came to: how much more its body hurts after a tick, where its world
+    says what happened (a bump); a rise with nothing said to have happened (a new day of its life,
+    which begins with a hurt half the time) is not the moment's doing. A lived stretch carries it."""
+    from types import SimpleNamespace as N
+
+    from brain.embodiment.life import hurt_of
+
+    def obs(pain, events=()):
+        return N(body=N(pain=pain), events=list(events))
+    assert hurt_of(obs(0.1), obs(0.35, ["bumped wall"])) == pytest.approx(0.25)
+    assert hurt_of(obs(0.1), obs(0.9)) == 0.0                     # a new day's hurt: nothing happened
+    assert hurt_of(obs(0.5, ["bumped wall"]), obs(0.4, ["ate apple"])) == 0.0
+    trainer = trainer_for(tiny())
+    batch = life_for(trainer, count=2).rollout()
+    assert batch["world"]["hurt"].shape == batch["world"]["reward"].shape
+
+
+def test_pain_and_the_people_in_view_reach_the_amygdala():
+    """In the probe's moments salience barely moved: a bump that hurts by 0.0001 or less, a person
+    crying only through her words, because pain reached the amygdala nowhere and her face only the
+    temporoparietal junction (docs/lesions.md, round seven). Its lateral nucleus takes in the
+    felt state as the insula holds it (its pain among it) and, for each person in view, the cues of
+    their face and voice and the junction's reading of them; what it makes of them adds to salience
+    from zero, read without being taught."""
+    from brain.embodiment import objective
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.selfhood import InteroceptiveState
+    from brain.selfhood.empathy import CUES
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    batch = life_for(trainer, count=2).rollout()
+    torch.manual_seed(0)
+    brain = Brain(cfg).eval()
+    lateral = brain.amygdala.lateral
+    assert all(torch.count_nonzero(p) == 0 for p in lateral.parameters())           # zero at first
+    assert lateral["others"].in_features == len(CUES) + 1
+
+    def moment(pain: float = 0.0, crying: bool = False, learn: bool = False):
+        world = objective.window(batch, 0, torch.device("cpu"))["world"]
+        world["interoception"] = world["interoception"].clone()
+        world["interoception"][:, INTEROCEPTION.index("pain")] = pain
+        world["cues"] = torch.zeros_like(world["cues"])
+        world["cues"][:, 0, CUES.index("crying" if crying else "neutral_face")] = 1.0
+        rows = world["cues"].shape[0]
+        inputs = dict(video=None, audio=None, text=batch["text"][:, 0], sensors=torch.zeros(rows, cfg.sensor_dim),
+                      telemetry=torch.zeros(rows, cfg.telemetry_dim), drives=torch.zeros(rows, cfg.drive_dim),
+                      age_fraction=torch.full((rows, 1), 0.3), language_gate=torch.ones(rows, 1), world=world,
+                      interoception=InteroceptiveState().to_tensor(rows))
+        if learn:
+            return brain.moment(**inputs)
+        with torch.no_grad():
+            return brain.moment(**inputs)
+    calm = moment()
+    assert calm["other_cues"].shape[-1] == len(CUES) and bool(calm["other_present"][:, 0].all())
+    with torch.no_grad():                                                      # zero at first: as it was
+        assert float(brain.amygdala.weigh(calm["felt_state"]).abs().max()) == 0.0
+        for parameter in lateral.parameters():
+            parameter.normal_(0.0, 0.05)
+    calm, hurt, crying = moment(), moment(pain=0.9), moment(crying=True)
+    assert float((hurt["salience"] - calm["salience"]).abs().min()) > 1e-4         # the felt body
+    assert float((crying["salience"] - calm["salience"]).abs().min()) > 1e-4       # her face
+    # Read, not taught: what the nucleus makes of them reaches its own weights, not what it read.
+    out = moment(pain=0.9, crying=True, learn=True)
+    body = out["felt_state"].detach().requires_grad_(True)
+    cues = torch.cat([out["other_cues"], out["other_valence"].unsqueeze(-1)], dim=-1).detach().requires_grad_(True)
+    drive = brain.amygdala.weigh(body, {"cues": cues, "present": out["other_present"]})
+    reached = torch.autograd.grad(drive.sum(), [lateral["body"].weight, lateral["others"].weight, body, cues],
+                                  allow_unused=True)
+    assert all(g is not None and float(g.abs().sum()) > 0 for g in reached[:2])
+    assert reached[2] is None and reached[3] is None
+
+
+def test_the_readout_weighs_its_streams_against_each_other():
+    """Nothing weighed the streams the readout keeps: the felt state's squared error pulled on it four
+    to ten times as hard as a sense's InfoNCE, and took the readout from the words on one seed and from
+    the views on another (docs/lesions.md, round eight). Each stream's term is scaled so its gradient on
+    the readout is no larger than the median stream's, from the step and without a gradient of its
+    own: the louder scaled down, none raised."""
+    readout = torch.randn(6, 8, requires_grad=True)
+    loud, middle, quiet = (readout * 10.0).pow(2).sum(), (readout * 0.5).sum(), (readout * 0.1).sum()
+
+    def pull(term):
+        return torch.autograd.grad(term, readout, retain_graph=True)[0]
+    norms = [float(pull(t).norm()) for t in (loud, middle, quiet)]
+    assert norms[0] > norms[1] > norms[2]
+    balanced = LifespanTrainer._balanced([loud, middle, quiet], [readout])
+    expected = (pull(loud) * (norms[1] / norms[0]) + pull(middle) + pull(quiet)) / 3
+    assert torch.allclose(pull(balanced), expected, rtol=1e-4, atol=1e-6)
+    # A stream that pulls on nothing (absent this step) is left out; without a graph, the plain mean.
+    nothing = readout.sum() * 0.0
+    assert torch.allclose(pull(LifespanTrainer._balanced([loud, middle, quiet, nothing], [readout])), expected,
+                          rtol=1e-4, atol=1e-6)
+    with torch.no_grad():
+        plain = LifespanTrainer._balanced([torch.tensor(1.0), torch.tensor(3.0)], [readout])
+    assert float(plain) == 2.0
+    # A lived step weighs them: the felt state's term among the readout's.
+    trainer = trainer_for(tiny())
+    seen = []
+    balance = LifespanTrainer._balanced
+
+    def spy(losses, readouts):
+        seen.append(len(losses))
+        return balance(losses, readouts)
+    trainer._balanced = spy
+    life_for(trainer, count=3).step()
+    assert seen and seen[-1] >= 2

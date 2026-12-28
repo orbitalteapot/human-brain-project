@@ -126,7 +126,11 @@ def test_no_trainable_parameter_is_dead_and_the_encoders_are_frozen(video_file, 
             for name, parameter in model.named_parameters():
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
-    dead = sorted(name for name, seen in reached.items() if not seen)
+    # Who is speaking (round eight) reaches hearing where the speaker model serves the window: a
+    # life's raw sound, a conversation's; no corpus window has it, so these steps leave it (it takes
+    # gradient where it is given: ``test_who_is_speaking_reaches_borrowed_hearing``).
+    dead = sorted(name for name, seen in reached.items()
+                  if not seen and not name.startswith("auditory_cortex.voice."))
     assert not dead, dead
     assert {"features", "audio_recon", "identity"} <= set(trainer.step(
         "media", next(iter(loaders["media"]))))
@@ -539,3 +543,45 @@ def test_a_checkpoint_at_224_px_lets_its_sight_be_sharpened():
     assert list(notes) == ["vision"] and "the same; its sight is sharper" in notes["vision"]
     grown = sight_changes(record, dataclasses.replace(old, vision_grid=16, vision_grid_from=8))
     assert "grid grew" in grown["vision"]
+
+
+def test_who_is_speaking_reaches_borrowed_hearing():
+    """The frozen speaker model's embedding (WavLM Base+'s x-vector, ``frozen.voice_specs``) reached
+    only the people memory's voice prints: no speaker embedding reached the brain's sound tokens
+    (round eight). Borrowed hearing takes it now, into every token of what it hears, from zero (a
+    brain from before hears what it did); given with the moment or asked of the source that serves
+    it, and it takes gradient where it is given."""
+    from brain.regions.frozen import SPEAKER, feature_width, voice_specs
+
+    cfg = borrowed(speaker_encoder="stand-in:16")
+    torch.manual_seed(0)
+    model = Brain(cfg).eval()
+    voice = model.auditory_cortex.voice
+    width = feature_width(next(iter(voice_specs(cfg).values())))
+    assert voice.in_features == width and torch.count_nonzero(voice.weight) == 0 and torch.count_nonzero(voice.bias) == 0
+    assert getattr(Brain(borrowed(speaker_encoder="")).auditory_cortex, "voice", None) is None
+    hearing = {"frames": torch.randn(2, 25, 32)}
+    who = torch.nn.functional.normalize(torch.randn(2, width), dim=-1)
+    with torch.no_grad():
+        plain = model.auditory_cortex(features=hearing, mask_input=False)
+        same = model.auditory_cortex(features=hearing, mask_input=False, speaker=who)
+        assert torch.equal(plain["latent"], same["latent"])               # zero at first: as it was
+        voice.weight.normal_()
+        heard = model.auditory_cortex(features=hearing, mask_input=False, speaker=who)
+        other = model.auditory_cortex(features=hearing, mask_input=False, speaker=who.flip(0))
+    assert float((heard["latent"] - other["latent"]).abs().max()) > 1e-4   # whose voice is perceived
+    # Given with the moment, or asked of the source that serves the speaker model.
+    assert torch.equal(model._speaker({"speaker": {"embedding": who}}, None), who)
+
+    class Source:
+        def available(self, modality):
+            return modality == SPEAKER
+
+        def encode(self, modality, raw, long=False):
+            return {"embedding": who[: raw.shape[0]]}
+    model.feature_source = Source()
+    assert torch.equal(model._speaker({}, torch.zeros(2, 100)), who)
+    model.train()
+    out = model.auditory_cortex(features=hearing, mask_input=False, speaker=who)
+    grad = torch.autograd.grad(out["latent"].pow(2).sum(), voice.weight)[0]
+    assert float(grad.abs().sum()) > 0

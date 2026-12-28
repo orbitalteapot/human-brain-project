@@ -89,7 +89,12 @@ def build_parts(model_dim: int, memory_dim: int, action_dim: int = 7, dropout: f
 
         workspace_streams = PrefrontalCortex.STREAMS + ("scene",)
     insula = Insula(model_dim, dropout=dropout)
-    amygdala = Amygdala(memory_dim=memory_dim, model_dim=model_dim, prosody=prosody, gain=gain)
+    # With a body it sees people, and takes in each one's face, voice and how the junction reads
+    # them (``Amygdala.weigh``).
+    from .empathy import CUES
+
+    amygdala = Amygdala(memory_dim=memory_dim, model_dim=model_dim, prosody=prosody, gain=gain,
+                        others=len(CUES) + 1 if efference else 0)
     cingulate = AnteriorCingulate(memory_dim=memory_dim, model_dim=model_dim, streams=streams)
     parietal = Parietal(memory_dim=memory_dim, model_dim=model_dim, action_dim=action_dim,
                         efference=efference)
@@ -98,6 +103,23 @@ def build_parts(model_dim: int, memory_dim: int, action_dim: int = 7, dropout: f
     return {"insula": insula, "amygdala": amygdala, "anterior_cingulate": cingulate,
             "parietal": parietal, "vta": VentralTegmental(memory_dim),
             "locus_coeruleus": LocusCoeruleus(temperature, workspace_streams)}
+
+
+def lateral_inputs(moment: Optional[Dict[str, torch.Tensor]]):
+    """What the amygdala's lateral nucleus takes in of a moment (``Amygdala.weigh``), from the
+    moment's own outputs: ``(body, others)``. ``body``: the felt state as the insula holds it
+    (``"felt_state"``: ``Insula.carry``); ``others``: per scene token the cues of a person's face
+    and voice and the temporoparietal junction's reading of how they feel (``"other_cues"``,
+    ``"other_valence"``), and which tokens are people (``"other_present"``; ``empathy.finish``),
+    or None. Each None where the moment has none."""
+    moment = moment or {}
+    body = moment.get("felt_state")
+    cues, reading, present = (moment.get(k) for k in ("other_cues", "other_valence", "other_present"))
+    others = None
+    if cues is not None and reading is not None and present is not None:
+        others = {"cues": torch.cat([cues.float(), reading.detach().float().unsqueeze(-1)], dim=-1),
+                  "present": present}
+    return body, others
 
 
 @dataclass
@@ -239,14 +261,19 @@ class SelfSystem(nn.Module):
         goal_congruence: torch.Tensor,
         certainty: torch.Tensor,
         control: torch.Tensor,
+        moment: Optional[Dict[str, torch.Tensor]] = None,
     ) -> Dict[str, torch.Tensor]:
         """The amygdala's appraisal to affect, keeping the appraisal for the forecast objective:
         arousal around the locus coeruleus's burst at the novelty (its phasic response, which
-        ``novelty`` is), and its exploration temperature beside it."""
+        ``novelty`` is), and its exploration temperature beside it. ``moment``: the moment's own
+        outputs, when the caller has them: the amygdala's lateral nucleus then takes in the
+        insula's felt body and the people in view (``lateral_inputs``)."""
+        body, others = lateral_inputs(moment)
         out = self.amygdala.appraise(
             memory, novelty=novelty, goal_congruence=goal_congruence,
             certainty=certainty, control=control,
             arousal_drive=self.locus_coeruleus.arouse(novelty),
+            body=body, others=others,
         )
         out["temperature"] = self.locus_coeruleus.explore(out["felt"])
         return out
@@ -297,10 +324,11 @@ class SelfSystem(nn.Module):
         what this pass measures (``losses``), and dopamine's error against the striatum's
         value is reported (``dopamine``).
 
-        ``matters`` ``[B]`` in [0, 1], where a lived moment measures it (training): how much
-        that moment mattered to it — how much it hurt, how upset the people it was with were
-        (``LifespanTrainer._what_matters``). Part of salience's label (``affect.salience_target``),
-        never of the appraisal it reads: the amygdala has to find it in the moment.
+        ``matters`` ``[B, k]`` in [0, 1], where a lived moment measures it (training): what in that
+        moment mattered to it — how much it hurt, how upset the most upset person in view was, the
+        hurt the moment brought (``LifespanTrainer._what_matters``). Part of salience's label
+        (``affect.salience_target``), never of the appraisal it reads: the amygdala has to find it
+        in the moment, through its lateral nucleus (``moment``'s felt body and people in view).
         """
         batch = memory.shape[0]
         device = memory.device
@@ -329,14 +357,15 @@ class SelfSystem(nn.Module):
         targets = self._affect_targets(
             normalized_surprise, float(learning_progress), float(expected_progress)
         )
-        if matters is not None and matters.numel() == batch:
-            targets["matters"] = matters.detach().float().reshape(-1).clamp(0.0, 1.0).to(device)
+        if matters is not None and matters.numel() and matters.shape[0] == batch:
+            targets["matters"] = matters.detach().float().reshape(batch, -1).clamp(0.0, 1.0).to(device)
         affect = self.appraise(
             memory,
             novelty=targets["arousal"].to(memory.dtype),
             goal_congruence=targets["valence"].to(memory.dtype),
             certainty=certainty.detach().to(memory.dtype),
             control=agency["control"].detach().to(memory.dtype),
+            moment=moment,
         )
 
         drive_values = None

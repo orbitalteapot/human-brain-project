@@ -1070,6 +1070,20 @@ class _Processes:
         return {"frames": torch.empty(audio.shape[0], frozen.frames_per_window(spec),
                                       frozen.feature_width(spec), device=audio.device)}
 
+    def wavlm(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Who is speaking in ``audio``: the frozen speaker model's embedding (``frozen.voice_specs``),
+        the real model's when it is built, else an empty one of its shape (round eight)."""
+        from brain.regions import frozen
+
+        specs = frozen.voice_specs(self.cfg)
+        if not specs:
+            return {}
+        spec = next(iter(specs.values()))
+        return {"embedding": torch.empty(audio.shape[0], frozen.feature_width(spec), device=audio.device)
+                if audio.device.type == "meta" else
+                torch.nn.functional.normalize(torch.randn(audio.shape[0], frozen.feature_width(spec),
+                                                          generator=torch.Generator().manual_seed(0)), dim=-1)}
+
     def event_segmenter(self, surprise: torch.Tensor) -> torch.Tensor:
         """Whether an event ends at this moment, for each being, from its surprise (always, on meta)."""
         closed = [self.segmenter.observe(float(s)) for s in surprise.detach().reshape(-1).tolist()] \
@@ -1109,7 +1123,8 @@ class _Processes:
 def moment_inputs(cfg, device: str, batch: int, generator: Optional[torch.Generator]) -> Dict[str, Any]:
     """A moment's inputs, at ``cfg``'s sizes (random on the CPU, empty on meta)."""
     from brain.embodiment.bodies import DESCRIPTOR
-    from brain.embodiment.senses import EFFERENCE, FEATURES, INTEROCEPTION, NEEDS, PROPRIOCEPTION
+    from brain.embodiment.senses import (EFFERENCE, FEATURES, INTEROCEPTION, NEEDS, PROPRIOCEPTION,
+                                         SPEECH_TIMING, SPEECH_TOKENS)
     from brain.selfhood import InteroceptiveState
     from brain.selfhood.bonds import BOND_FEATURES
     from brain.selfhood.empathy import CUES, SAID_TOKENS
@@ -1131,7 +1146,10 @@ def moment_inputs(cfg, device: str, batch: int, generator: Optional[torch.Genera
              "efference": torch.zeros(B, len(EFFERENCE), device=device),
              "interoception": real(B, len(INTEROCEPTION)), "needs": real(B, len(NEEDS)),
              "build": real(B, len(DESCRIPTOR)), "bonds": real(B, N, len(BOND_FEATURES)),
-             "said": ids(B, N, SAID_TOKENS), "cues": real(B, N, len(CUES))}
+             "said": ids(B, N, SAID_TOKENS), "cues": real(B, N, len(CUES)),
+             # the efference copy of its speech: speaking, its words in the window (round eight)
+             "speech": ids(B, SPEECH_TOKENS),
+             "speech_timing": torch.ones(B, len(SPEECH_TIMING), device=device)}
     return {
         "video": real(B, cfg.video_frames, 3, cfg.image_size, cfg.image_size),
         "audio": (torch.empty(B, cfg.audio_samples, device="meta") if meta
@@ -1177,6 +1195,9 @@ def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
             tracer.source("episodic_store", store)
         features = {"vision": processes.dinov2(inputs["video"]),
                     "hearing": processes.whisper(inputs["audio"])}
+        speaker = processes.wavlm(inputs["audio"])                          # who is speaking
+        if speaker:
+            features["speaker"] = speaker
         if moment == 2:
             inputs["world"]["efference"] = previous["efference"]
             # The regulated drives, as ``continuity.after`` carries them.

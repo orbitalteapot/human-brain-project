@@ -285,7 +285,12 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                "basal_ganglia.action_values.", "basal_ganglia.word_values.",
                # round six (docs/training.md, the world model): how much the cerebellum's prediction
                # stands on the trace of the place, and the usual moment a new place begins from
-               "cerebellum.place_gain", "cerebellum.usual")
+               "cerebellum.place_gain", "cerebellum.usual",
+               # round eight (docs/training.md): the amygdala's lateral nucleus, what it takes in
+               # of the felt body and the people in view (zero at first); the cerebellum's forward
+               # model of its own voice (live in a new brain, zero for a life that gains it); who is
+               # speaking, from the frozen speaker model, into borrowed hearing (zero at first)
+               "amygdala.lateral.", "cerebellum.speech.", "auditory_cortex.voice.")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
@@ -431,7 +436,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     "basal_ganglia.action_values.", "basal_ganglia.word_values.",
                     # round six: how much the cerebellum's prediction stands on the trace of the
                     # place (a buffer): a life that gains it predicts what it did
-                    "cerebellum.place_gain")
+                    "cerebellum.place_gain",
+                    # round eight: the cerebellum's forward model of its own voice, which the hearing
+                    # pathway takes from what it hears: a life that gains it hears what it did
+                    "cerebellum.speech.")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

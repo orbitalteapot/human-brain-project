@@ -24,8 +24,14 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
 * ``build``  ``[len(bodies.DESCRIPTOR)]``  which body it is in: the body descriptor
   (``brain/embodiment/bodies.py``) — the human body unless its world says otherwise.
 
-Heard speech goes into the text stream (``heard_text``) — "Ada: hello", its own voice
-as "me: ..." — and each voice is also a token, so where a voice came from is perceived.
+Heard speech goes into the text stream (``heard_text``) — "Ada: hello", each line by the
+name its world gives the speaker, its own as anyone's — and each voice is also a token, so
+where a voice came from is perceived. Nothing it hears says the voice is its own: neither the
+text (it was marked "me: ...") nor the voice token (it carried an ``own`` flag; round eight).
+What it has that no one else's voice brings is what it did: the efference copy of its own
+speech (``speech_copy``, ``SpeechCopy``), what it said and when, aligned to the windows its ear
+hears, which the cerebellum's forward model of its own voice turns into the sound it expects
+and the hearing pathway compares with what it hears (``embodiment.wiring.discharge``).
 A line recognised from a voice that the ASR host was unsure of (``Heard.source ==
 "speech"``, ``confidence`` below ``world.api.UNSURE``) still reaches it, never dropped:
 marked "Ada (unclear): ..." in the text, and its voice token only as loud as its loudness
@@ -86,6 +92,17 @@ EFFERENCE = LOCOMOTION + tuple(f"verb_{v}" for v in VERBS) + POINTER_PREFIX + (
     "thing", "said", "agency")
 INTEROCEPTION = ("energy", "rest", "warmth", "pain", "health")
 NEEDS = ("hunger", "fatigue", "cold", "heat", "pain", "injury")
+#: The efference copy of its speech, beside the action's (``speech_copy``): whether its ear's
+#: window should hold some of what it said, how much of the window that is, and how far through
+#: the line the window reaches.
+SPEECH_TIMING = ("speaking", "share", "through")
+#: Tokens of what it said that a window holds (``speech_copy``).
+SPEECH_TOKENS = 32
+#: Seconds its own voice takes a word at its own pace (the voices' tone stand-in's: a line lasts
+#: 0.25 s a word at pace 1, ``world/voices.py``): the motor plan's timing, not the sound's.
+WORD_SECONDS = 0.25
+#: How long after it began a line it keeps its plan (ticks): longer than any ear's window.
+SPEECH_KEPT = 75
 #: How much each need weighs in the drive whose reduction rewards acting.
 NEED_WEIGHTS = {"hunger": 1.0, "fatigue": 0.6, "cold": 0.5, "heat": 0.5, "pain": 1.0,
                 "injury": 1.5}
@@ -190,6 +207,19 @@ class Token:
     id: Optional[str] = None             # things only: what a verb can be aimed at
 
 
+@dataclass(frozen=True)
+class SpeechCopy:
+    """The efference copy of a line it said: the words, how many ticks have passed since the tick
+    its sound could begin (the observation after it sent them: ``elapsed`` 0), and how many ticks
+    its own voice takes to say them by its plan (``ticks``). The plan, not the sound: when its
+    voice is made, and so when the sound truly begins, is its world's (a cache answers at once, a
+    synthesiser some moments later)."""
+
+    text: str
+    elapsed: int
+    ticks: float
+
+
 @dataclass
 class Moment:
     """One observation, featurized for one being. ``ids[n]`` is token ``n``'s id (a
@@ -204,6 +234,9 @@ class Moment:
     heard_text: str
     observation: Observation
     build: Optional[List[float]] = None   # the body descriptor (None: the human body)
+    #: The efference copy of its own speech (``SpeechCopy``): what it said last and how many ticks
+    #: ago its sound could begin; None when it has said nothing lately.
+    speech: Optional["SpeechCopy"] = None
 
     @property
     def ids(self) -> List[Optional[str]]:
@@ -316,11 +349,16 @@ class Perceiver:
         #: Which body it perceives from (``bodies.DESCRIPTOR``; None: the human body).
         #: ``Being.perceive`` keeps it to the being's body.
         self.build = build
+        #: Its own voice's pace (its voice's ``pace``: 1 a word in ``WORD_SECONDS``).
+        self.pace = 1.0
+        #: The line it said last, with the tick its sound could begin (``SpeechCopy``).
+        self._spoken: Optional[Tuple[str, int]] = None
 
     def reset(self) -> None:
         """Forget the last observation (a new room, a new episode): every thing is new again."""
         self._last = {}
         self._measured = {}
+        self._spoken = None
 
     def _measure(self, obs: Observation) -> List[Seen]:
         """``obs.seen`` with each thing's distance from the depth image, if there is one."""
@@ -366,13 +404,34 @@ class Perceiver:
         things = sorted(measured, key=lambda s: s.distance)[:room]
         tokens = [self._thing(s, me) for s in things] + voices + events + sounds
         self._last = {s.id: s for s in measured}
-        heard = " ".join(("me" if h.own else (h.speaker or "someone")) + (" (unclear)" if unsure(h) else "")
+        # Each line by the name its world gives the speaker, its own as anyone's: nothing it hears
+        # says a voice is its own (round eight).
+        heard = " ".join((h.speaker or "someone") + (" (unclear)" if unsure(h) else "")
                          + ": " + h.text for h in obs.heard if h.text)
         return Moment(tokens=tokens[: self.max_tokens], body=proprioception(obs.body),
                       efference=efference(last_action, last_target_kind, agency),
                       interoception=interoception(obs.body), needs=needs(obs.body),
                       drive=drive(obs.body), heard_text=heard, observation=obs,
-                      build=self.build)
+                      build=self.build, speech=self._speech(obs, last_action))
+
+    def _speech(self, obs: Observation, last_action: Optional[Action]) -> Optional[SpeechCopy]:
+        """The efference copy of its own speech this moment (``SpeechCopy``): a line in the action
+        it last sent begins now (its sound can begin at this observation's tick), and is kept until
+        ``SPEECH_KEPT`` ticks have passed. Asked twice of one observation, the same."""
+        tick = int(getattr(obs, "tick", 0) or 0)
+        said = getattr(last_action, "say", None) if last_action is not None else None
+        if said and (self._spoken is None or self._spoken[1] != tick):
+            self._spoken = (str(said), tick)
+        if self._spoken is None:
+            return None
+        text, start = self._spoken
+        elapsed = tick - start
+        if elapsed < 0 or elapsed > SPEECH_KEPT:
+            return None
+        words = max(len(text.split()), 1)
+        from world.api import TICK_SECONDS
+
+        return SpeechCopy(text, elapsed, words * WORD_SECONDS * float(self.pace) / TICK_SECONDS)
 
     # ------------------------------------------------------------------ tokens
     def _thing(self, seen: Seen, me: str) -> Token:
@@ -398,8 +457,10 @@ class Perceiver:
         return features
 
     def _voice(self, heard) -> List[float]:
+        """A voice token: where it came from and how loud, never whose (its ``own`` feature is not
+        set: that was a label its world gave it, not something it perceived; round eight)."""
         loudness = heard.loudness * heard.confidence if unsure(heard) else heard.loudness
-        return self._spatial(heard.bearing, heard.distance, loudness, heard.own)
+        return self._spatial(heard.bearing, heard.distance, loudness, False)
 
     def _sound(self, sound) -> List[float]:
         return self._spatial(sound.bearing, sound.distance, sound.loudness, False)
@@ -523,11 +584,42 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
         "build": torch.tensor([list(getattr(m, "build", None) or human_vector())
                                for m in moments], dtype=torch.float32),
     }
+    out["speech"], out["speech_timing"] = speech_copy(moments, tokenizer, cfg)
     if "depth" in (getattr(cfg, "modalities", None) or ()):
         # API 3: the depth encoder's input (a brain made without depth gets no such key).
         side = int(getattr(cfg, "depth_size", 32))
         out["depth"] = torch.stack([depth_input(m.observation, side) for m in moments])
     return out
+
+
+def speech_copy(moments: Sequence[Moment], tokenizer, cfg) -> Tuple[torch.Tensor, torch.Tensor]:
+    """The efference copy of its own speech, aligned to the window its ear hears this moment:
+    ``(words, timing)``. ``words`` ``[B, SPEECH_TOKENS]``: the part of what it said that the window
+    should hold by its plan (the window holds the last ``audio_samples`` of sound, a tick's worth
+    more each tick, the first tick of the line's sound at ``elapsed`` 0), as token ids, padding
+    where none; ``timing`` ``[B, len(SPEECH_TIMING)]``: whether the window should hold any of it,
+    how much of the window that is, and how far through the line the window reaches. Zeros (and
+    padding) for a moment with nothing said lately (``Moment.speech`` None)."""
+    from world.api import TICK_SECONDS
+
+    pad = tokenizer.pad_id if hasattr(tokenizer, "pad_id") else 0
+    batch = len(moments)
+    words = torch.full((batch, SPEECH_TOKENS), pad, dtype=torch.long)
+    timing = torch.zeros(batch, len(SPEECH_TIMING))
+    window = max(float(cfg.audio_samples) / max(float(cfg.sample_rate), 1.0) / TICK_SECONDS, 1.0)
+    for row, moment in enumerate(moments):
+        copy = getattr(moment, "speech", None)
+        if copy is None or not copy.text or copy.ticks <= 0:
+            continue
+        low = min(max(copy.elapsed + 1 - window, 0.0), copy.ticks)
+        high = min(max(copy.elapsed + 1.0, 0.0), copy.ticks)
+        if high <= low:
+            continue
+        size = len(copy.text)
+        part = copy.text[int(size * low / copy.ticks): max(int(round(size * high / copy.ticks)), 1)]
+        words[row] = _words(tokenizer, part, SPEECH_TOKENS)
+        timing[row] = torch.tensor([1.0, (high - low) / window, high / copy.ticks])
+    return words, timing
 
 
 def frame_of(obs: Observation, cfg) -> Optional[torch.Tensor]:

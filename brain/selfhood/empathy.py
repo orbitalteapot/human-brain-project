@@ -117,7 +117,10 @@ def sense(brain, scene: Optional[Dict[str, torch.Tensor]], world) -> Optional[Di
 
 def finish(brain, output: Dict[str, torch.Tensor], world) -> None:
     """``output["other_valence"]``: how it reads each scene token's person as feeling,
-    ``[B, N]`` (meaningful where the token is a person or a voice)."""
+    ``[B, N]`` (meaningful where the token is a person or a voice); and beside it what the
+    amygdala's lateral nucleus takes in of each of them (``Amygdala.weigh``): the cues of their
+    face and voice as perceived (``other_cues``, ``[B, N, len(CUES)]``) and which tokens are
+    people (``other_present``, ``[B, N]``: a face or a voice perceived on it)."""
     reader = getattr(brain, "temporoparietal", None)
     if reader is None or not hasattr(reader, "feeling") or not isinstance(world, dict) \
             or "scene_things" not in output:
@@ -130,7 +133,10 @@ def finish(brain, output: Dict[str, torch.Tensor], world) -> None:
     pad = int(lexicon.padding_idx) if lexicon.padding_idx is not None else 0
     tokens = output["scene_things"]
     words = pool_words(lexicon, world["said"].to(tokens.device), pad)
-    output["other_valence"] = reader.read(tokens, words, world["cues"].to(tokens.device))
+    cues = world["cues"].to(tokens.device)
+    output["other_valence"] = reader.read(tokens, words, cues)
+    output["other_cues"] = cues
+    output["other_present"] = cues.abs().sum(-1) > 0
 
 
 # ------------------------------------------------------------------ what it perceives

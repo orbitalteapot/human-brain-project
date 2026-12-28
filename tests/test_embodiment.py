@@ -522,8 +522,9 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
     # cortex's input from its efference copy, the temporoparietal junction's reading of
     # how someone feels (docs/brain-anatomy.md), the striatum's values of what the body could
     # aim at and the default mode's foresight, which a body's life scores (docs/training.md),
-    # and the workspace's head for what its readout keeps of how it feels, its body's channels
-    # among them (docs/lesions.md, round seven).
+    # the workspace's head for what its readout keeps of how it feels, its body's channels
+    # among them (docs/lesions.md, round seven), and the amygdala's weighing of the people in
+    # view, their faces, voices and how the junction reads them (round eight).
     assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
                                              "cerebellum.efference.",
                                              "social.",                       # friendship
@@ -532,8 +533,10 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
                                              "basal_ganglia.option_",
                                              "default_mode.foresee.",
                                              "default_mode.foresee_act.",
-                                             "prefrontal_cortex.readout_heads.felt.")) for m in missing)
+                                             "prefrontal_cortex.readout_heads.felt.",
+                                             "amygdala.lateral.others.")) for m in missing)
     assert any(m.startswith("prefrontal_cortex.readout_heads.felt.") for m in missing)
+    assert any(m.startswith("amygdala.lateral.others.") for m in missing)
     assert "GAINS scene" in capsys.readouterr().out
 
 

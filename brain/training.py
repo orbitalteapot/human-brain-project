@@ -1247,7 +1247,31 @@ class LifespanTrainer:
                      for i in range(0, flat.shape[0], chunk)]
             out[modality] = {name: torch.cat([p[name] for p in parts]).reshape(
                 rows, length, *parts[0][name].shape[1:]) for name in parts[0]}
+        speaker = self._world_speaker(source, batch, chunk)
+        if speaker is not None:
+            out["speaker"] = speaker
         return out
+
+    def _world_speaker(self, source, batch: Dict[str, object], chunk: int = 64):
+        """Who is speaking in each window of a stretch lived in a world (round eight): the frozen
+        speaker model's embedding of its sound, ``{"embedding": [B, L, W]}``, where the feature
+        source serves the speaker model and the brain hears through a ``voice`` pathway
+        (``BorrowedAuditoryCortex.voice``); None otherwise (it then hears as before)."""
+        from .regions.frozen import SPEAKER
+
+        raw = batch.get("audio") if self.hears else None
+        available = getattr(source, "available", None)
+        if raw is None or not torch.is_tensor(raw) or raw.numel() == 0 \
+                or getattr(getattr(self.model, "auditory_cortex", None), "voice", None) is None \
+                or available is None or not available(SPEAKER):
+            return None
+        rows, length = raw.shape[:2]
+        flat = raw.reshape(rows * length, -1)
+        parts = [source.encode(SPEAKER, flat[i:i + chunk], wait=True) for i in range(0, flat.shape[0], chunk)]
+        if any(p is None for p in parts):
+            return None
+        embedding = torch.cat([p["embedding"] for p in parts])
+        return {"embedding": embedding.reshape(rows, length, *embedding.shape[1:])}
     # <<< embodiment
 
     def senses_record(self) -> dict:
@@ -2116,8 +2140,9 @@ class LifespanTrainer:
         place (docs/lesions.md). Each sense where it was present: sight every moment it sees,
         hearing where there was sound, words where words were perceived; a row shown another
         row's content (introspection's ``foreign``) leaves. And, in a lived step (``felt``: each
-        window's felt state, its body's channels in it), how it feels (``_readout_felt``), weighed
-        as one sense more. The mean over the senses, or None."""
+        window's felt state, its body's channels in it), how it feels (``_readout_felt``), as one
+        stream more. The streams weighed against each other (``_balanced``): none pulls on the
+        readout harder than the median stream. Their mean, or None."""
         heads = getattr(self.model.prefrontal_cortex, "readout_heads", None)
         if not heads or not states:
             return None
@@ -2155,8 +2180,46 @@ class LifespanTrainer:
                 queue.enqueue(target[: len(states) * rows][mask[: len(states) * rows]])
         kept = self._readout_felt(heads, readout, clean, felt, crossed)
         if kept is not None:
-            return (sum(losses) + kept) / max(len(losses), 1)
-        return sum(losses) / len(losses) if losses else None
+            losses.append(kept)
+        if not losses:
+            return None
+        return self._balanced(losses, [readout] + ([crossed[1]] if crossed is not None else []))
+
+    @staticmethod
+    def _balanced(losses: Sequence[torch.Tensor], readouts: Sequence[torch.Tensor]) -> torch.Tensor:
+        """The readout's streams weighed against each other: each stream's term (``losses``) scaled so
+        that its gradient on the readout (``readouts``: the windows' and the cue-conflict moment's)
+        is no larger than the median stream's (of an even number, the lower of the middle two), the
+        scales taken from this step and carrying no gradient: the louder scaled down, none raised;
+        the mean over the streams that pull at all (a sense absent this step pulls on nothing and is
+        left as it is). Gradient normalization across tasks at the layer they share (Chen et al.
+        2018, GradNorm), held to a ceiling. Nothing weighed them before: the felt state's squared
+        error pulled on the readout four to ten times as hard as a sense's InfoNCE did, and where it
+        could it took the readout from the words (``read``) and the views (``see``, ``gain``), and
+        where its body could not reach it, recruited the scene in its place (docs/lesions.md, round
+        eight). On 300-round pilots (seeds 0 and 1) `read` was 1.00 and 0.75 held to the median,
+        0.67 and 0.62 with nothing weighed, and 0.17 and 1.00 with every stream raised or lowered to
+        the mean instead; `hear` 1.00 and 1.00, 0.38 and 0.69, 1.00 and 1.00. Without a graph (no
+        gradient taken): their mean, as it was."""
+        inputs = [r for r in readouts if torch.is_tensor(r) and r.requires_grad]
+        if not inputs or not torch.is_grad_enabled():
+            return sum(losses) / len(losses)
+        norms: List[Optional[torch.Tensor]] = []
+        for loss in losses:
+            if not loss.requires_grad:
+                norms.append(None)
+                continue
+            grads = torch.autograd.grad(loss, inputs, retain_graph=True, allow_unused=True)
+            norm = torch.sqrt(sum(g.detach().float().pow(2).sum() for g in grads if g is not None)
+                              + torch.zeros((), device=loss.device))
+            norms.append(norm if float(norm) > 0.0 else None)
+        pulling = [n for n in norms if n is not None]
+        if not pulling:
+            return sum(losses) / len(losses)
+        ceiling = torch.stack(pulling).median()
+        weighted = [loss * torch.clamp(ceiling / n, max=1.0).to(loss.dtype)
+                    for loss, n in zip(losses, norms) if n is not None]
+        return sum(weighted) / len(weighted)
 
     def _readout_felt(self, heads, readout, clean, felt, crossed=None) -> Optional[torch.Tensor]:
         """What the workspace's readout must keep of how it feels: each lived moment's felt state
@@ -2188,25 +2251,33 @@ class LifespanTrainer:
         error = (anchors - target).pow(2).sum(-1)
         return (error * mask).sum() / mask.sum().clamp_min(1.0)
 
+    #: What in a lived moment matters to it, the columns of ``_what_matters``.
+    MATTERS = ("pain", "distress", "threat")
+
     @staticmethod
     def _what_matters(batch, index: int) -> Optional[torch.Tensor]:
-        """``[B]`` in [0, 1]: how much window ``index`` of a lived stretch mattered to it, the larger
-        of how much its body hurt (its pain, as the world gave it) and how upset the people it was
-        with were (how far below neutral the world knows their mood to be, the most upset of
-        them): part of the amygdala's label of how strongly the moment was felt
-        (``affect.salience_target``). Nothing in the label it had was the body's or anyone
-        else's: it was the two appraisals it is handed, and it read them off (docs/lesions.md,
-        round seven). None outside a world."""
+        """``[B, len(MATTERS)]`` in [0, 1]: what in window ``index`` of a lived stretch mattered to
+        it, each its own column (``MATTERS``): how much its body hurt (its pain, as the world gave
+        it), how upset the most upset person in view was (how far below neutral the world knows
+        their mood to be), and the hurt the moment brought it (``life.hurt_of``: a bump, what a
+        threat came to; 0 where the stretch does not say). Part of the amygdala's label of what in
+        the moment mattered (``affect.salience_target``), beside something new; none of it is an
+        appraisal it is handed: it reaches the amygdala through its lateral nucleus, from the
+        insula and from the people in view (docs/lesions.md, round eight). None outside a world."""
         world = batch.get("world") if isinstance(batch, dict) else None
         if not isinstance(world, dict) or "interoception" not in world:
             return None
         from .embodiment.senses import INTEROCEPTION
 
         pain = world["interoception"][:, index, INTEROCEPTION.index("pain")].float().clamp(0.0, 1.0)
+        distress = torch.zeros_like(pain)
         if "mood" in world and "mood_mask" in world:
             upset = (-world["mood"][:, index].float()).clamp(0.0, 1.0) * world["mood_mask"][:, index].float()
-            pain = torch.maximum(pain, upset.reshape(upset.shape[0], -1).amax(-1).to(pain.device))
-        return pain
+            distress = upset.reshape(upset.shape[0], -1).amax(-1).to(pain.device)
+        threat = torch.zeros_like(pain)
+        if "hurt" in world:
+            threat = world["hurt"][:, index].float().reshape(-1).clamp(0.0, 1.0).to(pain.device)
+        return torch.stack([pain, distress, threat], dim=-1)
 
     @staticmethod
     def _felt_lived(felt_in, batch) -> Optional[List[torch.Tensor]]:

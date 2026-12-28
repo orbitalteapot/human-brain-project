@@ -38,6 +38,7 @@ from . import wiring
 
 #: The ``world`` keys the brain perceives (the rest are for learning).
 INPUTS = ("words", "names", "features", "types", "mask", "body", "efference",
+          "speech", "speech_timing",                    # round eight: the efference copy of its speech
           "interoception", "needs", "build", "depth",   # depth: API 3, a depth sense only
           "bonds", "said", "cues")      # friendship: brain/selfhood/empathy.INPUTS
 #: How much learning progress on an action's consequences adds to the reward.
@@ -130,6 +131,31 @@ def _striatum(trainer, states, world, returns: torch.Tensor, metrics: Dict[str, 
     return -(error.detach() * values).mean()
 
 
+def _own_voice(states, batch, device, metrics: Dict[str, float]) -> Optional[torch.Tensor]:
+    """The cerebellum's forward model of its own voice against the sound it heard (round eight):
+    where it was speaking by its plan and its ear's window held sound, the sound it expected
+    (``expected_sound``, ``forward.SpeechForward``) against the auditory cortex's pooled output as
+    it came (``heard_sound``, taking no gradient here); smooth L1, the mean over those moments.
+    None where there were none (a world with no voices, as the lesion study's rooms are)."""
+    present = batch.get("audio_present") if isinstance(batch, dict) else None
+    world = batch.get("world") if isinstance(batch, dict) else None
+    if present is None or not isinstance(world, dict) or "speech_timing" not in world:
+        return None
+    errors = []
+    for t, state in enumerate(states):
+        expected, heard = state.get("expected_sound"), state.get("heard_sound")
+        if expected is None or heard is None:
+            continue
+        rows = (world["speech_timing"][:, t, 0].to(device) > 0) & present[:, t].to(device).bool()
+        if bool(rows.any()):
+            errors.append(F.smooth_l1_loss(expected[rows].float(), heard[rows].detach().float()))
+    if not errors:
+        return None
+    loss = torch.stack(errors).mean()
+    metrics["own_voice_forward"] = float(loss.detach())
+    return loss
+
+
 def objective(trainer, states, batch, metrics: Dict[str, float], terms: Optional[Dict[str, torch.Tensor]] = None):
     """The motor, imitation and efference terms for a recorded stretch of life; zero
     (a float) for any other batch or a brain without a body. ``terms``: when given, each
@@ -205,6 +231,10 @@ def objective(trainer, states, batch, metrics: Dict[str, float], terms: Optional
     if striatum is not None:
         parts["striatum"] = cfg.striatum_weight * striatum
         total = total + parts["striatum"]
+    voice = _own_voice(states, batch, device, metrics)                   # round eight: its own voice
+    if voice is not None:
+        parts["speech"] = cfg.efference_weight * voice
+        total = total + parts["speech"]
     feeling = social.objective(trainer, states, world, metrics)         # friendship
     if torch.is_tensor(feeling):
         parts["empathy"] = feeling
