@@ -50,8 +50,9 @@ assumed — see ``docs/introspection.md`` for what it did.
 
 from __future__ import annotations
 
+import contextlib
 import math
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 import torch
 import torch.nn as nn
@@ -89,6 +90,8 @@ class RunningStandardiser(nn.Module):
         self.register_buffer("mean", torch.zeros(width, dtype=torch.float32))
         self.register_buffer("square", torch.ones(width, dtype=torch.float32))
         self.register_buffer("seen", torch.zeros((), dtype=torch.float32))
+        # What the batches seen while ``held`` bring, taken in when it ends (None: not held).
+        self._held: Optional[list] = None
 
     def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         """``x`` ``(..., width)`` minus the running mean, over the running spread (never scaled up more
@@ -106,23 +109,55 @@ class RunningStandardiser(nn.Module):
         if self.training:
             with torch.no_grad():
                 flat = x.detach().float().reshape(-1, x.shape[-1])
-                rate = max(self.momentum, 1.0 / (float(self.seen) + self.PRIOR))
-                if mask is None:
-                    self.mean.lerp_(flat.mean(0).to(self.mean.device), rate)
-                    self.square.lerp_(flat.pow(2).mean(0).to(self.square.device), rate)
-                    self.seen.add_(1.0)
+                weight = None if mask is None else mask.detach().reshape(-1, 1).float()
+                held = getattr(self, "_held", None)
+                if held is not None:
+                    held.append((flat, weight))
                 else:
-                    weight = mask.detach().reshape(-1, 1).float()
-                    count = weight.sum()
-                    # No row that counts: a rate of zero, the statistics as they were.
-                    rate = rate * count.clamp_max(1.0)
-                    total = count.clamp_min(1.0)
-                    self.mean.lerp_(((flat * weight).sum(0) / total).to(self.mean.device),
-                                    rate.to(self.mean.device))
-                    self.square.lerp_(((flat.pow(2) * weight).sum(0) / total).to(self.square.device),
-                                      rate.to(self.square.device))
-                    self.seen.add_(count.clamp_max(1.0).to(self.seen.device))
+                    self._take(flat, weight)
         return scaled
+
+    def _take(self, flat: torch.Tensor, weight: Optional[torch.Tensor]) -> None:
+        """Take the rows ``flat`` ``[N, width]`` into the running statistics (``weight`` ``[N, 1]``,
+        1 where a row counts; None: every row does), at the cumulative rate ``forward`` describes."""
+        rate = max(self.momentum, 1.0 / (float(self.seen) + self.PRIOR))
+        if weight is None:
+            self.mean.lerp_(flat.mean(0).to(self.mean.device), rate)
+            self.square.lerp_(flat.pow(2).mean(0).to(self.square.device), rate)
+            self.seen.add_(1.0)
+        else:
+            count = weight.sum()
+            # No row that counts: a rate of zero, the statistics as they were.
+            rate = rate * count.clamp_max(1.0)
+            total = count.clamp_min(1.0)
+            self.mean.lerp_(((flat * weight).sum(0) / total).to(self.mean.device),
+                            rate.to(self.mean.device))
+            self.square.lerp_(((flat.pow(2) * weight).sum(0) / total).to(self.square.device),
+                              rate.to(self.square.device))
+            self.seen.add_(count.clamp_max(1.0).to(self.seen.device))
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[None]:
+        """While held, every batch is scaled by the statistics as they were when it began, and what
+        the batches bring is taken in once, together, when it ends: a step whose batch is encoded a
+        micro-batch at a time (senses on other machines, ``LifespanTrainer._encode_split``) is then
+        scaled, and adds to what is known, as the whole batch does on one machine. Without it the
+        second micro-batch was scaled by statistics the first had already moved (measured: the
+        default mode's read of the felt state then had another gradient on two machines than on
+        one). Not reentrant."""
+        self._held = []
+        try:
+            yield
+        finally:
+            held, self._held = self._held, None
+            if held:
+                flat = torch.cat([rows for rows, _ in held])
+                weight = None
+                if any(counts is not None for _, counts in held):
+                    weight = torch.cat([torch.ones(rows.shape[0], 1, device=rows.device)
+                                        if counts is None else counts for rows, counts in held])
+                with torch.no_grad():
+                    self._take(flat, weight)
 
     def _apply(self, fn, recurse: bool = True):
         before = {name: self._buffers[name] for name in self.BUFFERS + ("seen",)}

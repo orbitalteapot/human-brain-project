@@ -505,11 +505,20 @@ def rounding_floor(model: nn.Module, inputs: Dict[str, object],
 ROUNDING = 10.0
 
 
+#: Outputs as wide as a head is (``nn.HEAD_RANK`` at most), not as the brain: which words the
+#: striatum heard (``Brain.encode``'s ``heard_words``, ``basal_ganglia.WordAttention``). They grow
+#: with the brain up to the rank and no further.
+RANK_WIDE = ("heard_words",)
+
+
 def compare(before: Dict[str, torch.Tensor], after: Dict[str, torch.Tensor], dim: int, width: int,
             tolerance: float = TOLERANCE, floor: Optional[Dict[str, float]] = None) -> List[str]:
     """What differs: each output's old channels against the old output, its new channels against
-    zero (an output of the width's size); empty when the wider brain computes what it did, to
-    ``tolerance`` of the output's scale or ``ROUNDING`` times its rounding ``floor``."""
+    zero (an output of the width's size, or of a head's: ``RANK_WIDE``); empty when the wider brain
+    computes what it did, to ``tolerance`` of the output's scale or ``ROUNDING`` times its rounding
+    ``floor``."""
+    from ..nn import HEAD_RANK
+
     problems = []
     for key, old in before.items():
         new = after.get(key)
@@ -517,8 +526,10 @@ def compare(before: Dict[str, torch.Tensor], after: Dict[str, torch.Tensor], dim
             problems.append(f"{key}: missing")
             continue
         if new.shape != old.shape:
-            if new.dim() == old.dim() and new.shape[-1] * dim == old.shape[-1] * width \
-                    and new.shape[:-1] == old.shape[:-1]:
+            capped = key in RANK_WIDE and old.shape[-1] == min(dim, HEAD_RANK) \
+                and new.shape[-1] == min(width, HEAD_RANK)
+            if new.dim() == old.dim() and new.shape[:-1] == old.shape[:-1] \
+                    and (new.shape[-1] * dim == old.shape[-1] * width or capped):
                 kept = old.shape[-1]          # the width, or a width that grows with it
                 extra = float(new[..., kept:].abs().max()) if new[..., kept:].numel() else 0.0
                 new = new[..., :kept]

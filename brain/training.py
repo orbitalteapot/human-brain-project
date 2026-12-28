@@ -20,7 +20,7 @@ import functools
 import math
 import os
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
@@ -1077,39 +1077,44 @@ class LifespanTrainer:
         here: Dict[str, dict] = {}
         here_tokens: Dict[str, dict] = {}
         parts = []
-        for micro, (start, end) in enumerate(regions.partition):
-            given: Dict[str, dict] = {}
-            for region in sense_tokens.SENSES:
-                if getattr(self.model, region, None) is None:
-                    given[region] = None           # made without it: no tokens at all
-                    continue
-                if region in remote:
-                    given[region] = regions.tokens(window, micro, region)
-                    continue
-                if micro == 0:
-                    if region == VISION:
-                        output = self.model.visual_cortex(
-                            inputs["video"], decode=inputs.get("decode_visual", True),
-                            modulation=context)
-                    else:
-                        output = self.model.auditory_cortex(
-                            inputs["audio"], lengths=inputs.get("audio_lengths"),
-                            mask_input=inputs.get("mask_audio", True), modulation=context)
-                    here[region] = output
-                    here_tokens[region] = sense_tokens.tokens(region, output)
+        # Every running scale (``RunningStandardiser``) scales each micro-batch by what it knew
+        # before the step and takes the whole batch in once, after the last: as on one machine.
+        with ExitStack() as held:
+            for _, module in self._running_scales():
+                held.enter_context(module.held())
+            for micro, (start, end) in enumerate(regions.partition):
+                given: Dict[str, dict] = {}
+                for region in sense_tokens.SENSES:
+                    if getattr(self.model, region, None) is None:
+                        given[region] = None           # made without it: no tokens at all
+                        continue
+                    if region in remote:
+                        given[region] = regions.tokens(window, micro, region)
+                        continue
+                    if micro == 0:
+                        if region == VISION:
+                            output = self.model.visual_cortex(
+                                inputs["video"], decode=inputs.get("decode_visual", True),
+                                modulation=context)
+                        else:
+                            output = self.model.auditory_cortex(
+                                inputs["audio"], lengths=inputs.get("audio_lengths"),
+                                mask_input=inputs.get("mask_audio", True), modulation=context)
+                        here[region] = output
+                        here_tokens[region] = sense_tokens.tokens(region, output)
+                    whole = (start, end) == (0, batch_size)
+                    given[region] = {k: (v if whole or v is None else v[start:end])
+                                     for k, v in here_tokens[region].items()}
                 whole = (start, end) == (0, batch_size)
-                given[region] = {k: (v if whole or v is None else v[start:end])
-                                 for k, v in here_tokens[region].items()}
-            whole = (start, end) == (0, batch_size)
-            sliced = {
-                key: (value if whole or key == "episodic_store" or not torch.is_tensor(value)
-                      else value[start:end])
-                for key, value in inputs.items() if key not in ("video", "audio")
-            }
-            if not whole and sliced.get("previous"):                     # connectome
-                sliced["previous"] = {k: v[start:end] for k, v in sliced["previous"].items()}
-            parts.append(self.model.encode(video=None, audio=None, **sliced,
-                                           seen=given[VISION], heard=given[HEARING]))
+                sliced = {
+                    key: (value if whole or key == "episodic_store" or not torch.is_tensor(value)
+                          else value[start:end])
+                    for key, value in inputs.items() if key not in ("video", "audio")
+                }
+                if not whole and sliced.get("previous"):                     # connectome
+                    sliced["previous"] = {k: v[start:end] for k, v in sliced["previous"].items()}
+                parts.append(self.model.encode(video=None, audio=None, **sliced,
+                                               seen=given[VISION], heard=given[HEARING]))
         from .regionparallel.runner import merge_rows
 
         current = merge_rows(parts)

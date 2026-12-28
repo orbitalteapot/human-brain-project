@@ -305,6 +305,36 @@ def test_the_head_reads_features_on_their_own_running_scale():
     assert float(gain) * typical == pytest.approx(RunningStandardiser.GAIN, rel=1e-3)
 
 
+@pytest.mark.parametrize("masked", [False, True])
+def test_a_running_scale_held_over_micro_batches_scales_and_learns_as_the_whole_batch(masked):
+    """A step encoded a micro-batch at a time (senses on other machines) scales each by what the
+    running scale knew before the step and takes the whole batch in once, after the last, as one
+    machine does with the whole batch: the second micro-batch is not scaled by statistics the
+    first already moved (it was, and the default mode's read of the felt state then had another
+    gradient on two machines than on one)."""
+    from brain.selfhood.introspection import RunningStandardiser
+
+    g = torch.Generator().manual_seed(3)
+    warm = torch.randn(30, 6, 4, generator=g) * 2.0 + 0.5
+    x = torch.randn(6, 5, 4, generator=g) * 3.0 - 1.0
+    mask = torch.rand(6, 5, generator=g) > 0.3 if masked else None
+    whole, apart = RunningStandardiser(4).train(), RunningStandardiser(4).train()
+    for batch in warm:                                  # both have seen the same before the step
+        whole(batch)
+        apart(batch)
+    expected = whole(x, mask=mask)
+    with apart.held():
+        got = torch.cat([apart(x[:2], mask=None if mask is None else mask[:2]),
+                         apart(x[2:], mask=None if mask is None else mask[2:])])
+    assert torch.allclose(got, expected, atol=1e-6)
+    for name in ("mean", "square", "seen"):
+        assert torch.allclose(getattr(apart, name), getattr(whole, name), atol=1e-6), name
+    # Unheld, it learns from each batch as it comes, as before.
+    before = apart.mean.clone()
+    apart(x)
+    assert not torch.equal(apart.mean, before)
+
+
 def test_the_head_does_not_change_how_any_other_part_of_a_new_brain_starts(tiny, monkeypatch):
     torch.manual_seed(0)
     with_head = Brain(tiny).state_dict()

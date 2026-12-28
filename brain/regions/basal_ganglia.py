@@ -89,6 +89,25 @@ def mask_actions(logits: torch.Tensor, unavailable=LIVE_ONLY) -> torch.Tensor:
     return logits.masked_fill(mask, -1e4)
 
 
+def word_heads(cfg) -> int:
+    """How many heads the striatum's attention over the words it heard has (``WordAttention``): the
+    brain's heads when it was born over the words' width capped at ``nn.HEAD_RANK`` (one where they
+    do not divide it), each kept the size it was born as when the brain grows wider
+    (``growth.width``), so a widened brain attends with its old heads, and new ones beside them, as
+    it did. Counted from the brain's heads now, 256 wide with four heads became 384 wide with six,
+    which do not divide 128: one head, and the striatum heard other words than it had."""
+    from ..config import born_width
+    from ..nn import HEAD_RANK
+
+    size = max(int(cfg.model_dim) // max(int(cfg.transformer_heads), 1), 1)
+    born = born_width(cfg)
+    born_heads = max(born // size, 1)
+    born_rank = min(born, HEAD_RANK)
+    each = born_rank // (born_heads if born_rank % born_heads == 0 else 1)
+    width = min(int(cfg.model_dim), HEAD_RANK)
+    return width // each if width % each == 0 else 1
+
+
 class WordAttention(nn.Module):
     """The striatum's attention over the words it heard, one vector per word piece as the lexicon
     holds them (``BasalGanglia.hear``, ``Brain.encode``).
@@ -203,7 +222,7 @@ class BasalGanglia(nn.Module):
         # (``hear``). Its output is zero at first; drawn from a generator of its own.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xB62) % 2**63)
-            self.word_attention = WordAttention(dim, cfg.model_dim, cfg.transformer_heads)
+            self.word_attention = WordAttention(dim, cfg.model_dim, word_heads(cfg))
         # What each action of mind is worth now (``worth``), in a brain that lives in a world, where
         # its choices of mind are carried out and earn something: the striatum's action values
         # (Samejima et al. 2005), learnt from what each choice earned by dopamine's error on the

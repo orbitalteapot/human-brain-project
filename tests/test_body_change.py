@@ -225,6 +225,18 @@ def _dead(trainer, life, text_dir) -> list:
             for name, parameter in model.named_parameters():
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
+    # What each action of mind is worth, zero at first, learns only once a choice has earned
+    # something (``BasalGanglia.worth``): a situation met, a few ticks sooner or later as its choices
+    # go (as ``test_embodiment``'s dead-parameter test waits for it).
+    waiting = ("basal_ganglia.action_values.", "basal_ganglia.word_values.")
+    for _ in range(8):
+        if all(seen for name, seen in reached.items() if name.startswith(waiting)):
+            break
+        model.zero_grad(set_to_none=True)
+        life.step()
+        for name, parameter in model.named_parameters():
+            if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                reached[name] = True
     return sorted(name for name, seen in reached.items() if not seen)
 
 

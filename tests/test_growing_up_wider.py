@@ -83,6 +83,25 @@ def test_every_region_computes_what_it_did_through_moment():
         assert first["workspace"].shape[-1] == 384 and float(first["workspace"][..., 256:].abs().max()) < 1e-4
 
 
+def test_the_striatum_hears_with_heads_of_the_size_it_was_born_with():
+    """The striatum's attention over the words it heard keeps its heads the size they were born as:
+    a brain grown wider attends with its old heads (new ones beside them, past a narrow brain's
+    rank), never fewer, larger ones (four heads at 256 became one at 384, where six do not divide
+    the 128 it is capped at)."""
+    from brain.config import Config
+    from brain.regions.basal_ganglia import word_heads
+
+    born = dataclasses.replace(Config(), model_dim=256, transformer_heads=4, model_dim_born=0)
+    assert word_heads(born) == 4
+    assert word_heads(width.wider_config(born, 384)) == 4               # 128 wide still, its 4 heads
+    narrow = dataclasses.replace(Config(), model_dim=64, transformer_heads=4, model_dim_born=0)
+    assert word_heads(narrow) == 4                                      # 16 wide each
+    assert word_heads(width.wider_config(narrow, 256)) == 8             # 128 wide: 8 heads of 16
+    odd = dataclasses.replace(Config(), model_dim=192, transformer_heads=6, kv_heads=6, model_dim_born=0)
+    assert word_heads(odd) == 1                                         # six do not divide 128
+    assert word_heads(width.wider_config(odd, 384)) == 1
+
+
 def test_made_again_from_its_config_it_computes_what_the_widened_one_did():
     with tiny256() as cfg:
         torch.manual_seed(0)
