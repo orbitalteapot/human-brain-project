@@ -839,6 +839,14 @@ function moveIntro(p) {
     }
     if (sp.learning) out.append(h("p", { class: "secondary", text: learningLine(sp.learning) }));
   }
+  if (p.senses_speed && p.senses_speed.before && p.senses_speed.after) {
+    // A move of the senses changes the brain's moment: their encoders' time counts where they run.
+    const before = p.senses_speed.before.moment, after = p.senses_speed.after.moment;
+    if (before !== null && before !== undefined && after !== null && after !== undefined) {
+      out.append(h("h3", { text: "How fast it thinks, with its senses there" }),
+                 h("p", { class: "secondary", text: `A moment: ${secs(before)} now, ${secs(after)} with its senses there (${paceWords(after, p.senses_speed.after.budget)}).` }));
+    }
+  }
   if ((p.restarts || []).length) {
     out.append(h("h3", { text: "What restarts" }),
                h("ul", { class: "restarts" }, ...p.restarts.map((r) => h("li", {}, h("b", { text: r.machine || "?" }), `: ${r.what}`,

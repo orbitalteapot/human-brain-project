@@ -586,6 +586,26 @@ def test_both_ways_counted_on_a_5090_the_language_brain_held_in_ram_is_recommend
     assert "trained by the CPU; its heaviest layers computed on card 0 (GeForce RTX 5090)" in text
 
 
+def test_what_fit_applies_measures_and_says_to_run_follows_the_way_it_recommends():
+    """Fit counts a modern card both ways and recommends one; the cards --measure leaves to the world, the
+    advisor it times and the hosts it says to run on the other machines are that way's (or the owner's
+    --path), never the card way's just because it is the result's own placement."""
+    card_way = {"path": "card", "core": "pc", "cards": {"pc": {"0": ["brain", "world"]}},
+                "advisor": {"machine": "pc", "card": "0"},
+                "alternatives": {"offload": {"path": "offload", "core": "pc", "brain_card": "pc:0",
+                                             "cards": {"pc": {"0": ["brain"], "1": ["world", "senses"]}},
+                                             "advisor": {"machine": "pc", "card": "cpu"}}}}
+    result = {"machines": [{"name": "pc", "source": "here", "counted": True}], "placement": card_way,
+              "sizes": {"chosen_path": "offload"}}
+    assert hbp.taken_cards(result) == {"1": ["world", "senses"]}                     # the way it recommends
+    assert hbp.fit_way(result)["advisor"] == {"machine": "pc", "card": "cpu"}
+    assert hbp.fit_way(result) is card_way["alternatives"]["offload"]               # a measured card lands there
+    assert fit.chosen_placement(result)["cards"] == hbp.fit_way(result)["cards"]     # as it prints it
+    result["sizes"]["chosen_path"] = "card"
+    assert hbp.taken_cards(result) == {"0": ["world"]} and hbp.fit_way(result) is card_way
+    assert hbp.taken_cards(result, "offload") == {"1": ["world", "senses"]}          # the owner's --path
+
+
 def test_a_rented_machine_of_several_cards_gives_the_brain_its_first_card_whole():
     """cloud:h100-80gb*2 is one machine with two H100s: the brain has the first whole, the teacher and
     the senses the second (a third: the senses their own). On one card they share the brain's. Two

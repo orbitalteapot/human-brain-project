@@ -3818,16 +3818,17 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
     return json.loads(lines[-1]), ""
 
 
-def fit_changes(cfg: Optional[dict], result: dict, chosen: str) -> Tuple[List[dict], List[str]]:
+def fit_changes(cfg: Optional[dict], result: dict, chosen: str, mode: str = "") -> Tuple[List[dict], List[str]]:
     """What ``--apply`` changes in this machine's settings, each ``{"setting", "from", "to", "why"}``,
-    and what to run on the other machines, said and never run. For a new brain: the preset ./hbp setup
+    and what to run on the other machines, said and never run, for the way fit recommends holding the
+    brain or ``mode`` (``fit_way``). For a new brain: the preset ./hbp setup
     keeps (the Spark's ``--preset``; a GPU PC's ``--serves``), and on a GPU PC the hosts its part of the
     placement runs. For a living brain nothing about its size: its growth is ./hbp grow's, said here."""
     fit = fit_module()
     changes: List[dict] = []
     commands: List[str] = []
     sizes = result.get("sizes") or {}
-    placement = result.get("placement") or {}
+    placement = fit_way(result, mode)                 # the way fit recommends holding the brain, or the owner's
     living = bool(sizes.get("brain"))
     roles = roles_of(cfg) if cfg else []
     here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here" and m.get("counted")),
@@ -3986,11 +3987,28 @@ def fastest_measured(measured: Sequence[dict], taken: Iterable[str] = ()) -> Opt
                key=lambda m: m["moment"], default=None)
 
 
-def taken_cards(result: dict) -> Dict[str, List[str]]:
-    """This machine's cards (as nvidia-smi numbers them) that fit's placement gives parts other than
-    the brain (the world's card), each with those parts: never the brain's by day."""
+def fit_way(result: dict, mode: str = "") -> dict:
+    """The placement of the way the brain is held that fit recommends (``sizes.chosen_path``), or ``mode``
+    (``offload``, ``cpu``) where the owner chose one: ``result``'s own placement, or the alternative it carries
+    for that way (fit ``chosen_placement``). What ./hbp fit prints, writes, measures and says to run follows it.
+    The dict itself, not a copy, where it is ``result``'s own or one of its alternatives (a measured speed or
+    card set on it is the result's)."""
+    placement = result.get("placement") if isinstance(result.get("placement"), dict) else {}
+    wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
+    others = placement.get("alternatives") or {}
+    if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload"):
+        chosen = others.get(wanted) or others.get("offload")
+        if isinstance(chosen, dict):
+            return chosen
+    return placement
+
+
+def taken_cards(result: dict, mode: str = "") -> Dict[str, List[str]]:
+    """This machine's cards (as nvidia-smi numbers them) that fit's placement (the way it recommends, or
+    ``mode``: ``fit_way``) gives parts other than the brain (the world's card), each with those parts: never
+    the brain's by day."""
     here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here"), "")
-    cards = ((result.get("placement") or {}).get("cards") or {}).get(here) or {}
+    cards = (fit_way(result, mode).get("cards") or {}).get(here) or {}
     out = {str(index): [part for part in parts or [] if part != "brain"] for index, parts in cards.items()}
     return {index: parts for index, parts in out.items() if parts}
 
@@ -4056,17 +4074,17 @@ def cmd_fit(args) -> int:
     chosen = args.preset or (sizes or {}).get("recommended") or ""
     if args.preset and args.preset not in rows:
         raise SystemExit(f"--preset {args.preset}: not one fit counted ({', '.join(rows) or 'none'})")
-    changes, commands = fit_changes(cfg, result, chosen)
+    changes, commands = fit_changes(cfg, result, chosen, getattr(args, "path", "") or "")
     result["apply"] = {"preset": chosen, "changes": changes, "commands": commands, "applied": False}
     if getattr(args, "measure", False):
         brain = chosen or (cfg or defaults())["spark"].get("preset") or "spark-donor"
         result["measured"] = fit_measure(cfg, docker, brain)
         # The fastest path the brain may take by day: never a card the placement gives another part here
         # (the world's), which the brain shares only while every being sleeps.
-        fastest = fastest_measured(result["measured"], taken_cards(result))
+        fastest = fastest_measured(result["measured"], taken_cards(result, args.path or ""))
         if fastest is not None and fastest.get("tuning"):
             result["tuning"] = fastest["tuning"]           # the night's rows and the infancy's beings there
-        advisor = result["placement"].get("advisor") or {}
+        advisor = fit_way(result, args.path or "").get("advisor") or {}
         here = next((m["name"] for m in result["machines"] if m.get("source") == "here"), "")
         timed = measure_advisor(cfg, docker, advisor) if advisor.get("machine") == here else None
         if timed is not None:
@@ -4076,7 +4094,7 @@ def cmd_fit(args) -> int:
             if fastest["card"] is not None:              # the card that measured fastest computes it
                 here = next((m for m in result["machines"] if m.get("source") == "here"), None)
                 if here is not None:
-                    result["placement"]["brain_card"] = f"{here['name']}:{fastest['card']}"
+                    fit_way(result, args.path)["brain_card"] = f"{here['name']}:{fastest['card']}"
     joined = (load_machines(home).get("this") or {}).get("spark") if cfg is not None else ""
     if joined and "spark" not in roles_of(cfg) and not args.json:
         print(f"This machine is part of the brain at {joined.rsplit(':', 1)[0]}: ./hbp fit there counts every "
@@ -4085,7 +4103,7 @@ def cmd_fit(args) -> int:
         for line in fit.result_lines(result):
             print(line)
         if result.get("measured"):
-            for line in measured_lines(result["measured"], taken_cards(result)):
+            for line in measured_lines(result["measured"], taken_cards(result, args.path or "")):
                 print(line)
     if args.apply:
         result["apply"]["applied"] = fit_apply(cfg, home, result, chosen, args)
