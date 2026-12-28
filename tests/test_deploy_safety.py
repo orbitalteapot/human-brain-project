@@ -150,13 +150,12 @@ def test_the_copy_aside_and_its_check_do_what_they_say(tmp_path):
     (source / "checkpoints" / "life.pt").write_bytes(b"the brain")
     (source / "link").symlink_to("checkpoints/life.pt")
     copy.mkdir()
-    script = "cp -a /from/. /to/ && diff -r --no-dereference /from /to >/dev/null"
-    here = script.replace("/from", str(source)).replace("/to", str(copy))
+    here = hbp.ASIDE_COPY.replace("/from", str(source)).replace("/to", str(copy))
     assert subprocess.run(["sh", "-c", here]).returncode == 0
     assert (copy / "checkpoints" / "life.pt").read_bytes() == b"the brain" and os.readlink(copy / "link")
     # A copy that is not whole is caught by the same check.
     (copy / "checkpoints" / "life.pt").write_bytes(b"something else")
-    check = "diff -r --no-dereference /from /to >/dev/null".replace("/from", str(source)).replace("/to", str(copy))
+    check = hbp.ASIDE_COPY.split(" && ", 1)[1].replace("/from", str(source)).replace("/to", str(copy))
     assert subprocess.run(["sh", "-c", check]).returncode != 0
 
 

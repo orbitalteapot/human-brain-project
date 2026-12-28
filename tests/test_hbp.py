@@ -693,6 +693,8 @@ def test_restore_refuses_a_living_deployment_before_it_stops_anything(tmp_path, 
     assert created and stop < created[0]
     assert "--label com.docker.compose.project=hbp --label com.docker.compose.volume=life-home hbp_life-home" \
         in words[created[0]]
+    aside = [i for i, w in enumerate(words) if "--label org.hbp.replaced=" in w]
+    assert aside and stop < aside[0] < created[0], "what it replaces copied aside first, never lost"
 
 
 class FailingBuild(hbp.Docker):

@@ -6028,6 +6028,9 @@ REPLACED = "replaced.json"
 REPLACED_FOLDER = "replaced"
 #: What a copy aside must leave free on its disk: its size and a tenth more, and 2 GB beside it.
 ASIDE_MARGIN, ASIDE_SPARE = 1.1, 2 << 30
+#: A volume copied aside into one of its own, as root in a container (owners, modes, links, extended attributes
+#: kept), and checked against it file by file; nonzero where the copy is not whole.
+ASIDE_COPY = "cp -a /from/. /to/ && diff -r --no-dereference /from /to >/dev/null"
 #: In the image, as root, with no network: the record's rows in the copy kept aside (argv[1]: its folder, or its
 #: tar in the folder for full backups) past the newest row of the restored record (/v), exactly as they were
 #: written, into /out/record-since.jsonl, made the owner's (argv[2], argv[3]) and read-only; one line of JSON
@@ -6154,8 +6157,7 @@ def keep_aside(cfg: dict, docker: Docker, image: str, entry: dict) -> None:
             docker.run(["docker", "volume", "create", "--label", f"org.hbp.replaced={entry['id']}", "--label",
                         f"org.hbp.volume={volume}", kept["name"]], capture=True)
             done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
-                               f"{kept['name']}:/to", "--entrypoint", "sh", image, "-c",
-                               "cp -a /from/. /to/ && diff -r --no-dereference /from /to >/dev/null"], check=False)
+                               f"{kept['name']}:/to", "--entrypoint", "sh", image, "-c", ASIDE_COPY], check=False)
         else:
             done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
                                f"{entry['folder']}:/out", "--entrypoint", "sh", image, "-c",
