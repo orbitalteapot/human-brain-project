@@ -194,10 +194,15 @@ record's own, made by `setup`) and its settings for the gateway and SearXNG. It 
 anchor key's line for the anchors' machine (also in `~/.config/hbp/anchor-key.pub`), and
 where the pages are:
 
-- `http://spark:8080/mind`: the life's page; it asks for the page token once per tab
+- `https://spark:8080/mind`: the life's page; it asks for the page token once per tab
   (`~/.config/hbp/page-token`). The research API is on the same port with its own token.
-- `http://spark:8090`: the research page, with the research token.
-- `http://spark:8070`: the owner's console, with the console token (below, "The owner's console").
+- `https://spark:8090`: the research page, with the research token.
+- `https://spark:8070`: the owner's console, with the console token (below, "The owner's console").
+
+All three are served over TLS with a certificate `./hbp up` makes on this machine (yours, in
+`~/.config/hbp/door-tls`, never sent anywhere): the browser warns on the first visit, and you
+accept it only once it shows the SHA-256 fingerprint `./hbp up` printed (`./hbp console url` says
+it again). A tool on another PC trusts it from a copy: `HBP_DOOR_CERT=door-cert.pem`.
 
 Both answer the home network only, under a home-network name (an address, a single-label
 name, `.local`, or a name in `--home-names`), through the door, which hands the page each
@@ -323,7 +328,7 @@ check` say why. To leave the profiles (and the gate container) out: `./hbp setup
 
 ## The owner's console
 
-One page in your browser for everything you do with the life: `http://spark:8070/` (your main
+One page in your browser for everything you do with the life: `https://spark:8070/` (your main
 machine's name), from the home network. It asks once per tab for **your console token**,
 `~/.config/hbp/console-token` on the main machine (yours alone; `./hbp console token` makes it, and
 `./hbp up` does too). It is not the page token: no container is ever given it.
@@ -909,7 +914,7 @@ In this order:
    learns your avatar's face the first time it meets you.
 8. **Its infancy**: `./hbp logs life -f` prints each accelerated step;
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
-9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
+9. Open `https://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
    token: `~/.config/hbp/page-token`). Researchers: `./hbp participants add NAME --role
    researcher --consent-version 2`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the

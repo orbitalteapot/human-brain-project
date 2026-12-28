@@ -64,7 +64,7 @@ client's own options). On one machine or on the world PC, `./hbp visit`. It join
 join token, never the world's admin token. Lost it, or deleted it? `./hbp up` on the Spark
 issues a new one (the old one stops once the world has the new visitors file). A researcher
 visits with the files you handed over: `./hbp visit worldpc --name Anna --token DIR/R01.token
---research http://spark:8080` ([research/visiting.md](research/visiting.md)).
+--research https://spark:8080` ([research/visiting.md](research/visiting.md)).
 
 A withdrawal (section 6) runs its record pass in the writer, as before, and its life pass
 in a fresh life container, as the life, started by `./hbp` through a socket it holds for
@@ -174,7 +174,7 @@ journalctl -u hbp-life --since "today 00:50" | grep -E "\[night\]|Night [0-9]"
 Look for `[night] bedtime`, the report (`Night 01:00-05:00: slept ... to ...`, then one
 line per phase with its minutes and summary), and `[night] awake`. `[night] failed:`
 means the night stopped with an error; the morning still comes (section 4). The life's
-page (`http://spark:8080/mind`, with your page token) shows whether it is awake.
+page (`https://spark:8080/mind`, with your page token) shows whether it is awake.
 
 **3. The battery.**
 

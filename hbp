@@ -811,8 +811,152 @@ def life_env(cfg: dict) -> Dict[str, object]:
     }
 
 
+#: The door's certificate for the console's and the life's pages (TLS), in the owner's settings: made by ./hbp up
+#: (self-signed, for this machine's names and addresses), its fingerprint said for the owner to check once.
+DOOR_TLS = "door-tls"
+#: Where the door reads it (deploy/compose.yaml, service door).
+DOOR_TLS_MOUNT = "/etc/hbp/tls"
+#: How long the door's certificate is good for (days); ./hbp up makes a new one a month before it ends.
+DOOR_TLS_DAYS = 3650
+
+
+def door_names(cfg: dict) -> List[str]:
+    """The names and addresses a browser on the home network reaches this machine's door by, for the door's
+    certificate: its address from setup, its host name (and ``.local``), the longer names the pages answer under
+    (``spark.home_names``), its address on the home network, and the loopback; each ``DNS:`` or ``IP:``."""
+    found: List[str] = []
+    host = socket.gethostname().split(".")[0]
+    names = [cfg["spark"].get("address") or "", host, f"{host}.local" if host else "", "localhost",
+             *re.split(r"[,\s]+", cfg["spark"].get("home_names") or ""), "127.0.0.1", "::1"]
+    try:
+        names.append(home_address(cfg)[0])
+    except (OSError, ValueError):
+        pass
+    for name in names:
+        name = (name or "").strip().strip("[]")
+        if not name:
+            continue
+        try:
+            entry = f"IP:{ipaddress.ip_address(name)}"
+        except ValueError:
+            if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", name):
+                continue
+            entry = f"DNS:{name.lower()}"
+        if entry not in found:
+            found.append(entry)
+    return found
+
+
+def door_fingerprint(cert: Path) -> str:
+    """The SHA-256 fingerprint of the certificate at ``cert`` (its DER), as browsers show it: ``AB:CD:...``."""
+    import hashlib
+    import ssl
+
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path(cert).read_text())).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
+def ensure_door_tls(cfg: dict, home: Path, docker: Optional["Docker"] = None) -> Tuple[str, bool]:
+    """The door's certificate and key in the owner's settings (``DOOR_TLS``), made here where there is none, where
+    this machine's names changed (a handover, a restore on another machine), or within a month of its end:
+    self-signed, ECDSA P-256, by ``openssl`` on the host (or, without it, by the image's Python). The key is
+    readable by the owner and the door's group alone (the owner's group: 0640, its folder 0750); it never leaves
+    this machine (not in a handover's settings, a restore's, or a night's backup). Returns its fingerprint, and
+    whether it is new (so ./hbp up says it, for the owner to check on the first visit)."""
+    folder = Path(home) / DOOR_TLS
+    cert, key, said = folder / "cert.pem", folder / "key.pem", folder / "names.json"
+    names = door_names(cfg)
+    try:
+        known = json.loads(said.read_text())
+    except (OSError, ValueError):
+        known = {}
+    fresh = cert.is_file() and key.is_file() and known.get("names") == names and \
+        float(known.get("until") or 0) - time.time() > 30 * 86400
+    if fresh:
+        return door_fingerprint(cert), False
+    folder.mkdir(parents=True, exist_ok=True)
+    gid = int(cfg["owner"].get("gid") or os.getgid())
+    subject = "/CN=" + next((n.split(":", 1)[1] for n in names if n.startswith("DNS:")), "hbp-door")[:60]
+    if shutil.which("openssl"):
+        made = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                               "-nodes", "-days", str(DOOR_TLS_DAYS), "-subj", subject, "-addext",
+                               "subjectAltName=" + ",".join(names), "-addext", "extendedKeyUsage=serverAuth",
+                               "-keyout", str(folder / ".key.new"), "-out", str(folder / ".cert.new")],
+                              capture_output=True, text=True)
+    elif docker is not None and not docker.dry:
+        made = docker.run(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                           "-v", f"{folder}:/out", "--entrypoint", "python", f"hbp:{image_tag(cfg)}", "-c",
+                           DOOR_TLS_MAKER, subject[4:], str(DOOR_TLS_DAYS), *names], check=False, capture=True)
+    else:
+        raise SystemExit("The door's certificate (the console's and the life's pages over TLS) is made with openssl: "
+                         "sudo apt install openssl, then ./hbp up again.")
+    if made.returncode != 0 or not (folder / ".key.new").is_file():
+        raise SystemExit(f"The door's certificate was not made: {(made.stderr or made.stdout or '').strip()[-300:]}")
+    for path, mode in ((folder / ".key.new", 0o640), (folder / ".cert.new", 0o644)):
+        try:
+            os.chown(path, -1, gid)
+        except OSError:
+            pass
+        os.chmod(path, mode)
+    os.replace(folder / ".key.new", key)
+    os.replace(folder / ".cert.new", cert)
+    write_private(said, json.dumps({"names": names, "made": time.time(),
+                                    "until": time.time() + DOOR_TLS_DAYS * 86400}) + "\n")
+    try:
+        os.chown(folder, -1, gid)
+    except OSError:
+        pass
+    os.chmod(folder, 0o750)
+    return door_fingerprint(cert), True
+
+
+#: The door's certificate made by the image's Python (``cryptography``) where the host has no openssl: argv is
+#: the subject's name, the days, then each ``DNS:`` or ``IP:`` name; written to /out as ./hbp up writes it.
+DOOR_TLS_MAKER = r"""
+import datetime, ipaddress, sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+key = ec.generate_private_key(ec.SECP256R1())
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, sys.argv[1])])
+alt = [x509.IPAddress(ipaddress.ip_address(n[3:])) if n.startswith('IP:') else x509.DNSName(n[4:]) for n in sys.argv[3:]]
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=int(sys.argv[2])))
+        .add_extension(x509.SubjectAlternativeName(alt), critical=False)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256()))
+open('/out/.key.new', 'wb').write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                    serialization.NoEncryption()))
+open('/out/.cert.new', 'wb').write(cert.public_bytes(serialization.Encoding.PEM))
+"""
+
+
+def door_tls_words(fingerprint: str, new: bool) -> str:
+    """What ./hbp up says of the door's certificate: on the first visit the browser warns (it is the owner's own,
+    not a public authority's), and the owner checks it shows this fingerprint before accepting it."""
+    return ((f"The console and the life's page are served over TLS with a certificate made here (yours, not a public "
+             f"authority's), so your browser warns on the first visit: check that the certificate it shows has the "
+             f"SHA-256 fingerprint\n  {fingerprint}\nthen accept it. ") if new else
+            f"The door's certificate (TLS for the console and the life's page): SHA-256 {fingerprint}. ") + \
+        f"It is in {DOOR_TLS}/cert.pem in your settings (./hbp console url says it again)."
+
+
+def tls_lines() -> str:
+    """A door server's TLS lines (``door_conf``): the door's certificate and key (``DOOR_TLS``, mounted at
+    ``DOOR_TLS_MOUNT``), and a plain HTTP request to its port sent to the same address over TLS."""
+    return (f"    ssl_certificate {DOOR_TLS_MOUNT}/cert.pem;\n    ssl_certificate_key {DOOR_TLS_MOUNT}/key.pem;\n"
+            f"    # A plain HTTP request to this port: sent to the same address over TLS.\n"
+            f"    error_page 497 =307 https://$host:$server_port$request_uri;")
+
+
 def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
-    """nginx's rules for the door (deploy/compose.yaml, service door)."""
+    """nginx's rules for the door (deploy/compose.yaml, service door). The pages that carry a token (the life's
+    page and its research API, the research page, the console) are served over TLS with the door's certificate
+    (``DOOR_TLS``; a plain request to one is sent to its https address); the stream ports (the agents' link and
+    the device links, each TLS with a pre-shared key end to end) are as they were."""
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
     _, page_ip = net_hosts(nets["page"])
@@ -829,7 +973,8 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         return f"""
   # {what}
   server {{
-    listen {cfg.get('bind') or '0.0.0.0'}:{port};
+    listen {cfg.get('bind') or '0.0.0.0'}:{port} ssl;
+{tls_lines()}
 {rules}
     location / {{
       proxy_pass http://{upstream};
@@ -838,7 +983,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
       # The client's own address, for the page's own home-network check (it believes this
       # header from the door's address only: HBP_TRUSTED_PROXY).
       proxy_set_header X-Forwarded-For $remote_addr;
-      proxy_set_header X-Forwarded-Proto "";
+      proxy_set_header X-Forwarded-Proto https;
       proxy_set_header X-Forwarded-Host "";
       proxy_set_header Forwarded "";
       proxy_set_header Upgrade $http_upgrade;
@@ -907,9 +1052,13 @@ http {{
   uwsgi_temp_path /tmp/uwsgi;
   scgi_temp_path /tmp/scgi;
   map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_prefer_server_ciphers off;
+  ssl_session_cache shared:door:1m;
+  ssl_session_timeout 1h;
 {page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).")}
 {page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules) if cfg.get("console", True) else ""}
+{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines()) if cfg.get("console", True) else ""}
 
   # The container's own health check.
   server {{
@@ -2805,6 +2954,7 @@ def cmd_up(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
+    tls = ensure_door_tls(cfg, home, docker) if "spark" in roles_of(cfg) else None   # the pages over TLS
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
         print(f"NOTE: {moved_words(role, entry)}.")
@@ -2816,6 +2966,8 @@ def cmd_up(args) -> int:
         (home / RESTORED).unlink(missing_ok=True)               # a restore's: the life lives on from it now
     refresh_device_beacon(cfg, home, docker)                    # the devices hear the coordinator's beacon
     say_after_up(cfg, home)
+    if tls is not None:
+        print(door_tls_words(*tls))
     say_visit(cfg, home)
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
     print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
@@ -2863,8 +3015,8 @@ def say_after_up(cfg: dict, home: Path) -> None:
     print()
     if "spark" in roles:
         name = cfg["spark"].get("address") or socket.gethostname()
-        print(f"The life's page: http://{name}:8080/mind (your page token: {home / 'page-token'})")
-        print(f"The research page: http://{name}:8090 · its log: ./hbp logs life -f")
+        print(f"The life's page: https://{name}:8080/mind (your page token: {home / 'page-token'})")
+        print(f"The research page: https://{name}:8090 · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
         if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
@@ -4652,6 +4804,8 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     if not docker.dry:
         write_private(folder / f"{who}.token", join)
         write_private(folder / "research.token", research)
+    if (home / DOOR_TLS / "cert.pem").is_file():           # the life's page is served over TLS with it
+        write_private(folder / "door-cert.pem", (home / DOOR_TLS / "cert.pem").read_text(), 0o644)
     entry = registry_entry(cfg, home, docker, who) if not docker.dry else None
     name = str((entry or {}).get("key") or "NAME")
     spark = cfg["spark"].get("address") or socket.gethostname()
@@ -4659,7 +4813,7 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
           f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
           f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
-          f"--research http://{spark}:8080")
+          f"--research https://{spark}:8080")
     return 0
 
 
@@ -5061,13 +5215,16 @@ def find_godot(given: str = "", fetch: bool = True) -> str:
 
 def visit_command(godot: str, address: str, name: str, token: Path, mic: bool = True, tts: bool = True,
                   vr: bool = False, research: str = "", research_token: Optional[Path] = None,
-                  headless: bool = False, extra: Sequence[str] = ()) -> List[str]:
-    """The Godot visit client's command line (docs/realistic-world.md, "Visit as the owner")."""
+                  headless: bool = False, extra: Sequence[str] = (), research_cert: Optional[Path] = None) -> List[str]:
+    """The Godot visit client's command line (docs/realistic-world.md, "Visit as the owner"); a researcher's
+    tools trust the door's own certificate (``research_cert``) where there is a copy of it."""
     command = [godot, *(["--headless"] if headless else []), *(["--xr-mode", "on"] if vr else []),
                "--path", str(REALISTIC), "--", "--visit", address, "--name", name, "--join-token-file", str(token)]
     command += [*(["--mic"] if mic else []), *(["--tts"] if tts else []), *(["--vr"] if vr else [])]
     if research:
         command += ["--research", research, "--research-token-file", str(research_token)]
+        if research_cert is not None:
+            command += ["--research-cert", str(research_cert)]
     return command + list(extra)
 
 
@@ -5088,11 +5245,14 @@ def cmd_visit(args) -> int:
         if not research_token.is_file():
             raise SystemExit(f"No research token at {research_token}: the owner's handover gives it beside your "
                              f"join token (research.token), or give it: --research-token FILE")
+    # The door's certificate (the life's page over TLS): beside the tokens, or this machine's own door's.
+    cert = next((c for c in (research_token.parent / "door-cert.pem", home / DOOR_TLS / "cert.pem")
+                 if c.is_file()), None) if research_token is not None else None
     godot = find_godot(args.godot, fetch=not args.dry_run)
     command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
                             tts=args.tts and not args.headless, vr=args.vr,
                             research=args.research, research_token=research_token, headless=args.headless,
-                            extra=args.client)
+                            extra=args.client, research_cert=cert)
     if args.dry_run:
         if not godot:
             print("# Godot is not here yet: ./hbp visit fetches it first (world/realistic/get_godot.py)")
@@ -5640,7 +5800,8 @@ def cmd_backup(args) -> int:
 #: What of a backup's settings folder a restore on a new machine leaves out: that machine's own (its moves,
 #: its agent, its handovers, the files ./hbp writes again from hbp.json), as a handover does
 #: (brain/console/handover.py STAYS, but hbp.json, the machines' list and the plan, which come back here).
-RESTORE_SKIPS = ("move", "agent", "handover", "live", "joins", "compose.env", "life.env", "door.conf", "compose.cards.yaml",
+RESTORE_SKIPS = ("move", "agent", "handover", "live", "joins", DOOR_TLS, "compose.env", "life.env", "door.conf",
+                 "compose.cards.yaml",
                  "web-gateway.toml", "code-writer.toml", "code-relay.toml", "caches-life.env", "caches-host.env",
                  "caches-asr.env")
 
@@ -8936,7 +9097,8 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     vi.add_argument("--tts", action=argparse.BooleanOptionalAction, default=True,
                     help="hear the being and the people through this PC's voices")
     vi.add_argument("--vr", action="store_true", help="a PC VR headset (OpenXR: Godot's --xr-mode on)")
-    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (http://spark:8080)")
+    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080; "
+                                                   "the door's certificate beside the tokens, door-cert.pem)")
     vi.add_argument("--research-token", default="",
                     help="the research token file (default: research.token beside the join token)")
     vi.add_argument("--headless", action="store_true",

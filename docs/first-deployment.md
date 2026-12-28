@@ -274,7 +274,7 @@ The life starts with `--compute offload:cuda:0,cuda:1 --lockstep` (or `cpu`): it
 (the 1080), and by night and in its infancy, while the world draws nothing, the 1070 too. The world
 starts with `--pace lockstep --quality medium --rest-render` (what the 1070's 8 GB holds), on its own
 card by day. Its page:
-`http://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
+`https://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
 `/latency` prints a tick's time: the brain's and the world's share.
 
 ## 7. Visit it from the laptop

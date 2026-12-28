@@ -43,7 +43,8 @@ const SKY := Color(0.34, 0.71, 0.91)             # every other bar
 
 var visit
 var on := false                    # research mode is on (a home-network address and a token)
-var base := ""                     # http://spark:8080
+var base := ""                     # https://spark:8080
+var _tls: TLSOptions = null        # the door's own certificate trusted (--research-cert), or the system's
 var _target := {}                  # where calls go (address.gd's for_http): a short name, by its address
 var blind := false
 var learn := true
@@ -117,6 +118,14 @@ func setup(the_visit, options: Dictionary) -> void:
 	if _token == "":
 		_refuse("research: no token (give --research-token-file with a copy of research/.token): research mode is off")
 		return
+	# The door serves the life's page over TLS with the owner's own certificate (./hbp up makes it):
+	# --research-cert PATH is a copy of it, trusted for these calls alone.
+	if scheme == "https" and options.has("research_cert"):
+		var cert := X509Certificate.new()
+		if cert.load(str(options["research_cert"])) != OK:
+			_refuse("research: cannot read the door's certificate %s: research mode is off" % options["research_cert"])
+			return
+		_tls = TLSOptions.client(cert)
 	on = true
 	blind = options.has("blind")
 	learn = not options.has("no_learn")
@@ -158,6 +167,8 @@ func _request_node(seconds: float) -> HTTPRequest:
 	var h := HTTPRequest.new()
 	h.timeout = seconds
 	h.max_redirects = 0              # a call goes where it was checked to go, or nowhere
+	if _tls != null:
+		h.set_tls_options(_tls)
 	add_child(h)
 	return h
 

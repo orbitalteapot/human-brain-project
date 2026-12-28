@@ -401,7 +401,7 @@ class Manager:
         if known.get("here") is False:
             address = str(known.get("address") or known.get("name") or "")
             host = f"[{address}]" if ":" in address else address
-            return dict(known, console=f"http://{host}:{PORT}/")
+            return dict(known, console=f"https://{host}:{PORT}/")
         return known
 
     def stepped_down(self) -> str:
@@ -502,7 +502,7 @@ class Manager:
         stays = [P.WORDS[r] for r, e in P.entries(planned).items() if e.get("machine") == here.get("name")]
         follow = [m["name"] for m in view.get("machines") or [] if not m.get("here") and m["name"] != machine]
         return dict(out, main={"to": machine, "from": here.get("name"), "stays": stays, "follow": follow,
-                               "notes": notes, "console": f"http://{machine}:{PORT}/"})
+                               "notes": notes, "console": f"https://{machine}:{PORT}/"})
 
     def remove_preview(self, given: object) -> Dict[str, object]:
         """What removing a machine would do: the parts it runs (placed again, as fit would or nowhere); refused for
@@ -892,14 +892,15 @@ def ask_move(home: Path, role: str, machine: str, card: Optional[int], mode: str
 
 
 # ------------------------------------------------------------------ HTTP
-def _security_headers(host: str, life_port: int) -> Dict[str, str]:
+def _security_headers(host: str, life_port: int, scheme: str = "http") -> Dict[str, str]:
     """The headers every answer carries: no caching, no sniffing, no referrer, and the page's policy
-    (its own files only; it talks to this service only; it frames the life's page only, on this host)."""
+    (its own files only; it talks to this service only; it frames the life's page only, on this host, by the
+    page's own scheme: https behind the door's TLS, ``scheme``)."""
     from world.home_network import host_name
 
     name = host_name(host) or "localhost"
     name = f"[{name}]" if ":" in name else name
-    life = f"http://{name}:{life_port}"
+    life = f"{'https' if scheme == 'https' else 'http'}://{name}:{life_port}"
     return {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                                         f"connect-src 'self'; frame-src {life}; frame-ancestors 'none'; "
@@ -944,7 +945,10 @@ def handler(manager: Manager, trusted: Sequence[str] = ("127.0.0.1", "::1")):
 
         def _send(self, code: int, body: bytes, kind: str = "application/json", extra: Optional[Dict[str, str]] = None):
             self.send_response(code)
-            for key, value in {**_security_headers(self.headers.get("Host") or "", manager.life_port), **(extra or {})}.items():
+            # The door says the page came over TLS (X-Forwarded-Proto: it alone reaches this loopback port).
+            scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https" else "http"
+            for key, value in {**_security_headers(self.headers.get("Host") or "", manager.life_port, scheme),
+                               **(extra or {})}.items():
                 self.send_header(key, value)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -1097,7 +1101,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     Moves(home, backend, door, log).serve(home / CONTROL)
     threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
-    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
+    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: https://<this machine>:{PORT}/)",
           flush=True)
     try:
         server.serve_forever()

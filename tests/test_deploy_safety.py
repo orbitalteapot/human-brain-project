@@ -212,3 +212,114 @@ def test_only_the_owner_removes_a_copy_a_restore_kept(tmp_path, monkeypatch, cap
     removed = [c[-1] for c in docker.ran if c[:3] == ["docker", "volume", "rm"]]
     assert sorted(removed) == sorted(v["name"] for v in kept["volumes"].values())
     assert not hbp.replaced_copies(tmp_path / "hbp") and not (tmp_path / "hbp" / hbp.REPLACED_FOLDER / kept["id"]).exists()
+
+
+# ------------------------------------------------------------------ I6: the console and the pages over TLS
+def _spark_cfg():
+    cfg = hbp.defaults()
+    cfg.update(roles=["spark"], variant="gpu", nets=hbp.choose_nets([]))
+    cfg["owner"].update(name="Kari", uid=os.getuid(), gid=os.getgid())
+    cfg["spark"].update(world="worldpc", anchors="nas.lan", address="spark", home_names="spark.home.example")
+    return cfg
+
+
+def test_the_door_serves_every_page_with_a_token_over_tls_and_sends_plain_http_there(tmp_path):
+    from brain.console import manager as M
+
+    conf = hbp.door_conf(_spark_cfg(), ["172.18.0.0/16"])
+    for port in (8080, 8090, M.PORT):
+        server = conf[conf.index(f"listen 0.0.0.0:{port} ssl;"):]
+        server = server[:server.index("location")]
+        assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server and "ssl_certificate_key /etc/hbp/tls/key.pem;" in server
+        assert "error_page 497 =307 https://$host:$server_port$request_uri;" in server
+    assert "listen 0.0.0.0:8080;" not in conf and f"listen 0.0.0.0:{M.PORT};" not in conf
+    assert conf.count("proxy_set_header X-Forwarded-Proto https;") == 3
+    # The agents' link and the device links are TLS with their own keys end to end: as they were.
+    assert "listen 0.0.0.0:47477;" in conf and "listen 0.0.0.0:47475;" in conf
+    compose = (REPO / "deploy" / "compose.yaml").read_text()
+    door = compose[compose.index("\n  door:"):compose.index("\n  # ----", compose.index("\n  door:"))]
+    assert "${HBP_CONFIG}/door-tls:/etc/hbp/tls:ro" in door and 'group_add: ["${HBP_OWNER_GID' in door
+    assert 'user: "101:101"' in door, "the door's own account, in the owner's group only to read the key"
+
+
+def test_up_makes_the_doors_certificate_once_the_owners_and_says_its_fingerprint(tmp_path, monkeypatch, capsys):
+    cfg = _spark_cfg()
+    home = tmp_path / "hbp"
+    home.mkdir()
+    fingerprint, new = hbp.ensure_door_tls(cfg, home)
+    folder = home / hbp.DOOR_TLS
+    assert new and stat.S_IMODE(folder.stat().st_mode) == 0o750
+    assert stat.S_IMODE((folder / "key.pem").stat().st_mode) == 0o640
+    assert stat.S_IMODE((folder / "cert.pem").stat().st_mode) == 0o644
+    said = subprocess.run(["openssl", "x509", "-in", str(folder / "cert.pem"), "-noout", "-fingerprint", "-sha256",
+                           "-ext", "subjectAltName"], capture_output=True, text=True).stdout
+    assert fingerprint in said and "DNS:spark" in said and "DNS:spark.home.example" in said and "IP Address:127.0.0.1" in said
+    assert hbp.ensure_door_tls(cfg, home) == (fingerprint, False), "kept while this machine's names are the same"
+    cfg["spark"]["address"] = "gamer"                         # this machine took the main role under another name
+    again, new = hbp.ensure_door_tls(cfg, home)
+    assert new and again != fingerprint
+    assert "check that the certificate it shows has the" in hbp.door_tls_words(again, True) and again in \
+        hbp.door_tls_words(again, True)
+    # It never leaves this machine: not in a handover's settings, a restore's, nor a night's backup.
+    from brain.console import handover as HO
+
+    (home / "hbp.json").write_text("{}")
+    assert not any(rel.startswith(hbp.DOOR_TLS) for rel in HO.settings_files(home))
+    assert hbp.DOOR_TLS in hbp.RESTORE_SKIPS and "/settings/door-tls/" in hbp.backup_module().SECRETS
+
+
+def test_the_pages_policies_name_the_https_console_and_life_page_behind_the_door():
+    from brain.console import manager as M
+    from brain.interface.server import frame_policy
+
+    assert "frame-src https://spark:8080;" in M._security_headers("spark:8070", 8080, "https")["Content-Security-Policy"]
+    assert "frame-src http://127.0.0.1:18080;" in M._security_headers("127.0.0.1:18070", 18080)["Content-Security-Policy"]
+    assert frame_policy("spark:8080", "https") == "frame-ancestors 'self' https://spark:8070"
+    assert frame_policy("spark:8080") == "frame-ancestors 'self' http://spark:8070", "the demo, served plainly"
+
+
+def test_a_client_on_the_home_network_trusts_the_doors_own_certificate_and_no_other(tmp_path, monkeypatch):
+    import http.server
+    import ssl
+    import threading
+
+    from world.home_network import opener
+
+    home = tmp_path / "hbp"
+    home.mkdir()
+    hbp.ensure_door_tls(_spark_cfg(), home)
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Page)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(home / hbp.DOOR_TLS / "cert.pem"), str(home / hbp.DOOR_TLS / "key.pem"))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"https://127.0.0.1:{server.server_address[1]}/api/state"
+    try:
+        monkeypatch.setenv("HBP_HOME", str(tmp_path / "elsewhere"))
+        monkeypatch.delenv("HBP_DOOR_CERT", raising=False)
+        with pytest.raises(Exception, match="CERTIFICATE_VERIFY_FAILED|certificate verify failed"):
+            opener().open(url, timeout=10)
+        monkeypatch.setenv("HBP_DOOR_CERT", str(home / hbp.DOOR_TLS / "cert.pem"))
+        with opener().open(url, timeout=10) as answer:
+            assert json.loads(answer.read()) == {"ok": True}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_researchers_visit_trusts_the_doors_certificate_beside_their_tokens(tmp_path):
+    command = hbp.visit_command("godot", "worldpc", "Anna", tmp_path / "R01.token", research="https://spark:8080",
+                                research_token=tmp_path / "research.token", research_cert=tmp_path / "door-cert.pem")
+    assert command[command.index("--research-cert") + 1] == str(tmp_path / "door-cert.pem")
+    gd = (REPO / "world" / "realistic" / "scripts" / "visit_research.gd").read_text()
+    assert "TLSOptions.client(cert)" in gd and "h.set_tls_options(_tls)" in gd

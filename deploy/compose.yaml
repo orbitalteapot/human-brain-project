@@ -260,12 +260,16 @@ services:
     # The way in from the home network (the life's page and research API, the research page,
     # the device links) and the life's one way out (its world): nginx on the host's network,
     # so it sees every client's own address. Its rules: ~/.config/hbp/door.conf (./hbp writes it).
+    # The pages that carry a token (the life's page, the research page, the console) are served over
+    # TLS with the door's certificate, ~/.config/hbp/door-tls (./hbp up makes it): its key is the
+    # owner's and the owner's group's alone (0640), so the door is in the owner's group to read it.
     image: ${HBP_DOOR_IMAGE:-nginx:1.30-alpine}
     profiles: [spark]
     init: true
     restart: unless-stopped
     network_mode: host
     user: "101:101"
+    group_add: ["${HBP_OWNER_GID:?the owner's gid}"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -279,6 +283,7 @@ services:
       org.hbp.door-rules: "${HBP_DOOR_RULES:-}"
     volumes:
       - ${HBP_CONFIG}/door.conf:/etc/hbp/door.conf:ro
+      - ${HBP_CONFIG}/door-tls:/etc/hbp/tls:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${HBP_DOOR_HEALTH:-18079}/health"]
       interval: 30s

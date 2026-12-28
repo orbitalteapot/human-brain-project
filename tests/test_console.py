@@ -500,7 +500,8 @@ def test_the_door_lets_the_home_network_reach_the_console_and_the_manager_on_loo
     conf = hbp.door_conf(cfg, ["172.18.0.0/16"])
     server = conf[conf.index("The owner's console"):]
     server = server[:server.index("\n  }\n") + 4]
-    assert f"listen 0.0.0.0:{M.PORT};" in server and f"proxy_pass http://127.0.0.1:{M.UPSTREAM};" in server
+    assert f"listen 0.0.0.0:{M.PORT} ssl;" in server and f"proxy_pass http://127.0.0.1:{M.UPSTREAM};" in server
+    assert "ssl_certificate_key /etc/hbp/tls/key.pem;" in server and "proxy_set_header X-Forwarded-Proto https;" in server
     assert "deny 172.18.0.0/16;" in server and "allow 192.168.0.0/16;" in server and "deny all;" in server
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in server
     assert server.index("deny 172.18.0.0/16;") < server.index("allow 192.168.0.0/16;")

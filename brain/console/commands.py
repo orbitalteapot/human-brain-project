@@ -437,11 +437,11 @@ def retire_console(agent: bool = False) -> bool:
 
 
 def url(H, cfg: dict) -> str:
-    """Where the console's page is on the home network."""
+    """Where the console's page is on the home network (over TLS: the door's certificate)."""
     import socket
 
     name = (cfg.get("spark") or {}).get("address") or socket.gethostname()
-    return f"http://{name}:{M.PORT}/"
+    return f"https://{name}:{M.PORT}/"
 
 
 def console(H, args) -> int:
@@ -460,6 +460,9 @@ def console(H, args) -> int:
         print(f"Your console token is in {M.token_path(home)} (yours alone). The page asks for it once a tab.")
         return 0
     print(url(H, cfg))
+    cert = Path(home) / H.DOOR_TLS / "cert.pem"
+    if cert.is_file():
+        print(f"Its certificate's SHA-256 fingerprint (your browser shows it): {H.door_fingerprint(cert)}")
     return 0
 
 
@@ -625,22 +628,25 @@ def door_stream(listen: str, rules: str) -> str:
     proxy_pass 127.0.0.1:{DOOR}; }}"""
 
 
-def door_rule(listen: str, rules: str) -> str:
+def door_rule(listen: str, rules: str, tls: str = "") -> str:
     """The door's server for the console: ``manager.PORT`` on the home network (``rules``: the
-    door's allow and deny lines), to the manager on the host's loopback (the door is on the host's
-    network), the client's own address in ``X-Forwarded-For``."""
+    door's allow and deny lines), over TLS (``tls``: the door's certificate lines, ``./hbp``'s
+    ``tls_lines``; the console token never crosses the home network in the clear), to the manager on
+    the host's loopback (the door is on the host's network), the client's own address in
+    ``X-Forwarded-For`` and ``X-Forwarded-Proto`` https (the page's policy names the life's page so)."""
     return f"""
   # The owner's console (brain/console): its page and its manager's JSON, as the owner, behind the
-  # console token; the manager listens on the host's loopback only.
+  # console token, over TLS; the manager listens on the host's loopback only.
   server {{
-    listen {listen}:{M.PORT};
+    listen {listen}:{M.PORT}{' ssl' if tls else ''};
+{tls}
 {rules}
     location / {{
       proxy_pass http://127.0.0.1:{M.UPSTREAM};
       proxy_http_version 1.1;
       proxy_set_header Host $http_host;
       proxy_set_header X-Forwarded-For $remote_addr;
-      proxy_set_header X-Forwarded-Proto "";
+      proxy_set_header X-Forwarded-Proto {'https' if tls else '""'};
       proxy_set_header X-Forwarded-Host "";
       proxy_set_header Forwarded "";
       proxy_buffering off;

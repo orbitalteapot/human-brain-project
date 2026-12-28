@@ -74,12 +74,13 @@ SETTINGS = "settings"
 HANDOVER = "handover.json"
 #: What of the main machine's settings folder stays with that machine: what ``./hbp`` writes again on each
 #: machine from its own hbp.json, what is that machine's alone (its GPU hosts' codes, its moves, its agent,
-#: its handovers), and what the new machine's settings are made from instead (hbp.json, the machines' list,
-#: the plan: ``take_main``).
+#: its handovers, its door's certificate for its own names), and what the new machine's settings are made from
+#: instead (hbp.json, the machines' list, the plan: ``take_main``).
 STAYS = frozenset({
     "hbp.json", "machines.json", "placement.json", R.MAIN_FILE, "compose.env", "life.env", "door.conf",
     "compose.cards.yaml", "web-gateway.toml", "code-writer.toml", "code-relay.toml", "caches-life.env",
     "caches-host.env", "caches-asr.env", "joins", "move", "agent", "handover", "live", "code-writer.key",
+    "door-tls",
 })
 #: The largest settings folder a handover takes (its trip folder may hold people's held-back prints).
 MAX_SETTINGS = 4 << 30
@@ -482,9 +483,9 @@ class Handover:
         return str(self.there.get("address") or "")
 
     def console(self, port: int = 8070) -> str:
-        """Where the console's page is once it runs there."""
+        """Where the console's page is once it runs there (over TLS, with that machine's own certificate)."""
         host = self.address or self.machine
-        return f"http://{'[' + host + ']' if ':' in host else host}:{port}/"
+        return f"https://{'[' + host + ']' if ':' in host else host}:{port}/"
 
     def said(self, step: str, ok: bool, words: str) -> Dict[str, object]:
         """A step's outcome, kept in order."""

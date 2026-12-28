@@ -76,7 +76,7 @@ RECORD = "record"
 #: world's, the console's, the owner's) and pairing and API keys (the gateway's, the code writer's)
 #: in the settings; the enrolled devices' keys; the life's world-being token and its research and
 #: page tokens; the record's tokens and the visitors' join tokens; the anchor key (its public half
-#: stays); the web gateway's pre-shared key. After a restore they are made again (``./hbp up``
+#: stays); the web gateway's pre-shared key; the door's TLS key (``./hbp up`` makes a new one). After a restore they are made again (``./hbp up``
 #: makes the research and page tokens and the anchor key) or paired again (docs/operations.md).
 #: Everything else of the settings goes, the trip's folder with it (``trip/``: the copy of the life
 #: kept from before a trip's return, and the voices and faces held back at home).
@@ -84,7 +84,7 @@ SECRETS = ("/settings/backup/key", "/settings/agent/key", "/settings/*token*", "
            "/settings/devices.json", "/life-home/.config/", "/life-home/.brain/",
            "/life-home/human-brain-project/research/.token", "/life-home/human-brain-project/research/.page-token",
            "/record/.token", "/record/.page-token", "/record/join/", "/record-home/.ssh/hbp-anchor",
-           "/web-config/gateway.key")
+           "/web-config/gateway.key", "/settings/door-tls/")
 #: How the nightly job's lines begin in the logs.
 TAG = "[backup]"
 

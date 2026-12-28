@@ -168,7 +168,7 @@ def test_the_door_lets_in_the_home_network_but_never_dockers_ranges(tmp_path):
     _, page_ip = hbp.net_hosts(cfg["nets"]["page"])
     record_gw, _ = hbp.net_hosts(cfg["nets"]["record"])
     # Every server's rules deny Docker's ranges before they allow the home ranges.
-    block = conf.split("listen 0.0.0.0:8080;")[1].split("location")[0]
+    block = conf.split("listen 0.0.0.0:8080 ssl;")[1].split("location")[0]
     lines = [line.strip() for line in block.splitlines() if line.strip().startswith(("allow", "deny"))]
     first_allow = next(i for i, line in enumerate(lines) if line.startswith("allow"))
     assert {"deny 172.17.0.0/16;", "deny 172.18.0.0/16;", f"deny {cfg['nets']['life']};"} <= set(lines[:first_allow])
@@ -542,7 +542,7 @@ def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
     capsys.readouterr()
     assert hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")]) == 0
     out = capsys.readouterr().out
-    assert "./hbp visit worldpc --name 'Anna Berg' --token DIR/R01.token --research http://spark:8080" in out
+    assert "./hbp visit worldpc --name 'Anna Berg' --token DIR/R01.token --research https://spark:8080" in out
     assert (tmp_path / "out" / "R01.token").read_text().strip() == (record / "join" / "R01.token").read_text().strip()
     cfg["roles"] = ["all"]                                    # the world is here: they visit this machine
     hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")])

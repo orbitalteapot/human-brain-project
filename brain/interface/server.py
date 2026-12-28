@@ -90,10 +90,11 @@ CONSOLE_PORT_ENV = "HBP_CONSOLE_PORT"
 CONSOLE_PORT = 8070
 
 
-def frame_policy(host: Optional[str]) -> str:
+def frame_policy(host: Optional[str], scheme: str = "http") -> str:
     """The two pages' ``frame-ancestors``: this page itself, and the owner's console on the same
     host (``HBP_CONSOLE_PORT``, default ``CONSOLE_PORT``), whose page frames them as Talk and
-    Mind. The host is the request's own (already a home-network name: ``trusted_host``)."""
+    Mind, by the scheme this page came by (``scheme``: https behind the door's TLS, where the console
+    is served over TLS too). The host is the request's own (already a home-network name: ``trusted_host``)."""
     from world.home_network import host_name
 
     port = os.environ.get(CONSOLE_PORT_ENV, "").strip() or str(CONSOLE_PORT)
@@ -101,7 +102,7 @@ def frame_policy(host: Optional[str]) -> str:
     if not name or not port.isdigit():
         return "frame-ancestors 'self'"
     name = f"[{name}]" if ":" in name else name
-    return f"frame-ancestors 'self' http://{name}:{port}"
+    return f"frame-ancestors 'self' {'https' if scheme == 'https' else 'http'}://{name}:{port}"
 
 
 def page_token(root: Optional[Path] = None) -> str:
@@ -301,7 +302,8 @@ def create_app(
         response = await call_next(request)
         if open_page:
             # Framed by the owner's console only (Talk, Mind): its policy, never X-Frame-Options' DENY.
-            response.headers["Content-Security-Policy"] = frame_policy(request.headers.get("host"))
+            response.headers["Content-Security-Policy"] = frame_policy(
+                request.headers.get("host"), (request.headers.get("x-forwarded-proto") or "").strip().lower())
         for key, value in _HEADERS.items():
             if not (open_page and key == "X-Frame-Options"):
                 response.headers.setdefault(key, value)
