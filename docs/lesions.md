@@ -284,6 +284,95 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round six: the felt body (the eighth round)
+
+Round six's last part ([training.md](training.md#round-six-the-felt-body)) changed the study's life,
+not the brain: each day of a being's life (75 ticks) begins hungry or fed, rested or tired, its
+energy and rest drawn anew over their whole range (`FakeWorld`'s `day_ticks`,
+`lesion_study.DAY_TICKS`; the rooms' settings string says so), and how sure it usually is is learnt
+from its lived moments alone, no longer from films as well. No probe changed. Four 900-round
+matrices, one seed each, none in `img/`: the merged code it began from (8b1e79b; 1,216 s and 1,220 s
+of training) and the round's code (1,148 s and 1,144 s); 2,048,325 parameters in all four (none
+added).
+
+| Probe | The merged code, seed 0 | seed 1 | This round, seed 0 | seed 1 | Chance |
+|---|---|---|---|---|---|
+| `see` | **0.94** | **0.78** | **0.72** | **0.69** | 0.06 |
+| `hear` | 0.31 | **0.44** | **0.94** | **0.56** | 0.12 |
+| `read` | **0.54** | 0.17 | **1.00** | **0.46** | 0.08 |
+| `speak` | 0.19 | 0.17 | 0.20 | 0.17 | 0.16 |
+| `recall` | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 |
+| `predict` | -0.73 | -0.61 | -1.04 | -3.97 | 0.00 |
+| `choose` | **1.00** | **1.00** | **1.00** | **1.00** | 0.06 |
+| `drive` | **0.06** | **0.05** | **0.08** | **0.08** | 0.00 |
+| `act` | **0.81** | **0.78** | **0.81** | **0.75** | 0.23 |
+| `feel` | **0.56** | 0.22 | **1.00** | **0.91** | 0.06 |
+| `salience` | **0.81** | **0.94** | 0.38 | 0.00 | 0.50 |
+| `monitor` | **0.76** | **0.82** | **0.86** | **0.86** | 0.50 |
+| `empathy` | **0.51** | **0.49** | **0.47** | **0.47** | 0.00 |
+| `selfother` | **1.00** | **1.00** | 0.65 | **1.00** | 0.50 |
+| `selfref` | 0.00 | 0.40 | 0.00 | 0.20 | 0.50 |
+| `selfmodel` | **0.50** | **0.62** | **0.62** | **0.64** | 0.12 |
+| `selfreport` | **0.81** | **0.74** | **0.90** | **0.82** | 0.50 |
+| `continuity` | **0.38** | 0.12 | 0.25 | 0.25 | 0.12 |
+| `agency` | **0.77** | **0.82** | **0.82** | **0.81** | 0.50 |
+| `learning` | 0.04 | **0.25** | **0.36** | **0.48** | 0.00 |
+| `learning_stability` | **0.68** | **0.75** | **0.84** | **0.76** | 0.50 |
+| `surprise` | 0.56 | 0.31 | **0.78** | **0.78** | 0.50 |
+| `gain` | **0.28** | **0.22** | 0.16 | **0.34** | 0.06 |
+
+**The felt state and the words reach the workspace again.** `feel` is 1.00 and 0.91, above the
+merged code's before the values (0.94 and 0.66) and the bench's (0.56 and 0.22); `read` is 1.00 and
+0.46 (0.54 and 0.71 before the values; the bench 0.54 and 0.17). On the bench, silencing the scene
+cortex lifted `feel` to 1.00 on seed 1 and `read` to 1.00 on both: the scene's tokens swamped the
+readout. On the round's seed 0 it lifts neither (both at 1.00 intact), and the insula's silence
+takes `feel` to chance (deficit 1.00, q 0.010), the language cortex's `read` (1.00, q 0.010). On
+seed 1 the insula's silence takes `feel` to chance too (q 0.011), the scene cortex's no longer lifts
+it (0.94); but `read` (0.46) is still swamped: silencing the scene cortex lifts it to 1.00 (q
+0.011), and the language cortex's silence takes it to chance (q 0.020).
+
+**Saying how it is.** On 96 states of the probe's kind:
+
+| Attribute | The merged code, seed 0 | seed 1 | This round, seed 0 | seed 1 |
+|---|---|---|---|---|
+| hungry | 0.79 | 0.75 | **0.89** | **0.77** |
+| tired | 0.81 | 0.78 | **0.80** | 0.43 |
+| unsure | 0.61 | 0.69 | **0.80** | **0.82** |
+| glad | 1.00 | 0.89 | 0.99 | 0.99 |
+| how sure it usually is | 0.62 | 0.46 | 0.44 | 0.42 |
+
+`selfreport` is 0.90 [0.81, 0.97] on seed 0 and 0.82 [0.70, 0.91] on seed 1; silencing the default
+mode, the insula or Broca's area takes it to 0.50 (seed 0: drop 0.40, q 0.010, deficit 1.00; seed 1:
+drop 0.32, q 0.011, deficit 1.00), the self cortex costs nothing. On the bench it was 0.81 and 0.74,
+the same lesions counting on seed 0 (q 0.011) and not on seed 1 (q 0.051). Tiredness did not come on
+seed 1 (0.43): on its own lived moments it says how tired it is at 0.69 to 0.83 (seed 0 0.91 to
+0.95), and on the probe's states its read of the felt state on its own token says it the wrong way
+round ([training.md](training.md#round-six-the-felt-body)). The report on 16 states is what
+`selfreport` scores; the 96 above are the probe's kind, drawn on (seed offset 13) as it draws them.
+
+**What it cost.** On seed 0 the temporoparietal junction's `selfother` fell to 0.65 (1.00 on both of
+the bench's seeds) and the amygdala's `salience` to 0.38 (0.81 and 0.94), neither above chance;
+`gain` to 0.16 (0.28 and 0.22). On seed 1 `salience` fell to 0.00, `selfother` held (1.00) and
+`gain` rose (0.34). The days move the body's needs and, with them, what the amygdala tags as
+mattering; which way is not taken apart. `surprise` is 0.78 on both seeds, above chance (the bench
+0.56 and 0.31); nothing this round changed is the world model's.
+
+**The choice of mind** still follows what it hears in all four situations on both seeds: a question
+brings asking, a page reading, "where did you leave it?" replaying and a puzzle thinking at 1.00 in
+its own situation and at most 0.001 in the others on seed 0 (0.999 to 1.00 in its own), and at 1.00
+and at most 0.00 on seed 1; silencing the word attention takes it away (seed 0: replaying 0.71 to
+0.85 in all four).
+
+**Own jobs at 900 rounds.** The round's seed 0: the visual cortex (`see`), the auditory cortex
+(`hear`), the language cortex (`read`), the VTA (`learning`, `learning_stability`), the insula
+(`feel`), the anterior cingulate (`monitor`), the parietal cortex (`agency`), the temporoparietal
+junction (`empathy`), the default mode (`selfreport`), the hypothalamus (`drive`), the basal ganglia
+(`choose`) and the motor cortex (`act`): twelve, the most of any matrix. Seed 1: the same less the
+auditory cortex (`hear` 0.56, not counted), eleven. The bench: seed 0 ten (the visual cortex, the
+language cortex, the VTA's `learning_stability`, the insula, the parietal cortex, the junction, the
+default mode, the hypothalamus, the basal ganglia, the motor cortex), seed 1 nine (no insula, no
+language cortex, no default mode; the amygdala and the cingulate).
+
 ## Results after round six: the world model (the eighth round)
 
 Round six made the cerebellum predict the next moment as a correction, read from the memory and

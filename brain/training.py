@@ -1956,11 +1956,17 @@ class LifespanTrainer:
             who = world.get("who")
             company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
             available = None
-        # How sure it usually is when it says how it is: its felt confidence is the self-loop's,
-        # one value for the step's rows.
+        # How sure it usually is when it says how it is in its life: its felt confidence is the
+        # self-loop's, one value for the step's rows. Only a lived step tells it: a film's step says
+        # how it is too, and there its felt confidence was 1.00 where in the rooms it was 0.30 to
+        # 0.45, so half of what the running median took in was a film's, and it wandered between
+        # the two (0.46 and 0.62 at the end of two 900-round lives): unsure was true in 84-100% of
+        # the lived reports of a stretch, and the probe asked about a usual that was neither
+        # (docs/training.md, round six: the felt body).
         monitor = self.model.self_system.monitor
         usual = monitor.usual("confidence")
-        monitor.track("confidence", float(felt[:, CHANNEL_INDEX["confidence"]].mean()))
+        if world is not None and "interoception" in world:
+            monitor.track("confidence", float(felt[:, CHANNEL_INDEX["confidence"]].mean()))
         truth = truths(felt, company, usual=usual)
         shares = self.report_shares.update(truth, available)
         if world is not None and "interoception" in world:

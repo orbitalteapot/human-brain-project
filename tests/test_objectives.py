@@ -808,6 +808,28 @@ def test_unsure_is_less_sure_than_it_usually_is_where_it_says_so():
     assert trainer.model.self_system.monitor._seen["confidence"] == 1
 
 
+def test_how_sure_it_usually_is_is_learnt_where_it_lives_and_not_in_a_film():
+    """Unsure is less sure than it usually is where it says how it is in its life. A film's step says
+    how it is too (unsure or certain, glad or sad), and there its felt confidence was 1.00 where in
+    the rooms it was 0.30 to 0.45: taken into the running median, half of what it took in was a
+    film's, the median wandered between the two, and unsure was true in 84-100% of a stretch's lived
+    reports (docs/training.md, round six: the felt body). A film's report is told against the usual
+    of its life, and leaves it as it was."""
+    from brain.selfhood import InteroceptiveState
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    monitor = trainer.model.self_system.monitor
+    rows = 2
+    said = [{"self_report": torch.zeros(rows, 2, cfg.model_dim)}]
+    certain = InteroceptiveState(confidence=1.0).to_tensor(rows)
+    for _ in range(3):
+        assert trainer._self_report(said, [certain], {}) is not None     # a film's step, said all the same
+    assert monitor._seen.get("confidence", 0) == 0 and monitor.usual("confidence") is None
+    life_for(trainer, count=3).step()                                    # a lived step tells it
+    assert trainer.model.self_system.monitor._seen["confidence"] == 1
+
+
 def test_a_rare_answer_counts_as_much_over_a_life():
     """Each row of the report counts by how rare its answer has been, so a life where hunger is
     true a fifth of the time weighs saying so as much as saying it is not."""

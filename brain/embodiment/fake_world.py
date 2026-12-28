@@ -31,7 +31,11 @@ and seen only in the mirror, unless it is invisible.
 
 **The body.** Energy falls (faster with ``hunger_rate``), rest falls awake and returns
 asleep (fast in bed), warmth drifts to the room's and rises near the heater, walking into
-a wall hurts, health falls while starving, freezing or in pain and recovers otherwise.
+a wall hurts, health falls while starving, freezing or in pain and recovers otherwise. With
+``day_ticks``, a new day of the being's life begins every ``day_ticks`` ticks, and it begins it
+as a body does: hungry or fed, rested or tired (its energy and rest drawn anew, each over its
+whole range; on joining too). A life of a few hundred seconds otherwise lives in one corner of
+how a body can feel, the one it started in.
 
 **Assumptions about the real world** (see ``ASSUMPTIONS``): what an observation holds is
 exactly ``world/api.py``; these are the conventions this fake chose where the contract
@@ -410,8 +414,12 @@ class FakeWorld(WorldClient):
                  regrow: int = 50, things: Optional[Tuple[str, ...]] = None, depth: bool = False,
                  social: bool = False, asks: float = 0.004, temperament: Optional[float] = None,
                  mood_news: Optional[float] = None, mood_spacing: float = 0.0,
-                 mood_settle: Optional[float] = None):
+                 mood_settle: Optional[float] = None, day_ticks: Optional[int] = None):
         self.rng = random.Random(seed)
+        # How many ticks a day of its life lasts (``_new_day``); None: one day, the one it joined in.
+        # Drawn on a generator of its own, so the room and Ada do what they did.
+        self.day_ticks = day_ticks
+        self._days = random.Random(seed * 7919 + 0xDA7)
         self.seed = seed
         self.social = social             # friendship: Ada's social life (her mood is always)
         # Who she is: her resting mood (``temperament``, -1 .. 1; None: drawn as anyone's) and
@@ -497,6 +505,7 @@ class FakeWorld(WorldClient):
         self.agents[name] = agent
         if self.being is None:
             self.being = name
+        self._new_day(agent)
         return self._observe(agent)
 
     def leave(self, name: str) -> None:
@@ -530,6 +539,8 @@ class FakeWorld(WorldClient):
             if carried or self.person.body.holding:
                 self._moved_by[self.person.body.holding or carried] = self.person.name
         self._physiology(agent)
+        if self.day_ticks and self.tick % self.day_ticks == 0:
+            self._new_day(agent)
         self._regrow()
         self._history.append(Agent(**{**agent.__dict__, "heard": [], "events": [],
                                       "sounds": [], "marks": list(agent.marks),
@@ -758,6 +769,13 @@ class FakeWorld(WorldClient):
         agent.pain *= 0.95
         harm = (agent.energy <= 0.0) or agent.pain > 0.5 or agent.warmth < 0.15
         agent.health = max(min(agent.health + (-0.002 if harm else 0.0005), 1.0), 0.0)
+
+    def _new_day(self, agent: Agent) -> None:
+        """A new day of a being's life (``day_ticks``): it begins it hungry or fed, rested or tired,
+        its energy and rest each drawn over its whole range. Nothing without ``day_ticks``, or for
+        Ada's body."""
+        if self.day_ticks and agent.kind == "being":
+            agent.energy, agent.rest = self._days.random(), self._days.random()
 
     def _regrow(self) -> None:
         due = [(t, i) for t, i in self._respawn if t <= self.tick]
