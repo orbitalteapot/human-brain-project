@@ -76,7 +76,7 @@ departure that mattered, and what was done.
 | `basal_forebrain` | basal forebrain (acetylcholine) | expected uncertainty | the felt state → the relay's precision | cortex, thalamus, hippocampus (Hasselmo 2006; Yu & Dayan 2005) | **missing**; added |
 | `prefrontal_cortex` | the global workspace (lateral PFC and parietal long-range network) | binds every stream; its CLS is the moment's state | every stream's tokens → memory, prediction, speech, the self | the long-range cortical network (Dehaene & Changeux 2011) | a stack of transformer layers: [not human-like](#what-is-not-made-more-human-like-and-why) |
 | `insula` | insula, posterior → anterior | the felt state: measured, as tokens, felt | its measured state → the self tokens; the felt vector → cingulate, TPJ, self cortex | VMpo → posterior → anterior insula; AI ↔ ACC, amygdala, OFC (Craig 2002, 2009) | **part of one lumped self**; split out |
-| `amygdala` | amygdala | fast salience of percepts; appraisal into affect | workspace percepts (fast); memory and appraisals (slow) → salience to memory, gain to the senses, valence/arousal | sensory thalamus and cortex in; hippocampus, sensory cortex, LC, hypothalamus out (LeDoux 2000; McGaugh 2004; Vuilleumier 2005) | lumped in the self; it also set exploration (LC's job); split; the fast route added |
+| `amygdala` | amygdala | fast salience of percepts; appraisal into affect; what in the moment matters (the lateral nucleus) | workspace percepts (fast); memory and appraisals (slow); the felt body from the insula and the people in view (their faces, voices and the TPJ's reading of them) into the lateral nucleus → salience to memory, gain to the senses, valence/arousal | sensory thalamus and cortex, insula, temporal cortex in; hippocampus, sensory cortex, LC, hypothalamus out (LeDoux 2000; McGaugh 2004; Vuilleumier 2005; Shi & Cassell 1998) | lumped in the self; it also set exploration (LC's job); split; the fast route added; **round eight: pain and the people in view reached it nowhere** (the lesion study's `salience`); the lateral nucleus added |
 | `anterior_cingulate` | dorsal ACC | confidence, the sense that something is off, conflict; control | memory, its answer, the workspace, the feeling, the last choice → control to the striatum and the workspace | AI, amygdala in; lateral PFC, striatum, LC out (Botvinick et al. 2001; Shenhav et al. 2013) | lumped in the self; **its control pathways were missing**; added |
 | `parietal` | posterior parietal, IPL | agency: what its own choice changes; felt agency, the comparator; the body schema | memory and the choice → control; the cerebellum's predictions and what was felt → felt agency; the felt body, the last choice, the efference copy → a token | cerebellum (via thalamus), premotor, somatosensory (Frith et al. 2000) | lumped in the self; **felt agency's comparison sat outside any region** (the map said the self did it, the study found the cerebellum); split, and the comparison is the parietal cortex's |
 | `temporoparietal` | temporoparietal junction, pSTS | self and other; reading how someone feels | the feeling, the workspace's others → a token; a person's token, words, cues → their valence | STS, PCC, mPFC (Saxe & Kanwisher 2003) | **missing** as a region (the reading of feelings sat in `social`); added |
@@ -135,7 +135,9 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | **Lexicon → striatum** | which words it heard: the striatum's attention over the words as the lexicon holds them, each taken against the sentence it came in (`basal_ganglia.word_attention`, its output zero at first), read by its input and by its values of its actions of mind. Until round six it read the workspace's pool of the words, an average that carried the sentence at 0.4% of its length ([training.md](training.md#round-six-the-choice-follows-what-it-hears)); in round six the language cortex's word tokens, which moved faster as reading trained them than its values could follow ([training.md](training.md#round-six-continued-values-for-the-choice-of-mind)) | Yeterian & Van Hoesen 1978 (temporal cortex to the caudate); Haber 2003 |
 | **ACC → prefrontal control** | the control of the last moment as a gain and shift per channel on the workspace's input (`to_workspace`, the identity at first) | Botvinick et al. 2001; Shenhav et al. 2013: the ACC signals the need for control and lateral PFC exerts it |
 | **Insula → ACC → prefrontal / striatum** | the anterior insula's felt vector is the control's first input | Craig 2009; Medford & Critchley 2010; Menon & Uddin 2010 (the salience network) |
-| **Amygdala → hippocampus** | salience weights which moments close an episode and how strongly it is kept (existing); the fast route predicts it | McGaugh 2004 |
+| **Insula → amygdala (the felt body)** | round eight: the felt state as the insula holds it (`Insula.carry`: its body's pain among it) into the amygdala's lateral nucleus (`Amygdala.weigh`, `lateral.body`: a linear weighing, zero at first), added to salience before its sigmoid; read, not taught (the salience label trains the nucleus, not the insula) | Shi & Cassell 1998 (posterior insula → amygdala); Bernard & Besson 1990 (nociception reaches the central amygdala from the parabrachial nucleus) |
+| **Faces, voices and the TPJ → amygdala (the people in view)** | round eight: for each person in view, the cues of their face and voice (`empathy.cues_of`: crying, frowning, a raised voice, a sob ...) and the temporoparietal junction's reading of how they feel (`other_valence`), weighed alone by `lateral.others` (zero at first); the one weighed most counts (`empathy.finish`'s `other_cues`, `other_present`) | Aggleton, Burton & Passingham 1980 (temporal cortex → amygdala); Morris, Öhman & Dolan 1999 (a fast route for faces through the pulvinar) |
+| **Amygdala → hippocampus** | salience weights which moments close an episode and how strongly it is kept (existing); the fast route predicts it. From round eight salience's label is about the moment, each moment its own: something new, its pain, the most upset person's distress, the hurt the moment brought (`affect.salience_target`), not the step's learning progress | McGaugh 2004 |
 | **Amygdala → locus coeruleus** | the felt state sets the exploration temperature in the LC | Van Bockstaele et al. 2001 (CeA → LC) |
 | **Amygdala → sensory cortex** | the affect gain into the senses' context (existing) | Vuilleumier 2005; Amaral et al. 1992 |
 | **Hippocampus → mPFC** | the self cortex reads memory's readout and the narrative every moment | Frankland & Bontempi 2005; Buzsáki 1989 |
@@ -155,6 +157,8 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | **Acetylcholine → thalamic precision** | `1 + gain · ACh` per relayed stream (zero gains) | Yu & Dayan 2005; Hasselmo 2006 |
 | **Acetylcholine → the senses' weight in the readout** | each sense's tokens, as the workspace made them, joined to the readout by `readout_mix · ACh` before the final norm (zero at first): the precision of the senses relative to what the workspace integrated. ACh is read from how unsure it felt and how unsteady its sight is against its own baseline (the slots' instability, a z-score), so it varies with the stimulus | Feldman & Friston 2010; Hasselmo 2006; Yu & Dayan 2005 |
 | **Cerebellum → locus coeruleus** | the surprise the LC's phasic response is computed from | the cerebellum's prediction error; Aston-Jones & Cohen 2005 |
+| **Efference copy of speech → cerebellum → auditory cortex (its own voice)** | round eight: the efference copy carries what it said and when (`senses.speech_copy`: the words its ear's window should hold by its plan, a quarter second a word at its pace, and whether it is speaking, how much of the window, how far through the line), where it carried one bit on the moment after it spoke; the cerebellum's forward model of its own voice (`cerebellum.speech`, live in a new brain, zero for a life from before) turns it into the sound it expects, and the hearing pathway takes that from what the auditory cortex hands on, every token and its pooled output (`wiring.discharge`): its own voice is heard as the difference from what it expected, another's whole. It learns the sound of its voice where its ear holds sound while it speaks. Nothing it hears says a voice is its own: the voice token's `own` flag and the "me:" of its heard text are gone | Houde et al. 2002 and Eliades & Wang 2008 (the auditory cortex's response to one's own voice suppressed while speaking); Knolle et al. 2012 (the cerebellum makes the motor-to-auditory prediction) |
+| **Speaker model → borrowed hearing (who is speaking)** | round eight: the frozen speaker model's embedding of the window (WavLM Base+'s x-vector, `frozen.voice_specs`), served by the feature hosts for the raw sound of a life and of a conversation, into every hearing token (`auditory_cortex.voice`, zero at first); it reached only the people memory's voice prints before | Belin et al. 2000 (voice-selective areas of the auditory cortex) |
 
 ### Where the neuromodulators' numbers come from
 
@@ -543,10 +547,16 @@ forms before a night).
   6th ed. McGraw Hill.
 - Berridge KC (2004) Motivation concepts in behavioral neuroscience. *Physiol Behav*
   81:179-209.
+- Belin P, Zatorre RJ, Lafaille P, Ahad P, Pike B (2000) Voice-selective areas in human auditory
+  cortex. *Nature* 403:309-312.
+- Bernard JF, Besson JM (1990) The spino(trigemino)pontoamygdaloid pathway:
+  electrophysiological evidence for an involvement in pain processes. *J Neurophysiol* 63:473-490.
 - Blakemore S-J, Wolpert DM, Frith CD (2002) Abnormalities in the awareness of action.
   *Trends Cogn Sci* 6:237-242.
 - Alexander GE, DeLong MR, Strick PL (1986) Parallel organization of functionally
   segregated circuits linking basal ganglia and cortex. *Annu Rev Neurosci* 9:357-381.
+- Aggleton JP, Burton MJ, Passingham RE (1980) Cortical and subcortical afferents to the
+  amygdala of the rhesus monkey (*Macaca mulatta*). *Brain Res* 190:347-368.
 - Amaral DG, Price JL, Pitkänen A, Carmichael ST (1992) Anatomical organization of the
   primate amygdaloid complex. In Aggleton JP (ed) *The Amygdala*. Wiley-Liss.
 - Aston-Jones G, Cohen JD (2005) An integrative theory of locus coeruleus-norepinephrine
@@ -569,6 +579,8 @@ forms before a night).
 - Dehaene S, Changeux J-P (2011) Experimental and theoretical approaches to conscious
   processing. *Neuron* 70:200-227.
 - Doya K (2002) Metalearning and neuromodulation. *Neural Netw* 15:495-506.
+- Eliades SJ, Wang X (2008) Neural substrates of vocalization feedback monitoring in primate
+  auditory cortex. *Nature* 453:1102-1106.
 - Farrer C, Frith CD (2002) Experiencing oneself vs another person as being the cause of an
   action. *NeuroImage* 15:596-603.
 - Fleming SM, Dolan RJ (2012) The neural basis of metacognitive ability. *Phil Trans R Soc
@@ -593,10 +605,14 @@ forms before a night).
   Order Motor Disorders*. Oxford University Press.
 - Hasselmo ME (2006) The role of acetylcholine in learning and memory. *Curr Opin
   Neurobiol* 16:710-715.
+- Houde JF, Nagarajan SS, Sekihara K, Merzenich MM (2002) Modulation of the auditory cortex
+  during speech: an MEG study. *J Cogn Neurosci* 14:1125-1138.
 - Joffily M, Coricelli G (2013) Emotional valence and the free-energy principle. *PLoS
   Comput Biol* 9:e1003094.
 - Kelley WM, Macrae CN, Wyland CL, Caglar S, Inati S, Heatherton TF (2002) Finding the self?
   An event-related fMRI study. *J Cogn Neurosci* 14:785-794.
+- Knolle F, Schröger E, Baess P, Kotz SA (2012) The cerebellum generates motor-to-auditory
+  predictions: ERP lesion evidence. *J Cogn Neurosci* 24:698-706.
 - LeDoux JE (2000) Emotion circuits in the brain. *Annu Rev Neurosci* 23:155-184.
 - McGaugh JL (2004) The amygdala modulates the consolidation of memories of emotionally
   arousing experiences. *Annu Rev Neurosci* 27:1-28.
@@ -604,6 +620,8 @@ forms before a night).
   cingulate cortex: awareness and response. *Brain Struct Funct* 214:535-549.
 - Menon V, Uddin LQ (2010) Saliency, switching, attention and control: a network model of
   insula function. *Brain Struct Funct* 214:655-667.
+- Morris JS, Öhman A, Dolan RJ (1999) A subcortical pathway to the right amygdala mediating
+  "unseen" fear. *Proc Natl Acad Sci USA* 96:1680-1685.
 - Niv Y, Daw ND, Joel D, Dayan P (2007) Tonic dopamine: opportunity costs and the control of
   response vigor. *Psychopharmacology* 191:507-520.
 - Northoff G, Heinzel A, de Greck M, Bermpohl F, Dobrowolny H, Panksepp J (2006) Self-
@@ -623,6 +641,8 @@ forms before a night).
   gain, signal-to-noise ratio, and behavior. *Science* 249:892-895.
 - Seth AK (2013) Interoceptive inference, emotion, and the embodied self. *Trends Cogn Sci*
   17:565-573.
+- Shi CJ, Cassell MD (1998) Cortical, thalamic, and amygdaloid connections of the anterior and
+  posterior insular cortices. *J Comp Neurol* 399:440-468.
 - Van Bockstaele EJ, Bajic D, Proudfit H, Valentino RJ (2001) Topographic architecture of
   stress-related pathways targeting the noradrenergic locus coeruleus. *Physiol Behav*
   73:273-283.

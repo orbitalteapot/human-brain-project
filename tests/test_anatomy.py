@@ -63,6 +63,12 @@ NEW += ("basal_ganglia.action_values.", "basal_ganglia.word_values.")
 #: And the world model's (round six): how much its prediction stands on the trace of the place (one in
 #: a new brain, zero in a life that gains it) and the usual moment a new place begins from (buffers).
 NEW += ("cerebellum.place_gain", "cerebellum.usual")
+#: And round eight's: the amygdala's lateral nucleus, what it takes in of the felt body and the people
+#: in view (its output zero at first).
+NEW += ("amygdala.lateral.",)
+#: And the own voice's (round eight): the cerebellum's forward model of its own voice (live in a new
+#: brain, zero for a life that gains it) and who is speaking into borrowed hearing (zero at first).
+NEW += ("cerebellum.speech.", "auditory_cortex.voice.")
 
 
 @pytest.fixture(scope="module")
@@ -80,6 +86,9 @@ def _inputs(cfg, batch=2, seed=0):
     processes = brain_map._Processes(cfg, "cpu", True)
     inputs["features"] = {"vision": processes.dinov2(inputs["video"]),
                           "hearing": processes.whisper(inputs["audio"])}
+    speaker = processes.wavlm(inputs["audio"])                  # who is speaking (round eight)
+    if speaker:
+        inputs["features"]["speaker"] = speaker
     return inputs
 
 
@@ -619,5 +628,8 @@ def test_silencing_the_insula_or_the_self_cortex_costs_choosing_and_speaking(tmp
         # moved its choices five times as far as before (0.0026 in total variation) and the
         # self cortex no further (0.0002, 0.08 of it); since its choices have consequences in a
         # stretch of life and the default mode reads the insula's feeling to say how it is,
-        # the self cortex moves them 0.0005 of the felt state's 0.0031 (0.16).
-        assert choice > 0.1 * follows[0] and speech > 0.0, (choice, speech, follows)
+        # the self cortex moves them 0.0005 of the felt state's 0.0031 (0.16). Since the readout's
+        # streams are weighed against each other (round eight) the felt state moves them twice as
+        # far (0.0063) and the self cortex as far as before (0.0005, 0.08 of it): a twentieth, and
+        # more than the floor the felt state's own effect is held to.
+        assert choice > 1e-4 and choice > 0.05 * follows[0] and speech > 0.0, (choice, speech, follows)

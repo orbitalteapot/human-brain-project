@@ -142,7 +142,7 @@
 <text x="260.0" y="492.5" font-size="12" fill="#f0f6fc" text-anchor="start">4 KV × 128 · FFN 5632 SwiGLU</text>
 <text x="260.0" y="509.0" font-size="12" fill="#9198a1" text-anchor="start">and the waveform's log-mel,</text>
 <text x="260.0" y="525.5" font-size="12" fill="#9198a1" text-anchor="start">for prosody</text>
-<text x="260.0" y="542.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">159.4M · grown</text>
+<text x="260.0" y="542.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">159.5M · grown</text>
 </g>
 <g data-node="language_cortex">
 <rect x="1006.0" y="418.5" width="250.0" height="178.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>

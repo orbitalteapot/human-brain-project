@@ -243,15 +243,19 @@ def start_features(args, cfg, device: torch.device, media_root: Optional[Path], 
 
     A conversation (``raw_only``) also asks the hosts for the speaker model its people
     memory knows voices by (``frozen.voice_specs``); ``specs`` replaces all of them
-    (``scripts/enrol_owner.py`` asks for the speaker model alone).
+    (``scripts/enrol_owner.py`` asks for the speaker model alone). A training run asks the
+    hosts for it too, for the raw sound of a life lived in a world: who is speaking reaches
+    borrowed hearing (round eight); not where this machine may encode (it never builds it for one).
     """
     from ..regions.frozen import specs_for, voice_specs
     from ..regions.sources import HostFeatures, LocalFeatures, describe_choice
     from .features import FeaturePool
 
+    asked = specs is None                                                     # round eight
     if specs is None:                                                         # speaker
         specs = {**specs_for(cfg), **(voice_specs(cfg) if raw_only else {})}
     here = bool(getattr(args, "encode_on_coordinator", False))
+    hosted = {**specs, **voice_specs(cfg)} if asked and not here else specs  # round eight
     names = getattr(args, "feature_hosts", None)
     if server is None:
         from ..distributed.devices import Registry
@@ -283,7 +287,7 @@ def start_features(args, cfg, device: torch.device, media_root: Optional[Path], 
                          "hosts can read the same windows from their copies.")
     standby = standby_devices(args) if raw_only and not here else []
     local = str(device) if here else ((lambda name, spec: standby_device(standby, spec)) if standby else None)
-    pool = FeaturePool(server, specs, media_root or Path("."), cfg, devices=names or None,
+    pool = FeaturePool(server, hosted, media_root or Path("."), cfg, devices=names or None,
                        local_device=local, fallback_after=5.0 if here else (0.0 if standby else float("inf")),
                        log=log, raw_only=raw_only).start()
     if standby:

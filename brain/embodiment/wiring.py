@@ -39,6 +39,13 @@ def build(brain, cfg) -> None:
     # The efference copy goes to the cerebellum: its forward model of the body.
     brain.cerebellum.efference = EfferenceModel(cfg)
     feel_the_body(brain)
+    if modalities.hears(cfg):
+        # And of its own voice: the sound its speech will make, for the hearing pathway to take
+        # away from what it hears (``discharge``; round eight). Drawn on a generator of its own.
+        from .forward import SpeechForward
+        from .senses import SPEECH_TIMING
+
+        brain.cerebellum.speech = SpeechForward(cfg.model_dim, len(SPEECH_TIMING))
 
 
 #: Where the drawing of a body's channels into the relay and the insula's tokens starts
@@ -102,6 +109,35 @@ def sense(brain, world: Optional[Dict[str, torch.Tensor]], interoception, drives
         drives = torch.cat([drives[:, :SLEEP_PRESSURE], pressure.unsqueeze(1),
                             drives[:, SLEEP_PRESSURE + 1:]], dim=1)
     return scene, interoception, drives
+
+
+def discharge(brain, heard: Optional[Dict[str, torch.Tensor]], world) -> Optional[Dict[str, torch.Tensor]]:
+    """What it hears, against what it expected to hear of itself (round eight): the cerebellum's
+    forward model of its own voice (``cerebellum.speech``, ``forward.SpeechForward``) reads the
+    efference copy of its speech (``world["speech"]``, ``world["speech_timing"]``:
+    ``senses.speech_copy``) and the sound it expects is taken from the auditory cortex's pooled
+    output and from each of its tokens, as a corollary discharge suppresses the auditory cortex's
+    response to the sound of one's own speaking (Houde et al. 2002; Eliades & Wang 2008). Nothing
+    it hears says the voice is its own: what it did does. The heard sound as it came is kept
+    (``heard_sound``) with the sound expected (``expected_sound``), for the forward model's own
+    objective. Unchanged without a body, hearing, the forward model or the copy, and where it is
+    not speaking."""
+    model = getattr(getattr(brain, "cerebellum", None), "speech", None)
+    if model is None or heard is None or not isinstance(world, dict) or "speech" not in world \
+            or "speech_timing" not in world:
+        return heard
+    from .scene import pool_words
+
+    lexicon = brain.language_cortex.embedding
+    latent = heard["latent"]
+    words = pool_words(lexicon, world["speech"].to(latent.device), _pad_id(brain)).detach()
+    expected = model(words, world["speech_timing"].to(latent.device))
+    out = dict(heard)
+    out["heard_sound"] = latent
+    out["expected_sound"] = expected
+    out["latent"] = latent - expected.to(latent.dtype)
+    out["frames"] = heard["frames"] - expected.to(heard["frames"].dtype).unsqueeze(1)
+    return out
 
 
 def extra(scene: Optional[Dict[str, torch.Tensor]]) -> Dict[str, torch.Tensor]:

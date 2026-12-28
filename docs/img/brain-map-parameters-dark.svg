@@ -97,13 +97,13 @@
 <g data-node="auditory_cortex">
 <text x="28.0" y="250.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Auditory cortex</text>
 <text x="220.0" y="250.0" font-size="12" fill="#9198a1" text-anchor="start">temporal lobe</text>
-<text x="470.0" y="250.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">159.4M</text>
+<text x="470.0" y="250.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">159.5M</text>
 <text x="544.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">159.4M</text>
+<text x="618.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">159.5M</text>
 <rect x="684.0" y="241.0" width="5.9" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="250.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">243.8M</text>
+<text x="863.0" y="250.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">243.9M</text>
 <text x="937.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">243.8M</text>
+<text x="1011.0" y="250.0" font-size="12" fill="#f0f6fc" text-anchor="start">243.9M</text>
 <rect x="1077.0" y="241.0" width="9.1" height="10.0" rx="2" fill="#00a888"/>
 </g>
 <g data-node="scene_cortex">
@@ -236,14 +236,14 @@
 <g data-node="cerebellum">
 <text x="28.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Prediction</text>
 <text x="220.0" y="580.0" font-size="12" fill="#9198a1" text-anchor="start">cerebellum</text>
-<text x="470.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">209.0M</text>
+<text x="470.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">213.2M</text>
 <text x="544.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">209.0M</text>
-<rect x="684.0" y="571.0" width="7.8" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">318.1M</text>
+<text x="618.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">213.2M</text>
+<rect x="684.0" y="571.0" width="7.9" height="10.0" rx="2" fill="#00a888"/>
+<text x="863.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">324.6M</text>
 <text x="937.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">318.1M</text>
-<rect x="1077.0" y="571.0" width="11.8" height="10.0" rx="2" fill="#00a888"/>
+<text x="1011.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">324.6M</text>
+<rect x="1077.0" y="571.0" width="12.1" height="10.0" rx="2" fill="#00a888"/>
 </g>
 <g data-node="hippocampus">
 <text x="28.0" y="604.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Memory</text>
@@ -421,9 +421,9 @@
 <text x="544.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">3.94B</text>
 <text x="618.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.13B</text>
 <text x="684.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 78% inherited</text>
-<text x="863.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.17B</text>
+<text x="863.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.18B</text>
 <text x="937.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.44B</text>
-<text x="1011.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.73B</text>
+<text x="1011.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.74B</text>
 <text x="1077.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 79% inherited</text>
 <text x="28.0" y="1050.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">FROZEN, OFF THE SPARK (NEVER TRAINED)</text>
 <text x="28.0" y="1072.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Vision encoder</text>
@@ -451,6 +451,6 @@
 <text x="863.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">27.00B</text>
 <text x="937.0" y="1144.0" font-size="11.5" fill="#9198a1" text-anchor="start">Qwen3.5-27B · GPU PC (32 GB)</text>
 <text x="28.0" y="1176.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Of everything it runs on (without its teacher)</text>
-<text x="470.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">86% trainable, of 5.89B</text>
-<text x="863.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">89% trainable, of 9.21B</text>
+<text x="470.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">86% trainable, of 5.90B</text>
+<text x="863.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">89% trainable, of 9.22B</text>
 </svg>

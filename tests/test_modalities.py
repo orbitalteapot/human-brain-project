@@ -212,7 +212,10 @@ def test_no_parameter_is_dead_with_borrowed_hearing_alone(video_file, text_dir, 
             for name, parameter in model.named_parameters():
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
-    assert not [n for n, ok in reached.items() if not ok]
+    # Who is speaking (round eight) reaches hearing where the speaker model serves the window, a
+    # life's raw sound or a conversation's; no corpus window has it, so these steps leave it
+    # (``test_borrowed_senses.test_who_is_speaking_reaches_borrowed_hearing``).
+    assert not [n for n, ok in reached.items() if not ok and not n.startswith("auditory_cortex.voice.")]
     assert set(source.encoders) == {"hearing"}
     assert trainer.senses_record()["encoders"].keys() == {"hearing"}
 

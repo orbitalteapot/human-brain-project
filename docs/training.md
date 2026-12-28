@@ -1050,6 +1050,151 @@ fault, with the days.
 
 **Parameters.** None added: the days are the life's, not the brain's.
 
+### Round eight: salience's pathways, the readout's balance, its own voice
+
+Round seven, continued (525897d) counted `feel` and `selfreport` on all three seeds and left three
+things ([lesions.md](lesions.md#results-after-round-seven-round-sixs-parts-together-the-ninth-round)):
+salience counted on none, a readout whose streams crowded one another out (`read` on one seed, `see`
+on another), and drops not taken apart (`gain`, `predict`, `selfother`, `see` and `read` on one seed
+each). An audit of the same code added a fourth: its own voice was told by labels its world gave it,
+not by what it did. Taken apart on round seven's and the merged code's 900-round brains, nothing
+trained:
+
+| Found | Done |
+|---|---|
+| **Pain reached the insula and stopped there.** In the probe's twins a bump that hurts (pain 0.8) moved the anterior insula's feeling by 0.83, 0.56 and 0.59 (round seven, continued, seeds 0 to 2; its spread over the sixteen calm scenes 0.69, 0.33 and 0.59) and the amygdala's salience by 0.0002 or less: the amygdala reads the memory and the four appraisals it is handed, and the memory moved by 0.01 to 0.19 | **the amygdala's lateral nucleus takes in the felt state as the insula holds it** (below) |
+| **The crying face reached only the temporoparietal junction.** Its reading of the crying person (crying, "ow! stop it!") was −0.27 against +0.05 calm on seed 0, +0.05 against +0.09 on seed 1, −0.14 against −0.02 on seed 2; salience moved −0.006, −0.002 and +0.001, by the words. In the rooms the person's face is crying in 93 of the 1,272 moments she is in view (7%; 600 ticks in each of the four rooms, the caregiver acting), and someone in view is upset below −0.3 in 9% of all moments | **and each person in view: the cues of their face and voice and the junction's reading of them** (below) |
+| **Salience's label was one number per step.** The larger of the arousal target (per moment, since round five) and the valence target's size (the step's learning progress against what was expected: one number for all its moments, \|valence\| 0.81 to 0.90 on the mean); what mattered was added on top of that, and counted for little | **the label is about the moment** (below) |
+| **The felt state's term pulled on the readout four to ten times as hard as a sense's.** The norm of each term's gradient on the readout over six lived steps (nothing learnt): the felt state 0.48, 0.40 and 0.37 (round seven, continued, seeds 0 to 2), sight 0.045, 0.16 and 0.065, words 0.048, 0.16 and 0.097; on round seven's seed 2 0.38, 0.08 and 0.05. Where its body reached the readout it took the words' place: `read` on seed 1 falls to 0.50 with only the second surroundings' body changed (0.79 with only its scene changed); on seed 2 to 0.42 (0.92). Where its body could not reach it (round seven, its columns near zero), the readout took the scene in its place: on seed 2 `see` 0.12 with only the scene changed, 0.91 with only the body | **the readout's streams are weighed against each other** (below) |
+| **`gain` fell because sight's mark on the readout shrank.** The sixteen views spread the readout by 0.0001, 0.0011 and 0.0057 (round seven, continued; a readout normed to about 8.3), the merged code's by 0.0040, 0.0036 and 0.0017; two draws of heavy noise moved it by 0.0001, 0.0017 and 0.0017 (the merged 0.0011, 0.0014, 0.0004). With the surroundings the same, noise alone takes `gain` to 0.28 and 0.19 on seeds 0 and 1 (the merged 0.59 and 0.50): the felt state's term, above | the same |
+| **`predict` fell because what it predicts stopped varying.** Over the bench's 1,472 moments the moment the world model is trained to predict (perception through the EMA copy) spread by 7.66 and 0.31 (round seven, continued, seeds 0 and 2; round seven's seed 2 0.035), the merged code's by 31.0 and 24.0; the cerebellum's error fell with it (9.5, 0.62 and 0.089 against 32.6 and 25.5), less than the spread did, and an R² against the mean is the ratio (seed 2: −0.97, of which the prediction's offset from the mean is 0.24 of 0.62) | the same: the readout perception makes is what is predicted |
+| **`selfother` on the merged seed 0 was the voice token's `own` flag.** With the words made the same for both (only the voice token differing) it was told at 0.95, with the voice token the same 0.75; round seven, continued, 0.70 and 0.65. The flag was a label its world gave it | **its own voice, by what it did** (below) |
+| **Its own voice was labelled, and its efference copy one bit.** Its lines came back as text marked "me: ..." and as a voice token with an `own` flag; its efference copy said only that it spoke, on the moment after. On the study's brain (the merged code) its own voice was told apart by the sound (1.00, as well with the copy shuffled) and the double (another speaking in its voice) not at all (0.54); on round seven, continued's seed 0 (900 rounds) 1.00 by the sound and 0.59 (its auditory pathway 0.38, its self 0.59). WavLM's speaker embedding reached only the people memory's voice prints | **its own voice, by what it did; who is speaking, heard** (below) |
+
+**What round eight changes** (a42f9f0):
+
+- **The amygdala's lateral nucleus** (`Amygdala.weigh`, `lateral`): the felt state as the insula
+  holds it (`Insula.carry`: its pain among it) through one linear weighing (`lateral.body`), and,
+  for each person in view, the cues of their face and voice (`empathy.cues_of`: crying, frowning, a
+  raised voice, a sob ...) with the temporoparietal junction's reading of them (`other_valence`)
+  through another (`lateral.others`), the one weighed most counting; added to the slow appraisal's
+  salience before its sigmoid (`AffectCore`'s `salience_drive`). Zero at first; its inputs read
+  without being taught (detached) and at eight times their size (`LATERAL_GAIN`: under Adam a
+  weight moves about the same each step whatever its size, so its inputs' size sets how fast what
+  it makes of them can change). The insula's and the faces' and voices' pathways to the amygdala
+  are in [brain-anatomy.md](brain-anatomy.md#the-pathways-added-each-with-its-anatomical-basis).
+- **Salience's label is about the moment** (`affect.salience_target`): something new (the arousal
+  target: its surprise against what it usually meets) and, in a lived moment, what mattered in it
+  (`LifespanTrainer._what_matters`: its pain, the most upset person's distress, the hurt the moment
+  brought), as the chance of any of them, each moment its own. The hurt a tick brought its body
+  where its world says what happened (a bump) is recorded with the tick (`life.hurt_of`); a new
+  day's hurt is not. The valence target is out of it.
+- **The readout's streams are weighed against each other** (`LifespanTrainer._balanced`): each
+  stream's term scaled so its gradient on the readout is no larger than the median stream's, from
+  the step and taking no gradient; the louder scaled down, none raised (Chen et al. 2018's
+  normalization of tasks' gradients at the layer they share, held to a ceiling).
+- **Its own voice, by what it did.** Nothing it hears says a voice is its own: each line is the
+  speaker's as its world names them, its own as anyone's, and a voice token carries no `own` flag.
+  The efference copy carries what it said and when (`senses.speech_copy`): the words its ear's
+  window should hold by its plan (from the moment after they were sent, a quarter second a word at
+  its pace) and whether it is speaking, how much of the window, how far through the line. The
+  cerebellum's forward model of its voice (`cerebellum.speech`, live in a new brain, zero for a life
+  from before) turns that into the sound it expects, and the hearing pathway takes it from what the
+  auditory cortex hands on (`embodiment.wiring.discharge`); where its ear holds sound while it
+  speaks, the forward model learns the sound of its voice. The own-voice measure shuffles the whole
+  copy, the action's and the speech's, as its control.
+- **Who is speaking, heard** (borrowed senses): the frozen speaker model's embedding of the window
+  (`frozen.voice_specs`) into every hearing token (`auditory_cortex.voice`, zero at first), given
+  with the moment or asked of the feature source; a training run asks the hosts for it too
+  (`regionparallel/launch.py`, one line), for the raw sound of a life lived in a world.
+
+**Parameters.** In the tiny brain the lateral nucleus has 36 (25 for the felt state's channels,
+11 for each person) and the forward model of its voice 4,352: 2,054,273 in all (round seven,
+continued, 2,049,885). The spark-donor brain is 5,072,909,411 (5.07B; 5,068,663,855 before): the
+forward model of its voice 4,202,496, who is speaking into borrowed hearing 43,024, the nucleus 36;
+the map regenerated.
+
+**Tried and taken back**, on 300-round pilots (seeds 0 and 1, the 900-round schedule; each brain
+measured on 13 probes and 12 parts):
+
+- *The lateral nucleus through a layer of its own, from the anterior insula's feeling* (its
+  vector, normed, through a hidden layer 64 wide, its output at zero; the people through another):
+  after 300 rounds salience followed its pain on lived moments at r 0.14 (seed 0), and in the
+  probe a bump that hurts moved it by +0.0008 and +0.003 (seeds 0 and 1): the output layer's weights
+  had grown to a norm of 0.07 and 0.13.
+- *A linear weighing of the felt state's channels and of each person's cues, read at their own
+  size:* a bump moved salience by +0.038 and +0.039, but it weighed a pain of 1 at 0.15 to 0.19 of a
+  logit and a crying face at 0.04 to 0.12 (four pilots), where the label asks about 2; on one seed
+  the crying half fell to −0.09 (the words "ow! stop it!" moved its memory by 3.3, against a spread
+  of 0.23 over the calm scenes) and `salience` was 0.50. Read at eight times their size (kept): a
+  bump +0.26 and +0.17, a crying face +0.14 and +0.15, `salience` 1.00 on both.
+- *The readout's streams weighed to their mean* (every stream's gradient on the readout made the
+  same: the louder lowered, the quieter raised), against held to the median (kept) and against not
+  weighed at all, the same code otherwise (before its own voice; the linear nucleus at its own size):
+
+  | 300 rounds, seeds 0 and 1 | to the mean | to the median (kept) | not weighed |
+  |---|---|---|---|
+  | `read` | 0.17, **1.00** | **1.00**, **0.75** | **0.67**, **0.62** |
+  | `hear` | **1.00**, **1.00** | **1.00**, **1.00** | **0.38**, **0.69** |
+  | `see` | **0.94**, **0.88** | **1.00**, **0.84** | **0.88**, **0.94** |
+  | `feel` | **1.00**, **0.91** | **1.00**, **0.81** | **0.28**, **1.00** |
+  | `gain` | 0.19, **0.38** | **0.34**, **0.28** | **0.28**, **0.34** |
+
+  On the round's own code (its own voice, the nucleus at eight times) the two 300-round pilots had
+  `see` 0.88 and 0.91, `hear` 0.94 and 0.94, `read` 0.83 and 0.83, `feel` 0.78 and 1.00, `gain` 0.50
+  and 0.50, `salience` 1.00 and 1.00, each its part's own job on both.
+- *Who is speaking through a full map of the speaker embedding* (512 by the width): the 16gb card's
+  training estimate went to 14.403 GB, past its ceiling of 14.4 (14.399 before); through 16
+  dimensions it is 14.399.
+
+**Round eight, trained for the record** (900 rounds, seeds 0, 1 and 2; the matrices and the rule's
+verdict are in [lesions.md](lesions.md#results-after-round-eight-saliences-pathways-the-readouts-balance-its-own-voice-the-tenth-round)):
+
+| 900 rounds | continued, s0 | s1 | s2 | round eight, s0 | s1 | s2 |
+|---|---|---|---|---|---|---|
+| `salience` (the amygdala's) | 0.31 | 0.44 | 0.75 | **1.00** (own job) | **1.00** (own job) | **1.00** (own job) |
+| `feel` (the insula's) | **0.97** (own job) | **0.97** (own job) | **1.00** (own job) | **1.00** (own job) | **0.94** (own job) | **0.22** |
+| `selfreport` (the default mode's) | **0.81** (own job) | **0.82** (own job) | **0.82** (own job) | **0.92** (own job) | **0.73** (q 0.082) | **0.75** (q 0.092) |
+| `read` | **0.83** | **0.38** | **0.46** | **1.00** | **0.79** | **0.83** |
+| `see` | **0.88** | **0.81** | **0.69** | **0.94** | **0.84** | **0.72** |
+| `hear` | **1.00** | **0.94** | **0.88** | **1.00** | **0.75** | 0.38 |
+| `gain` | **0.28** | 0.19 | **0.47** | **0.44** | **0.38** | **0.25** |
+| salience against its pain, lived moments (r) | 0.23 | 0.27 | −0.08 | 0.53 | 0.53 | 0.55 |
+| the double told apart (its own voice, by the copy) | 0.59 | – | – | 1.00 | 1.00 | 1.00 |
+
+(bold: above chance; salience over 15 rounds of lived moments, nothing learnt; the double on round
+seven, continued's seed 0 measured with its own code.)
+
+- *Salience is the amygdala's own job on every seed.* A bump that hurts moves it by +0.29 and +0.36 in
+  the probe's twins (seeds 0 and 1), a person crying by +0.29 and +0.22; on lived moments it follows
+  its pain at r 0.53 to 0.55 and its label at 0.82 to 0.88.
+- *The readout's balance holds `read` and `see` where the body or the scene took them* (with only the
+  body changed, `read` 1.00 and 0.88 on seeds 0 and 1), and `gain` is above chance on every seed; but
+  on seed 2 the words moved the readout the length of itself (11.2 apart where the felt state's
+  sixteen states spread it 0.27) and took `feel` to 0.22, and the voices' mark was too small to carry
+  `hear` (0.38). The balance holds how hard each stream's term pulls, not how far each stream moves
+  the readout.
+- *The report:* the default mode's own job on seed 0 (0.92), above chance on seeds 1 and 2 (0.73 and
+  0.75) but not counted: one of its four attributes is at chance on each (unsure on seed 1, tired on
+  seed 2).
+- *Its own voice* is told by what it did: the double at 1.00 on the study's brain and on every
+  900-round seed, at chance with the copy shuffled, at chance with the cerebellum silenced.
+- *Cost:* 50 rounds of round seven, continued's training and of round eight's, side by side on the
+  same machine: 152.4 s and 153.4 s.
+
+**Left.**
+
+- How far a stream may move the readout, beside how hard its term pulls: on one seed of three the
+  words still took the felt state's mark, and the voices' mark was too small for `hear`.
+- The report's attributes: one at chance on two seeds of three (unsure, tired), which leaves its
+  dependence on the default mode, the insula and Broca's area uncounted at 64 items.
+- `predict` grades the readout of perception alone, which since the readout keeps the felt state
+  barely varies across the bench's moments (0.083 on seed 0, the merged code's 31): its R² against the
+  mean (−4.87, −0.35, −0.03) says little of the cerebellum.
+- Who is speaking reaches borrowed hearing from the speaker model where the hosts serve the raw sound
+  (a life's, a conversation's); the hosts serve it for no corpus window, so a borrowed brain trained
+  on films alone does not learn it.
+
 ### Round seven: round six's parts together
 
 Round six's parts were trained together for the first time on the merged code (0052b77: the values

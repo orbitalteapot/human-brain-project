@@ -386,6 +386,9 @@ class TickRecord:
     #: 0 when the body did not do what was sent (a robot's safety layer refused or clipped
     #: it, ``Observation.limited``): the efference loss leaves the tick out.
     efference_ok: float = 1.0
+    #: The hurt the tick brought its body (``hurt_of``): what a threat in the moment came to,
+    #: part of the amygdala's label (``LifespanTrainer._what_matters``).
+    hurt: float = 0.0
     world: Optional[Dict[str, torch.Tensor]] = None
     text: Optional[torch.Tensor] = None
     video: Optional[torch.Tensor] = None
@@ -420,7 +423,20 @@ def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torc
         guide_target=moment.option_of(shown.target), guide_speak=1.0 if shown.say else 0.0,
         action=efference(sent, target_kind(option)), reward=reward, change=things,
         change_mask=mask, body_change=body_change(moment, after), said=sent.say or "",
-        efference_ok=0.0 if getattr(after, "limited", False) else 1.0)
+        efference_ok=0.0 if getattr(after, "limited", False) else 1.0,
+        hurt=hurt_of(moment.observation, after))
+
+
+def hurt_of(before, after) -> float:
+    """How much more its body hurts after a tick than before it, in [0, 1], where the world says
+    what happened to it (an event: a bump into a wall or into someone): what a threat in the
+    moment came to. A rise with nothing said to have happened is not the moment's doing (a new
+    day of its life, which begins with a hurt half the time: ``FakeWorld``'s ``day_ticks``): 0,
+    as where it hurts no more."""
+    if before is None or after is None or getattr(before, "body", None) is None \
+            or getattr(after, "body", None) is None or not getattr(after, "events", None):
+        return 0.0
+    return min(max(float(after.body.pain) - float(before.body.pain), 0.0), 1.0)
 
 
 def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg, pad_id: int, *,
@@ -438,7 +454,7 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     grid = lambda name, kind=torch.float32: torch.tensor(      # noqa: E731
         [[getattr(t, name) for t in row] for row in ticks], dtype=kind)
     for name in ("raw", "speak", "own", "guided", "guide_raw", "guide_speak", "action",
-                 "reward", "body_change", "efference_ok"):
+                 "reward", "body_change", "efference_ok", "hurt"):
         world[name] = grid(name)
     for name in ("verb", "target", "guide_verb", "guide_target"):
         world[name] = grid(name, torch.long)

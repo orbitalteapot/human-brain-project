@@ -21,6 +21,22 @@ here:
   senses, and the prosody it hears. Valence is anchored to dopamine's error and arousal to
   noradrenaline's (``regions/neuromodulators.py``).
 
+* **the lateral nucleus** (``lateral``, round eight: ``weigh``) is where the amygdala takes in
+  what matters in the moment that the appraisal is not handed, and tags the moment with it:
+  the felt body, as the insula holds it (the felt state's channels, its pain among them:
+  ``Insula.carry``; the posterior insula projects to the amygdala, Shi & Cassell 1998, and
+  pain reaches it from the parabrachial nucleus too, Bernard & Besson 1990), and the people in
+  view, each by the cues of their face and voice and by the temporoparietal junction's reading
+  of how they feel (faces and voices reach it from the temporal cortex, Aggleton, Burton &
+  Passingham 1980, and fast, from the pulvinar, Morris, Öhman & Dolan 1999; the most
+  distressed one counts).
+  Each is a linear weighing, from zero: what it makes of them is added to the slow appraisal's
+  salience before its sigmoid, so a brain from before it tags what it did until the nucleus
+  learns. Its inputs are read, not taught: the salience label trains the nucleus, not the
+  insula or the junction. (Read through a layer of its own from the anterior insula's feeling
+  instead, a 300-round pilot's nucleus barely learnt: salience followed its pain at r 0.14 on
+  lived moments; docs/training.md, round eight.)
+
 The affect core was the self-system's (``self_system.affect``); it is the amygdala's now,
 with its weights, less the exploration temperature, which went to the locus coeruleus.
 """
@@ -41,7 +57,10 @@ PERCEPTS = ("slots", "audio", "scene", "text")
 class Amygdala(nn.Module):
     """The fast route over the percepts, and the slow appraisal into affect."""
 
-    def __init__(self, memory_dim: int, model_dim: int, prosody: bool = True, gain: bool = True):
+    def __init__(self, memory_dim: int, model_dim: int, prosody: bool = True, gain: bool = True,
+                 others: int = 0):
+        """``others``: the width of what it takes in of each person in view (the cues of their face
+        and voice and the junction's reading of how they feel; a brain with a body), 0: none."""
         super().__init__()
         # The appraisal: drawn where the self-system drew it, temperature head included (the
         # locus coeruleus takes that from it after).
@@ -56,12 +75,61 @@ class Amygdala(nn.Module):
                 "token": nn.Linear(model_dim, model_dim),  # what it evaluated, for the self cortex
                 "salience": nn.Linear(model_dim, 1),       # how salient the moment is
             })
+        # The lateral nucleus (round eight): made on a generator of its own, after everything
+        # above, so every other weight is what it was; zero at first.
+        from ..selfhood.interoception import CHANNELS
+
+        with torch.random.fork_rng(devices=[]):
+            self.lateral = nn.ModuleDict({"body": nn.Linear(len(CHANNELS), 1)})
+            if others:
+                self.lateral["others"] = nn.Linear(int(others), 1)
+            for layer in self.lateral.values():
+                nn.init.zeros_(layer.weight)
+                nn.init.zeros_(layer.bias)
+
+    #: How large the lateral nucleus reads what it takes in (``weigh``). Under Adam a weight moves
+    #: about the same each step whatever its size, so the scale of its inputs sets how fast what it
+    #: makes of them can change: read at their own size, after 300 rounds of the lesion study's
+    #: training it weighed a pain of 1 at 0.15 to 0.19 of a logit and a crying face at 0.04 to 0.12,
+    #: where its label asks about 2 (docs/training.md, round eight). The amygdala learns what matters
+    #: in a trial or a few (fear conditioning; LeDoux 2000).
+    LATERAL_GAIN = 8.0
 
     def appraise(self, memory: torch.Tensor, arousal_drive: Optional[torch.Tensor] = None,
+                 body: Optional[torch.Tensor] = None, others: Optional[Dict[str, torch.Tensor]] = None,
                  **appraisals: torch.Tensor) -> Dict[str, torch.Tensor]:
         """The slow appraisal (``AffectCore.appraise``): valence, arousal (around the locus
-        coeruleus's burst, ``arousal_drive``, when it is given), the outlets."""
-        return self.affect.appraise(memory, arousal_drive=arousal_drive, **appraisals)
+        coeruleus's burst, ``arousal_drive``, when it is given), the outlets; its salience with
+        what the lateral nucleus makes of the felt body and the people in view (``weigh``)."""
+        return self.affect.appraise(memory, arousal_drive=arousal_drive,
+                                    salience_drive=self.weigh(body, others), **appraisals)
+
+    def weigh(self, body: Optional[torch.Tensor] = None,
+              others: Optional[Dict[str, torch.Tensor]] = None) -> Optional[torch.Tensor]:
+        """The lateral nucleus: ``[B]``, how much what it takes in of the moment adds to its
+        salience (before the sigmoid), or None when it takes in nothing. ``body`` ``[B, channels]``:
+        the felt state as the insula holds it (``Insula.carry``: its body's pain among it), read at
+        ``LATERAL_GAIN`` times its size, as the people are.
+        ``others``: ``{"cues": [B, N, C], "present": [B, N]}``, per scene token the cues of a
+        person's face and voice beside the temporoparietal junction's reading of how they feel,
+        and which tokens are people; each person weighed alone, the one weighed most counts. Both
+        are read without being taught (detached)."""
+        lateral = getattr(self, "lateral", None)
+        if lateral is None:
+            return None
+        dtype = lateral["body"].weight.dtype
+        drive = None
+        if body is not None:
+            from ..selfhood.interoception import widen
+
+            drive = lateral["body"](self.LATERAL_GAIN * widen(body.detach()).to(dtype)).squeeze(-1)
+        if others is not None and "others" in lateral and others.get("cues") is not None:
+            cues, present = self.LATERAL_GAIN * others["cues"].detach().to(dtype), others["present"].bool()
+            each = lateral["others"](cues).squeeze(-1)                          # [B, N]
+            each = each.masked_fill(~present, torch.finfo(each.dtype).min)
+            most = torch.where(present.any(dim=1), each.amax(dim=1), torch.zeros_like(each[:, 0]))
+            drive = most if drive is None else drive + most
+        return drive
 
     def perceive(self, tokens: torch.Tensor, spans: Dict[str, Tuple[int, int]]) -> Optional[Dict[str, torch.Tensor]]:
         """The fast route over this moment's workspace ``tokens`` ``[B, T, D]``: ``salience``
