@@ -151,6 +151,10 @@ life ([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers
 | gateway PC (`gateway`, `searxng`) | the internet | TCP 80, 443, 8080, 8443; DNS | search and pages, read-only |
 | your PC / headset | world PC | TCP 8800 | visiting |
 | your browser, researchers' PCs | Spark | TCP 8080, 8090 | the life's page and research API; the research page |
+| your browser | the main machine | TCP 8070 | the console |
+| every other machine (its agent) | the main machine | TCP 47477 | the machines' agents' link (TLS 1.3, each its own key) |
+| the main machine | every machine, broadcast | UDP 47483 | where the main machine is now (signed under each machine's key; listened for, never answered) |
+| the main machine | phones / small PCs, broadcast | UDP 47474 | the coordinator's beacon (signed under the devices' beacon key) |
 
 Ports are published on IPv4 only, and the Spark's door answers home-network addresses
 only. After set-up you can cut every machine off the internet but the gateway PC's

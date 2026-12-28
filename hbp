@@ -2808,8 +2808,9 @@ def cmd_up(args) -> int:
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
         print(f"NOTE: {moved_words(role, entry)}.")
+    enabled = docker.output([*compose(cfg, home, role_profiles(cfg)), "config", "--services"], check=False).split()
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
-                *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
+                *console_module("volumes").scale_away(home, enabled),   # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
     if "spark" in roles_of(cfg) and not docker.dry:
         (home / RESTORED).unlink(missing_ok=True)               # a restore's: the life lives on from it now

@@ -1097,3 +1097,14 @@ def test_a_machine_whose_agent_is_too_old_to_follow_is_not_told_and_is_said_so(t
     said = source.tell(handover)
     assert said["new"] == "told" and "git pull and ./hbp up" in said["old"] and "gamer" not in said
     assert told == [("new", {"name": "gamer", "address": "192.168.1.20", "port": AG.PORT, "id": handover.id})]
+
+
+def test_after_a_handover_up_names_no_service_no_profile_here_enables(tmp_path):
+    """Compose refuses ``--scale`` for a service no active profile enables ("no such service: life: disabled"):
+    once the main role is gone from here, the life's services are not named, and where the life moved away
+    from a machine that keeps its role, only the services its profiles enable are."""
+    VO.mark_moved(tmp_path, "brain", "gamer", "h1")
+    assert VO.scale_away(tmp_path, ["world", "voices", "asr"]) == []          # the main role's profile is off here
+    named = VO.scale_away(tmp_path, ["life", "writer", "selfchange", "page", "door", "record-jobs", "world"])
+    assert "gate=0" not in named and "web-relay=0" not in named and "life=0" in named and "selfchange=0" in named
+    assert "gate=0" in VO.scale_away(tmp_path)                                 # not known: every one, as before

@@ -758,7 +758,11 @@ class Moves:
             H = hbp_module()
             cfg = H.load(self.home)
             source = volumes.DockerMain(H, cfg, self.home, self.backend.record_row, self.door, here)
-            handover = HO.Handover(HO.new_id(machine), machine, card, mode, plan=planned, notes=notes)
+            # The same handover asked again (it failed after its copy of the life was put in place there) goes by
+            # the id it had, so that the copy there is known as its own and replaced.
+            begun = volumes.pending(self.home).get("main") or {}
+            ident = str(begun["id"]) if begun.get("machine") == machine and begun.get("id") else HO.new_id(machine)
+            handover = HO.Handover(ident, machine, card, mode, plan=planned, notes=notes)
             if (cfg.get("backup") or {}).get("to"):
                 notes.append(f"the nightly backup goes from {machine} from now: where its key was let in on "
                              f"{str(cfg['backup']['to']).split(':')[0]} only from this machine's address (from=...), let it "
@@ -770,6 +774,9 @@ class Moves:
                    say=say)
             self.log.write("main done", id=handover.id, state=handover.state,
                            last=handover.steps[-1]["words"] if handover.steps else "")
+            placed = any(s["step"] == "swap" and s["ok"] for s in handover.steps)
+            volumes.set_pending(self.home, "main", {"id": handover.id, "machine": machine}
+                                if handover.state != "done" and placed else None)
             self.backend.forget()
             if handover.state == "done":
                 self.retiring = threading.Thread(target=self.retire, args=(handover,), daemon=True)

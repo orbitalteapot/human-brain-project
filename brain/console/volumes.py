@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import move as MV
 from .. import placement as P
@@ -646,7 +646,8 @@ class DockerLanding:
         is its own, and this machine's agent retires once it has answered (the console's manager runs here
         now). Failed: the life's containers stopped here, this machine's own settings put back as they were
         (``SettingsLanding.put_back``), the console's manager stopped again if it began, and ``./hbp up`` so
-        that its own parts run as before; the life's copy kept, never started (``held``)."""
+        that its own parts run as before; the life's copy kept in its volumes, never started (no main role
+        here), and replaced by the same handover asked again."""
         cfg = self._cfg()
         volumes = [str(v) for v in data.get("volumes") or []]
         if data.get("staging_only"):
@@ -662,8 +663,8 @@ class DockerLanding:
         if services:
             subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
                            capture_output=True, text=True, timeout=900)
-        if data.get("id") and any(self._ours(cfg, v, data.get("id")) for v in volumes):
-            _set_held(self.home, "brain", {"id": data.get("id"), "why": "a handover that did not finish landed it"})
+        # Its copy of the life stays in its volumes, never started (the main role is not here once the settings
+        # are put back); the same handover asked again knows it as its own (its note) and replaces it.
         said = self.settings.put_back(data)
         from .commands import retire_console
 
@@ -746,12 +747,17 @@ def forget_moved(home: Path, role: str) -> None:
         _private(Path(home) / "move" / "moved.json", json.dumps(known, indent=1).encode())
 
 
-def scale_away(home: Path) -> List[str]:
+def scale_away(home: Path, enabled: Optional[Sequence[str]] = None) -> List[str]:
     """``docker compose up``'s words that keep the moved-away parts' containers from starting here, and
-    those of a part whose copy a move landed here but which does not live here (``held``)."""
+    those of a part whose copy a move landed here but which does not live here (``held``). ``enabled``: the
+    services this machine's profiles enable (``docker compose config --services``), when known: only those
+    are named, as Compose refuses ``--scale`` for one no profile enables (after a handover the main role's
+    profile is off here; a gate or a relay may be off where the life was)."""
     words: List[str] = []
     for role in dict.fromkeys([*moved_away(home), *held(home)]):
         for service in P.SERVICES.get(role, ()):
+            if enabled and service not in enabled:
+                continue
             words += ["--scale", f"{service}=0"]
     return words
 
