@@ -21,6 +21,9 @@ and ignore the parts they should not.
 OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py      # train (or reuse) a tiny brain, measure, draw
 python scripts/lesion_study.py --draw-only                       # redraw docs/img/lesions-*.svg from the JSON
 python -m brain.research.protocol run protocols/lesions.toml --checkpoint checkpoints/life.pt   # on a fork of the life
+# one seed's brain and its matrix, each seed in a cache of its own (without --seed: the cache's brain, whatever its seed)
+OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py --seed 1 --cache ~/.cache/hbp-lesions/seed-1 --rounds 900 --no-measures --out /tmp/lesions-seed-1
+python scripts/lesion_study.py --summarize /tmp/lesions-seed-0 /tmp/lesions-seed-1 /tmp/lesions-seed-2   # seeds side by side
 ```
 
 <picture>
@@ -97,7 +100,7 @@ moments, varying one stream and holding the rest still.
 | `read` | which of 12 passages it read, in two different surroundings (Wernicke's area) | identification | 1/12 |
 | `speak` | producing the words it read, teacher-forced, attending the workspace that read them (Broca's area) | token accuracy | the best constant answer |
 | `recall` | an episode it lived, cued by its first moment again without the words (hippocampus) | which stored episode the recalled memory resembles most | 1/episodes |
-| `predict` | its next moment: the cerebellum's prediction against the next moment as its world model is trained to predict it (perception and the scene through the EMA copy, no memory or self tokens; `continuity.perceived_target`), as the life grades its surprise (cerebellum) | R² against the mean | 0 |
+| `predict` | its next moment: the cerebellum's prediction against the next moment as its world model is trained to predict it (perception and the scene through the EMA copy, no memory or self tokens; `continuity.perceived_target`), as the life grades its surprise (cerebellum); **on eight days of the bench's kind from the eighth round (post hoc), see below**: 1,472 moments | R² against the mean | 0 |
 | `choose` | its choice following the situation (basal ganglia) | identification from its policy and value | 1/16 |
 | `drive` | hunger steering its aim: an apple in view, hungry and fed (hypothalamus) | P(aim at food \| hungry) − P(aim at food \| fed) | 0 |
 | `act` | aiming at the thing the caregiver meant (motor cortex) | probability of that target among those it could aim at | 1/options |
@@ -113,7 +116,7 @@ moments, varying one stream and holding the rest still.
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
 | `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean; **its stretch rebuilt in round six (post hoc), see below**: kitchens where the bodies go for things, scored on the moments they do (dopamine) | per moment a body goes for something, the error gone | 0 |
 | `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment a body goes for something, the share of its value's movement made in the first twenty steps | 0.5 |
-| `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
+| `surprise` | arousal rising when the next moment is another room's (noradrenaline); **matched from the eighth round (post hoc), see below**: the other room's moment as the one that came in whether words are heard and the person is in view, 640 items on eight days | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
 Three choices in this table need a reason:
@@ -250,6 +253,104 @@ Three choices in this table need a reason:
     senses are borrowed, perceives as before.
   - *Reported both ways.* The round's baseline and final brains are given on the bench as it was
     and as it is now (their intact probes), whatever they show.
+- **The eighth round made `surprise` compare like with like and gave `surprise` and `predict`
+  enough items to decide (post hoc: changes made after seeing that neither could give a
+  verdict).** The world-model round found that neither probe can, as it stands
+  ([round six](#results-after-round-six-the-world-model-the-eighth-round),
+  [training.md](training.md#round-six-the-world-model)). The rationale and rules below were
+  written here and committed before either changed probe was first run; their counts come from
+  what the confound is and from the intervals already published, not from the changed probes'
+  outcomes, and are reported whatever they show.
+  - *More days, the same day.* The bench lives its day (eight beings, 24 ticks: a social room
+    each, the caregiver acting, the same temperaments and needs at the start) as before, and for
+    these two probes seven more days of eight beings lived the same way, each from its own seed
+    (the bench's seed plus 1,000 times the day's number, for the rooms, the caregiver and the
+    draws): `Bench.days`, 8 by default. Each day is replayed as the bench replays its own, apart:
+    its eight beings share their episodic store, as the bench's do, and nothing else. The first
+    day is the bench's own, so every other probe's items are what they were. A day is as long as
+    before (the trace of the place has seen as many moments at each point of a day), its rooms are
+    of the same kind, and its moments are perceived and graded as before: more items, not an
+    easier question.
+  - *`predict`'s items.* Every moment after the first of every being of every day: 8 × 8 × 23 =
+    1,472 (184 before). The score is as before: per moment, the error a prediction that never
+    changes would make less the cerebellum's own error, over the mean of the first; the prediction
+    that never changes is the mean of all 1,472 moments (one constant for all 64 rooms, as before
+    one for the bench's eight); chance 0. *Why 1,472:* over 184 moments the interval is about
+    ±0.12 (0.09 [−0.02, 0.21] and 0.04 [−0.04, 0.11] on round six's brains: a per-moment spread
+    of 0.53 to 0.79). Over 1,472 it is about ±0.03 to ±0.04, so an R² of 0.05 has an interval
+    above zero and one of 0.1 is well clear; the room's own mean over its whole day scored 0.11 to
+    0.25 on those brains.
+  - *`surprise`'s confound.* At the two moments of each day the old probe asks about, the other
+    room's moment was taken from the being three along, five ticks later. On the bench's day
+    (which is the world's, the same for every brain) the moment that came has words in 10 of the
+    16 pairs and the other room's in 5; the two share whether words are heard in 9 of the 16,
+    whether the person is in view in 8, whether the body is moving in 8. And a moment with words is
+    further from any prediction: graded against the predictions the seven other rooms made the
+    tick before (expected in none of them), a moment with words gives an error 1.84 times one
+    without on round six's seed-0 brain (0.92 against 0.50) and 1.36 times on its baseline (1.17
+    against 0.87). On that baseline, among moments with words, its own voice among them gave 0.60
+    times the error of others' words alone, and a moving body 1.63 times a still one; among silent
+    moments the person in view gave 0.80 times; on the round's brain each of these was within 0.05
+    of 1. So the old pairs ordered which kind of moment the day put on each side, and round six
+    found the error larger for the moment that came in 69% of them, and arousal following it.
+  - *`surprise`'s pairs.* For each moment that came (a being's own next moment, tick n), its
+    counterfactual is a moment of another room of the same day (another of its eight beings, whose
+    episodes share the store as the old probe's did) that matches it on whether words are heard
+    (its text stream not empty) and whether the person is in view (seen, in the room or in the
+    mirror). Among those: the nearest tick of the day; then the fewest differences in whose words
+    they are (its own voice among them, or only others') and whether its body is moving; then the
+    earlier tick; then the room order (the being one along, two along, ...). Ticks before the fourth
+    are never taken (every thing there is new, as `Bench.scenes` leaves them out). Every room of the
+    bench is of one kind (a social room with the same furniture: the seeds move the portable things,
+    the person and the being), so room kind is matched by construction. A moment with no match in
+    its day is left out and counted in the probe's note (on the eight days at seed 0, before any
+    brain: every one of the 320 is matched, 274 at the same tick, none more than six ticks away, 306
+    matched by whose words and 259 by moving).
+  - *`surprise`'s moments.* In every day, every being at ticks 5, 9, 13, 17 and 21 (the second
+    moment of each stretch of four after the first: one per episode written), each with both of
+    the old probe's halves: 8 × 8 × 5 × 2 = 640 items (32 before). *Why 640:* round five saw the
+    locus coeruleus silenced take the probe from 0.72 to 0.56, a drop of 0.16, on 32 items, q 1.0.
+    Even if every item's two values differed by the most they can (a spread of 1), a drop of 0.16
+    is 4 standard errors over 640 items, past the permutation floor (p = 1/1001); in each of round
+    six's six 900-round matrices this round re-measures, 47 to 98 of its 1,012 cells sit at that
+    floor, and every one of them has q below 0.05.
+  - *Unchanged in `surprise`:* the question and the halves. Per pair, its arousal at the
+    counterfactual against at the moment that came, both begun from the same carried state (memory,
+    felt state, last prediction, the anatomy's state, the episodes and the narrative of the replay
+    at that tick); and its noradrenaline at the moment after (the being's own, both times) begun from
+    the felt state, memory and anatomy each left. 1 when higher with the counterfactual, 0.5 a tie,
+    0 otherwise; chance 0.5. The moment that came is the replay's own moment (the same computation
+    the old probe made again).
+  - *The old readings kept.* Each changed probe also gives its old reading (`readings["v1"]`: the
+    old pairs, or the 184 moments of the bench's day with their own mean, computed as before on the
+    same brain and the same replay). The matrix reports it beside the new (`readings` in its JSON,
+    and in its text), with its own interval, drops, deficits, qs (the matrix's Benjamini-Hochberg
+    over the same cells with the old reading's p in place of the new) and findings: the old and the
+    new on the same brains.
+  - *What it costs.* About seven replays and 40 counterfactual moments of eight more per lesion: on
+    this machine about 20 s on a lesion's 45 to 55 s. The matrix's run time is reported with its
+    first runs.
+  - *Corrected after its first three runs (a fault in carrying out the rule, found in them; the rule
+    is as above).* "The moment that came is the replay's own moment (the same computation the old
+    probe made again)" was not so. Every moment thought moves the self-loop's running scales
+    (`InteroceptiveMonitor`: the running mean and spread its felt surprise is read against), and the
+    noradrenaline at the moment after is that felt surprise. The replay thought the moment that came
+    with the scales as they stood at that tick; the counterfactual was thought after the whole day
+    had moved them (on round six's baseline, seed 0, the running mean of surprise from 0.48 to 0.56
+    over one day), so the two halves of a pair began from different selves. Arousal was the same to
+    four decimals; the noradrenaline after a moment that came, thought again after the replay, was
+    −0.01 where the replay's was 0.14 (tick 5). Corrected so that both are begun from the same
+    state, all of it: the moment that came is thought again beside its counterfactual, and each of
+    the four moments of a pair is thought from the brain as the probe began with it (`preserved`);
+    and each day is replayed from that state too, as the bench's own day is (the seven others had
+    each begun from a self-loop the days before it had moved). The old reading is as it was (its two
+    moments thought one after the other, as before). The three runs with the fault (round six's
+    world-model brains and its baseline at seed 0) are reported in the results, beside the corrected.
+  - *Its first runs* ([the eighth round](#the-surprise-and-prediction-probes-made-to-decide-the-eighth-round)):
+    on six brains of round six, `surprise` at chance on five (0.475 to 0.515) and 0.56 on one, where
+    the locus coeruleus silenced costs it nothing counted; `predict` at or below a prediction that
+    never changes on all six, decided (0.02 [−0.01, 0.05] at best); no job of the locus coeruleus or
+    the cerebellum counted.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -261,6 +362,10 @@ Three choices in this table need a reason:
 For each probe, the intact score has a 95% percentile bootstrap interval over its items. The
 probe is **above chance** when that interval clears chance. Only then can a lesion show a
 deficit.
+
+A probe changed after its results were seen keeps its old reading beside the new (`readings`, as
+`surprise` and `predict` do from the eighth round): the matrix gives it its own interval, cells and
+findings, its q from the matrix's Benjamini-Hochberg with its p in place of the new reading's.
 
 For each part and probe, the cell is computed from the same items, intact and lesioned:
 
@@ -283,6 +388,157 @@ The findings use these thresholds, set in `lesions.py`:
 | **smeared** | several parts each cost the same job |
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
+
+## The surprise and prediction probes, made to decide (the eighth round)
+
+Round six left two probes unable to give a verdict: `surprise` asked 32 pairs that confounded the
+words heard with the room, and `predict` read 184 moments, an interval of ±0.12. This round
+changed both as written down before either ran ([the probes](#the-probes): the rule in f855162,
+the code in 46c98b3, a correction of how it was carried out in 9adbaa4, below), and re-measured six
+900-round brains of round six, training none: the world model's (seeds 0 and 1), its baseline
+(00d6d6d, seeds 0 and 1) and the values round's (round six, continued; seeds 0 and 1). The study
+loads all six on this round's code with `--cache`: the first four carry every tensor it has, the
+values round's start without `cerebellum.usual` and `default_mode.usual` (which only the trace of
+the place and the report read; their place gain is zero, so they predict as they did), and every
+one prints that its self cortex "computes what it did". Each matrix gives the old readings beside the
+new (`readings`), so old and new are measured on one brain, one code and the same lesions. The old
+readings are those of the runs of round six to two decimals, but on the values round's seed 1,
+whose `surprise` is 0.56 on this code where its own run, before the bench handed the brain the EMA
+copy, had 0.62. The matrices are in the study's output, not in `img/`.
+
+**The confound, measured.** On the bench's own day (the world's, the same for every brain) the
+moment that came has words in 10 of the old 16 pairs and the other room's moment in 5; the two
+share whether words are heard in 9, whether the person is in view in 8, whether the body moves in
+8. Graded against the predictions the seven other rooms made the tick before, a moment with words
+gives an error 1.84 times one without on the world model's seed-0 brain and 1.36 times on its
+baseline. The new pairs share words heard and the person in view in all 320 of their moments on
+eight days (whose words in 306, moving in 259; 274 at the same tick). What the world model's error,
+and arousal, then do (intact; the old pairs on the bench's day, the new on all eight):
+
+| Brain | Old pairs: the error larger for the other room's moment | arousal higher | New pairs: the error larger | arousal higher |
+|---|---|---|---|---|
+| world model, seed 0 | 0.50 | 0.44 | 0.52 | 0.52 |
+| world model, seed 1 | 0.44 | 0.44 | 0.57 | 0.57 |
+| its baseline, seed 0 | 0.56 | 0.56 | 0.49 | 0.49 |
+| its baseline, seed 1 | 0.56 | 0.56 | 0.48 | 0.48 |
+| values round, seed 0 | 0.44 | 0.44 | 0.51 | 0.51 |
+| values round, seed 1 | 0.56 | 0.56 | 0.51 | 0.51 |
+
+Matched, the other room's moment is no more surprising to the world model than the moment that
+came: its error is larger in 48% to 57% of the pairs, and arousal is higher in the same share on
+every brain. The cerebellum's prediction does not know which room it is in, beyond what kind of
+moment comes; and arousal, which the locus coeruleus's burst drives from that error, cannot rise
+at another room's moment when the error does not.
+
+**Old against new**, intact and with the locus coeruleus and the cerebellum silenced (each brain's
+own matrix; the lesioned score with its q, and the deficit where the intact score clears chance;
+bold: above chance, or a deficit the study counts):
+
+`surprise` (old: 32 items; new: 640)
+
+| Brain | old, intact | new, intact | locus coeruleus silenced, old | new | cerebellum silenced, old | new |
+|---|---|---|---|---|---|---|
+| world model, seed 0 | 0.52 [0.34, 0.67] | 0.51 [0.47, 0.55] | 0.56 (q 1.00) | 0.51 (q 1.00) | 0.78 (q 0.40) | 0.50 (q 1.00) |
+| world model, seed 1 | 0.47 [0.28, 0.63] | **0.56 [0.52, 0.60]** | 0.66 (q 0.76) | 0.53 (q 1.00, deficit 0.44) | 0.91 (q 0.037) | 0.53 (q 0.76, deficit 0.56) |
+| its baseline, seed 0 | 0.56 [0.38, 0.72] | 0.48 [0.44, 0.52] | 0.44 (q 1.00) | 0.49 (q 1.00) | 0.69 (q 1.00) | 0.49 (q 1.00) |
+| its baseline, seed 1 | 0.56 [0.41, 0.72] | 0.47 [0.44, 0.52] | 0.38 (q 0.38) | 0.49 (q 1.00) | 0.62 (q 1.00) | 0.49 (q 1.00) |
+| values round, seed 0 | 0.47 [0.31, 0.66] | 0.49 [0.46, 0.53] | 0.47 (q 1.00) | 0.48 (q 1.00) | 0.77 (q 0.17) | 0.48 (q 1.00) |
+| values round, seed 1 | 0.56 [0.38, 0.72] | 0.50 [0.47, 0.54] | 0.50 (q 1.00) | 0.49 (q 1.00) | 0.75 (q 1.00) | 0.49 (q 1.00) |
+
+`predict` (old: 184 moments; new: 1,472)
+
+| Brain | old, intact | new, intact | locus coeruleus silenced, old | new | cerebellum silenced, old | new |
+|---|---|---|---|---|---|---|
+| world model, seed 0 | 0.09 [−0.02, 0.21] | −0.08 [−0.11, −0.05] | 0.09 (q 1.00) | −0.08 (q 0.011) | −0.49 (q 0.013) | −0.71 (q 0.011) |
+| world model, seed 1 | 0.04 [−0.04, 0.11] | 0.02 [−0.01, 0.05] | 0.04 (q 0.14) | 0.02 (q 0.016) | −0.26 (q 0.021) | −0.23 (q 0.016) |
+| its baseline, seed 0 | −0.27 [−0.37, −0.18] | −0.44 [−0.47, −0.40] | −0.27 (q 0.45) | −0.43 (q 0.012) | −0.32 (q 1.00) | −0.40 (q 0.090) |
+| its baseline, seed 1 | −0.97 [−1.22, −0.72] | −0.96 [−1.05, −0.88] | −0.97 (q 0.010) | −0.96 (q 0.010) | −1.71 (q 0.010) | −1.66 (q 0.010) |
+| values round, seed 0 | −0.70 [−0.85, −0.55] | −0.61 [−0.65, −0.56] | −0.70 (q 0.33) | −0.61 (q 0.018) | −1.20 (q 0.011) | −0.96 (q 0.010) |
+| values round, seed 1 | −1.10 [−1.17, −1.03] | −1.05 [−1.07, −1.02] | −1.09 (q 0.27) | −1.04 (q 0.012) | −0.79 (q 0.016) | −0.75 (q 0.012) |
+
+- **`surprise` decides, and arousal does not rise at the unexpected.** Its interval is ±0.04 where
+  it was ±0.17. On five brains it is at chance (0.475 to 0.515); on the world model's seed 1 it is
+  above it (0.56 [0.52, 0.60]: arousal 0.57, noradrenaline after 0.55), and silencing the locus
+  coeruleus takes it to 0.53, a deficit of 0.44 that is not counted (p 0.24). Round five's 0.72
+  and its deficit of 0.71 were on another brain; on these, more pairs show no job of noradrenaline
+  to count, because there is little for it to do: the error it would rise at does not tell the rooms
+  apart.
+- **The silenced cerebellum no longer lifts `surprise`.** Old, it rose to 0.62 to 0.91 (q 0.037 on
+  the world model's seed 1, which the study counted: the cerebellum harming noradrenaline's job);
+  matched, it moves the probe by at most 0.03 on any brain (q 0.76 to 1.0). The rise did not survive
+  the matching: it came with the pairs, not with the cerebellum's job.
+- **`predict` decides, and the world model is not above a prediction that never changes.** Its
+  interval is ±0.03 to ±0.08 where it was ±0.07 to ±0.25. On the world model's brains 0.02 [−0.01,
+  0.05] (seed 1) and −0.08 [−0.11, −0.05] (seed 0, below); every other brain well below. The old
+  readings' 0.09 and 0.04 came from the bench's own day, the easiest of the eight: there a room's
+  own mean over its whole day (an oracle) explains 0.26 and 0.15 of the next moment on the world
+  model's brains, on the other seven days 0.03 to 0.13 and 0.09 to 0.17. Seed 0's prediction scores
+  0.09 on the bench's day and −0.06 to −0.20 on each of the other seven; seed 1's 0.04, and −0.02 to
+  0.05. Silencing the cerebellum costs the prediction on the world model's brains (−0.71 and
+  −0.23, q 0.011 and 0.016), the baseline's seed 1 and the values round's seed 0; on the baseline's
+  seed 0 it lifts it by 0.04 (q 0.09), and on the values round's seed 1 the constant it gives does
+  better than its prediction (−0.75 against −1.05). A prediction no better than a constant has no
+  job to lose, and none is counted.
+- **No job of the locus coeruleus or the cerebellum is counted on any brain**, old or new. The
+  cerebellum's one counted job is still felt agency (the parietal cortex's in the table), on all six.
+
+**The first runs, with the fault** (9adbaa4 corrected it; the rule above): with the moment that came
+taken from the replay, `surprise` was 0.47, 0.55 and 0.43 on the world model's seeds 0 and 1 and the
+baseline's seed 0 (0.51, 0.56 and 0.48 corrected); the noradrenaline half carried the difference
+(0.36 on the baseline, where its arousal half was 0.49 both ways). `predict` was the same to two
+decimals. No verdict of the locus coeruleus or the cerebellum differed.
+
+**What else moved.** A lesion gives a part's mean output over the moments the intact brain is
+measured on, and those now include the seven more days, so every part's constant moved a little and
+with it other probes' lesioned scores. And the matrix's Benjamini-Hochberg runs over cells whose p
+moved, so a cell near q 0.05 can cross it either way: in the same matrices, the new readings in
+place of the old add the auditory cortex's `hear` on the baseline's seed 0 and `salience` to the
+language cortex (elsewhere) on the world model's seed 0. Against the code before this round
+(d659bc6), on the baseline's seed 0: every other probe's intact score is the same; of their 924
+lesioned cells 183 moved, 15 by more than 0.01 and 5 by more than 0.05 (the most, the scene cortex
+silenced, `learning_stability` 0.93 to 0.47); q crossed 0.05 in 14 cells, which gave the auditory
+cortex its own job (`hear`: its lesioned score the same, q 0.052 to 0.045) and moved what the scene
+cortex, the thalamus and the prefrontal cortex are counted for elsewhere. The silenced cerebellum's
+own constant moved most for its own probe: the old reading's `predict` with it silenced was −0.51
+(q 0.016) there and is −0.32 (q 1.0) here. On these brains, every part's verdict on the probes that
+did not change is to be read with that much give.
+
+**Run time.** The 900-round matrix (the study's `--no-measures`) took 1,888 to 2,383 s on these
+brains before (their own rounds' runs on a shared machine), and 2,132 s on the baseline's seed 0
+with the code before this round, on this machine, the day of the new runs; with the changed probes
+3,254 to 3,379 s (3,300 s on that brain: 55% longer), about 73 s a lesion where it was 47: seven
+more days replayed (about 15 s), and 40 more moments of eight thought four ways each, every one from
+a restored brain (about 10 s). The first, faulty runs took 2,850 to 2,875 s. Under an hour a seed.
+
+**A given seed, and three.** `--seed N` trains the tiny brain from seed N into the cache given and
+measures it (without `--seed` the cache's brain is measured whatever its seed). A three-seed matrix
+is three runs, one at a time, each in a cache of its own:
+
+```bash
+for seed in 0 1 2; do
+  OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py --seed $seed --rounds 900 --no-measures \
+    --cache ~/.cache/hbp-lesions/seed-$seed --out /tmp/lesions-seed-$seed
+done
+python scripts/lesion_study.py --summarize /tmp/lesions-seed-0 /tmp/lesions-seed-1 /tmp/lesions-seed-2
+```
+
+`--summarize` gives each probe's intact score on each seed (and the changed probes' old readings),
+and each part's own jobs and jobs the table puts elsewhere with on how many seeds each is counted.
+It pools nothing: each seed's matrix is its own test, and a job counted on all three is what three
+seeds can claim. A seed is 20 to 35 minutes of training (900 rounds) and just under an hour of
+matrix on this machine.
+
+**Left.**
+
+- Noradrenaline's job cannot be shown on these brains: the prediction error it reads does not tell
+  this room's next moment from another room's moment of the same kind. A world model that knows
+  where it is comes first; the probe can now say so either way.
+- The prediction of the next moment is no better than a constant on any of the six brains, decided.
+  What carried 0.09 on round six's seed 0 was the bench's day.
+- Items are not independent: a day's moments follow one another, and `surprise` asks five moments of
+  each being. The statistics treat them as independent; the 64 rooms are.
+- The old reading of `surprise` thinks its two moments one after the other, the second after the
+  first has moved the self-loop's running scales one step; kept as it was.
 
 ## Results after round six: the felt body (the eighth round)
 

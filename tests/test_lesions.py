@@ -417,6 +417,196 @@ def test_the_learning_stability_probe_scores_shares_and_leaves_the_brain_as_it_w
     assert bench._stretch is held and len(again["values"]) == len(score["values"])
 
 
+# ------------------------------------------------------------------ surprise and predict, made to decide
+def _fake_day(kinds):
+    """A day of stand-in scenes, ``[being][tick]``, each moment of the kind given: (words heard, the
+    person in view, its own voice among the words, its body moving)."""
+    from types import SimpleNamespace
+
+    from brain.embodiment.senses import PROPRIOCEPTION
+
+    day = []
+    for being in kinds:
+        row = []
+        for words, person, own, moving in being:
+            body = [0.0] * len(PROPRIOCEPTION)
+            body[PROPRIOCEPTION.index("speed")] = 0.5 if moving else 0.0
+            observation = SimpleNamespace(heard=[SimpleNamespace(text="hello", own=own)] if words else [],
+                                          seen=[SimpleNamespace(kind="person" if person else "cup")])
+            text = ("me: hello" if own else "Ada: hello") if words else ""
+            row.append(SimpleNamespace(moment=SimpleNamespace(heard_text=text, observation=observation, body=body)))
+        day.append(row)
+    return day
+
+
+def test_surprise_pairs_share_words_heard_and_the_person_in_view():
+    """The eighth round (docs/lesions.md): the other room's moment put in place of the one that came
+    shares with it whether words are heard and whether the person is in view; of those it is the
+    nearest tick, then the fewest differences in whose words and moving, then the earlier tick.
+    Round five's pairs (the being three along, five ticks later) heard words on one side only."""
+    silent, words, both, moving = ((False, False, False, False), (True, False, False, False),
+                                   (True, True, False, False), (True, True, False, True))
+    kinds = [[silent] * 8 for _ in range(4)]
+    kinds[0][5] = both            # the moment that came: words, and the person in view
+    kinds[1][5] = words           # the same tick, words but nobody in view: not a match
+    kinds[2][7] = both            # two ticks away, as it is
+    kinds[2][4] = moving          # one tick away, moving
+    kinds[3][6] = moving          # one tick away, moving, later
+    kinds[3][1] = both            # before the first tick a counterfactual is taken from
+    found, unmatched = P.matched_pairs(_fake_day(kinds), (5,))
+    pairs = {being: (other, when) for being, _, other, when in found}
+    assert pairs[0] == (2, 4)
+    assert unmatched == 1 and 1 not in pairs          # nothing else in its day hears words with nobody in view
+    for being, tick, other, when in found:
+        assert other != being and when >= P.FIRST_COUNTERFACTUAL
+        assert all(kinds[being][tick][i] == kinds[other][when][i] for i in (0, 1))
+    kinds[1][6] = both            # one tick away, as it is: fewer differences before the earlier tick
+    found, _ = P.matched_pairs(_fake_day(kinds), (5,))
+    assert {b: (o, w) for b, _, o, w in found}[0] == (1, 6)
+
+
+def test_the_bench_s_days_and_surprise_s_pairs(made):
+    """The first day is the bench's own, the others lived apart from their own seeds; every pair is of
+    two beings of one day, matched on words heard and the person in view. The study's bench (eight
+    beings, 24 ticks, eight days) asks about 320 moments, 640 items with the moment after each."""
+    brain, narrative, cfg, bench = made
+    assert bench.day(0) is bench.lived and bench.days == P.DAYS == 8
+    assert bench.surprise_ticks == (5, 9, 13)
+    first, second = bench.day(0), bench.day(1)
+    assert len(second) == bench.count and len(second[0]) == bench.ticks
+    assert second[0][0].moment.observation.seen != first[0][0].moment.observation.seen or \
+        not torch.equal(second[0][0].video, first[0][0].video)
+    for number in range(bench.days):
+        found, unmatched = bench.pairs(number)
+        assert len(found) + unmatched == bench.count * len(bench.surprise_ticks)
+        day = bench.day(number)
+        for being, tick, other, when in found:
+            assert other != being and tick in bench.surprise_ticks and when >= P.FIRST_COUNTERFACTUAL
+            came, instead = P.moment_kind(day[being][tick]), P.moment_kind(day[other][when])
+            assert all(came[k] == instead[k] for k in P.MATCHED)
+    study = P.Bench(brain, cfg, narrative)
+    assert (study.count, study.ticks, study.days, study.surprise_ticks) == (8, 24, 8, (5, 9, 13, 17, 21))
+    asked = sum(len(study.pairs(n)[0]) + study.pairs(n)[1] for n in range(study.days))
+    assert asked == 320
+
+
+def test_predict_and_surprise_count_their_items_and_keep_their_old_readings(made):
+    """``predict`` scores every moment after the first of every being of every day, against one mean;
+    its old reading the bench's own day with its own. ``surprise`` scores each pair twice (arousal,
+    and noradrenaline after); its old reading the old pairs. The moment that came is the replay's own
+    moment: thought again, it is the same."""
+    brain, narrative, cfg, _ = made
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=3)
+    predict = bench.score(P.BY_NAME["predict"])
+    assert len(predict["values"]) == 3 * 4 * 7 and len(predict["readings"]["v1"]["values"]) == 4 * 7
+    with torch.no_grad():
+        record = bench.replay()
+        predicted, actual = P._next_moments(record)
+        mean = actual.mean(0, keepdim=True)
+        base = ((actual - mean) ** 2).sum(-1)
+        old = (base - ((actual - predicted) ** 2).sum(-1)) / base.mean()
+    assert np.allclose(predict["readings"]["v1"]["values"], old.numpy(), atol=1e-6)
+    surprise = bench.score(P.BY_NAME["surprise"])
+    pairs = sum(len(bench.pairs(n)[0]) for n in range(bench.days))
+    assert bench.surprise_ticks == (5,) and pairs > 0
+    assert len(surprise["values"]) == 2 * pairs and surprise["chance"] == 0.5
+    assert len(surprise["readings"]["v1"]["values"]) == 2 * 2 * 4         # two moments, both halves
+    assert set(np.unique(surprise["values"])) <= {0.0, 0.5, 1.0}
+    tick = bench.surprise_ticks[0]
+    with torch.no_grad():
+        again = bench.think(dict(bench.inputs([bench.lived[b][tick] for b in range(bench.count)]),
+                                 interoception=record["felt"][tick]),
+                            memory=record["memory"][tick], episodic_store=record["store_in"][tick],
+                            narrative_state=record["state_in"][tick], previous_prediction=record["prediction_in"][tick],
+                            previous=record["previous_in"][tick])
+    assert torch.allclose(again["arousal"].float().reshape(-1), record["arousal"][tick], atol=1e-6)
+    assert torch.allclose(again["memory"].float(), record["memory"][tick + 1].float(), atol=1e-6)
+
+
+def test_both_sides_of_a_surprise_pair_are_thought_from_the_same_state(made, monkeypatch):
+    """A moment thought moves the self-loop's running scales (``InteroceptiveMonitor``), against which
+    its felt surprise, and so its noradrenaline after, is read. A counterfactual that is the moment
+    that came itself must tie on every item: both sides thought from the same state, the moment that
+    came not taken from the replay (thought earlier, the scales elsewhere). Each day is replayed
+    from the state the probe began with, as the bench's own is."""
+    brain, narrative, cfg, _ = made
+    monitor = brain.self_system.monitor
+    saved = (monitor.steps, dict(monitor._mean), dict(monitor._second))
+    try:
+        # A self-loop past its warm-up, as a trained brain's is: its felt surprise moves with its scales.
+        monitor.steps = 10_000
+        monitor._mean["surprise"], monitor._second["surprise"] = 0.5, 0.5
+        bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=2)
+        monkeypatch.setattr(bench, "pairs", lambda number: (
+            [(b, t, b, t) for t in bench.surprise_ticks for b in range(bench.count)], 0))
+        score = bench.score(P.BY_NAME["surprise"])
+        assert len(score["values"]) == 2 * 2 * 4 and set(score["values"]) == {0.5}
+        # The days are replayed alike: a second day lived as the first predicts as the first.
+        again = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=2)
+        monkeypatch.setattr(again, "day", lambda number: again.lived)
+        with torch.no_grad():
+            days = again.days_out()["predict"]
+        assert torch.equal(days[0][0], days[1][0]) and torch.equal(days[0][1], days[1][1])
+    finally:
+        monitor.steps, monitor._mean, monitor._second = saved[0], saved[1], saved[2]
+
+
+def test_the_matrix_gives_a_changed_probe_s_old_reading_beside_the_new(made):
+    """A probe changed after its results were seen keeps its old reading: the matrix gives it its own
+    interval, cells (q from the matrix's Benjamini-Hochberg with its p in place of the new) and
+    findings, beside the new."""
+    brain, narrative, cfg, _ = made
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, days=2)
+    harness = L.Harness(brain, narrative)
+    result = L.run_matrix(harness, bench, probes=P.chosen(["predict", "surprise", "agency"]),
+                          parts=["cerebellum", "locus_coeruleus"], draws=50, permutations=50)
+    reading = result["readings"]["v1"]
+    assert reading["changed"] == ["predict", "surprise"]
+    assert reading["probes"]["predict"]["n"] == 4 * 7 and result["probes"]["predict"]["n"] == 2 * 4 * 7
+    for key in ("cerebellum", "locus_coeruleus"):
+        assert set(reading["matrix"][key]) == {"predict", "surprise"}
+        for cell in reading["matrix"][key].values():
+            assert 0.0 <= cell["q"] <= 1.0 and cell["n"] in (reading["probes"]["predict"]["n"],
+                                                              reading["probes"]["surprise"]["n"])
+    assert set(reading["findings"]["parts"]) == {"cerebellum", "locus_coeruleus"}
+    text = "\n".join(L.lines(result))
+    assert "Reading v1 of predict, surprise" in text
+    json.dumps(L.jsonable(result))
+
+
+def test_the_study_trains_and_measures_a_given_seed(tmp_path, monkeypatch):
+    """``--seed N``: a cache's brain is measured when it was trained from N (or when no seed is asked),
+    trained from N otherwise; ``--summarize`` gives several seeds' matrices side by side."""
+    import lesion_study
+
+    trained = []
+    held = {"seed": 1}
+    monkeypatch.setattr(lesion_study, "load", lambda cache: (None, None, None, None,
+                                                             {"rounds": 900, "seed": held["seed"]}))
+    monkeypatch.setattr(lesion_study, "train", lambda cache, rounds, seed=0, log=print: trained.append(seed))
+    lesion_study.trained_brain(tmp_path, 900, log=lambda line: None)
+    lesion_study.trained_brain(tmp_path, 900, log=lambda line: None, seed=1)
+    assert trained == []
+    lesion_study.trained_brain(tmp_path, 900, log=lambda line: None, seed=2)
+    assert trained == [2]
+    one = {"brain": {"seed": 0},
+           "probes": {"surprise": {"intact": 0.7, "above_chance": True}, "see": {"intact": 0.1, "above_chance": False}},
+           "findings": {"parts": {"locus_coeruleus": {"own": ["surprise"], "elsewhere": []},
+                                  "visual_cortex": {"own": [], "elsewhere": []}}},
+           "readings": {"v1": {"probes": {"surprise": {"intact": 0.5, "above_chance": False}},
+                               "findings": {"parts": {"locus_coeruleus": {"own": [], "elsewhere": []}}}}}}
+    two = json.loads(json.dumps(one))
+    two["brain"]["seed"] = 1
+    two["findings"]["parts"]["locus_coeruleus"]["own"] = []
+    lines = lesion_study.seeds([one, two])
+    assert any("surprise (v1)" in line for line in lines)
+    assert any("locus_coeruleus" in line and "surprise" in line and "1 of 2" in line for line in lines)
+    for folder, result in (("s0", one), ("s1", two)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "lesions.json").write_text(json.dumps(result))
+    assert lesion_study.main(["--summarize", str(tmp_path / "s0"), str(tmp_path / "s1")]) == 0
+
+
 # ------------------------------------------------------------------ for researchers
 def test_the_battery_runs_only_on_a_fork_and_records_the_study(made):
     from brain.agency.mind import Mind

@@ -811,46 +811,58 @@ def _decided(bench) -> Dict[str, Any]:
         return decisions(bench)
 
 
+def _entry(probe, homes: List[str], score: Dict[str, Any], draws: int, seed: int) -> Dict[str, Any]:
+    """One probe's column head: its job, homes, chance and items, and its intact score with its
+    interval and whether that clears chance (or why it is missing)."""
+    entry = {"job": probe.job, "homes": homes, "chance": score.get("chance"),
+             "statistic": score.get("statistic"), "n": len(score.get("values") or []),
+             "unit": score.get("unit", ""), "note": score.get("note", "")}
+    if score.get("missing"):
+        entry["missing"] = score["missing"]
+    else:
+        value = statistic(score["values"], score.get("labels"), score["statistic"])
+        low, high = interval(score, draws=draws, seed=seed)
+        entry.update(intact=value, low=low, high=high, above_chance=bool(low > score["chance"]))
+    return entry
+
+
+def _cell(intact: Dict[str, Any], lesioned: Dict[str, Any], entry: Dict[str, Any], draws: int,
+          permutations: int, seed: int) -> Dict[str, Any]:
+    """One cell: the drop from ``intact`` to ``lesioned`` (``paired``), the lesioned score, and the
+    deficit as a share of what the intact brain did above chance (``entry``, the probe's head)."""
+    cell = paired(intact, lesioned, draws=draws, permutations=permutations, seed=seed)
+    cell["lesioned"] = statistic(lesioned["values"], lesioned.get("labels"), lesioned["statistic"])
+    # A deficit is a share of what the intact brain did above chance: none where it did nothing
+    # above chance (its interval reaches chance), whatever the drop.
+    above = entry.get("intact", float("nan")) - entry["chance"]
+    measurable = entry.get("above_chance") and above > 1e-9
+    cell["deficit"] = (cell["drop"] / above) if measurable else None
+    return cell
+
+
+def _qs(matrix: Dict[str, Dict[str, Any]]) -> None:
+    """Each cell's Benjamini-Hochberg q over the whole matrix, in place."""
+    tests = [(key, name, cell["p"]) for key, row in matrix.items() for name, cell in row.items()]
+    for (key, name, _), q in zip(tests, benjamini_hochberg([t[2] for t in tests])):
+        matrix[key][name]["q"] = q
+
+
 def _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutations, seed) -> Dict[str, Any]:
     """The matrix's numbers: each probe intact with its interval, each cell's drop, interval,
-    p, q and deficit."""
+    p, q and deficit; and each changed probe's other readings (``_readings``)."""
     probes_out = OrderedDict()
     for probe, homes in runnable:
-        score = intact[probe.name]
-        entry = {"job": probe.job, "homes": homes, "chance": score.get("chance"),
-                 "statistic": score.get("statistic"), "n": len(score.get("values") or []),
-                 "unit": score.get("unit", ""), "note": score.get("note", "")}
-        if score.get("missing"):
-            entry["missing"] = score["missing"]
-        else:
-            value = statistic(score["values"], score.get("labels"), score["statistic"])
-            low, high = interval(score, draws=draws, seed=seed)
-            entry.update(intact=value, low=low, high=high,
-                         above_chance=bool(low > score["chance"]))
-        probes_out[probe.name] = entry
+        probes_out[probe.name] = _entry(probe, homes, intact[probe.name], draws, seed)
     matrix: Dict[str, Dict[str, Any]] = OrderedDict()
-    tests = []
     for key in keys:
         row = OrderedDict()
         for probe, _ in runnable:
             name = probe.name
             if name not in cells.get(key, {}):
                 continue
-            cell = paired(intact[name], cells[key][name], draws=draws, permutations=permutations,
-                          seed=seed)
-            lesioned = statistic(cells[key][name]["values"], cells[key][name].get("labels"),
-                                 cells[key][name]["statistic"])
-            cell["lesioned"] = lesioned
-            # A deficit is a share of what the intact brain did above chance: none where it did
-            # nothing above chance (its interval reaches chance), whatever the drop.
-            above = probes_out[name].get("intact", float("nan")) - probes_out[name]["chance"]
-            measurable = probes_out[name].get("above_chance") and above > 1e-9
-            cell["deficit"] = (cell["drop"] / above) if measurable else None
-            row[name] = cell
-            tests.append((key, name, cell["p"]))
+            row[name] = _cell(intact[name], cells[key][name], probes_out[name], draws, permutations, seed)
         matrix[key] = row
-    for (key, name, _), q in zip(tests, benjamini_hochberg([t[2] for t in tests])):
-        matrix[key][name]["q"] = q
+    _qs(matrix)
     parts = OrderedDict()
     for key in keys:
         part = harness.part(key)
@@ -863,7 +875,46 @@ def _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutatio
               "thresholds": {"alpha": ALPHA, "min_deficit": MIN_DEFICIT, "specific": SPECIFIC,
                              "spared": SPARED, "draws": draws, "permutations": permutations}}
     result["findings"] = analyse(result)
+    readings = _readings(result, intact, cells, runnable, draws, permutations, seed)
+    if readings:
+        result["readings"] = readings
     return result
+
+
+def _readings(result: Dict[str, Any], intact, cells, runnable, draws: int, permutations: int,
+              seed: int) -> Dict[str, Any]:
+    """A changed probe's other readings, each as the matrix would give it in the probe's place
+    (docs/lesions.md, "Reading the matrix"): a probe's score may carry ``readings`` (``"v1"``: the
+    probe as it was), made from the same brain on the same bench. Per reading: the probes that have
+    it, their heads and cells, each cell's q from the matrix's Benjamini-Hochberg with the reading's
+    p in place of the probe's, and the findings of that matrix."""
+    versions: List[str] = []
+    for probe, _ in runnable:
+        for version in intact[probe.name].get("readings") or {}:
+            if version not in versions:
+                versions.append(version)
+    out: Dict[str, Any] = OrderedDict()
+    for version in versions:
+        probes = OrderedDict((name, dict(entry)) for name, entry in result["probes"].items())
+        matrix = OrderedDict((key, OrderedDict((name, dict(cell)) for name, cell in row.items()))
+                             for key, row in result["matrix"].items())
+        changed = []
+        for probe, homes in runnable:
+            reading = (intact[probe.name].get("readings") or {}).get(version)
+            if reading is None:
+                continue
+            changed.append(probe.name)
+            probes[probe.name] = _entry(probe, homes, reading, draws, seed)
+            for key, row in matrix.items():
+                lesioned = (cells.get(key, {}).get(probe.name, {}).get("readings") or {}).get(version)
+                if probe.name in row and lesioned is not None:
+                    row[probe.name] = _cell(reading, lesioned, probes[probe.name], draws, permutations, seed)
+        _qs(matrix)
+        out[version] = {"changed": changed, "probes": {name: probes[name] for name in changed},
+                        "matrix": {key: {name: row[name] for name in changed if name in row}
+                                   for key, row in matrix.items()},
+                        "findings": analyse({"probes": probes, "matrix": matrix})}
+    return out
 
 
 def _hit(cell: Optional[Dict[str, Any]]) -> bool:
@@ -973,6 +1024,38 @@ def lines(result: Dict[str, Any]) -> List[str]:
         out.append(f"redundant: {', '.join(item['jobs'])} lost only when {' and '.join(item['parts'])} both go")
     for dd in findings["double_dissociations"]:
         out.append(f"double dissociation: {dd['parts'][0]} / {dd['parts'][1]} on {dd['jobs'][0]} / {dd['jobs'][1]}")
+    out.extend(_reading_lines(result))
+    return out
+
+
+def _reading_lines(result: Dict[str, Any]) -> List[str]:
+    """The changed probes' other readings, as text: each intact with its interval, its cells where a
+    lesion costs it (q < 0.05) or at its homes, and each part whose verdict differs from the
+    matrix's."""
+    out: List[str] = []
+    for version, reading in (result.get("readings") or {}).items():
+        out.append("")
+        out.append(f"Reading {version} of {', '.join(reading['changed'])} (in their place; * q < 0.05):")
+        for name in reading["changed"]:
+            p = reading["probes"][name]
+            if p.get("missing"):
+                out.append(f"  {name:11s} not measured: {p['missing']}")
+                continue
+            out.append(f"  {name:11s} {p['intact']:7.3f} [{p['low']:.3f}, {p['high']:.3f}]  chance {p['chance']:.3f}"
+                       f"  {'above chance' if p['above_chance'] else 'AT CHANCE'}  n {p['n']}")
+            for key, row in reading["matrix"].items():
+                cell = row.get(name)
+                if not cell or not (cell["q"] < ALPHA or key in p["homes"]):
+                    continue
+                deficit = "—" if cell.get("deficit") is None else f"{cell['deficit']:.2f}"
+                out.append(f"    {key:21s} {cell['lesioned']:7.3f}  drop {cell['drop']:.3f}  deficit {deficit}"
+                           f"  q {cell['q']:.3f}{' *' if cell['q'] < ALPHA else ''}")
+        for key, verdict in reading["findings"]["parts"].items():
+            main = result["findings"]["parts"].get(key, {})
+            if (verdict["verdict"], verdict["own"], verdict["elsewhere"]) != \
+                    (main.get("verdict"), main.get("own"), main.get("elsewhere")):
+                out.append(f"  {key:21s} {verdict['verdict']}: {', '.join(verdict['own'] + verdict['elsewhere'])}"
+                           f" (with the new: {main.get('verdict')}: {', '.join(main.get('own', []) + main.get('elsewhere', []))})")
     return out
 
 

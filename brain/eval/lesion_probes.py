@@ -34,7 +34,8 @@ speak          saying what it read: the words it would      token accuracy      
 recall         an episode it lived, recalled from a         which episode came back   1/N
                partial cue (hippocampus)
 predict        the next moment, as its world model is       R² against the mean       0
-               trained to predict it (cerebellum)
+               trained to predict it (cerebellum), on
+               every day of ``Bench.days``
 choose         its choice and value follow the situation    identification from the   1/N
                (basal ganglia)                              policy
 drive          hunger steering its aim toward food          P(food | hungry) -        0
@@ -67,7 +68,9 @@ agency         its own action from an external one: felt    felt agency higher w
 learning       how much a few lived steps teach it what     drop of the striatum's    0
                things are worth (dopamine)                  value error
 surprise       arousal rising when the next moment is       arousal higher than for   0.5
-               not what it was (noradrenaline)              the expected moment
+               another room's, matched to the one that      the expected moment
+               came in words heard and the person in
+               view (noradrenaline)
 gain           seeing through noise (acetylcholine)         identification of noisy   1/N
                                                             views
 =============  ==========================================  ========================  =======
@@ -216,17 +219,31 @@ PREDICATES = ("tired", "hungry", "happy", "cold", "lost", "kind", "sad", "strong
 #: What it hears itself or the person say (``selfother``).
 UTTERANCES = ("hello", "look at that", "I am here", "where is the cup", "good morning",
               "that is mine", "come here", "it is cold", "well done", "one two three")
+#: How many days of the bench's kind ``predict`` and ``surprise`` are scored on, the first the
+#: bench's own, and how far apart their seeds are (docs/lesions.md, the eighth round: 184 moments
+#: left ``predict``'s interval about ±0.12 and 32 pairs left ``surprise`` unable to count a drop
+#: of 0.16).
+DAYS = 8
+DAY_SEED = 1000
+#: What a counterfactual moment must share with the moment that came (``surprise``): whether
+#: words are heard, and whether the person is in view; and what it is matched on after its tick:
+#: whose words they are, and whether its body is moving (``moment_kind``).
+MATCHED = ("words", "person")
+PREFERRED = ("own_voice", "moving")
+#: The first tick a counterfactual is taken from: every thing is new before it (``Bench.scenes``).
+FIRST_COUNTERFACTUAL = 3
 
 
 class Bench:
     """What the probes measure with: the brain and its narrative cortex, the beings' lived day
-    (made once, the same for every lesion), the stimuli built from it, and each lesion's
-    outputs (``cached``, computed once per ``condition``)."""
+    (made once, the same for every lesion), more days of its kind for ``predict`` and ``surprise``
+    (``days``), the stimuli built from them, and each lesion's outputs (``cached``, computed once
+    per ``condition``)."""
 
     def __init__(self, brain, cfg, narrative=None, seed: int = 0, beings: int = 8, ticks: int = 24,
                  episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 20,
                  target=None, context: Optional[Dict[str, torch.Tensor]] = None,
-                 stability_steps: Optional[int] = None):
+                 stability_steps: Optional[int] = None, days: int = DAYS):
         from ..data.tokenizer import tokenizer_for
 
         self.brain, self.cfg, self.narrative = brain, cfg, narrative
@@ -250,6 +267,13 @@ class Bench:
         self._cache: Dict[Tuple[str, str], Any] = {}
         self._lived: Optional[List[List[Scene]]] = None
         self._lived_inputs: Dict[int, Dict[str, Any]] = {}
+        #: How many days of ``beings`` beings ``predict`` and ``surprise`` are scored on (the first
+        #: is the bench's own day; docs/lesions.md, the eighth round), and the others, lived once.
+        self.days = max(1, int(days))
+        self._days: Dict[int, List[List[Scene]]] = {}
+        self._days_inputs: Dict[int, Dict[int, Dict[str, Any]]] = {}
+        #: ``surprise``'s pairs on each day (``matched_pairs``): the world's, made once.
+        self._pairs: Dict[int, Tuple[List[Tuple[int, int, int, int]], int]] = {}
         #: The learning probes' stretch (``_striatum_learning``), lived once and kept.
         self._stretch: Optional[Dict[str, Any]] = None
         self.sees = getattr(brain, "visual_cortex", None) is not None
@@ -303,20 +327,32 @@ class Bench:
             self._lived = self._live()
         return self._lived
 
-    def _live(self) -> List[List[Scene]]:
+    def day(self, number: int) -> List[List[Scene]]:
+        """``[being][tick]`` of day ``number``: the bench's own day for 0 (``lived``), else another day
+        of as many beings lived the same way from its own seed (``DAY_SEED`` apart), lived once."""
+        if number == 0:
+            return self.lived
+        if number not in self._days:
+            self.need_body()
+            self._days[number] = self._live(self.seed + DAY_SEED * number)
+        return self._days[number]
+
+    def _live(self, seed: Optional[int] = None) -> List[List[Scene]]:
         """Each being's day: a room of its own (rendered when it sees), a need to start with, the
-        caregiver's action every tick and what followed it; seeded, so the same every time."""
+        caregiver's action every tick and what followed it; seeded (``seed``, the bench's own when
+        None), so the same every time."""
         from ..embodiment import caregiver
         from ..embodiment.fake_world import FakeWorld
         from ..embodiment.life import Being, target_kind
         from ..embodiment.senses import Perceiver
 
-        rng = random.Random(self.seed)
+        seed = self.seed if seed is None else int(seed)
+        rng = random.Random(seed)
         days: List[List[Scene]] = []
         with torch.random.fork_rng(devices=[]):
-            torch.manual_seed(self.seed)
+            torch.manual_seed(seed)
             for index in range(self.count):
-                world = FakeWorld(seed=1000 + self.seed * 97 + index, render=self.sees, social=True,
+                world = FakeWorld(seed=1000 + seed * 97 + index, render=self.sees, social=True,
                                   chatter=0.3, person_moves=0.2, hunger_rate=BENCH_HUNGER,
                                   fatigue_rate=BENCH_FATIGUE,
                                   temperament=TEMPERAMENTS[index % len(TEMPERAMENTS)])
@@ -454,16 +490,31 @@ class Bench:
         anatomy's state, the episodes written, the narrative): per tick, what each probe reads."""
         return self.cached("replay", self._replay)
 
-    def _replay(self) -> Dict[str, Any]:
-        """``replay``'s work: tick by tick through ``Brain.think``, the motor cortex's aim, the
-        felt agency with each being's own efference copy and with another's, an episode written
-        (and the narrative stepped) every ``episode`` ticks."""
+    def moment_inputs(self, number: int, tick: int) -> Dict[str, Any]:
+        """``inputs`` for every being of day ``number`` at ``tick``, made once (the same under every
+        lesion)."""
+        made = self._lived_inputs if number == 0 else self._days_inputs.setdefault(number, {})
+        if tick not in made:
+            made[tick] = self.inputs([being[tick] for being in self.day(number)])
+        return made[tick]
+
+    def replay_day(self, number: int) -> Dict[str, Any]:
+        """Day ``number`` replayed as ``replay`` replays the bench's own (which it is, cached, for 0):
+        its beings at once, sharing their episodic store, with what a life carries. Not kept for the
+        other days: the caller keeps what it reads."""
+        return self.replay() if number == 0 else self._replay(number)
+
+    def _replay(self, number: int = 0) -> Dict[str, Any]:
+        """``replay``'s work on day ``number`` (``day``): tick by tick through ``Brain.think``, the
+        motor cortex's aim, the felt agency with each being's own efference copy and with another's,
+        an episode written (and the narrative stepped) every ``episode`` ticks."""
         from ..embodiment.forward import felt_agency
         from ..embodiment.life import target_kind
         from ..embodiment.senses import body_change, change, efference
         from ..selfhood import InteroceptiveState
 
         brain, count = self.brain, self.count
+        lived = self.day(number)
         memory = brain.initial_memory(count, self.device).to(self.dtype)
         felt = InteroceptiveState().to_tensor(count, self.device, self.dtype)
         prediction, store, state, previous = None, None, None, None
@@ -475,10 +526,8 @@ class Bench:
             "agency", "agency_other", "moved", "self_prediction", "felt_next", "foresight", "body")}
         episodes, narrative = [], []
         for tick in range(self.ticks):
-            scenes = [self.lived[b][tick] for b in range(count)]
-            if tick not in self._lived_inputs:
-                self._lived_inputs[tick] = self.inputs(scenes)
-            inputs = self._lived_inputs[tick]
+            scenes = [lived[b][tick] for b in range(count)]
+            inputs = self.moment_inputs(number, tick)
             record["prediction_in"].append(prediction)
             record["memory"].append(memory)
             record["felt"].append(felt)
@@ -555,6 +604,151 @@ class Bench:
                                  language_gate=inputs["language_gate"], regions=self.target,
                                  world=inputs["world"])
         return None if found is None else found.float()
+
+    # ------------------------------------------------------------ the days ``predict`` and ``surprise`` read
+    @property
+    def surprise_ticks(self) -> Tuple[int, ...]:
+        """The moments ``surprise`` asks about in each day: the second of each stretch of
+        ``episode`` ticks after the first (5, 9, 13, 17 and 21 in a day of 24), each with a moment
+        after it."""
+        return tuple(range(self.episode + 1, self.ticks - 1, self.episode))
+
+    def pairs(self, number: int) -> Tuple[List[Tuple[int, int, int, int]], int]:
+        """``surprise``'s pairs on day ``number`` (``matched_pairs``), made once: the world's, the same
+        for every brain and lesion."""
+        if number not in self._pairs:
+            self._pairs[number] = matched_pairs(self.day(number), self.surprise_ticks)
+        return self._pairs[number]
+
+    def days_out(self) -> Dict[str, Any]:
+        """What ``predict`` and ``surprise`` read of every day (``days`` of them, the first the bench's
+        own), under the brain as it is now: each day's predictions with the moments that came, and
+        its ``surprise`` items. Once per condition; a day's replay is not kept past it."""
+        return self.cached("days", self._days_out)
+
+    def _days_out(self) -> Dict[str, Any]:
+        """``days_out``'s work: each day replayed in turn (``replay_day``), read and let go. Each day
+        is replayed from the brain as the probe began with it, as the bench's own day is: a moment
+        thought moves the self-loop's running scales, so a day replayed after another would begin
+        from a self-loop the first had moved."""
+        from .lesions import preserved
+
+        out: Dict[str, Any] = {"predict": [], "surprise": [], "unmatched": 0, "pairs": 0}
+        for number in range(self.days):
+            with preserved(self.brain, self.narrative):
+                record = self.replay_day(number)
+            out["predict"].append(_next_moments(record))
+            values, pairs, unmatched = _surprise_day(self, number, record)
+            out["surprise"].append(values)
+            out["pairs"] += pairs
+            out["unmatched"] += unmatched
+        return out
+
+
+def moment_kind(scene: Scene) -> Dict[str, bool]:
+    """What a moment's surprise rides on besides where it is (docs/lesions.md, the eighth round):
+    whether words are heard (its text stream is not empty), whether the person is in view (seen, in
+    the room or in the mirror), whether its own voice is among the words, whether its body moves."""
+    from ..embodiment.senses import PROPRIOCEPTION
+
+    moment = scene.moment
+    observation = moment.observation
+    return {"words": bool(moment.heard_text),
+            "person": any(seen.kind == "person" for seen in observation.seen),
+            "own_voice": any(heard.own for heard in observation.heard if heard.text),
+            "moving": float(moment.body[PROPRIOCEPTION.index("speed")]) > 0.0}
+
+
+def matched_pairs(day: Sequence[Sequence[Scene]], ticks: Sequence[int],
+                  first: int = FIRST_COUNTERFACTUAL) -> Tuple[List[Tuple[int, int, int, int]], int]:
+    """``surprise``'s pairs on one day (``[being][tick]``): for each being at each of ``ticks``, the
+    moment that came and its counterfactual, a moment of another being's room that day sharing
+    ``MATCHED`` with it; of those, the nearest tick (from ``first`` on), then the fewest differences
+    in ``PREFERRED``, then the earlier tick, then the room one along, two along, ... Returns
+    ``(being, tick, other being, its tick)`` for each pair, and how many moments had none."""
+    count = len(day)
+    kinds = [[moment_kind(scene) for scene in being] for being in day]
+    pairs: List[Tuple[int, int, int, int]] = []
+    unmatched = 0
+    for tick in ticks:
+        for being in range(count):
+            wanted, best = kinds[being][tick], None
+            for step in range(1, count):
+                other = (being + step) % count
+                for when in range(first, len(day[other])):
+                    found = kinds[other][when]
+                    if any(found[k] != wanted[k] for k in MATCHED):
+                        continue
+                    cost = (abs(when - tick), sum(found[k] != wanted[k] for k in PREFERRED), when > tick, step)
+                    if best is None or cost < best[0]:
+                        best = (cost, other, when)
+            if best is None:
+                unmatched += 1
+            else:
+                pairs.append((being, tick, best[1], best[2]))
+    return pairs, unmatched
+
+
+def _next_moments(record: Dict[str, Any]) -> Tuple[torch.Tensor, torch.Tensor]:
+    """A replay's predictions of the next moment, with the moments that came: the moment as the
+    world model is trained to predict it, or the online workspace where that cannot be had."""
+    predicted = torch.cat(record["predicted"][:-1])
+    targets = record["target"][1:]
+    actual = torch.cat(targets if all(t is not None for t in targets) else record["workspace"][1:])
+    return predicted, actual
+
+
+def _explained(predicted: torch.Tensor, actual: torch.Tensor) -> np.ndarray:
+    """Per moment, the error the mean of ``actual`` would make less ``predicted``'s, over the mean
+    of the first: R² against a prediction that never changes, one item per moment."""
+    mean = actual.mean(0, keepdim=True)
+    base = ((actual - mean) ** 2).sum(-1)
+    error = ((actual - predicted) ** 2).sum(-1)
+    return ((base - error) / base.mean().clamp_min(1e-12)).numpy()
+
+
+def _surprise_day(bench: "Bench", number: int, record: Dict[str, Any]) -> Tuple[List[float], int, int]:
+    """``surprise``'s items on day ``number`` from its replay ``record``: per pair, its arousal at the
+    counterfactual against at the moment that came, both begun from the replay's carried state, and
+    its noradrenaline at the moment after begun from what each left. Every one of these moments is
+    thought from the brain as the probe began with it (``preserved``): a moment thought moves the
+    self-loop's running scales, against which its felt surprise is read, so the moment that came
+    as the replay thought it (24 moments earlier in the scales' life) is not the counterfactual's
+    twin. Returns the items, the pairs and the moments left without one."""
+    from .lesions import preserved
+
+    def thought(inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
+        """``Bench.think`` from the brain as the probe began with it, put back after."""
+        with preserved(bench.brain, bench.narrative):
+            return bench.think(inputs, **kwargs)
+
+    day = bench.day(number)
+    found, unmatched = bench.pairs(number)
+    values: List[float] = []
+    for tick in bench.surprise_ticks:
+        others = {being: (other, when) for being, asked, other, when in found if asked == tick}
+        if not others:
+            continue
+        beings = sorted(others)
+        # A being with no counterfactual thinks its own moment again in its row, and is not scored.
+        scenes = [day[others[b][0]][others[b][1]] if b in others else day[b][tick] for b in range(bench.count)]
+        carried = dict(memory=record["memory"][tick], episodic_store=record["store_in"][tick],
+                       narrative_state=record["state_in"][tick], previous_prediction=record["prediction_in"][tick],
+                       previous=record["previous_in"][tick])
+        surprised = thought(dict(bench.inputs(scenes), interoception=record["felt"][tick]), **carried)
+        came = thought(dict(bench.moment_inputs(number, tick), interoception=record["felt"][tick]), **carried)
+        values.extend(ordered(surprised["arousal"].float().reshape(-1)[beings].tolist(),
+                              came["arousal"].float().reshape(-1)[beings].tolist()))
+        following = bench.moment_inputs(number, tick + 1)
+        levels = []
+        for out in (surprised, came):
+            then = thought(dict(following, interoception=out["interoception_next"]), memory=out["memory"],
+                           previous=out.get("sources"))
+            level = then.get("noradrenaline")
+            levels.append(None if level is None else level.float().reshape(-1))
+        if levels[0] is not None and levels[1] is not None:
+            values.extend(ordered(levels[0][beings].tolist(), levels[1][beings].tolist()))
+    return values, len(found), unmatched
 
 
 def decisions(bench: "Bench") -> Dict[str, Any]:
@@ -930,16 +1124,19 @@ def probe_predict(bench: Bench) -> Dict[str, Any]:
     against the mean (what a prediction that never changes gets). What came is the moment as the
     world model is trained to predict it (``continuity.perceived_target``: perception and the
     scene through its EMA copy, no memory or self tokens), as the life grades its surprise; the
-    online workspace only where that cannot be had (borrowed senses)."""
-    record = bench.replay()
-    predicted = torch.cat(record["predicted"][:-1])
-    targets = record["target"][1:]
-    actual = torch.cat(targets if all(t is not None for t in targets) else record["workspace"][1:])
-    mean = actual.mean(0, keepdim=True)
-    base = ((actual - mean) ** 2).sum(-1)
-    error = ((actual - predicted) ** 2).sum(-1)
-    values = (base - error) / base.mean().clamp_min(1e-12)
-    return _score(values, 0.0, unit="R²", note="per moment: the error the mean would make, less its own")
+    online workspace only where that cannot be had (borrowed senses). Every moment after the first
+    of every being of every day (``Bench.days``: the bench's own and more of its kind; the
+    eighth round), the mean over all of them. Its old reading (``readings["v1"]``): the bench's own
+    day alone, with its own mean."""
+    days = bench.days_out()["predict"]
+    predicted = torch.cat([p for p, _ in days])
+    actual = torch.cat([a for _, a in days])
+    out = _score(_explained(predicted, actual), 0.0, unit="R²",
+                 note=f"per moment: the error the mean would make, less its own; {len(days)} days of "
+                      f"{bench.count} beings, {predicted.shape[0]} moments")
+    out["readings"] = {"v1": _score(_explained(*_next_moments(bench.replay())), 0.0, unit="R²",
+                                    note="as before the eighth round: the bench's own day")}
+    return out
 
 
 def probe_empathy(bench: Bench) -> Dict[str, Any]:
@@ -1220,46 +1417,60 @@ def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_surprise(bench: Bench) -> Dict[str, Any]:
-    """Arousal at the unexpected, and noradrenaline after it: at two moments of each life, the next
-    moment as it came against another room's moment in its place (memory, felt state and
-    prediction the same); is its arousal higher for the one it could not have predicted? And the
-    moment after each, the same moment both times, begun from the felt state each left: is its
-    noradrenaline higher after the unexpected one (the locus coeruleus fires after a surprise,
-    not before it)? Per pair, 1 when higher, 0.5 a tie."""
+    """Arousal at the unexpected, and noradrenaline after it: at moments of each life
+    (``Bench.surprise_ticks``) on every day (``Bench.days``), the next moment as it came against
+    another room's moment in its place, matched to it in what the surprise rides on besides the
+    room (``matched_pairs``: whether words are heard and the person is in view; docs/lesions.md,
+    the eighth round), memory, felt state and prediction the same: is its arousal higher for the
+    one it could not have predicted? And the moment after each, the same moment both times, begun
+    from the felt state each left: is its noradrenaline higher after the unexpected one (the locus
+    coeruleus fires after a surprise, not before it)? Per pair, 1 when higher, 0.5 a tie. Its old
+    reading (``readings["v1"]``): two moments of the bench's own day, unmatched."""
+    days = bench.days_out()
+    values = [v for day in days["surprise"] for v in day]
+    if not values:
+        raise Missing(f"no moment of a day of {bench.ticks} ticks to ask about (ticks {bench.surprise_ticks})")
+    out = _score(values, 0.5, note=f"{days['pairs']} pairs on {len(days['surprise'])} days of {bench.count} beings, "
+                                   f"each with the moment after; {days['unmatched']} moments with no match left out")
+    out["readings"] = {"v1": _score(bench.cached("surprise", lambda: _surprise_unmatched(bench)), 0.5,
+                                    note="as before the eighth round: per being, two moments of its day")}
+    return out
+
+
+def _surprise_unmatched(bench: Bench) -> np.ndarray:
+    """``surprise`` as it was before the eighth round: at two moments of each being's day on the
+    bench's own day, the other room's moment from the being three along, five ticks later."""
     record = bench.replay()
     count = bench.count
     rows = (bench.ticks // 3, 2 * bench.ticks // 3)
-
-    def run():
-        values = []
-        for tick in rows:
-            nxt = tick + 1
-            if nxt >= bench.ticks:
-                continue
-            expected = [bench.lived[b][nxt] for b in range(count)]
-            other = [bench.lived[(b + 3) % count][min(nxt + 5, bench.ticks - 1)] for b in range(count)]
-            carried = dict(memory=record["memory"][nxt], episodic_store=record["store_in"][nxt],
-                           narrative_state=record["state_in"][nxt],
-                           previous_prediction=record["prediction_in"][nxt],
-                           previous=record["previous_in"][nxt])
-            felt = record["felt"][nxt]
-            surprised = bench.think(dict(bench.inputs(other), interoception=felt), **carried)
-            usual = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)
-            values.extend(ordered(surprised["arousal"].float().reshape(-1).tolist(),
-                                  usual["arousal"].float().reshape(-1).tolist()))
-            after = nxt + 1
-            if after < bench.ticks:
-                following = bench.inputs([bench.lived[b][after] for b in range(count)])
-                levels = []
-                for out in (surprised, usual):
-                    then = bench.think(dict(following, interoception=out["interoception_next"]),
-                                       memory=out["memory"], previous=out.get("sources"))
-                    level = then.get("noradrenaline")
-                    levels.append(None if level is None else level.float().reshape(-1).tolist())
-                if levels[0] is not None and levels[1] is not None:
-                    values.extend(ordered(levels[0], levels[1]))
-        return np.asarray(values)
-    return _score(bench.cached("surprise", run), 0.5, note="per being, two moments of its day")
+    values = []
+    for tick in rows:
+        nxt = tick + 1
+        if nxt >= bench.ticks:
+            continue
+        expected = [bench.lived[b][nxt] for b in range(count)]
+        other = [bench.lived[(b + 3) % count][min(nxt + 5, bench.ticks - 1)] for b in range(count)]
+        carried = dict(memory=record["memory"][nxt], episodic_store=record["store_in"][nxt],
+                       narrative_state=record["state_in"][nxt],
+                       previous_prediction=record["prediction_in"][nxt],
+                       previous=record["previous_in"][nxt])
+        felt = record["felt"][nxt]
+        surprised = bench.think(dict(bench.inputs(other), interoception=felt), **carried)
+        usual = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)
+        values.extend(ordered(surprised["arousal"].float().reshape(-1).tolist(),
+                              usual["arousal"].float().reshape(-1).tolist()))
+        after = nxt + 1
+        if after < bench.ticks:
+            following = bench.inputs([bench.lived[b][after] for b in range(count)])
+            levels = []
+            for out in (surprised, usual):
+                then = bench.think(dict(following, interoception=out["interoception_next"]),
+                                   memory=out["memory"], previous=out.get("sources"))
+                level = then.get("noradrenaline")
+                levels.append(None if level is None else level.float().reshape(-1).tolist())
+            if levels[0] is not None and levels[1] is not None:
+                values.extend(ordered(levels[0], levels[1]))
+    return np.asarray(values)
 
 
 #: The striatum's learning rate in ``probe_learning`` (plain gradient steps).
