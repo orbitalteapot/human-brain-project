@@ -489,7 +489,13 @@ class ActivityChooser:
         if frame is not None:
             flat = frame.reshape(-1)
             expected = self._expect.get(media.item)
-            parts.append(0.0 if expected is None else float((flat - expected).abs().mean()) * 4.0)
+            if expected is None:
+                parts.append(0.0)
+            else:
+                # Over the picture only: a letterboxed film's bars (black in this frame and in what
+                # it expected) are not part of it, and would dilute its novelty by their share.
+                picture = (flat > 0) | (expected > 0)
+                parts.append(float((flat - expected).abs()[picture].mean()) * 4.0 if picture.any() else 0.0)
             self._expect[media.item] = flat if expected is None else 0.7 * expected + 0.3 * flat
         words = _words(" ".join(list(heard) + ([media.text] if media.source in READ else [])))
         if words:

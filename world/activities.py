@@ -12,7 +12,8 @@ films play on it (``world/library.py``). Anyone awake who has the screen in view
 same field of view, line of sight and light as ``Seen``), within ``SCREEN_RANGE`` and in
 front of it, takes in ``Media(source="screen")``: the title, where it is in the film,
 the subtitle on screen now as ``text``, whether it is playing, and the film's frame at
-its eye size as bytes beside the observation (``frame``/``frame_size``). It looks away,
+its eye size as bytes beside the observation (``frame``/``frame_size``): the whole picture,
+letterboxed in that square (``library.EYES_FIT``), not its middle cut out. It looks away,
 it walks off: nothing. The film's dialogue is heard like speech from the screen (walls,
 doors and distance attenuate it) as ``Heard(speaker="film")`` when each line begins;
 its sound as ``Sound("film")``. ``shared_with`` names those watching with it: others
@@ -81,6 +82,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 from .api import TICK_SECONDS, Heard, Media, Sound
 from .geometry import wrap as _wrap
+from .library import EYES_FIT
 
 SCREEN_RANGE = 7.0          # metres from the screen a film can be watched from
 SHARE_RANGE = 3.0           # others watching within this of a watcher are watching with it
@@ -397,7 +399,7 @@ class Activities:
         found = self._frames.get(key)
         if found is None:
             try:
-                found = self.library.frame(item, moment, size).tobytes()
+                found = self.library.frame(item, moment, size, EYES_FIT).tobytes()   # the whole picture
             except Exception:
                 return None
             self._frames[key] = found

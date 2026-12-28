@@ -400,7 +400,7 @@ func _refresh_frames() -> void:
 		for a in world.agents.values():
 			if a.kind == "being" and a.present and not a.asleep and frame_size_of(a) > 0 \
 					and _near_screen(a, p):
-				wanted["%d|crop" % frame_size_of(a)] = true
+				wanted["%d|letterbox" % frame_size_of(a)] = true
 		if world.can_render:
 			wanted["%d|full" % SCREEN_TEXTURE] = true
 		for key in wanted:
@@ -495,9 +495,9 @@ func _show(slot: Dictionary, p: Dictionary) -> void:
 
 
 ## The film frame a watcher of ``size`` pixels is given with this tick's observation
-## (cropped square), or none.
+## (the whole picture, letterboxed in the square its eyes take), or none.
 func frame_for(p: Dictionary, size: int) -> PackedByteArray:
-	var slot = _frames.get(p["id"] + "|%d|crop" % size, null)
+	var slot = _frames.get(p["id"] + "|%d|letterbox" % size, null)
 	var e = _current(slot, p) if slot != null else null
 	if e == null or (e["bytes"] as PackedByteArray).size() != size * size * 3:
 		return PackedByteArray()

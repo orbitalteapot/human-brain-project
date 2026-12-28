@@ -5,7 +5,7 @@
 #
 #   GET /catalogue                      {"items": [{id, kind, title, duration, dialogue, file}]}
 #   GET /film/<id>/dialogue             {"lines": [[start, end, text], ...]}
-#   GET /film/<id>/frame?t=&size=&fit=  raw RGB8 (X-Width, X-Height); fit=crop: size x size
+#   GET /film/<id>/frame?t=&size=&fit=  raw RGB8 (X-Width, X-Height); fit=crop or letterbox: size x size
 #   GET /film/<id>/audio?t=&seconds=&rate=, /music/<id>/audio   PCM16 mono
 #   GET /book/<id>/pages                {"pages": [...]}
 #
@@ -165,8 +165,9 @@ func lines_between(id: String, after: float, upto: float) -> Array:
 	return (dialogue[id] as Array).slice(s.bsearch(after, false), s.bsearch(upto, false))
 
 
-## Asks for a film's frame at ``t`` seconds, ``size`` pixels wide (``fit`` "crop": a square
-## of ``size``), as raw RGB8; ``done`` as ``get_bytes`` calls it.
+## Asks for a film's frame at ``t`` seconds, ``size`` pixels wide (``fit`` "crop": the middle square
+## of ``size``; "letterbox": the whole picture in that square, what a watching being's eyes take;
+## "full": the whole picture ``size`` wide), as raw RGB8; ``done`` as ``get_bytes`` calls it.
 func frame(id: String, t: float, size: int, fit: String, done: Callable) -> void:
 	get_bytes("/film/%s/frame?t=%.3f&size=%d&fit=%s" % [id.uri_encode(), t, size, fit], done)
 

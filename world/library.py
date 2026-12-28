@@ -20,7 +20,10 @@ films, books and music, in any layout: each file is classified by its suffix.
 Frames are decoded with PyAV and framed exactly as ``brain/film/decode.decode_film``
 frames a film for the brain: the short side scaled to the eye's size and the centre
 cropped, never squashed (``fit="crop"``); ``fit="full"`` keeps the whole picture for a
-screen people look at. A film plays forward from wherever it is: the reader keeps its
+screen people look at; ``fit="letterbox"`` keeps the whole picture too, the long side at the
+eye's size, centred on a black square: what a being watching the screen is given (``EYES_FIT``),
+so the sides of a widescreen film (44% of a 16:9 picture's width, 58% of a 2.39:1) are not
+cut away from its eyes. A film plays forward from wherever it is: the reader keeps its
 place and seeks only when asked for a moment behind it or far ahead.
 
 Nothing leaves the home network. The library reads local files; its HTTP service
@@ -356,15 +359,36 @@ def page_seconds(text: str, words_per_minute: float = WORDS_PER_MINUTE, least: f
 
 
 # --------------------------------------------------------------------- films --
+#: How a film is framed for a watching being's eyes: the whole picture, letterboxed in the square
+#: its eyes take (``letterbox``), never cut down to the middle of a widescreen film.
+EYES_FIT = "letterbox"
+FITS = ("crop", "full", "letterbox")
+
+
 def frame_shape(width: int, height: int, size: int, fit: str) -> Tuple[int, int]:
-    """(scaled width, scaled height) before cropping — ``brain/data/media._scaled_size``
-    for ``crop`` (short side to ``size``), the whole picture ``size`` wide for ``full``."""
+    """(scaled width, scaled height) before cropping or padding — ``brain/data/media._scaled_size``
+    for ``crop`` (short side to ``size``), the whole picture ``size`` wide for ``full``, and its long
+    side at ``size`` for ``letterbox`` (each side even, as the decoder scales to)."""
     width, height = max(int(width or size), 1), max(int(height or size), 1)
     if fit == "full":
         return size, max(2, int(round(size * height / width / 2.0)) * 2)
+    if fit == "letterbox":
+        if width >= height:
+            return size, min(size, max(2, int(round(size * height / width / 2.0)) * 2))
+        return min(size, max(2, int(round(size * width / height / 2.0)) * 2)), size
     if width < height:
         return size, max(size, round(height * size / width))
     return max(size, round(width * size / height)), size
+
+
+def letterbox(image: np.ndarray, size: int) -> np.ndarray:
+    """``image`` (its long side ``size`` already) centred on a black ``size x size`` square: the whole
+    picture, bars above and below a wide one (beside a tall one)."""
+    height, width = image.shape[:2]
+    out = np.zeros((size, size, 3), dtype=np.uint8)
+    top, left = (size - height) // 2, (size - width) // 2
+    out[top:top + height, left:left + width] = image[:size, :size]
+    return out
 
 
 def centre_crop(image: np.ndarray, size: int) -> np.ndarray:
@@ -439,7 +463,7 @@ class FilmReader:
                 self._current = self._ahead
                 self._ahead = self._next()
             if self._current is None:
-                return np.zeros((self.size, self.size, 3) if self.fit == "crop" else
+                return np.zeros((self.size, self.size, 3) if self.fit in ("crop", "letterbox") else
                                 (self.shape[1], self.shape[0], 3), dtype=np.uint8)
             if self._image is not None and self._image[0] == self._current[0]:
                 return self._image[1]
@@ -447,6 +471,8 @@ class FilmReader:
             image = self._current[1].to_ndarray(format="rgb24", width=width, height=height)
             if self.fit == "crop":
                 image = centre_crop(image, self.size)
+            elif self.fit == "letterbox":
+                image = letterbox(image, self.size)
             image = np.ascontiguousarray(image)
             self._image = (self._current[0], image)
             return image
@@ -664,7 +690,7 @@ class Library:
             return reader
 
     def frame(self, item_id: str, moment: float, size: int = 224, fit: str = "crop") -> np.ndarray:
-        """The film's frame at ``moment``: ``[size, size, 3]`` (crop) or ``[h, size, 3]`` (full)."""
+        """The film's frame at ``moment``: ``[size, size, 3]`` (crop, letterbox) or ``[h, size, 3]`` (full)."""
         return self.reader(item_id, size, fit).frame_at(moment)
 
     def audio(self, item_id: str, start: float, seconds: float, rate: int = 16000, channels: int = 1) -> np.ndarray:
@@ -777,7 +803,7 @@ def router(library: Library):
     def frame(item_id: str, t: float = 0.0, size: int = 224, fit: str = "crop", format: str = "rgb"):
         item(item_id, "film")
         size = max(16, min(int(size), 1920))
-        image = library.frame(item_id, t, size, "full" if fit == "full" else "crop")
+        image = library.frame(item_id, t, size, fit if fit in FITS else "crop")
         headers = {"X-Width": str(image.shape[1]), "X-Height": str(image.shape[0]), "X-Time": str(t)}
         if format in ("jpg", "jpeg"):
             from PIL import Image

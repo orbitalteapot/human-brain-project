@@ -137,7 +137,7 @@ def test_watching_together_in_the_realistic_world(godot_house, library):
     assert world.control("pause")["state"]["playing"] is False
     world.control("seek", seconds=7.0)
     obs = _wait(world, "Ada", lambda o: _screen(o).text == LINES[2][2]
-                and _screen(o).frame == library.library.frame(film.id, 7.0, 224).tobytes())
+                and _screen(o).frame == library.library.frame(film.id, 7.0, 224, "letterbox").tobytes())
     assert not _screen(obs).playing and _screen(obs).position == pytest.approx(7.0)
     obs = world.act("Ada", Action(look=(-1.4, 0.0)))                                  # it looks away
     assert _screen(obs) is None
@@ -285,7 +285,7 @@ def test_a_slow_library_changes_nothing_the_being_perceives(slow_house):
     for k, o in enumerate(seen):
         screen = _screen(o)
         assert o.tick == put_on + k and screen.position == pytest.approx(0.2 * (k + 1))
-        assert screen.frame == service.frame_now(film.id, round(0.2 * (k + 1), 3), 224).tobytes(), k
+        assert screen.frame == service.frame_now(film.id, round(0.2 * (k + 1), 3), 224, "letterbox").tobytes(), k
     world.control("stop")
 
 

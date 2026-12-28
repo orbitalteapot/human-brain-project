@@ -309,7 +309,11 @@ python -m world.library serve --root /mnt/nas/library --port 8810   # for the re
 Ids are stable (`film-…`, `book-…`, `music-…`, from the file's path in the library).
 Frames are decoded with PyAV and framed exactly as `brain/film/decode.decode_film`
 frames a film (short side scaled, the centre cropped, never squashed; pixel-identical,
-tested), played forward from wherever the film is. The library's HTTP routes (the
+tested), played forward from wherever the film is. A being watching the television is given
+the whole picture instead (`library.EYES_FIT`, `letterbox`): the long side at its eye size,
+centred on a black square, so the sides of a widescreen film (44% of a 16:9 picture's width,
+58% of a 2.39:1) are not cut away from its eyes; its curiosity measures a frame's novelty over
+the picture, not the bars. The library's HTTP routes (the
 catalogue, frames, dialogue, sound, pages, the files with byte ranges for the page's
 player; under `/library` on the world server) **refuse every client whose address is
 not private, loopback or link-local**, and nothing in the world makes an outbound

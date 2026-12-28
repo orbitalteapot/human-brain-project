@@ -15,6 +15,8 @@ import threading
 import time
 
 import numpy as np
+
+from world.library import EYES_FIT
 import pytest
 import torch
 
@@ -80,6 +82,22 @@ def test_frames_are_framed_exactly_as_the_brain_frames_a_film(library):
     assert library.frame(film.id, 4.0, 160, "full").shape == (90, 160, 3)        # a screen's whole picture
 
 
+def test_a_watching_being_sees_the_whole_picture_letterboxed_not_its_middle(library):
+    """Its eyes take a square; a widescreen film is letterboxed into it (the whole width, black bars
+    above and below), not cut down to its middle, which lost 44% of a 16:9 picture's width."""
+    from world.library import EYES_FIT
+
+    film = library.of_kind("film")[0]
+    for moment in (0.3, 3.5, 6.5):                                               # the bar left, middle, right
+        eyes = library.frame(film.id, moment, 64, EYES_FIT)
+        whole = library.frame(film.id, moment, 64, "full")                        # 64 x 36: the whole picture
+        assert eyes.shape == (64, 64, 3) and EYES_FIT == "letterbox"
+        assert np.array_equal(eyes[14:50], whole)                                 # all of it, every column
+        assert not eyes[:14].any() and not eyes[50:].any()                        # the bars
+    middle = library.frame(film.id, 0.3, 64)                                     # the old way: the middle only
+    assert not np.array_equal(middle, library.frame(film.id, 0.3, 64, EYES_FIT))
+
+
 def test_subtitle_formats_and_pages():
     vtt = "WEBVTT\n\n00:01.000 --> 00:02.500 line:90%\n<v Wren>Hello there</v>\n\nNOTE x\n\n00:03.000 --> 00:04.000\nBye"
     assert parse_subtitles(vtt) == [(1.0, 2.5, "Hello there"), (3.0, 4.0, "Bye")]
@@ -133,7 +151,7 @@ def test_the_film_is_seen_only_while_looking_at_the_tv(library):
     assert world.log[-1][2:] == ("watch", "tv", "you put on The River Film (2021)")    # the choice is logged
     screen = _screen(obs)
     assert screen.item == _film(library) and screen.playing and screen.frame_size == 224
-    assert screen.frame == library.frame(screen.item, screen.position, 224).tobytes()
+    assert screen.frame == library.frame(screen.item, screen.position, 224, EYES_FIT).tobytes()
     tv = next(s for s in obs.seen if s.id == "tv")
     assert tv.kind == "television" and tv.state == {"lit": True, "playing": True}
     obs = world.act("Ada", Action(look=(-1.4, 0.0)))                   # looks away
@@ -172,7 +190,7 @@ def test_its_dialogue_is_heard_and_pause_and_seek_work(library):
     for _ in range(3):
         obs = world.act("Ada", Action())
     assert _screen(obs).text == LINES[2][2]
-    assert _screen(obs).frame == library.frame(_film(library), _screen(obs).position, 224).tobytes()
+    assert _screen(obs).frame == library.frame(_film(library), _screen(obs).position, 224, EYES_FIT).tobytes()
     world.activities.control("seek", "tv", seconds=0.0)
     assert world.activities.control("stop", "tv")["ok"]
     assert _screen(world.act("Ada", Action())).item == ""
@@ -452,7 +470,7 @@ def test_over_the_socket_frames_follow_and_the_owner_has_the_remote(library):
             assert replies["control"]["ok"] and replies["control"]["state"]["playing"]
         obs = remote.act("Ada", Action())
         screen = _screen(obs)
-        assert screen.frame_size == 64 and screen.frame == library.frame(screen.item, screen.position, 64).tobytes()
+        assert screen.frame_size == 64 and screen.frame == library.frame(screen.item, screen.position, 64, EYES_FIT).tobytes()
         old = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING)          # a client from before API 2 ...
         with connect(f"ws://127.0.0.1:{port}/ws") as plain:
             plain.send(json.dumps({"type": "join", "name": "Kit", "kind": "being", "token": BEING}))
