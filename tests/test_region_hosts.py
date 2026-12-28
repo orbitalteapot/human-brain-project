@@ -238,7 +238,7 @@ def test_vision_on_another_process_computes_the_in_process_step(cluster):
     assert ours["split_vision_bytes_in"] == size * (
         WINDOWS * rows * (tokens + slots + cfg.identity_dim)   # + instability, identity
         + WINDOWS * 4                                          # four objectives' values
-        + (WINDOWS - 1) * rows * slots * dim)                  # target slots
+        + WINDOWS * rows * slots * dim)                        # target slots, every window's
     # Waits are measured on both sides.
     assert ours["split_vision_core_wait"] >= 0 and ours["split_vision_host_busy"] > 0
     regions.close()

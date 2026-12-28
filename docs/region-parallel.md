@@ -456,7 +456,9 @@ name is refused, not trained on — and the chunk). What crosses, per window and
 Counted byte for byte by the tests at a tiny width, then measured with real decoded
 frames at the real frame geometry (8×112 px, 12 slots, 2 s of audio; width 256, fp32,
 batch 2 × 3 windows): vision 159,744 B out / 206,160 B in per step, hearing 264,192 B
-out / 426,092 B in — exactly the accounting. The same frames as float32 would have been
+out / 426,092 B in — exactly the accounting. Since round six the world model takes in the first
+window's target as well (its trace of the place, [training.md](training.md#round-six-the-world-model)),
+so by the same accounting a step now brings in 230,736 B (vision) and 510,060 B (hearing). The same frames as float32 would have been
 7.2 MB (video) and 0.8 MB (audio) per step. At the `spark` preset (bf16, 160 windows):
 
 | | per window, out / in | per step, out / in | on 1 GbE |

@@ -171,7 +171,10 @@ class RegionRunner:
                 self.partition[-1][1] != inputs.shape[0]:
             raise RegionError("micro-batches do not cover the batch")
         self.length = int(length)
-        self.pending_targets = list(range(1, self.length))
+        # Every window's target, the first's too: the world model's trace of the place takes in
+        # each window as the EMA copy perceives it, the first included (docs/training.md, round
+        # six: the world model), where before only windows 1.. were predicted and needed one.
+        self.pending_targets = list(range(self.length))
 
     def forward(self, window: int, micro: int, context: Optional[torch.Tensor]
                 ) -> Tuple[Dict[str, Optional[torch.Tensor]], Optional[Dict[str, torch.Tensor]]]:
