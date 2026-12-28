@@ -793,6 +793,122 @@ learns from does, and which part of it is not yet taken apart
 carried out nowhere, nothing could teach them, and every configuration's day of training would
 leave them dead).
 
+### Round six: the felt body
+
+Round six, continued, left two things: the felt state and the words reached the workspace's readout
+less after the values for the choice of mind than before them (`feel` 0.44 and 0.53 against the
+merged code's 0.94 and 0.66, `read` 0.38 and 0.29 against 0.54 and 0.71), and the report said how it
+was in the states it had lived and not on the probe's, where every channel is drawn over its whole
+range (hungry 0.72, tired 0.46, unsure 0.47 on 96 states; `selfreport` 0.61, no lesion counting).
+One change to the life it lives went most of the way on both.
+
+**The bench.** The merged code (8b1e79b) trained again from scratch, 900 rounds, seeds 0 and 1
+(1,216 s and 1,220 s of training): `feel` 0.56 and 0.22, `read` 0.54 and 0.17,
+`selfreport` 0.81 and 0.74; on 96 states of the probe's kind hungry 0.79 and 0.75, tired 0.81 and
+0.78, unsure 0.61 and 0.69, glad 1.00 and 0.89. Its choice of mind met all four situations on both
+(each right action 0.94 to 1.00 in its own situation, at most 0.06 in the others). On seed 1
+silencing the scene cortex lifts `feel` to 1.00 and `read` to 1.00, on seed 0 `read` to 1.00: the
+scene's tokens swamp the readout, as in every matrix since round five
+([lesions.md](lesions.md#results-after-round-six-the-felt-body-the-eighth-round)).
+
+**A probe moves between snapshots.** On a 300-round pilot a probe moved by up to half its range
+between snapshots 25 rounds apart (`read` 0.17, 0.58 and 0.17 at rounds 225, 250 and 275 of one run;
+`feel` 0.28 to 0.81 within 75 rounds of another). Each pilot here is scored by its mean over seven
+snapshots (rounds 150 to 300, every 25), on the 900-round schedule, so the 300-round brain is the one
+a 900-round run passes through (training is deterministic for a code and a seed: the bench's
+300-round snapshot, trained twice, was the same brain).
+
+**What cost `feel` and `read`.** One change at a time on the merged code, seeds 0 and 1 (each cell
+the mean over the seven snapshots; – not run):
+
+| On the merged code (8b1e79b) | `feel` s0 | `feel` s1 | `read` s0 | `read` s1 |
+|---|---|---|---|---|
+| as it is | 0.64 | 0.51 | 0.24 | 0.42 |
+| the values taken out (00d6d6d, with a question paid when it is met) | 0.84 | 0.77 | 0.56 | 0.52 |
+| the lived step's policy gradient and entropy bonus sent again into what the striatum chooses from, not into its head (candidate 2) | 0.93 | 0.38 | 0.76 | 0.47 |
+| the same, the word route held | 0.51 | – | 0.64 | – |
+| its mind brings no words: no page, no episode, no question aloud (candidate 1) | 0.76 | 0.33 | 0.45 | 0.36 |
+| a film teaches the word route again | 0.74 | 0.75 | 0.35 | 0.38 |
+| the striatum hears the language cortex's tokens, not the lexicon's rows | 0.52 | 0.53 | 0.35 | 0.28 |
+| the values' error does not reach the memory through the word attention's query | 0.49 | 0.61 | 0.33 | 0.33 |
+| how sure it usually is learnt where it lives (below) | 0.51 | 0.42 | 0.34 | 0.34 |
+| that, and a new day every 75 ticks (below) | **0.99** | **0.95** | **0.80** | **0.92** |
+| that, with the values taken out | 0.59 | 0.80 | 0.32 | 0.57 |
+
+Taken out together, the values' changes gave both back on both seeds. Put back one at a time, none
+gave both back on both:
+
+- *Candidate 1, more words after its situations, is not what happened.* The being lives with fewer
+  words its mind brings, not more. On round six, continued's own logs the merged code before it read,
+  replayed or asked at 71-83% of its lived moments (it read at 59% of them over its first 300 rounds
+  on seed 1), the values' code at 47-64% (their 900-round runs, by stretches of 300 rounds).
+  Taking those words away entirely lifted seed 0 a little (`feel` 0.76, `read` 0.45) and seed 1 not
+  at all (0.33 and 0.36).
+- *Candidate 2, the policy's gradient no longer reaching the memory,* lifted seed 0 most of all
+  (`feel` 0.93, `read` 0.76; the choice still met all four situations by round 200) and seed 1 not
+  at all (`feel` 0.38); with the word route held it lifted neither. The objective audit (6 rounds,
+  nothing learnt) puts the policy's whole gradient on the prefrontal cortex at most at 0.09 of norm,
+  against 0.5 to 3.5 for imitation's and the world model's, with the values and without them: too
+  little to carry the readout by itself.
+- *Films no longer teaching the word route* is the one part that, put back, lifted `feel` on both
+  seeds (0.74 and 0.75, most of the values' 0.84 and 0.77), but not `read` (0.35 and 0.38), and it
+  cost the choice of mind what round six, continued, found it costs: a memory's replaying leaked
+  into the other situations (up to 0.93 on seed 0 and 0.63 on seed 1 at round 150, 0.23 and 0.35 at
+  round 300) and a question was met at 0.02 to 0.77 on seed 0 and 0.03 to 0.99 on seed 1. Not a fix.
+- *The striatum reading the lexicon* moved neither (`feel` 0.52 and 0.53, `read` 0.35 and 0.28),
+  nor did the values' error reaching the memory through the attention's query (0.49 and 0.61,
+  0.33 and 0.33).
+
+What every low score shares is what the readout keeps of the felt state across two surroundings. A
+ridge read of each channel from the workspace in one surroundings, tested in the other (64 states):
+energy and rest reach it at most a tenth of their variance in every brain, trained any way; what
+carries `feel` is valence, arousal, confidence and sleep pressure, where they survive the change of
+scene (the merged code's seed 1 at 300 rounds: valence 0.09 and arousal −0.60, with the values taken
+out 0.68 and 0.51; with the new days 0.85 and 0.37).
+
+**What gave both back, on both seeds and further than taking the values out, is a life whose body
+varies** (the felt body, below): `feel` 0.99 and 0.95, `read` 0.80 and 0.92 on the pilots, and at
+900 rounds `feel` 1.00 and 0.91, `read` 1.00 and 0.46 (on seed 1 still below the merged code's 0.71
+before the values, and silencing the scene cortex still lifts it to 1.00), the choice of mind
+meeting all four situations on both. And with the days, taking the values out costs both instead: `feel` 0.59 and
+0.80, `read` 0.32 and 0.57. What the values cost was not a property of the values: in the rooms as
+they were, taking them out gave the senses back; in rooms whose days move the body, taking them out
+took them away. The readout's balance between the scene and the rest is fragile, and how a life
+trains it decides it more than any one part of the values does; which of the values' parts tipped it
+in the old rooms is not separable on two seeds at 300 rounds. The change kept is the life's, not the
+values': they stay as round six, continued, left them.
+
+**Saying how it is on states it has not lived.** Found:
+
+| Found | Done |
+|---|---|
+| **How sure it usually is was learnt from films as well.** Being unsure is its felt confidence below how sure it usually is where it says how it is in its life (a running median). Every step that said how it was moved the median, a film's included, and a film's felt confidence was 1.00 where in the rooms it was 0.30 to 0.45 (the bench's two 900-round brains, 30 rounds each). Half of what the median took in was a film's, so it wandered between the two: 0.62 and 0.46 at the end of the two lives. Unsure was true in 93% of seed 1's lived reports over its life (84-100% in a stretch), and the probe asked about a usual that was neither its life's nor a film's | **only a lived step tells it how sure it usually is** (`LifespanTrainer._self_report`); a film's report is told against that usual and leaves it as it was. `test_how_sure_it_usually_is_is_learnt_where_it_lives_and_not_in_a_film` |
+| **Its body lived in a corner.** Each being joined fed and rested, the caregiver fed it at 0.6 of its energy (`caregiver.py`), and the two kitchens never tired it (no bed, and their fatigue rate the default). Over the bench's lives hunger was true in 20-37% of the lived reports, tiredness in 19-31%, in the first 150 rounds 17-18% and 4%; its energy's lowest twentieth was below 0.18 to 0.30, its rest's below 0.34 to 0.57. The probe draws every channel over its whole range | **each day of its life begins hungry or fed, rested or tired** (`FakeWorld`'s `day_ticks`: its energy and rest drawn anew over their whole range each day and on joining, on a generator of its own, so the room and Ada do what they did); the study's rooms have a day every 75 ticks (`lesion_study.DAY_TICKS`, 36 days of a 900-round life). Hunger is then true in 39% of the lived reports, tiredness in 57%, unsure in 55%, glad in 40% (seed 0), from the first rounds (37%, 55%, 61%, 45% in the first 150). `test_each_day_of_its_life_begins_hungry_or_fed_rested_or_tired` |
+| **What confused the report off its life.** On the bench's 900-round brain (seed 0), each attribute read alone, every other channel at its lived mean, is said truly at 1.00 on the probe's states; drawn over its range beside it, valence costs hunger 0.20, tiredness 0.14 and being unsure 0.15, rest costs hunger 0.11, energy costs tiredness 0.06 and being unsure 0.14. On seed 1, hunger read alone at the others' lived means was said the wrong way round (0.25). What it learnt was right where its life had been and nothing beyond | the days above: each channel lived over its range, beside the others drawn as they come |
+
+How it went: in the pilots the report on the probe's states was no better at 300 rounds with the days
+than without (hungry 0.51 and 0.51, tired 0.48 and 0.38; without them 0.54 and 0.62, 0.69 and 0.47):
+it learns from more kinds of state, and comes later. At 900 rounds it came on seed 0: hungry 0.89,
+tired 0.80, unsure 0.80, glad 0.99 (96 states of the probe's kind; the bench 0.79, 0.81, 0.61, 1.00),
+`selfreport` 0.90 [0.81, 0.97], and silencing the default mode or the insula takes it to chance
+(q 0.010). On seed 1 hungry 0.77, unsure 0.82 and glad 0.99 came (the bench 0.75, 0.69, 0.89),
+`selfreport` 0.82 [0.70, 0.91], the same two lesions counting (q 0.011; on the bench q 0.051), and
+tiredness did not: 0.43 (the bench 0.78). On its own lived moments seed 1 says how tired it is at
+0.69 to 0.83 (seed 0 0.91 to 0.95; 30 rounds, nothing learnt); on the probe's states its read of the
+felt state on its own token says it the wrong way round (0.40 with the write into speech held at its
+mean, 0.59 with the read held), and with every other channel at its lived mean, rest drawn alone is
+said wholly the wrong way (0.00; seed 0 1.00). What seed 1 learnt of tiredness is weak where it lives
+and turned over in the probe's quiet moment; why is not known
+([lesions.md](lesions.md#results-after-round-six-the-felt-body-the-eighth-round)).
+
+**Tried and not kept.** Sending the lived step's policy gradient and entropy bonus back into the
+striatum's input with the head held (candidate 2, above): the largest lift on seed 0, none on seed 1,
+none on seed 0 with the word route held. How sure it usually is learnt where it lives, alone, moved
+nothing at 300 rounds (unsure 0.63 and 0.71, the bench 0.59 and 0.70); it is kept as the fix of a
+fault, with the days.
+
+**Parameters.** None added: the days are the life's, not the brain's.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
