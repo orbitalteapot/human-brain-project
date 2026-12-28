@@ -78,3 +78,24 @@ def test_an_old_bf16_checkpoint_loads_into_float32():
     target.load_state_dict(old)
     for name in RUNNING_SCALES:
         assert getattr(target, name).dtype == torch.float32
+
+
+def test_the_cerebellum_s_place_stays_float32_in_a_bf16_brain():
+    """The usual moment a new place's trace begins from is a running mean (docs/training.md, round
+    six: the world model). In a bf16 brain (a brain on RAM and the CPU) its update failed outright
+    (a float32 mean taken into a bf16 buffer), and its count would have stopped at 256, where
+    256 + 1 rounds back to 256 in bf16."""
+    from brain.regions.cerebellum import Cerebellum
+
+    cfg = dataclasses.replace(Config(), model_dim=64, transformer_heads=4, memory_dim=96,
+                              transformer_layers=1, text_tokens=32, param_dtype="bf16")
+    cerebellum = Brain(cfg).to(dtype=cfg.torch_dtype).cerebellum
+    for name in Cerebellum.SCALES:
+        assert getattr(cerebellum, name).dtype == torch.float32, name
+    generator = torch.Generator().manual_seed(0)
+    for _ in range(300):
+        cerebellum.observe(torch.randn(4, cfg.model_dim, generator=generator).to(torch.bfloat16))
+    assert float(cerebellum.usual_seen) == 300
+    again = Cerebellum(cfg).to(torch.bfloat16)
+    again.load_state_dict(cerebellum.state_dict())
+    assert again.usual.dtype == torch.float32 and torch.equal(again.usual, cerebellum.usual)

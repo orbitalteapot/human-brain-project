@@ -613,17 +613,26 @@ def compare(before: Snapshot, after: Snapshot) -> Drift:
     old_n, new_n = before.moments.get("narrative"), after.moments.get("narrative")
     if old_n is not None and new_n is not None and len(old_n) == len(new_n):
         a, b = np.asarray(old_n, np.float64), np.asarray(new_n, np.float64)
-        cosine = float(a @ b / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12))
-        drift.changes["story"] = max(0.0, 1.0 - cosine)
+        drift.changes["story"] = _turned(a, b)
     elif old_n is not None and new_n is not None:
         # A widened narrative: compared on the width it had (the new channels start at zero).
         width = min(len(old_n), len(new_n))
         a, b = np.asarray(old_n[:width], np.float64), np.asarray(new_n[:width], np.float64)
-        cosine = float(a @ b / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12))
-        drift.changes["story"] = max(0.0, 1.0 - cosine)
+        drift.changes["story"] = _turned(a, b)
     else:
         drift.changes["story"] = None
     return drift
+
+
+def _turned(a: np.ndarray, b: np.ndarray) -> float:
+    """One minus the cosine between ``a`` and ``b``, as half the squared distance between them
+    made unit length: the same number, without the rounding that left one minus the cosine of a
+    narrative with itself at 2.2e-16, so a being read twice is read as unchanged. Either of them
+    zero: one minus a cosine of nought, as before."""
+    norm_a, norm_b = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if norm_a < 1e-12 or norm_b < 1e-12:
+        return max(0.0, 1.0 - float(a @ b) / max(norm_a * norm_b, 1e-12))
+    return float(0.5 * np.sum((a / norm_a - b / norm_b) ** 2))
 
 
 # ------------------------------------------------------------------ judging

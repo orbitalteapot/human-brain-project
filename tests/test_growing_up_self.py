@@ -90,6 +90,20 @@ def test_the_battery_reads_the_being_without_changing_it(life):
     assert all(np.array_equal(people[pid][cue], memory.banks[pid][cue]) for pid in people for cue in people[pid])
 
 
+def test_a_narrative_compared_with_itself_has_not_turned():
+    """The story's change is one minus the cosine between the narrative before and after. Taken as
+    ``a @ b / (|a| |b|)`` it rounds: for 111 of 200 random narratives compared with themselves it
+    read 1e-16 or so, not 0, and the battery said a being read twice had changed. As half the
+    squared distance of the unit vectors it is the same number and 0 for a narrative unchanged."""
+    generator = np.random.default_rng(0)
+    narratives = [generator.normal(size=64) for _ in range(200)]
+    assert any(1.0 - float(v @ v / np.linalg.norm(v) ** 2) != 0.0 for v in narratives)
+    assert all(battery._turned(v, v) == 0.0 for v in narratives)
+    a, b = narratives[:2]
+    assert abs(battery._turned(a, b) - (1.0 - float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b))))) < 1e-12
+    assert battery._turned(np.zeros(4), np.ones(4)) == 1.0
+
+
 def test_the_same_being_read_twice_has_not_changed_and_a_snapshot_reads_back(life):
     _, _, _, being, _ = life
     before = battery.take(being())

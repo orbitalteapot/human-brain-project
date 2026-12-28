@@ -27,6 +27,7 @@ from typing import Optional, Tuple
 
 from .. import modalities
 from ..config import Config, born_width
+from .neuromodulators import Float32Scales
 
 #: The least rate at which the trace of the place follows the moment, per moment: a running mean of
 #: the moments perceived here until it has seen ``1 / PLACE_RATE`` of them, an exponential trace after
@@ -39,10 +40,15 @@ PLACE_PRIOR = 1.0
 USUAL_RATE = 0.01
 
 
-class Cerebellum(nn.Module):
+class Cerebellum(Float32Scales, nn.Module):
     """Forward models: the next workspace state from the memory state, and the object slots'
     dynamics a few windows ahead. Its prediction error is what curiosity and event segmentation
     are built on."""
+
+    #: The place's buffers stay float32 in a bf16 brain (``Float32Scales``): the usual moment is a
+    #: running mean at rate down to ``USUAL_RATE``, whose steps bf16 rounds away, and its count
+    #: stops at 256 in bf16 (256 + 1 rounds back to 256), so the rate would stall at 1/256.
+    SCALES = ("place_gain", "usual", "usual_seen")
 
     def __init__(self, cfg: Config):
         super().__init__()
