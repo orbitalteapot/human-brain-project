@@ -599,7 +599,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     if core.kind == "gpu" and core.memory >= HOST_MIN_GB * GB and _offload_card(core) is not None:
         # Its card trains the brain, and its RAM could hold it too, its heaviest layers computed on
         # that card: both are placed, and ``sizes`` counts both and says which it recommends.
-        out.alternatives["offload"] = _place_host(core, counted, Placement(core=core.name)).as_dict()
+        out.alternatives["offload"] = _place_host(core, counted, Placement(core=core.name), beside_ram=True).as_dict()
     out.roles[core.name] = ["life"]
     shards = [m for m in counted if m is not core and m.kind == "spark"]
     shards += [m for m in counted if m is not core and m.kind == "gpu" and "core" in m.roles and not m.can("core")]
@@ -842,14 +842,16 @@ def _card_need(role: str, card: Card) -> Tuple[float, str]:
     return sum(gb for _, gb, _ in parts), ""
 
 
-def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Placement:
+def _place_host(core: Machine, counted: Sequence[Machine], out: Placement, beside_ram: bool = False) -> Placement:
     """Where each part runs when ``core`` holds the brain in its RAM (``brain/compute.py``):
     on the offload path its strongest able card computes the brain's heaviest layers; every
     other card, the core's first, takes the other parts in ``HOST_ORDER``, each where it fits
     beside what that card holds already; a part no card takes runs on the core's CPU (the
     world in software, the senses, the recogniser and the household's models in fp32, slowly),
     and the teacher on a trip only. The owner's ranking: a card before the CPU, the brain's
-    card before every other part's."""
+    card before every other part's. ``beside_ram``: the other way of a PC whose card could train
+    the brain (``place``'s alternative), where the advisor stays only if the RAM holds it beside
+    the brain held there (``ADVISOR_BESIDE_BRAIN_GB``): its 22 GB are the brain's otherwise."""
     brain = _offload_card(core)
     out.path = "offload" if brain is not None else "cpu"
     out.roles[core.name] = ["life"]
@@ -896,7 +898,12 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         out.cpu_roles.setdefault(core.name, []).append(role)
         out.roles[core.name].append(role)
         out.on_core.append(role)
-    advisor_place(core, out, taken)
+    if beside_ram and core.memory / GB < ADVISOR_BESIDE_BRAIN_GB:
+        out.unplaced["advisor"] = (f"held in RAM the brain needs what the advisor would take ({plans.advisor_gb():.0f} "
+                                   f"GB) of {core.name}'s {core.memory / GIB:.0f} GB; it runs beside a brain held "
+                                   f"there from {ADVISOR_BESIDE_BRAIN_GB:.0f} GB, or beside one resident on the card")
+    else:
+        advisor_place(core, out, taken)
     out.roles[core.name].append("gateway")
     if brain is not None:
         out.brain_night = [out.brain_card] + [f"{core.name}:{i}" for i, parts in
@@ -950,6 +957,11 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
 #: What a machine whose card trains the brain keeps in its RAM beside the advisor (the life's
 #: stores and process, the other containers, the system), GB: an estimate.
 ADVISOR_SPARE_GB = 16.0
+#: The RAM a PC whose card could train the brain needs to keep the advisor beside the brain held
+#: in its RAM (the offload way, ``_place_host``'s ``beside_ram``), GB: a language brain's day there
+#: (``small-donor``'s ~45 GB with its fork), the parts beside it (~25) and the advisor (~22). An
+#: estimate; a PC without such a card keeps it as before.
+ADVISOR_BESIDE_BRAIN_GB = 96.0
 
 
 def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None) -> None:

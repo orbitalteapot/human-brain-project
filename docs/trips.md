@@ -135,6 +135,49 @@ changes and the copy there is kept. If you stop `./hbp trip out` while it waits 
 life counts as away: `./hbp trip status --remote` says how it is going there, and `./hbp trip
 home` brings back whatever is there (checked, as always, before it replaces anything).
 
+## Its cards, its teacher and its senses there
+
+**Rent one machine with several GPUs, not several machines with one.** A trip goes to one machine
+(`--host`): its cards share that machine's own fast link, while two rented machines have nothing
+faster than the internet between them, and nothing here trains one brain across them. `./hbp fit
+--with cloud:h100-80gb*2` counts one machine with two H100s (`*3`, ... the same); `./hbp fit` with
+two separate `cloud:` machines takes the largest and says the other waits.
+
+What each card does there ([brain/trip.py](../brain/trip.py) `trip_cards`, said in the stretch's
+log as it starts):
+
+| cards in the machine | card 0 | card 1 | card 2 | what the extra cards give |
+|---|---|---|---|---|
+| one | the brain, its teacher (at most 30% of the card) and the senses' encoders | | | |
+| two | the brain alone, the whole card | its teacher (sized by that card: the largest of its family that fits, in 4-bit) and the senses' encoders | | **room**: the brain's card has no teacher or encoders beside it (`./hbp fit` counts ~30 GB more of an H100 for it), so a larger brain trains, and grows further; the teacher's and the encoders' work is off its card |
+| three or more | the brain alone | its teacher | the senses' encoders | little more: the senses off the teacher's card; a fourth holds nothing |
+
+What `./hbp fit` counts there (a new brain; 8-bit optimizer): on **one H100** the largest that trains
+whole is `spark-donor` (5.07B, 5.4 GB of its night's 40.1 to spare; `spark-max` lives there, its
+nights training part of it), and `./hbp grow` reaches 5.56B; on **one machine with two**, `spark-max`
+(8.17B, 7.9 GB to spare) and 8.93B grown; with **three**, the same. A moment takes ~0.04-0.05 s on
+each, and a night trains ~56,000 (`spark-max`) to ~84,000 (`spark-donor`) windows: the same on one
+card or three.
+
+The brain itself trains on **one card**: a trip neither replicates it across cards (data-parallel:
+its infancy's beings and windows are rows of one step) nor pipelines its layers over them
+(`brain/regionparallel/pipeline.py` does that between machines over a direct cable, not between one
+machine's cards). So more cards buy room and take the teacher's and the senses' work off the
+brain's card; they do not make one step faster.
+
+How: every process the trip starts reads it from its environment, never from the life's config
+(so nothing of it comes home): `HBP_TEACHER_HERE` and `HBP_TEACHER_HERE_GB` (which teacher, at most
+how much), `HBP_OPEN_CORE_DEVICE` (its card, `cuda:1`: [brain/core/backend.py](../brain/core/backend.py)),
+and `HBP_STANDBY_SENSES` (the senses' card). The night's memory budget counts only what its teacher
+holds on the brain's own card ([brain/growth/budget.py](../brain/growth/budget.py)).
+
+**Its senses go with it.** Its feature hosts (a laptop, a 1080) stay home and cannot be reached
+from there, so on a trip the life encodes its senses itself, its **standby**
+([brain/regionparallel/launch.py](../brain/regionparallel/launch.py)): DINOv2 and Whisper's encoder,
+at the same 448 px and the same fingerprints as at home (one function: what it perceives does not
+change with where it is), on the card the table gives them, else its CPU. Without that its infancy
+and its relived days would wait for a host that never comes.
+
 ## The training stretch
 
 What the life does there is what its nights do (`night.py`: the day's diary, consolidate,
