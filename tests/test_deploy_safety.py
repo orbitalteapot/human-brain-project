@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -601,3 +602,126 @@ def test_setup_turns_lingering_on_so_the_units_start_at_boot_without_a_login(mon
     hbp_text = (REPO / "hbp").read_text()
     setup = hbp_text[hbp_text.index("def cmd_setup"):hbp_text.index("def first_placement")]
     assert "ensure_linger()" in setup
+
+
+# ------------------------------------------------------------------ M1: a world on a machine of its own, backed up
+kept_module = _load("test_data_kept_for_safety", REPO / "tests" / "test_data_kept.py")
+
+
+@pytest.fixture()
+def ssh_standins(tmp_path, monkeypatch):
+    """ssh and rsync stand-ins first on PATH (tests/test_data_kept.py's): the backup machine is a folder here."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name, text in (("ssh", kept_module.SSH), ("rsync", kept_module.RSYNC)):
+        (folder / name).write_text(text.replace("{python}", sys.executable))
+        (folder / name).chmod(0o755)
+    (tmp_path / "standins.jsonl").write_text("")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "standins.jsonl"))
+    for name in ("FAKE_CORRUPT", "FAKE_GROW", "FAKE_CHMOD"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _world_pc(tmp_path, monkeypatch, to="me@192.168.1.20:/backups/hbp/machine-worldpc"):
+    """A world PC of its own, its settings holding the backup setting its agent took from the main machine."""
+    _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--no-build", "--cpu", "--owner-uid", "1000:1000")
+    cfg = hbp.load(tmp_path / "hbp")
+    cfg["backup"].update(to=to, at="05:20", keep=30, port=22)
+    hbp.save(cfg, tmp_path / "hbp")
+    return hbp.load(tmp_path / "hbp")
+
+
+def test_a_machine_that_keeps_the_world_backs_it_up_itself_every_night(tmp_path, monkeypatch, capsys):
+    cfg = _world_pc(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    assert hbp.machine_backup(cfg) == "me@192.168.1.20:/backups/hbp/machine-worldpc"
+    assert "backup-machine" in hbp.role_profiles(cfg) and "backup" not in hbp.role_profiles(cfg)
+    files = [p.name for p in hbp.compose_files(cfg)]
+    assert "compose.backup-machine.yaml" in files and "compose.backup-world.yaml" not in files
+    overlay = (REPO / "deploy" / "compose.backup-machine.yaml").read_text()
+    for line in ("world-home:/srv/hbp/backup-sources/world-home:ro", "people-home:/srv/hbp/backup-sources/people-home:ro",
+                 "--home-only", 'HBP_BACKUP_VIA: ""'):
+        assert line in overlay
+    assert "life-home" not in overlay and "record" not in overlay, "only its own: the world's volumes"
+    code, ran = _run(tmp_path, monkeypatch, "up")
+    out = capsys.readouterr().out
+    assert code == 0 and "This machine's world is backed up every night at 05:20" in out and "authorized_keys" in out
+    up = next(" ".join(c) for c in ran if " up -d " in " ".join(c) + " ")
+    assert "--profile backup-machine" in up
+    lines, warn = hbp.data_lines(cfg, home, hbp.Docker(dry=True))
+    assert warn and lines[0].startswith("nightly backup of its world: last good backup: none yet")
+    if shutil.which("docker") and not subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+        hbp.render(cfg, home)
+        env = {k: v for k, v in os.environ.items() if k != "DOCKER_HOST"}
+        done = subprocess.run(hbp.compose(cfg, home, hbp.role_profiles(cfg)) + ["config", "--quiet"],
+                              capture_output=True, text=True, env=env, timeout=60)
+        assert done.returncode == 0, done.stderr
+    # The main machine and a machine without the world back up nothing of their own here.
+    assert not hbp.machine_backup(dict(cfg, roles=["all"])) and not hbp.machine_backup(dict(cfg, roles=["gpu"]))
+
+
+def test_the_world_machines_backup_goes_to_the_house_only_checked_like_the_main_ones(tmp_path, ssh_standins):
+    from brain import backup
+
+    sources = tmp_path / "sources"
+    (sources / "world-home" / "house").mkdir(parents=True)
+    (sources / "world-home" / "house" / "state.json").write_text('{"lamps": "on"}')
+    (sources / "people-home").mkdir()
+    (sources / "people-home" / "memories.jsonl").write_text('{"Marit": "coffee"}\n')
+    (sources / "settings").mkdir()
+    (sources / "settings" / "hbp.json").write_text("{}")
+    target = backup.Target("", "nas.lan", str(tmp_path / "nas" / "hbp" / "machine-worldpc"))
+    outcome = backup.Job(sources, target, tmp_path / "state", log=lambda line: None).run()
+    assert outcome["ok"], outcome.get("problem")
+    night = tmp_path / "nas" / "hbp" / "machine-worldpc" / outcome["name"]
+    assert (night / "people-home" / "memories.jsonl").read_text() == '{"Marit": "coffee"}\n'
+    assert outcome["checks"]["record"] == "none here"
+    # Never over the internet: a backup machine whose name is off the home network is refused, said as a failed night.
+    state = tmp_path / "state2"
+    code = backup.main(["nightly", "--sources", str(sources), "--state", str(state), "--to",
+                        "me@93.184.216.34:/backups", "--home-only"])
+    said = backup.read_status(state)
+    assert code == 1 and not said["last_try"]["ok"] and "off the home network" in said["last_try"]["problem"]
+    assert backup.off_home("192.168.1.20") == "" and backup.off_home("fd00::1") == ""
+
+
+def test_the_main_machine_gives_each_machine_its_worlds_backup_and_shows_how_it_went(tmp_path):
+    from brain.console import agent as AG
+
+    main, worldpc = tmp_path / "main", tmp_path / "worldpc"
+    main.mkdir()
+    (main / "hbp.json").write_text(json.dumps({"roles": ["spark"], "backup": {"to": "me@nas.lan:/volume1/hbp/",
+                                                                             "at": "05:20", "keep": 30}}))
+    assert AG.backup_for(main, "worldpc") == {"to": "me@nas.lan:/volume1/hbp/machine-worldpc", "port": 22,
+                                              "at": "05:20", "keep": 30}
+    worldpc.mkdir()
+    (worldpc / "hbp.json").write_text(json.dumps({"roles": ["world"], "backup": {"to": "", "folder": "/mnt/x"}}))
+    here = AG.Here(worldpc, REPO / "hbp")
+    assert here.keep_backup(AG.backup_for(main, "worldpc")) is True
+    kept = json.loads((worldpc / "hbp.json").read_text())["backup"]
+    assert kept["to"] == "me@nas.lan:/volume1/hbp/machine-worldpc" and kept["folder"] == "/mnt/x"
+    assert stat.S_IMODE((worldpc / "hbp.json").stat().st_mode) == 0o600
+    assert here.keep_backup(AG.backup_for(main, "worldpc")) is False, "unchanged: nothing to apply"
+    assert here.keep_backup({"to": "me@nas.lan:/x", "port": 22, "at": "25:99", "keep": 30}) is False, "checked"
+    assert here.keep_backup({"to": "--rsh=evil:/x", "port": 22, "at": "05:20", "keep": 30}) is False
+    # What it says of it, and what the main machine keeps of that for the console's Data.
+    (worldpc / "backup").mkdir()
+    (worldpc / "backup" / "key.pub").write_text("ssh-ed25519 AAAA hbp-backup@worldpc\n")
+    (worldpc / "backup" / "status.json").write_text(json.dumps({"last_try": {"t": 1.0, "ok": False,
+                                                                             "problem": "not let in"}}))
+    said = AG.backup_report(worldpc)
+    assert said["to"].endswith("machine-worldpc") and said["public"].startswith("ssh-ed25519") and \
+        said["last_try"]["ok"] is False
+    (main / "agents").mkdir()
+    (main / "agents" / "worldpc.key").write_bytes(b"k" * 32)
+    door = AG.Door(main, record=lambda step, data: "", log=lambda text: None)
+    door._status("worldpc", connected=True, backup=AG._backup_of({"backup": said}), address="192.168.1.30")
+    listed = hbp.machine_backups(main)
+    assert listed["worldpc"]["public"].startswith("ssh-ed25519") and listed["worldpc"]["address"] == "192.168.1.30"
+    assert listed["worldpc"]["last_try"]["problem"] == "not let in"
+    # An assignment carries it, and a change of it alone is sent again.
+    P = __import__("brain.placement", fromlist=["save"])
+    P.save(main, {"brain": {"machine": "main", "mode": "cpu"}, "roles": {}}, by="a test")
+    body = door.assignment_for("worldpc")
+    assert body["backup"]["to"].endswith("machine-worldpc")

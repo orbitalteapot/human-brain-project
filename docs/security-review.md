@@ -1305,6 +1305,18 @@ key and what it reported are removed, and the door closes its link within two se
 * *A full backup holds every key of the house.* Its folder (`./hbp backup --folder`) is the owner's
   alone (0700, each archive 0600), as the settings folder is, and nothing encrypts it: keep it
   encrypted, at home (operations.md, section 9). The nightly backup still holds no key.
+* *A restore over a living life* (`--force`, the console's *replace the life*) no longer deletes it:
+  each volume it replaces is copied aside and checked first (or the restore is refused, before
+  anything stops, where there is no room), and the record's rows lived since are sealed apart
+  (`~/.config/hbp/replaced/`, read-only). Those copies hold what the life held, people's words among
+  it, and a withdrawal does not reach them: the owner removes them (`./hbp moved --remove-replaced`).
+* *The world on a machine of its own backs itself up* (`deploy/compose.backup-machine.yaml`), with no
+  door there to hold its way out: its container is on a bridge network of its own, root with only the
+  capabilities to read, every volume read-only, and the job goes only to a backup machine whose every
+  address is on the home network (`brain/backup.py` `off_home`, checked each night, refused as a failed
+  night otherwise). Its key is that machine's own, let in on the backup machine from that machine's
+  address alone. The setting comes from the main machine over the agents' link and is checked there
+  (`agent.Here.keep_backup`: a target of the house's form, never one an option could hide in).
 * *The announcements say the machines' names* on the home network (in the clear, as their hello
   does on the link, which is encrypted); someone there learns that a main machine announces to
   "laptop", nothing more. Accepted.

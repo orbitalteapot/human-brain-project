@@ -1,8 +1,8 @@
 # The nightly backup (compose.yaml, service backup) where the world runs beside the life on this
 # machine (./hbp setup all, the owner's one PC): its volumes, the house's state, the visitors and the
 # household's memories, are on the same disk, so the nightly backup holds them too, read-only like the
-# rest. ./hbp adds this file where the backup is on and the world runs here; a world PC of its own keeps
-# its own (./hbp backup DIR there: docs/data.md).
+# rest. ./hbp adds this file where the backup is on and the world runs here; a world on a machine of its
+# own is backed up by that machine itself, every night (compose.backup-machine.yaml, docs/data.md).
 services:
   backup:
     volumes:

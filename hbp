@@ -524,6 +524,14 @@ def anchors_target(cfg: dict) -> str:
     return host_port(text.split("@", 1)[-1], cfg["anchors"].get("port") or 2222)
 
 
+def machine_backup(cfg: dict) -> str:
+    """Where this machine backs up its own world every night (``USER@HOST:PATH``, its own folder in the main
+    machine's backup target: the main machine's agents' link gives it), on a machine of the house that keeps the
+    world and is not the main one; "" elsewhere (the main machine's nightly backup holds the world beside the life)."""
+    to = ((cfg.get("backup") or {}).get("to") or "").strip()
+    return to if to and "spark" not in roles_of(cfg) and world_here(cfg) else ""
+
+
 def backup_target(cfg: dict) -> str:
     """The backup machine's ssh, host:port, for the door's relay (empty: no nightly backup)."""
     text = ((cfg.get("backup") or {}).get("to") or "").strip()
@@ -1345,6 +1353,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.robot.yaml")
     if backup_target(cfg) and world_here(cfg):
         files.append(DEPLOY / "compose.backup-world.yaml")    # the world beside the life: in the nightly backup
+    if machine_backup(cfg):
+        files.append(DEPLOY / "compose.backup-machine.yaml")  # the world on a machine of its own: its own backup
     return files
 
 
@@ -2152,6 +2162,8 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("anchors")
     if backup_target(cfg) and "brain" not in console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())):
         out.append("backup")                                   # the nightly backup (brain/backup.py)
+    if machine_backup(cfg):
+        out.append("backup-machine")                           # this machine's own world, every night
     return out
 
 
@@ -2959,6 +2971,8 @@ def cmd_up(args) -> int:
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
     tls = ensure_door_tls(cfg, home, docker) if "spark" in roles_of(cfg) else None   # the pages over TLS
+    if machine_backup(cfg):
+        print(machine_backup_words(cfg, home, ensure_backup_key(cfg, home, docker)))
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
         print(f"NOTE: {moved_words(role, entry)}.")
@@ -5610,6 +5624,39 @@ def backup_target_of(cfg: dict, home: Path, given: str = "", interactive: bool =
     return target
 
 
+def ensure_backup_key(cfg: dict, home: Path, docker: Docker) -> bool:
+    """This machine's own backup key (``backup/key``, its folder the owner's alone), made where there is none:
+    its nightly backup's way into the backup machine, which the owner lets in there once. Whether it is new."""
+    B = backup_module()
+    state = home / BACKUP_STATE
+    state.mkdir(parents=True, exist_ok=True)
+    os.chmod(state, 0o700)
+    key = state / B.KEY
+    if key.exists() or docker.dry:
+        return False
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"hbp-backup@{machine_name(cfg)}",
+                    "-f", str(key)], check=True)
+    return True
+
+
+def machine_backup_words(cfg: dict, home: Path, new: bool) -> str:
+    """What ./hbp up says on a machine that backs up its own world: where, when, its last outcome, and until it
+    has one, the line that lets its key in on the backup machine (from this machine's address alone)."""
+    B = backup_module()
+    to = machine_backup(cfg)
+    user, host, path = B.parse_target(to)
+    public = (home / BACKUP_STATE / (B.KEY + ".pub"))
+    line, _ = B.describe_status(B.read_status(home / BACKUP_STATE))
+    address = home_address(cfg)[0]
+    let_in = (f"\nLet its key in on {host}, once, as {user or 'its account'} (its own key: it can do nothing else from "
+              f"here):\n  echo '{'from=' + chr(34) + address + chr(34) + ',' if address else ''}restrict "
+              f"{public.read_text().strip() if public.exists() else '(the key)'}' >> ~/.ssh/authorized_keys"
+              if new or not B.read_status(home / BACKUP_STATE).get("last_good") else "")
+    return (f"This machine's world is backed up every night at {(cfg.get('backup') or {}).get('at') or '05:20'} (the "
+            f"house's time) to {to}, checked, the last {(cfg.get('backup') or {}).get('keep') or B.KEEP} nights kept "
+            f"there; {line}.{let_in}")
+
+
 def schedule_backup(args) -> int:
     """./hbp backup --schedule nightly --to USER@HOST:PATH (or --off, or --now): the nightly backup
     (brain/backup.py) to another machine of the house, by the Spark's clock after the night. It
@@ -5726,7 +5773,24 @@ def backup_list(cfg: dict, home: Path) -> dict:
             "folder": {"path": folder, "backups": full_backups(folder), "keys": True,
                        "reachable": bool(folder) and Path(folder).expanduser().is_dir()},
             "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None,
-            "replaced": replaced_copies(home)}
+            "replaced": replaced_copies(home), "machines": machine_backups(home)}
+
+
+def machine_backups(home: Path) -> Dict[str, dict]:
+    """On the main machine: each machine of the house that backs up its own world, as its agent last said it
+    (``agents/NAME.json``'s ``backup``): where, its last good night and last try, and its key (for the line that
+    lets it in on the backup machine)."""
+    out: Dict[str, dict] = {}
+    for path in sorted((Path(home) / "agents").glob("*.json")):
+        try:
+            known = json.loads(path.read_text())
+            said = known.get("backup")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(said, dict) and said.get("to"):
+            out[path.stem] = {**{k: said.get(k) for k in ("to", "at", "keep", "last_good", "last_try", "public")},
+                              "address": known.get("address") or ""}
+    return out
 
 
 def set_backup_folder(cfg: dict, home: Path, folder: str) -> int:
@@ -6324,9 +6388,15 @@ def docker_disk(docker: Docker) -> Optional[Path]:
 def data_lines(cfg: dict, home: Path, docker: Docker, now: Optional[float] = None) -> Tuple[List[str], bool]:
     """./hbp status's and check's lines on what the life keeps (docs/data.md): the nightly backup
     (when the last good one was, how big; warned when one failed or it is older than 36 hours, or
-    none is set) and the disk the volumes are on (free, how fast it fills, the days left; warned
-    under 30; none set is said, not warned of). Returns the lines and whether any warns."""
+    none is set; on a machine that keeps the world, its own: ``machine_backup``) and the disk the
+    volumes are on (free, how fast it fills, the days left; warned under 30; none set is said, not
+    warned of). Returns the lines and whether any warns."""
     lines, warn = [], False
+    if machine_backup(cfg):
+        B = backup_module()
+        line, bad = B.describe_status(B.read_status(home / BACKUP_STATE), now=now)
+        lines.append(f"nightly backup of its world: {line}")
+        warn = warn or bad
     if "spark" in roles_of(cfg):
         B = backup_module()
         if (cfg.get("backup") or {}).get("to"):

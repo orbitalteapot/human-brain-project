@@ -1,0 +1,58 @@
+# The nightly backup of a machine of the house that keeps the world and is not the main one (the world
+# on a PC of its own: ./hbp move world, or ./hbp setup world there). Beside the life the main machine's
+# nightly backup holds the world (compose.backup-world.yaml); here this machine backs up its own, to the
+# same backup machine, in a folder of its own there (<PATH>/machine-<NAME>/<night>/), under the same rules
+# (brain/backup.py): by the house's clock, after the night; rsync over ssh with this machine's own key
+# (~/.config/hbp/backup/key: the owner lets it in there once, from this machine's address alone);
+# unchanged files hard-linked to the night before; every night checked; the last 30 kept. The main
+# machine's agents' link gives the setting (the console's backup target), and ./hbp adds this file where
+# it is set and the world lives here.
+#
+# Root, to read the world's accounts' files, every volume read-only; it writes only its folder in the
+# owner's settings. There is no door on this machine to relay it, so its network is a bridge of its own
+# (its subnet from ./hbp, as every network here), and the job goes to the backup machine only when every
+# address that machine's name has here is on the home network (--home-only), as ./hbp checked when it
+# was set: never over the internet.
+services:
+  backup-machine:
+    image: ${HBP_IMAGE:-hbp:cpu}
+    profiles: [backup-machine]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=2g"]
+    pull_policy: never
+    logging:
+      driver: json-file
+      options:
+        max-size: "${HBP_LOG_SIZE:-20m}"
+        max-file: "${HBP_LOG_FILES:-5}"
+    user: "0:0"
+    command: ["clock",
+              "--at", "${HBP_BACKUP_AT:-05:20}", "--nice", "10", "--name", "backup", "--",
+              "python", "-m", "brain.backup", "nightly", "--sources", "/srv/hbp/backup-sources",
+              "--state", "/srv/hbp/backup-state", "--home-only"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/backup-state
+      HBP_BACKUP_TO: ${HBP_BACKUP_TO:-}
+      HBP_BACKUP_KEEP: ${HBP_BACKUP_KEEP:-30}
+      HBP_BACKUP_VIA: ""
+      HBP_OWNER_UID: ${HBP_OWNER_UID:?the owner's uid}
+      HBP_OWNER_GID: ${HBP_OWNER_GID:?the owner's gid}
+    volumes:
+      - world-home:/srv/hbp/backup-sources/world-home:ro
+      - people-home:/srv/hbp/backup-sources/people-home:ro
+      - ${HBP_CONFIG}:/srv/hbp/backup-sources/settings:ro
+      - ${HBP_CONFIG}/backup:/srv/hbp/backup-state
+    networks: [backup-out]
+
+networks:
+  backup-out:
+    # Its one way to the backup machine (no door here to relay it): a bridge on the subnet ./hbp chose
+    # for the backup's network, which the main machine alone keeps internal.
+    ipam:
+      config: [{subnet: "${HBP_NET_BACKUP:-10.231.7.0/24}", gateway: "${HBP_BACKUP_GW:-10.231.7.1}"}]

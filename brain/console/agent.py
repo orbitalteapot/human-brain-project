@@ -278,6 +278,37 @@ class Here:
         its card's plan, as it probes itself; nothing secret on the command line); exit status and lines."""
         return self._hbp(["setup", "gpu", "--yes", "--no-build", "--hosts", ",".join(hosts) or "none"], 600)
 
+    def keep_backup(self, backup: Optional[Dict[str, object]]) -> bool:
+        """The main machine's nightly backup setting for this machine's own world (``backup_for``: the same backup
+        machine, a folder of its own there), kept in hbp.json's ``backup`` (owner-only) where this machine is set
+        up for the world; ``None``: the main machine backs up nothing, so neither does it. Checked first (a
+        ``USER@HOST:PATH``, a port, a time, a count); whether it changed (``./hbp up`` then applies it)."""
+        import re
+
+        from ..backup import parse_target
+
+        if "world" not in self.roles():
+            return False
+        want = {"to": ""}
+        if isinstance(backup, dict) and backup.get("to"):
+            port, at, keep = backup.get("port", 22), str(backup.get("at") or "05:20"), backup.get("keep", 30)
+            try:
+                parse_target(str(backup["to"]))
+            except ValueError:
+                return False
+            if not (isinstance(port, int) and 0 < port < 65536 and isinstance(keep, int) and 0 < keep <= 3650
+                    and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+                return False
+            want = {"to": str(backup["to"]), "port": port, "at": at, "keep": keep}
+        file = self.home / "hbp.json"
+        cfg = json.loads(file.read_text())
+        now = cfg.get("backup") if isinstance(cfg.get("backup"), dict) else {}
+        if all(now.get(k) == v for k, v in want.items()):
+            return False
+        cfg["backup"] = dict(now, **want)
+        _private(file, (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
+        return True
+
     def keep_plan(self, plan: Dict[str, object], name: str) -> None:
         """The plan's copy here (``./hbp up`` reads this machine's parts from it, and pins each to its card)."""
         P.save(self.home, plan, by=str(plan.get("by") or "the main machine, through its agent"))
@@ -323,8 +354,46 @@ def log_line(home: Path, entry: Dict[str, object]) -> None:
         handle.write(json.dumps(dict(entry, t=time.time()), default=str) + "\n")
 
 
+def backup_for(home: Path, name: str) -> Optional[Dict[str, object]]:
+    """On the main machine: its nightly backup setting for machine ``name``'s own world (an assignment carries it):
+    the same backup machine, a folder of its own there (``PATH/machine-NAME``), its time and its nights; None where
+    the main machine backs up nothing."""
+    try:
+        cfg = json.loads((Path(home) / "hbp.json").read_text())
+    except (OSError, ValueError):
+        return None
+    backup = cfg.get("backup") if isinstance(cfg.get("backup"), dict) else {}
+    to = str(backup.get("to") or "").strip().rstrip("/")
+    if not to or not P.NAME.match(name):
+        return None
+    return {"to": f"{to}/machine-{name}", "port": int(backup.get("port") or 22), "at": str(backup.get("at") or "05:20"),
+            "keep": int(backup.get("keep") or 30)}
+
+
+def backup_report(home: Path) -> Dict[str, object]:
+    """What this machine says of its own world's nightly backup (its hello and reports, for the console's Data):
+    where, when, its last good night and last try, and its key's public half (for the line that lets it in on the
+    backup machine); {} where it backs up nothing."""
+    try:
+        cfg = json.loads((Path(home) / "hbp.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    backup = cfg.get("backup") if isinstance(cfg.get("backup"), dict) else {}
+    roles = cfg.get("roles") or []
+    if not backup.get("to") or not ({"world", "all"} & set(roles)) or "spark" in roles or "all" in roles:
+        return {}
+    try:
+        status = json.loads((Path(home) / "backup" / "status.json").read_text())
+    except (OSError, ValueError):
+        status = {}
+    public = Path(home) / "backup" / "key.pub"
+    return {"to": backup.get("to"), "at": backup.get("at"), "keep": backup.get("keep"),
+            "last_good": status.get("last_good"), "last_try": status.get("last_try"),
+            "public": public.read_text().strip()[:400] if public.is_file() else ""}
+
+
 def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[str, object], here: Here,
-          join: str = "") -> Dict[str, object]:
+          join: str = "", backup: Optional[Dict[str, object]] = None) -> Dict[str, object]:
     """An assignment, checked (``check``) and only then applied whole: a GPU host this machine was not set up
     for set up (``Here.setup_gpu``) and the device code ``join`` the main machine sent kept for the hosts
     that reach the coordinator and have none (``Here.set_join``); the plan's copy and the card overlay, the
@@ -363,6 +432,8 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
         if taken:
             changed.append(f"its device code for {', '.join(taken)} (from the main machine)")
     here.keep_plan(plan, str(machine["name"]))
+    if here.keep_backup(backup):
+        changed.append("its world's nightly backup: " + (str((backup or {}).get("to")) if backup else "off"))
     if "gpu" in here.roles() and here.set_hosts(hosts_of(assignment)):
         changed.append(f"gpu.hosts: {hosts_of(assignment) or 'the plan'}")
     if "gpu" in here.roles() and not hosts_of(assignment):
@@ -433,8 +504,9 @@ class Agent:
             except ValueError:
                 return "applied", {"ok": False, "problems": ["not JSON"]}
             join = data.get("join") if isinstance(data.get("join"), str) else ""
+            backup = data.get("backup") if isinstance(data.get("backup"), dict) else None
             result = apply(dict(data.get("assignment") or {}), dict(data.get("plan") or {}), self.machine(), self.here,
-                           join=join)
+                           join=join, backup=backup)
             return "applied", {"seq": data.get("seq"), **result, "joins": self.here.joins()}
         if kind == "move" and self.landing is not None:
             step = str(header.get("step") or "")
@@ -474,7 +546,8 @@ class Agent:
         except (OSError, ValueError):
             settings = {}
         return {"machine": self.machine(), "load": self.load(), "can": list(CAN), "joins": self.here.joins(),
-                "address": sender_toward(self.address), "followed": settings.get("followed") or {}}
+                "address": sender_toward(self.address), "followed": settings.get("followed") or {},
+                "backup": backup_report(self.home)}
 
     def session(self, connection) -> None:
         """One connection: hello, then frames in, answers and reports out, until it ends (or the main machine
@@ -483,7 +556,8 @@ class Agent:
         last = 0.0
         while not self.stopping.is_set():
             if time.monotonic() - last >= REPORT:
-                connection.send("report", "", json.dumps({"load": self.load(), "t": time.time()}).encode())
+                connection.send("report", "", json.dumps({"load": self.load(), "t": time.time(),
+                                                          "backup": backup_report(self.home)}).encode())
                 last = time.monotonic()
             try:
                 header, body = connection.recv(timeout=REPORT)
@@ -564,6 +638,16 @@ class Agent:
             self._listener.close()
 
 
+def _backup_of(said: object) -> Dict[str, object]:
+    """An agent's word on its own world's nightly backup (``backup_report``), only its known fields, each short."""
+    backup = said.get("backup") if isinstance(said, dict) else None
+    if not isinstance(backup, dict):
+        return {}
+    out = {k: backup.get(k) for k in ("to", "at", "keep", "public") if isinstance(backup.get(k), (str, int))}
+    out.update({k: backup[k] for k in ("last_good", "last_try") if isinstance(backup.get(k), dict)})
+    return {k: (v[:400] if isinstance(v, str) else v) for k, v in out.items()}
+
+
 def main_problem(said: object) -> str:
     """Why a ``main`` frame's body is not one to try (it is fixed: the main machine's ``name``, its
     ``address`` on the home network, its agents' ``port``, the handover's ``id``, nothing else); "" when it is."""
@@ -618,13 +702,15 @@ class Door:
         _private(file, json.dumps(known, default=str).encode())
 
     def assignment_for(self, name: str) -> Optional[Dict[str, object]]:
-        """``name``'s part of the saved plan, with the plan, as an ``assign`` frame's body; None without a plan.
+        """``name``'s part of the saved plan, with the plan and the nightly backup's setting for its own world
+        (``backup_for``), as an ``assign`` frame's body; None without a plan.
         Where a part it is given reaches the life's coordinator (``JOINED``) and its hello said it holds no
         device code for it, the code (``codes``) goes with it."""
         plan = P.load(self.home)
         if not plan:
             return None
-        body: Dict[str, object] = {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written")}
+        body: Dict[str, object] = {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written"),
+                                   "backup": backup_for(self.home, name)}
         held = (self.hellos.get(name) or {}).get("joins")
         wanted = [JOINED[r] for r in body["assignment"]["roles"] if r in JOINED]
         if self.codes is not None and wanted and isinstance(held, list) and not set(wanted) <= set(held):
@@ -639,7 +725,7 @@ class Door:
             body = self.assignment_for(name)
             if body is None:
                 continue
-            text = json.dumps(body["assignment"], sort_keys=True)
+            text = json.dumps([body["assignment"], body.get("backup")], sort_keys=True)
             if self.sent.get(name) == text:
                 continue
             try:
@@ -722,14 +808,17 @@ class Door:
             address = str(hello.get("address") or "") if isinstance(hello, dict) else ""
             self._status(name, connected=True, t=time.time(), load=hello.get("load") or {},
                          machine=hello.get("machine") or {}, can=list(hello.get("can") or []),
-                         followed=hello.get("followed") or {}, **({"address": address} if home_address(address) else {}))
+                         followed=hello.get("followed") or {}, backup=_backup_of(hello),
+                         **({"address": address} if home_address(address) else {}))
             self.log(f"[console] {name}'s agent connected from {connection.peer}")
             self.push()
             while not self.stopping.is_set():
                 header, body = connection.recv(timeout=4 * REPORT)
                 kind = header.get("type")
                 if kind == "report":
-                    self._status(name, connected=True, t=time.time(), load=json.loads(body or b"{}").get("load") or {})
+                    said = json.loads(body or b"{}")
+                    self._status(name, connected=True, t=time.time(), load=said.get("load") or {},
+                                 backup=_backup_of(said))
                 elif kind == "applied":
                     said = json.loads(body or b"{}")
                     fields = {k: said.get(k) for k in ("seq", "ok", "problems", "changed", "code", "waiting")

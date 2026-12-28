@@ -1297,6 +1297,18 @@ function drawData(d) {
     table.append(rows);
     points.append(h("div", { class: "scrollx" }, table));
   } else if (fulls.path) points.append(h("p", { class: "empty", text: "None there yet." }));
+  const others = Object.entries((state.backups && state.backups.machines) || {});
+  if (others.length) {
+    points.append(h("h2", { class: "gap", text: "The world on a machine of its own" }),
+                  h("p", { class: "sub", text: "Each machine that keeps the world backs it up itself every night, to the same backup machine, in a folder of its own there, checked; the last nights kept." }));
+    for (const [name, m] of others) {
+      const good = m.last_good, tried = m.last_try || {};
+      const said = good ? `last good backup ${ago(good.t)} (the night of ${good.night})` : "no good backup yet";
+      points.append(h("div", { class: "row" }, (tried.ok === false || !good) ? status(good ? "bad" : "warn", tried.ok === false ? "the last try failed" : "none yet") : status("good", "backed up and checked"),
+                      h("span", { text: ` ${name}: ${said} · to ${m.to}${tried.ok === false && tried.problem ? ` · ${tried.problem}` : ""}` })));
+      if (!good && m.public) points.append(h("p", { class: "secondary", text: `Let ${name}'s key in on the backup machine, once: echo '${m.address ? `from="${m.address}",` : ""}restrict ${m.public}' >> ~/.ssh/authorized_keys` }));
+    }
+  }
   const replaced = (state.backups && state.backups.replaced) || [];
   if (replaced.length) {
     points.append(h("h2", { class: "gap", text: "What restores replaced, kept aside" }),
