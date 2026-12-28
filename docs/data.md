@@ -8,7 +8,8 @@ was and what it is now.
 
 Three kinds of deletion remain, and only these:
 
-- **(a) Deliberate**: someone asked for it. The owner (`./hbp restore`, `--off`, the
+- **(a) Deliberate**: someone asked for it. The owner (`./hbp moved --remove-replaced` once a
+  restore has kept aside what it replaced, `--off`, the
   retention they set), a participant who withdraws (the forgetting procedure,
   [operations.md](operations.md) section 6), a research session that asked not to be learned
   from, the night's measured undo of a change that made things worse, the owner's
@@ -40,7 +41,8 @@ the Spark
 ├── hbp_selfchange-state               the self-change gate's record            nightly backup ✓
 ├── hbp_world-home, hbp_people-home    the house's state, visitors, the household's memories:
 │                                      nightly backup ✓ where the world runs on this machine
-│                                      (./hbp setup all); on a world PC of its own, ./hbp backup DIR there
+│                                      (./hbp setup all); on a world PC of its own, that PC's own
+│                                      nightly backup ✓ (its agent takes the setting: below)
 └── ~/.config/hbp                      settings, tokens, the backup's state    nightly backup ✓
         │
         │  05:20, after the night: rsync over ssh, through the door's relay only
@@ -87,7 +89,7 @@ Sizes per day are for one life on the Spark at 448 px, from the soak measurement
 | The nightly backup's own outcome | `~/.config/hbp/backup/status.json`, `history.jsonl` | a line a night | — | kept | nothing |
 | **Backups** | another machine of the house: `<PATH>/<night>/` | what changed (a night's brain, its new frames, its new rows) | by hand only (`./hbp backup DIR`) | **every night, checked**, the last 30 kept (below) | (a) the owner's 30 nights (so a withdrawal reaches every backup within a month) |
 | On a trip | the rented machine | — | the copy there cleared once the life is home and checked | the same: (a). The frames and the checkpoints' history stay home and are never overwritten by what comes back | (a) the owner, after a checked return |
-| The world's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | where the world runs on the life's machine (`./hbp setup all`), the nightly backup holds them; on a world PC of its own, run `./hbp backup DIR` there | (a) a withdrawal |
+| The world's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | where the world runs on the life's machine (`./hbp setup all`), the nightly backup holds them; on a machine of its own, that machine backs them up itself every night, to the same backup machine, under the same rules (below, "The world on a machine of its own") | (a) a withdrawal |
 
 ## What it saw: the day's frames
 
@@ -198,10 +200,34 @@ backup ✓" to `<PATH>/<night>/` on the machine you chose (`brain/backup.py`):
   machine), then, with nothing running but the door, each volume emptied and filled from that
   night as root, every file its owner back, but the keys a night never holds, which stay as this
   machine has them (no device is paired again). It refuses where a life lives already, unless
-  `--force` (on the page: *replace it*, and the words `replace the life`): everything it lived
-  since is lost. Then, as after any restore: run every withdrawal made since that night again,
+  `--force` (on the page: *replace it*, and the words `replace the life`): the life that is here
+  is then replaced, **but never lost**. Before anything is replaced, each volume it replaces is
+  copied aside and the copy checked file by file: into a Docker volume of its own beside it
+  (`hbp_<volume>_replaced-<when>`), or, where Docker's disk has no room, into the folder for full
+  backups (`hbp-replaced-<when>/`, tars the owner's alone); with room for neither, it refuses,
+  before anything stops, and says how much it needs. The record's rows lived since the backup are
+  sealed apart too (`~/.config/hbp/replaced/<when>/record-since.jsonl`, exactly as written,
+  read-only, its SHA-256 and its last row's hash beside it). `./hbp moved` and the console's Data
+  list each copy; only the owner removes one (`./hbp moved --remove-replaced <when>`). A
+  withdrawal does not reach these copies: run it again on them, or remove them, once the life
+  restored is as you want it. Then, as after any restore: run every withdrawal made since that night again,
   and re-baseline the anchors ([operations.md](operations.md), section 9); the page then offers
   *Start it*.
+
+**The world on a machine of its own** (a world PC, or the world moved there: `./hbp move world`).
+The main machine's nightly backup holds what is on its own disk; the world's volumes are on that
+machine's. So that machine backs them up itself, every night, by the same rules: when the main
+machine has a backup machine set, its agent link gives each machine the setting (the same backup
+machine, a folder of its own there: `<PATH>/machine-<NAME>/<night>/`, the same time and nights),
+and where the world lives, `./hbp up` there starts its `backup-machine` container
+([deploy/compose.backup-machine.yaml](../deploy/compose.backup-machine.yaml)): `rsync` over ssh with
+that machine's own key (made there; `./hbp up` there, and the console's Data, show the one line to let
+it in on the backup machine, from that machine's address alone), only to a backup machine whose
+every address is on the home network (there is no door there to relay it: the job checks, and
+refuses, said as a failed night), unchanged files linked, each night checked, the last 30 kept.
+Its outcome is in `~/.config/hbp/backup/status.json` there (`./hbp status` there), and its agent
+reports it: the console's Data lists each such machine, its last good night, and any failure. With
+the backup off on the main machine, it is off there too.
 
 **Full backups, the keys included.** A night holds no key, by design: the backup machine is
 another machine, and a month of nights stays there. So a night restored on a new machine has every

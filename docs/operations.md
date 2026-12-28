@@ -64,7 +64,7 @@ client's own options). On one machine or on the world PC, `./hbp visit`. It join
 join token, never the world's admin token. Lost it, or deleted it? `./hbp up` on the Spark
 issues a new one (the old one stops once the world has the new visitors file). A researcher
 visits with the files you handed over: `./hbp visit worldpc --name Anna --token DIR/R01.token
---research http://spark:8080` ([research/visiting.md](research/visiting.md)).
+--research https://spark:8080` ([research/visiting.md](research/visiting.md)).
 
 A withdrawal (section 6) runs its record pass in the writer, as before, and its life pass
 in a fresh life container, as the life, started by `./hbp` through a socket it holds for
@@ -174,7 +174,7 @@ journalctl -u hbp-life --since "today 00:50" | grep -E "\[night\]|Night [0-9]"
 Look for `[night] bedtime`, the report (`Night 01:00-05:00: slept ... to ...`, then one
 line per phase with its minutes and summary), and `[night] awake`. `[night] failed:`
 means the night stopped with an error; the morning still comes (section 4). The life's
-page (`http://spark:8080/mind`, with your page token) shows whether it is awake.
+page (`https://spark:8080/mind`, with your page token) shows whether it is awake.
 
 **3. The battery.**
 
@@ -881,9 +881,15 @@ below about forgetting and restoring holds the same.
 /mnt/backup/hbp`: a disk of yours, or a NAS mounted on the main machine), and *Full backup now*
 (`./hbp backup --folder`: as above, at a quiet moment, never in the life's night; the door stays up,
 so the page follows it). Every full backup and every night is listed with *Restore…*: it says
-plainly that everything the life lived since is lost, asks you to type the backup's name, and over
+plainly that the life goes back to that backup, asks you to type the backup's name, and over
 the life that is here it is refused unless you tick *replace it* and type `replace the life`
 (`./hbp restore --backup hbp-2027-01-10 [--force]`, `./hbp restore --night 2027-01-14 [--force]`).
+What it replaces is never lost: each volume is copied aside first and the copy checked (a Docker
+volume `hbp_<volume>_replaced-<when>`, or `hbp-replaced-<when>/` in the folder for full backups
+where Docker's disk has no room; refused, before anything stops, where neither has), and the
+record's rows lived since the backup are sealed in `~/.config/hbp/replaced/<when>/`. The Data
+section and `./hbp moved` list each copy; `./hbp moved --remove-replaced <when>` removes one, and
+nothing else does ([data.md](data.md), "Restored").
 A restore stops the containers but the door (the page's way in) and leaves the life stopped: the
 page then says what is still to do (every withdrawal made since that backup, again, and the
 anchors re-baselined) and offers *Start it* (`./hbp up`). Where the nightly backup goes is set there
@@ -905,7 +911,10 @@ below about forgetting and restoring. A night restored on the machine it came fr
 and tokens that machine has (the devices' registry, the record's tokens, the anchor key, which a
 night never holds), so nothing is paired again; restored on a new machine, they are made or paired
 again, as `./hbp restore` says: keep full backups for that. It does not stop the life: files it
-writes during the copy are sent again.
+writes during the copy are sent again. A world on a machine of its own (a world PC, or the world
+moved there) is backed up by that machine itself, every night, to the same backup machine
+(`<PATH>/machine-<NAME>/`), once its key is let in there: the console's Data shows the line, and how
+each night went ([data.md](data.md), "The world on a machine of its own").
 
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/

@@ -1297,6 +1297,27 @@ function drawData(d) {
     table.append(rows);
     points.append(h("div", { class: "scrollx" }, table));
   } else if (fulls.path) points.append(h("p", { class: "empty", text: "None there yet." }));
+  const others = Object.entries((state.backups && state.backups.machines) || {});
+  if (others.length) {
+    points.append(h("h2", { class: "gap", text: "The world on a machine of its own" }),
+                  h("p", { class: "sub", text: "Each machine that keeps the world backs it up itself every night, to the same backup machine, in a folder of its own there, checked; the last nights kept." }));
+    for (const [name, m] of others) {
+      const good = m.last_good, tried = m.last_try || {};
+      const said = good ? `last good backup ${ago(good.t)} (the night of ${good.night})` : "no good backup yet";
+      points.append(h("div", { class: "row" }, (tried.ok === false || !good) ? status(good ? "bad" : "warn", tried.ok === false ? "the last try failed" : "none yet") : status("good", "backed up and checked"),
+                      h("span", { text: ` ${name}: ${said} · to ${m.to}${tried.ok === false && tried.problem ? ` · ${tried.problem}` : ""}` })));
+      if (!good && m.public) points.append(h("p", { class: "secondary", text: `Let ${name}'s key in on the backup machine, once: echo '${m.address ? `from="${m.address}",` : ""}restrict ${m.public}' >> ~/.ssh/authorized_keys` }));
+    }
+  }
+  const replaced = (state.backups && state.backups.replaced) || [];
+  if (replaced.length) {
+    points.append(h("h2", { class: "gap", text: "What restores replaced, kept aside" }),
+                  h("p", { class: "sub", text: "A restore over a living life copies what it replaces aside first and seals the record's rows lived since the backup. Only you remove a copy: ./hbp moved --remove-replaced ID." }));
+    for (const r of replaced.slice().reverse()) {
+      const since = r.record_since || {};
+      points.append(h("p", { text: `${r.id} · replaced by ${r.from} · ${gb((r.bytes || 0) / 1e9)} · ${r.kept === "folder" ? `in ${r.folder}` : `in Docker volumes ${Object.values(r.volumes || {}).map((v) => v.name).join(", ")}`}${since.path ? ` · the record's ${since.rows} rows since, sealed in ${since.path}` : ""}` }));
+    }
+  }
   if (disk.total) {
     const used = disk.total - (disk.free || 0);
     points.append(h("h2", { text: "The disk the life is on" }), meterLine("Used", used / disk.total * 100, `${gb(used / 1e9, 0)} of ${gb(disk.total / 1e9, 0)}`, disk.warn ? "bad" : used / disk.total > 0.85 ? "warn" : ""));
@@ -1352,7 +1373,7 @@ function restoreDialog(chosen) {
   // A restore: what it brings back, what is lost (everything lived since), refused over the life here unless replaced.
   dialog(`Bring the life back to ${chosen.words}`, (box, close) => {
     const replace = h("input", { type: "checkbox" });
-    box.append(notice(`Everything the life lived since ${chosen.t ? when(chosen.t) : chosen.words} is lost: its memories, what it learned, what it said and saw, the record's rows since. It goes back in its life; nothing of it comes back later.`, "bad"),
+    box.append(notice(`The life goes back to ${chosen.t ? when(chosen.t) : chosen.words}: what it lived since (its memories, what it learned, what it said and saw, the record's rows since) is no longer the living life's. It is not deleted: over a life that is here, each volume is copied aside first and the record's rows since are sealed, kept until you remove them (below, and ./hbp moved).`, "bad"),
                h("p", { class: "secondary", text: chosen.keys ? "It holds your settings and every machine's key: on this machine they stay as they are." : "A night holds no keys: the ones here stay as they are, so no machine is paired again." }),
                h("p", { class: "secondary", text: "Everyone forgotten since is in it again: before the life starts, run every withdrawal made since again (this page then offers Start)." }),
                h("label", { class: "check" }, replace, "There is a life here now: replace it (refused without this)"),
@@ -1360,7 +1381,7 @@ function restoreDialog(chosen) {
                  h("button", { class: "primary danger", text: "Continue", onclick: () => {
                    close();
                    act("restore", { ...(chosen.backup ? { backup: chosen.backup } : { night: chosen.night }), ...(replace.checked ? { replace: true } : {}) },
-                       () => notice(replace.checked ? `It replaces the life that is here with ${chosen.words}: everything it lived since is lost.` : `Refused, before anything stops, if a life is here (then check "replace it").`, replace.checked ? "bad" : ""),
+                       () => notice(replace.checked ? `It replaces the life that is here with ${chosen.words}: what it lived since is copied aside first (refused, before anything stops, where there is no room), not lost.` : `Refused, before anything stops, if a life is here (then check "replace it").`, replace.checked ? "bad" : ""),
                        `Restore ${chosen.words}`);
                  } })));
   });

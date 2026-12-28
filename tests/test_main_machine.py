@@ -805,7 +805,7 @@ def test_after_the_handover_the_page_shows_each_machine_as_it_finds_the_main_one
 def test_a_console_whose_machine_handed_the_main_role_over_takes_no_action_and_says_where_it_is(tmp_path):
     manager, backend = _manager(tmp_path)
     backend.main = {"here": False, "name": "gamer", "address": "192.168.1.20", "since": "2026-12-28T10:00:00"}
-    assert manager.info()["main"]["console"] == "http://192.168.1.20:8070/"
+    assert manager.info()["main"]["console"] == "https://192.168.1.20:8070/"
     with pytest.raises(A.Refused, match="no longer the main one.*192.168.1.20:8070"):
         manager.propose({"action": "grow", "args": {}})
 

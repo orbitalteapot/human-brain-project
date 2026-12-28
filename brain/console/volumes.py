@@ -13,7 +13,8 @@ there again (its volumes kept: nothing here deletes a volume that may hold what 
 A handover of the main role (``handover.py``) uses both, and more: ``DockerMain`` is the main machine
 that hands it over (its settings packed by the owner's own process, the other machines told, this
 machine stepping down to an ordinary one of the house); ``DockerLanding`` takes it on the new machine
-(the life's image built there first where it is missing, the settings checked and taken by
+(the life's image built there first where it is missing and its models fetched there where missing, before
+anything stops on the main machine; the settings checked and taken by
 ``handover.SettingsLanding``, put back on a failure, and its own agent retired once the console's
 manager runs there).
 
@@ -178,13 +179,18 @@ class DockerMain(DockerSource):
         if handover.machine == self.name:
             out.append(f"{self.name} is the main machine already")
         if self.door is None:
-            out.append("the agents' link is not running here (it needs Python 3.13 or newer)")
+            out.append("the agents' link is not running here (the console's log says why; ./hbp up starts it again)")
         elif handover.machine not in self.door.connections:
             out.append(f"{handover.machine}'s agent is not connected (./hbp up on it starts it)")
         elif "handover" not in ((self.door.hellos.get(handover.machine) or {}).get("can") or []):
             out.append(f"{handover.machine}'s agent is older than this machine's and cannot take the main role (on it: "
                        f"git pull, then ./hbp up)")
         return out
+
+    def needs(self, handover) -> Dict[str, object]:
+        """The main role's settings the new machine makes the life's needs ready with (``handover.Source.needs``):
+        the life's preset, which chooses its donor and its teacher's tokenizer."""
+        return {"preset": str((self.cfg.get("spark") or {}).get("preset") or "")}
 
     def _state(self, ident: str) -> Path:
         """Where this machine keeps a handover's own files (``handover/ID``, 0700)."""
@@ -408,9 +414,11 @@ class DockerLanding:
             return {"ok": False, "why": f"{type(error).__name__}: {error}"}
 
     def check(self, data: Dict[str, object]) -> Dict[str, object]:
-        """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has. For a handover
-        (``main``) the role comes with it: this machine's address on the home network, its variant and its
-        roles are said instead, so the main machine's settings can be made for it."""
+        """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has; for the world, what
+        it needs here that a move does not carry (its voices: ``./hbp fetch --missing``), before anything stops.
+        For a handover (``main``) the role comes with it: this machine's address on the home network, its variant
+        and its roles are said instead, so the main machine's settings can be made for it (and ``prepare`` makes
+        ready what the life needs here)."""
         cfg = self._cfg()
         role = str(data.get("role"))
         need = {"brain": "spark", "world": "world"}.get(role)
@@ -436,17 +444,37 @@ class DockerLanding:
             if not address:
                 return {"ok": False, "why": why}
             out.update(address=address, variant=self.H.variant(cfg), roles=self.H.roles_of(cfg))
+        elif role == "world":
+            # What the world needs here that a move does not carry (the household's voices, in the models
+            # volume), fetched now where missing, before anything stops where it is (no network when here).
+            done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "fetch", "--missing"], capture_output=True,
+                                  text=True, stdin=subprocess.DEVNULL, timeout=3 * 3600,
+                                  env=dict(os.environ, HBP_HOME=str(self.home)))
+            if done.returncode != 0:
+                return {"ok": False, "why": f"what the world needs here could not be fetched (./hbp fetch --missing "
+                                            f"ended with {done.returncode}: "
+                                            + ((done.stdout + done.stderr).strip()[-300:] or "no answer")
+                                            + "): this machine needs the internet once for it"}
         return out
 
     def prepare(self, data: Dict[str, object]) -> Dict[str, object]:
-        """A handover's first ask here, while the life still runs on the main machine: the image it will run
-        from here (``hbp:TAG``), built now where it is missing (``./hbp build --role spark``, with this machine's
-        settings and the plan with the life here, in a folder of its own: nothing of this machine's own changes)."""
+        """A handover's first ask here, while the life still runs on the main machine: everything the main role
+        needs here, made or fetched now where it is missing, so that nothing stops on the main machine before
+        this machine has it. With this machine's own settings and the main role's (``needs``: the life's preset,
+        from the main machine's settings) and the plan with the life here, in a folder of its own (nothing of
+        this machine's own settings changes): the image it will run from (``hbp:TAG``, built where missing:
+        ``./hbp build --role spark``), then the models (``./hbp fetch --missing``: the teacher's tokenizer and the
+        donor the life speaks with, the advisor's model where the plan places the advisor here, the household's
+        voices where the world runs here), each from its makers and checked as ``./hbp fetch`` takes it; with
+        everything here it reaches no network. Refused, saying what and why, when one cannot be had here (the
+        life runs on an internal network and its hub is offline: it never fetches anything itself)."""
         tag = str(data.get("image") or "")
         if not tag or not all(c.isalnum() or c in "-_." for c in tag):
             return {"ok": False, "why": "no image named"}
-        if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode == 0:
-            return {"ok": True, "built": False}
+        needs = data.get("needs") if isinstance(data.get("needs"), dict) else {}
+        preset = str(needs.get("preset") or "")
+        if preset and not (len(preset) <= 40 and preset[0].isalnum() and all(c.isalnum() or c in "-_." for c in preset)):
+            return {"ok": False, "why": "the preset sent is not one"}
         from .agent import _private
 
         plan = data.get("plan")
@@ -456,19 +484,37 @@ class DockerLanding:
         shutil.rmtree(scratch, ignore_errors=True)
         scratch.mkdir(parents=True)
         os.chmod(scratch, 0o700)
+        built = False
         try:
             cfg = json.loads((self.home / "hbp.json").read_text())
             cfg["roles"] = [*[r for r in cfg.get("roles") or [] if r != "spark"], "spark"]
+            if preset:
+                cfg.setdefault("spark", {})["preset"] = preset
             _private(scratch / "hbp.json", json.dumps(cfg).encode())
-            P.save(scratch, plan, by="a handover's image, built ahead")
-            done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "build", "--role", "spark"],
-                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=6 * 3600,
-                                  env=dict(os.environ, HBP_HOME=str(scratch)))
+            agent = self.home / "agent" / "agent.json"
+            if agent.is_file():                       # its name in the plan (never its key)
+                _private(scratch / "agent" / "agent.json", agent.read_bytes())
+            P.save(scratch, plan, by="a handover's needs, made ready ahead")
+            env = dict(os.environ, HBP_HOME=str(scratch))
+            if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode != 0:
+                done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "build", "--role", "spark"],
+                                      capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=6 * 3600,
+                                      env=env)
+                if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode != 0:
+                    return {"ok": False, "why": f"the life's image (hbp:{tag}) is not here and did not build: "
+                                                + ((done.stderr or done.stdout).strip()[-400:] or "no answer")}
+                built = True
+            done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "fetch", "--missing"], capture_output=True,
+                                  text=True, stdin=subprocess.DEVNULL, timeout=8 * 3600, env=env)
+            if done.returncode != 0:
+                return {"ok": False, "why": f"the models the life needs are not all here, and ./hbp fetch --missing "
+                                            f"could not fetch them ({done.returncode}): "
+                                            + ((done.stdout + done.stderr).strip()[-400:] or "no answer")
+                                            + " (this machine needs the internet once for them: ./hbp fetch here, "
+                                              "or ./hbp offline --undo here first if it was cut off)"}
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        if subprocess.run(["docker", "image", "inspect", f"hbp:{tag}"], capture_output=True).returncode != 0:
-            return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:] or f"hbp:{tag} was not built"}
-        return {"ok": True, "built": True}
+        return {"ok": True, "built": built, "fetched": True}
 
     def receive(self, data: Dict[str, object], body: bytes) -> Dict[str, object]:
         """A piece of a volume's tar, at its offset; the last answers the whole tar's digest."""
@@ -563,7 +609,8 @@ class DockerLanding:
                                   stdin=subprocess.DEVNULL, timeout=3 * 3600, env=dict(os.environ, HBP_HOME=str(self.home)))
             if done.returncode != 0:
                 return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:]}
-            return {"ok": True}
+            cert = self.home / self.H.DOOR_TLS / "cert.pem"        # the console there: its own certificate
+            return {"ok": True, **({"fingerprint": self.H.door_fingerprint(cert)} if cert.is_file() else {})}
         kept = held(self.home).get(role)
         if kept and kept.get("id") != data.get("id"):
             return {"ok": False, "why": f"a copy of the {role} another move landed here is kept, never started "

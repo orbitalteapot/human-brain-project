@@ -9,8 +9,11 @@ full backup of the main machine, sent whole to the new one, checked there, and r
 
 1. **check**: a quiet moment (never in the life's night, never while it is away), nothing tied to this
    machine by a cable (a core shard, a robot body), the new machine's agent connected and able to take
-   it, its volumes for the life empty, room on its disk, its address on the home network; and the
-   life's image there (built there first, while the life still runs here, where it is missing);
+   it, its volumes for the life empty, room on its disk, its address on the home network; and what the
+   life needs there, made ready while the life still runs here (``volumes.DockerLanding.prepare``): its
+   image, built where missing, and its models (the teacher's tokenizer and the donor, the advisor's
+   model where the advisor follows it, the household's voices where the world runs there), fetched
+   there where missing (the life itself never fetches: its network is internal, its hub offline);
 2. **pause**: the record says the main role moves; the life stops here (it saves as it stops);
 3. **pack**: each of the life's volumes as a move packs them (``move.py``: every file's digest, the
    record's newest row), and **the management**: this machine's settings folder (the console token,
@@ -74,12 +77,13 @@ SETTINGS = "settings"
 HANDOVER = "handover.json"
 #: What of the main machine's settings folder stays with that machine: what ``./hbp`` writes again on each
 #: machine from its own hbp.json, what is that machine's alone (its GPU hosts' codes, its moves, its agent,
-#: its handovers), and what the new machine's settings are made from instead (hbp.json, the machines' list,
-#: the plan: ``take_main``).
+#: its handovers, its door's certificate for its own names), and what the new machine's settings are made from
+#: instead (hbp.json, the machines' list, the plan: ``take_main``).
 STAYS = frozenset({
     "hbp.json", "machines.json", "placement.json", R.MAIN_FILE, "compose.env", "life.env", "door.conf",
     "compose.cards.yaml", "web-gateway.toml", "code-writer.toml", "code-relay.toml", "caches-life.env",
     "caches-host.env", "caches-asr.env", "joins", "move", "agent", "handover", "live", "code-writer.key",
+    "door-tls",
 })
 #: The largest settings folder a handover takes (its trip folder may hold people's held-back prints).
 MAX_SETTINGS = 4 << 30
@@ -436,6 +440,11 @@ class Source(MV.Source):
         """Why this machine cannot hand the main role over now, in words (empty when it can)."""
         raise NotImplementedError
 
+    def needs(self, handover: "Handover") -> Dict[str, object]:
+        """What the new machine must have of the main role's settings to make ready what the life needs there
+        before anything stops (``volumes.DockerLanding.prepare``): the life's preset. Nothing by default."""
+        return {}
+
     def bundle(self, folder: Path, handover: "Handover") -> Dict[str, object]:
         """The settings' tar into ``folder/settings.tar`` (``pack_settings``, with ``handover.json`` and the
         keys made for it); its manifest."""
@@ -482,9 +491,9 @@ class Handover:
         return str(self.there.get("address") or "")
 
     def console(self, port: int = 8070) -> str:
-        """Where the console's page is once it runs there."""
+        """Where the console's page is once it runs there (over TLS, with that machine's own certificate)."""
         host = self.address or self.machine
-        return f"http://{'[' + host + ']' if ':' in host else host}:{port}/"
+        return f"https://{'[' + host + ']' if ':' in host else host}:{port}/"
 
     def said(self, step: str, ok: bool, words: str) -> Dict[str, object]:
         """A step's outcome, kept in order."""
@@ -528,13 +537,15 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
                                 f"./hbp up there)")
         handover.there = dict(answer, name=handover.machine)
         image = image_needed(handover.plan, str(answer.get("variant") or "gpu"))
-        built = destination.ask("prepare", {"image": image, "plan": handover.plan, "id": handover.id})
+        built = destination.ask("prepare", {"image": image, "plan": handover.plan, "id": handover.id,
+                                            "needs": source.needs(handover)})
         if not built.get("ok"):
-            raise HandoverError(f"the life's image (hbp:{image}) is not on {handover.machine} and did not build there: "
-                                f"{built.get('why')}")
+            raise HandoverError(f"{handover.machine} does not have what the life needs there, and could not have it "
+                                f"now: {built.get('why')}")
         step("check", True, f"{handover.machine} ({handover.address}) has room ({answer.get('free_gb', '?')} GB free), "
-                            f"no life of its own, and the life's image (hbp:{image}"
-                            f"{', built there now' if built.get('built') else ''})")
+                            f"no life of its own, the life's image (hbp:{image}"
+                            f"{', built there now' if built.get('built') else ''}) and the models it needs (fetched "
+                            f"there where missing)")
         handover.state = "moving"
         why = source.record("main", {"step": "begins", "to": handover.machine, "id": handover.id})
         step("pause", True, f"the record says the main role moves{'' if not why else ' (NOT in the record: ' + why + ')'}; "
@@ -585,6 +596,7 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
                                            "id": handover.id})
         if not answer.get("ok"):
             raise HandoverError(f"starting there: {answer.get('why')}")
+        fingerprint = str(answer.get("fingerprint") or "")       # its door's own certificate (TLS), made there
         began = time.monotonic()
         while True:
             answer = destination.ask("running", {"role": "brain", "head": handover.head})
@@ -595,7 +607,8 @@ def run(handover: Handover, source: Source, destination: MV.Destination, folder:
             sleep(5.0)
         step("start", True, f"the life runs on {handover.machine}" + (f"; the record moved on to row {answer.get('seq')}"
                                                                     if answer.get("seq") is not None else "")
-             + f"; its console: {handover.console()} (the same console token)")
+             + f"; its console: {handover.console()} (the same console token"
+             + (f"; its certificate's SHA-256, to check on the first visit: {fingerprint})" if fingerprint else ")"))
     except Exception as error:  # noqa: BLE001 — whatever went wrong, it goes on here, as it was
         words = str(error) if isinstance(error, MV.MoveError) else f"{type(error).__name__}: {error}"
         step("failed", False, words)

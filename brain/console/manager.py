@@ -401,7 +401,7 @@ class Manager:
         if known.get("here") is False:
             address = str(known.get("address") or known.get("name") or "")
             host = f"[{address}]" if ":" in address else address
-            return dict(known, console=f"http://{host}:{PORT}/")
+            return dict(known, console=f"https://{host}:{PORT}/")
         return known
 
     def stepped_down(self) -> str:
@@ -502,7 +502,7 @@ class Manager:
         stays = [P.WORDS[r] for r, e in P.entries(planned).items() if e.get("machine") == here.get("name")]
         follow = [m["name"] for m in view.get("machines") or [] if not m.get("here") and m["name"] != machine]
         return dict(out, main={"to": machine, "from": here.get("name"), "stays": stays, "follow": follow,
-                               "notes": notes, "console": f"http://{machine}:{PORT}/"})
+                               "notes": notes, "console": f"https://{machine}:{PORT}/"})
 
     def remove_preview(self, given: object) -> Dict[str, object]:
         """What removing a machine would do: the parts it runs (placed again, as fit would or nowhere); refused for
@@ -655,9 +655,10 @@ class AgentDestination:
     def __init__(self, door, name: str):
         self.door, self.name = door, name
 
-    #: The steps that take longer than an hour there: the life's image built (a handover's ``prepare``), and
+    #: The steps that take longer than an hour there: the life's image built and its models fetched (a handover's
+    #: ``prepare``: the advisor's model alone is a download of hours and an hour's making), and
     #: ``./hbp up`` with the main role (images built where missing, the life and the console's manager started).
-    LONG = {"prepare": 6 * 3600.0, "start": 3 * 3600.0}
+    LONG = {"prepare": 14 * 3600.0, "start": 3 * 3600.0}
 
     def ask(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
         """One step, asked of the destination's agent."""
@@ -687,8 +688,8 @@ class Moves:
         if role not in P.STATEFUL:
             raise A.Refused(f"{role} holds nothing of a life: ./hbp place moves it")
         if self.door is None:
-            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
-                            "pre-shared key: ./hbp console install says which Python it found)")
+            raise A.Refused("the agents' link is not running here (the console's log says why: its TLS runs in "
+                            "this Python or in a container of the image; ./hbp up starts it again)")
         if not self._lock.acquire(blocking=False):
             raise A.Refused("another move is running: one at a time")
         try:
@@ -742,8 +743,8 @@ class Moves:
         from . import volumes
 
         if self.door is None:
-            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
-                            "pre-shared key: ./hbp console install says which Python it found)")
+            raise A.Refused("the agents' link is not running here (the console's log says why: its TLS runs in "
+                            "this Python or in a container of the image; ./hbp up starts it again)")
         if not self._lock.acquire(blocking=False):
             raise A.Refused("a move or a handover is running: one at a time")
         try:
@@ -892,14 +893,15 @@ def ask_move(home: Path, role: str, machine: str, card: Optional[int], mode: str
 
 
 # ------------------------------------------------------------------ HTTP
-def _security_headers(host: str, life_port: int) -> Dict[str, str]:
+def _security_headers(host: str, life_port: int, scheme: str = "http") -> Dict[str, str]:
     """The headers every answer carries: no caching, no sniffing, no referrer, and the page's policy
-    (its own files only; it talks to this service only; it frames the life's page only, on this host)."""
+    (its own files only; it talks to this service only; it frames the life's page only, on this host, by the
+    page's own scheme: https behind the door's TLS, ``scheme``)."""
     from world.home_network import host_name
 
     name = host_name(host) or "localhost"
     name = f"[{name}]" if ":" in name else name
-    life = f"http://{name}:{life_port}"
+    life = f"{'https' if scheme == 'https' else 'http'}://{name}:{life_port}"
     return {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                                         f"connect-src 'self'; frame-src {life}; frame-ancestors 'none'; "
@@ -944,7 +946,10 @@ def handler(manager: Manager, trusted: Sequence[str] = ("127.0.0.1", "::1")):
 
         def _send(self, code: int, body: bytes, kind: str = "application/json", extra: Optional[Dict[str, str]] = None):
             self.send_response(code)
-            for key, value in {**_security_headers(self.headers.get("Host") or "", manager.life_port), **(extra or {})}.items():
+            # The door says the page came over TLS (X-Forwarded-Proto: it alone reaches this loopback port).
+            scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https" else "http"
+            for key, value in {**_security_headers(self.headers.get("Host") or "", manager.life_port, scheme),
+                               **(extra or {})}.items():
                 self.send_header(key, value)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -1077,27 +1082,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     backend = Backend(home)
     log = A.Log(home / "console")
     manager = Manager(backend, ensure_token(home), log, args.life_port, args.research_port)
-    door = None
-    from .agent import DOOR, Door, psk_python
-
-    if psk_python() == sys.executable:
-        from .agent import PORT as AGENTS
-        from .rediscover import Announcer
-
-        door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
-        door.serve()
-        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
-        if backend.main_info().get("here") is not False:
-            # Every paired machine hears where the main machine is (its own key signs each), and the devices
-            # the coordinator's beacon: a machine that was off at a handover, or a restore, finds it so.
-            Announcer(home, AGENTS).start()
-    else:
-        print("[console] the machines' agents' link needs TLS with a pre-shared key (Python 3.13 or newer): not running",
-              flush=True)
+    door, relayed = start_door(home, backend)
     Moves(home, backend, door, log).serve(home / CONTROL)
     threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
-    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
+    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: https://<this machine>:{PORT}/)",
           flush=True)
     try:
         server.serve_forever()
@@ -1105,7 +1094,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     finally:
         server.server_close()
+        if relayed:
+            from . import link
+
+            link.stop(relayed, "door")
     return 0
+
+
+def start_door(home: Path, backend: Backend) -> Tuple[object, Optional[dict]]:
+    """The machines' agents' link (``agent.Door``) and the main machine's announcements (``rediscover.Announcer``),
+    whatever this machine's Python is: with TLS here where its ``ssl`` does it with a pre-shared key, else through
+    the link's relay in a container of the image (``link.py``, its Python 3.13), which this starts. Returns the
+    door (None where neither can run, said) and, for a relay, this machine's settings (to stop it after)."""
+    from . import link
+    from .agent import DOOR, Door, psk_here
+    from .agent import PORT as AGENTS
+    from .rediscover import Announcer
+
+    door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True), codes=backend.device_code)
+    relayed = None
+    if psk_here():
+        door.serve()
+        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
+    else:
+        H = hbp_module()
+        cfg = H.load(home)
+        door.serve_relayed()
+        why = link.start(cfg, home, H.REPO, H.images_for(cfg), "door", DOOR)
+        if why:
+            door.close()
+            print(f"[console] the machines' agents' link did not start: this Python has no TLS with a pre-shared key, "
+                  f"and its relay (the image's Python) did not run: {why}", flush=True)
+            return None, None
+        relayed = cfg
+        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}, its TLS in the image's Python "
+              f"({link.container(cfg['project'], 'door')})", flush=True)
+    if backend.main_info().get("here") is not False:
+        # Every paired machine hears where the main machine is (its own key signs each), and the devices the
+        # coordinator's beacon: a machine that was off at a handover, or a restore, finds it so.
+        Announcer(home, AGENTS).start()
+    return door, relayed
 
 
 if __name__ == "__main__":

@@ -104,6 +104,10 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 - **On a GTX 1080 PC**, NVIDIA's 580 driver branch: the Pascal helpers' image needs 525.60.13
   or newer (CUDA 12.6), llama.cpp's server image 570 or newer, and NVIDIA has said 580 is the
   last branch to support Pascal ([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers)).
+- **Linux, or Windows with WSL2.** Every machine runs Linux containers on its own Linux: a Linux
+  install (Ubuntu 24.04 LTS is what this guide uses), or on a Windows PC (a gaming PC that stays on
+  Windows) WSL2 with an Ubuntu inside it, Docker Engine and NVIDIA's Container Toolkit installed in
+  that Ubuntu, and WSL's systemd and mirrored networking on (below, "A Windows PC").
 - **Your own account in the `docker` group** (`sudo usermod -aG docker $USER`, then log in
   again), and `git` and any Python 3.9 or newer for `./hbp` itself (DGX OS's will do).
   Being in the `docker` group is being root on that machine: it is for you, the owner, alone.
@@ -194,10 +198,15 @@ record's own, made by `setup`) and its settings for the gateway and SearXNG. It 
 anchor key's line for the anchors' machine (also in `~/.config/hbp/anchor-key.pub`), and
 where the pages are:
 
-- `http://spark:8080/mind`: the life's page; it asks for the page token once per tab
+- `https://spark:8080/mind`: the life's page; it asks for the page token once per tab
   (`~/.config/hbp/page-token`). The research API is on the same port with its own token.
-- `http://spark:8090`: the research page, with the research token.
-- `http://spark:8070`: the owner's console, with the console token (below, "The owner's console").
+- `https://spark:8090`: the research page, with the research token.
+- `https://spark:8070`: the owner's console, with the console token (below, "The owner's console").
+
+All three are served over TLS with a certificate `./hbp up` makes on this machine (yours, in
+`~/.config/hbp/door-tls`, never sent anywhere): the browser warns on the first visit, and you
+accept it only once it shows the SHA-256 fingerprint `./hbp up` printed (`./hbp console url` says
+it again). A tool on another PC trusts it from a copy: `HBP_DOOR_CERT=door-cert.pem`.
 
 Both answer the home network only, under a home-network name (an address, a single-label
 name, `.local`, or a name in `--home-names`), through the door, which hands the page each
@@ -323,7 +332,7 @@ check` say why. To leave the profiles (and the gate container) out: `./hbp setup
 
 ## The owner's console
 
-One page in your browser for everything you do with the life: `http://spark:8070/` (your main
+One page in your browser for everything you do with the life: `https://spark:8070/` (your main
 machine's name), from the home network. It asks once per tab for **your console token**,
 `~/.config/hbp/console-token` on the main machine (yours alone; `./hbp console token` makes it, and
 `./hbp up` does too). It is not the page token: no container is ever given it.
@@ -378,9 +387,20 @@ The new machine must be set up for it first, with its volumes left empty for it 
 --no-build` there, then `./hbp build`: not `./hbp up`, nor setup without `--no-build`, which fill
 them, and a move never lands over anything). The brain (the life) goes to another machine with the
 main role (below): dragging it there, or `./hbp move brain laptop:0`, is `./hbp main laptop:0`, and
-that machine needs nothing set up first.
-The agents' link uses TLS with a pre-shared key: a Python 3.13 or
-newer on each machine (`python3.13`; `./hbp up` says when there is none).
+that machine needs nothing set up for the life first: before anything stops here, it builds the life's
+image where it has none and fetches the models the life needs where they are missing (the teacher's
+tokenizer and the donor of the life's preset, the advisor's model where the advisor follows the life,
+the household's voices where the world runs there: `./hbp fetch --missing`), each checked as `./hbp
+fetch` takes it. So it needs the internet once for them (a machine cut off with `./hbp offline`:
+`--undo` there first); without them the handover is refused, nothing stopped, saying what is missing.
+A world moved there fetches its voices the same way, at its check.
+The agents' link uses TLS with a pre-shared key, which Python's `ssl` does from 3.13 on. Nothing
+needs installing for it: where the machine's own Python is older (Ubuntu 24.04's 3.12), the console's
+manager and the agent still run as your own processes with it, and only the link's TLS runs in a
+small container of the image the machine already has (its Python 3.13: `brain/console/link.py`),
+started and stopped with them. Both are your systemd user units; `./hbp setup` turns lingering on
+(`loginctl enable-linger`, or it says the one `sudo` line to run) so they start at boot, before
+anyone logs in, and keep running after you log out.
 
 **Making another machine the main one.** The main machine is the one with the life, its record and
 its device coordinator, the console's manager and its door, the placement plan, the machines' list
@@ -754,6 +774,35 @@ every machine, its roles and what it gives the brain (its GPU, cores and memory,
 brains, its measured link). `./hbp fit` then says which brain the machines hold with it, where each
 part runs and how its nights train (`./hbp fit --with gpu:32gb` asks it before you buy one).
 
+**A Windows PC (WSL2).** A machine that stays on Windows joins the house from an Ubuntu in WSL2,
+with the same one line, once these are so (`./hbp add --join` checks each in WSL and says the fix
+for what is not):
+
+1. *WSL2 with Ubuntu* (`wsl --install -d Ubuntu-24.04` in an administrator's PowerShell), and
+   NVIDIA's Windows driver (Game Ready or Studio, 580 or newer for the main image): it gives WSL its
+   GPU, and `nvidia-smi` works in WSL. Install no Linux NVIDIA driver in WSL.
+2. *systemd in WSL* (Ubuntu's WSL images have it on; else `/etc/wsl.conf`: `[boot]` `systemd=true`,
+   then `wsl --shutdown`): the agent (and, on the main machine, the console's manager) are systemd
+   user units, with lingering on (`./hbp setup` turns it on).
+3. *Mirrored networking* (Windows 11 22H2 or newer; `%UserProfile%\.wslconfig`: `[wsl2]`
+   `networkingMode=mirrored`, then `wsl --shutdown`), and WSL's firewall letting the house in, once,
+   in an administrator's PowerShell: `Set-NetFirewallHyperVVMSetting -Name
+   '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow`. With WSL's default NAT the
+   machine has no address of its own on the home network: its agent's link and the GPU hosts work
+   (they connect out), but nothing the house must reach there does (the speech recogniser, a world,
+   the main role) and it cannot hear the main machine's announcements after a handover.
+4. *Docker Engine inside WSL* (`curl -fsSL https://get.docker.com | sh` there, your account in
+   `docker`) and *NVIDIA's Container Toolkit* in WSL (as on Linux, above), not Docker Desktop: Docker
+   Desktop runs containers in a VM of its own, so the door's host network and the link relay's socket
+   in your settings would not be this machine's.
+5. *WSL started with Windows*: WSL starts when something opens it. For the machine to rejoin the house
+   after a reboot by itself, a Task Scheduler task at startup, run whether you are logged on or not:
+   `wsl.exe -d Ubuntu-24.04 --exec sleep infinity`; its agent then starts with WSL (lingering).
+
+Then, in that Ubuntu, clone the repository and run the line the console showed (`./hbp add --join
+… --agent … --yes`). Not rehearsed here (no Windows machine): every step above is from WSL's and
+NVIDIA's own documentation, and `./hbp add` says what it finds missing.
+
 **The Spark's preset follows the GPU PC's card.** The 32 GB card serves the 27B teacher and
 DINOv2-L, which `spark-max` expects; the default `spark-donor` asks for the 9B, which nothing
 would then host, and the life would learn without its teacher. Tell the Spark the card when
@@ -909,7 +958,7 @@ In this order:
    learns your avatar's face the first time it meets you.
 8. **Its infancy**: `./hbp logs life -f` prints each accelerated step;
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
-9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
+9. Open `https://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
    token: `~/.config/hbp/page-token`). Researchers: `./hbp participants add NAME --role
    researcher --consent-version 2`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the

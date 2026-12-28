@@ -1097,6 +1097,44 @@ from the network is the **door** (nginx on the host's network), which serves it 
 the home network alone (Docker's own networks denied first, as for the pages: the life's
 container cannot reach it) and hands it each client's own address in `X-Forwarded-For`.
 
+**Over TLS** (found after the review: the door served 8070, 8080 and 8090 as plain HTTP, so anyone
+on the home Wi-Fi could read the console token as it went by, and with it restore, remove, move and
+hand the main role over). The door now serves every page that carries a token (the console, 8070;
+the life's page and its research API, 8080; the research page, 8090) over TLS only (1.2 or 1.3); a
+plain request to one of those ports is sent to its `https://` address and carries nothing. The
+certificate is the owner's own: `./hbp up` makes it on the main machine (`ensure_door_tls`: ECDSA
+P-256, self-signed, for this machine's names and addresses: its address from setup, its host name,
+`home_names`, its home-network address, the loopback), in `~/.config/hbp/door-tls/` (the key 0640,
+the owner's and the owner's group's: the door, `nginx`'s own account, is in that group to read it,
+and nothing else of the settings is mounted in it), and prints its SHA-256 fingerprint for the owner
+to compare with what the browser shows on the first visit (trust on first use: there is no public
+authority for a house's own machines). `./hbp console url` says it again. It is made again when this
+machine's names change (a handover: each main machine has its own, never sent with the settings), a
+month before it ends, never sent anywhere (not in a handover's settings, a restore's, or a night's
+backup: `SECRETS`). The console's policy frames the life's page by the scheme it came by (https
+behind the door: the door says so in `X-Forwarded-Proto`, which only it can set on the loopback),
+and the life's two pages may be framed by `https://HOST:8070` alone. The tools that reach the life's
+page from the home network (`brain/research/client.py` through `home_network.opener`, the Godot
+visit's research tools with `--research-cert`) trust the system's authorities and, where the machine
+has a copy (`HBP_DOOR_CERT`, the main machine's own, or `door-cert.pem` beside a researcher's
+tokens), that one certificate, its names checked as any. The agents' link (47477) and the device
+links (47475-47476) were TLS end to end already and are unchanged.
+
+**Whatever the host's Python** (found after the review: the link below needs Python 3.13's `ssl`,
+and the recommended Ubuntu 24.04 has 3.12, so the manager started no link at all). The manager and
+the agents stay the owner's own processes with the host's Python, for the reasons above; only the
+link's TLS moves, where the host's `ssl` cannot do it, into a **relay** (`link.py`): a container of
+the image the machine already has (`hbp:TAG`, its Python 3.13), running the owner's checkout's code
+read-only, as the owner's uid, with the host's network (the loopback and the link's port), a
+read-only root, no capability, no new privileges, and of the settings only the keys' folder,
+read-only (`agents/` on the main machine, `agent/` on another): never a container the life runs in,
+never the rest of the settings. It completes each handshake with the same keys, read at each
+handshake (a removed machine's opens nothing), and hands the decrypted frames to the manager or the
+agent over a Unix socket in `~/.config/hbp/link/` (0700: the owner's processes alone reach it),
+each frame checked again on both sides (its size before it is read, its body's digest after). On
+the wire nothing changes: TLS 1.3 with the pre-shared key, as before. Both processes are systemd
+user units, started at boot without a login (`./hbp setup` turns lingering on).
+
 **Who it answers** (`manager.refusal`, `tests/test_console.py`):
 
 * a peer that is the door (loopback), and a client the door says is on the home network and
@@ -1151,7 +1189,8 @@ framed by nothing (`frame-ancestors 'none'`), and frame only the life's page on 
 and forms, no top navigation). Their origin is the life's (port 8080), not the console's
 (8070), so what the life's page runs can never read the console token or call the manager. The
 life's two pages may be framed by the console's origin on the same host alone
-(`frame-ancestors 'self' http://HOST:8070`, `brain/interface/server.py` `frame_policy`); every
+(`frame-ancestors 'self' https://HOST:8070` behind the door, `brain/interface/server.py`
+`frame_policy`; `http://` only for a page served plainly, as the console's demonstration is); every
 other route of the life's page keeps `X-Frame-Options: DENY`. The console hands them the page
 token by `postMessage`, addressed to the life's origin only, after the framed page asked
 (`hbp-page-ready`); the life's page takes it only from its parent frame on the same host. The
@@ -1253,6 +1292,10 @@ key and what it reported are removed, and the door closes its link within two se
   settings.tar), typed once per browser tab and kept in that tab's `sessionStorage` (never in a
   URL, a cookie or a file). The typed confirmations stop a stray click, not someone with the
   token. Accepted: the owner's own key.
+* *The door's certificate is trusted on first use.* A browser that has never seen it warns; one who
+  accepts a certificate without comparing its fingerprint with the one `./hbp up` printed could be
+  talking to someone else on the home network. Accepted, said plainly where it is printed: a house has
+  no public authority to vouch for its own machines.
 * *The owner's account runs Docker* (in the `docker` group: root on the machine). The manager
   adds no power the owner's terminal did not have; it narrows it to the list.
 * *A local account on the main machine* can reach the manager's loopback port directly and send
@@ -1262,6 +1305,18 @@ key and what it reported are removed, and the door closes its link within two se
 * *A full backup holds every key of the house.* Its folder (`./hbp backup --folder`) is the owner's
   alone (0700, each archive 0600), as the settings folder is, and nothing encrypts it: keep it
   encrypted, at home (operations.md, section 9). The nightly backup still holds no key.
+* *A restore over a living life* (`--force`, the console's *replace the life*) no longer deletes it:
+  each volume it replaces is copied aside and checked first (or the restore is refused, before
+  anything stops, where there is no room), and the record's rows lived since are sealed apart
+  (`~/.config/hbp/replaced/`, read-only). Those copies hold what the life held, people's words among
+  it, and a withdrawal does not reach them: the owner removes them (`./hbp moved --remove-replaced`).
+* *The world on a machine of its own backs itself up* (`deploy/compose.backup-machine.yaml`), with no
+  door there to hold its way out: its container is on a bridge network of its own, root with only the
+  capabilities to read, every volume read-only, and the job goes only to a backup machine whose every
+  address is on the home network (`brain/backup.py` `off_home`, checked each night, refused as a failed
+  night otherwise). Its key is that machine's own, let in on the backup machine from that machine's
+  address alone. The setting comes from the main machine over the agents' link and is checked there
+  (`agent.Here.keep_backup`: a target of the house's form, never one an option could hide in).
 * *The announcements say the machines' names* on the home network (in the clear, as their hello
   does on the link, which is encrypted); someone there learns that a main machine announces to
   "laptop", nothing more. Accepted.

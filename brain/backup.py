@@ -76,7 +76,7 @@ RECORD = "record"
 #: world's, the console's, the owner's) and pairing and API keys (the gateway's, the code writer's)
 #: in the settings; the enrolled devices' keys; the life's world-being token and its research and
 #: page tokens; the record's tokens and the visitors' join tokens; the anchor key (its public half
-#: stays); the web gateway's pre-shared key. After a restore they are made again (``./hbp up``
+#: stays); the web gateway's pre-shared key; the door's TLS key (``./hbp up`` makes a new one). After a restore they are made again (``./hbp up``
 #: makes the research and page tokens and the anchor key) or paired again (docs/operations.md).
 #: Everything else of the settings goes, the trip's folder with it (``trip/``: the copy of the life
 #: kept from before a trip's return, and the voices and faces held back at home).
@@ -84,12 +84,37 @@ SECRETS = ("/settings/backup/key", "/settings/agent/key", "/settings/*token*", "
            "/settings/devices.json", "/life-home/.config/", "/life-home/.brain/",
            "/life-home/human-brain-project/research/.token", "/life-home/human-brain-project/research/.page-token",
            "/record/.token", "/record/.page-token", "/record/join/", "/record-home/.ssh/hbp-anchor",
-           "/web-config/gateway.key")
+           "/web-config/gateway.key", "/settings/door-tls/")
 #: How the nightly job's lines begin in the logs.
 TAG = "[backup]"
 
 
+#: The home network's ranges (``./hbp``'s ``HOME_V4``, ``HOME_V6``): a machine of the house is on them.
+HOME_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",
+               "::1/128", "fc00::/7", "fe80::/10")
+
+
 # ------------------------------------------------------------------ where it goes
+def off_home(host: str, resolve: Optional[Callable] = None) -> str:
+    """Why ``host`` is not a machine of the house from here: it does not resolve, or one of its addresses is off
+    the home network (``HOME_RANGES``); "" when every one is on it. Where no door relays the backup (a machine of
+    the house backing up its own world), the job goes nowhere else."""
+    import ipaddress
+    import socket
+
+    try:
+        found = sorted({str(info[4][0]) for info in (resolve or socket.getaddrinfo)(host, 22)})
+    except (OSError, UnicodeError):
+        return f"{host} does not resolve here"
+    ranges = [ipaddress.ip_network(r) for r in HOME_RANGES]
+    away = [a for a in found if not any(ipaddress.ip_address(a.split("%")[0]) in n for n in ranges
+                                        if n.version == ipaddress.ip_address(a.split("%")[0]).version)]
+    if not found or away:
+        return (f"{host} is at {', '.join(away)}, off the home network: the nightly backup goes to a machine of the "
+                f"house only, never over the internet" if away else f"{host} has no address here")
+    return ""
+
+
 def parse_target(text: str) -> Tuple[str, str, str]:
     """``USER@HOST:PATH`` (or ``HOST:PATH``) as (user, host, path); ValueError for anything else.
     The path is absolute or relative to the account's home there, never with ``..``."""
@@ -100,6 +125,8 @@ def parse_target(text: str) -> Tuple[str, str, str]:
     user, _, host = where.rpartition("@")
     if not host or any(c.isspace() for c in host) or "/" in host:
         raise ValueError(f"{text!r}: no host before the ':'")
+    if host.startswith("-") or user.startswith("-"):           # never an option to ssh or rsync
+        raise ValueError(f"{text!r}: a host or user does not begin with '-'")
     path = path.rstrip("/") or "/"
     if ".." in path.split("/") or not all(c.isalnum() or c in "/._-~" for c in path) or path in ("/", "~"):
         raise ValueError(f"{text!r}: the path is a folder of its own (letters, digits, / . _ - ~), not the root")
@@ -612,6 +639,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     night.add_argument("--keep", type=int, default=int(os.environ.get("HBP_BACKUP_KEEP") or KEEP))
     night.add_argument("--ledger", type=Path, default=None, help="the night's ledger beside the checkpoint")
     night.add_argument("--full", action="store_true", help="compare every file, not only tonight's (Sundays do)")
+    night.add_argument("--home-only", action="store_true",
+                       help="only to a backup machine whose every address here is on the home network (no door relays "
+                            "it: a machine of the house backing up its own world)")
     note = sub.add_parser("note", help="a note in the record")
     note.add_argument("--socket", required=True)
     note.add_argument("--text", required=True)
@@ -635,6 +665,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     target = Target(user, host, path, port=port, key=str(args.state / KEY), known_hosts=str(args.state / KNOWN_HOSTS),
                     alias=alias)
     owner = (int(os.environ.get("HBP_OWNER_UID", "-1") or -1), int(os.environ.get("HBP_OWNER_GID", "-1") or -1))
+    if args.home_only and off_home(host):
+        # Never over the internet: a failed night, said as any (status, history), and nothing sent.
+        job = Job(args.sources, target, args.state, keep=args.keep, owner=owner)
+        now = time.time()
+        job._keep(read_status(args.state), {"t": now, "night": night_of(dt.datetime.fromtimestamp(now)), "ok": False,
+                                            "to": target.describe(), "problem": off_home(host)})
+        print(f"{TAG} not backed up: {off_home(host)}")
+        return 1
     ledger = args.ledger
     if ledger is None:                   # the life's checkpoint's night ledger (the newest, if several)
         found = sorted((args.sources / "life-home" / "human-brain-project" / "checkpoints").glob("*.night.json"),

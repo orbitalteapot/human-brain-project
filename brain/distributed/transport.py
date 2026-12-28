@@ -189,7 +189,8 @@ def recv_frame(sock, *, max_body: int = DEFAULT_MAX_BODY, timing: Optional[dict]
 
 
 class Connection:
-    """A framed TLS connection, safe to use from several threads.
+    """A framed TLS connection, safe to use from several threads (also a plain one: the agents' link's Unix
+    socket to its relay, ``brain/console/link.py``, which holds the TLS).
 
     OpenSSL's ``SSL`` object is not thread-safe, and CPython releases the GIL inside
     ``SSL_read``/``SSL_write``: one thread blocked reading while another writes or
@@ -250,7 +251,7 @@ class Connection:
                     raise ConnectionError("connection closed")
                 try:
                     return self.sock.recv_into(view, nbytes)
-                except ssl.SSLWantReadError:
+                except (ssl.SSLWantReadError, BlockingIOError):     # BlockingIOError: a plain socket's
                     want_write = False
                 except ssl.SSLWantWriteError:
                     want_write = True

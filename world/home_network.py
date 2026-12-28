@@ -300,11 +300,30 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise IsolationError(f"refused a redirect to {newurl!r}: nothing leaves the house")
 
 
+def door_certificate() -> str:
+    """The main machine's door certificate where this machine has a copy (``HBP_DOOR_CERT``; on the main
+    machine itself, ``door-tls/cert.pem`` in the owner's settings, which ``./hbp up`` makes): the door serves
+    the life's page, the research page and the console over TLS with it, self-signed. "" where there is none."""
+    given = os.environ.get("HBP_DOOR_CERT", "").strip()
+    home = os.environ.get("HBP_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".config", "hbp")
+    for path in (given, os.path.join(home, "door-tls", "cert.pem")):
+        if path and os.path.isfile(path):
+            return path
+    return ""
+
+
 def opener() -> urllib.request.OpenerDirector:
     """A urllib opener with no proxies, no redirects, and connections only to home
-    addresses, checked as they are made (``home_connection``)."""
+    addresses, checked as they are made (``home_connection``); over https it trusts the
+    system's authorities and the door's own certificate where this machine has it
+    (``door_certificate``), its names checked as always."""
+    import ssl
+
+    context = ssl.create_default_context()
+    if door_certificate():
+        context.load_verify_locations(cafile=door_certificate())
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
-                                       _HomeHTTP(), _HomeHTTPS())
+                                       _HomeHTTP(), _HomeHTTPS(context=context))
 
 
 # ------------------------------------------------------------------ for servers

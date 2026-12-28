@@ -524,6 +524,14 @@ def anchors_target(cfg: dict) -> str:
     return host_port(text.split("@", 1)[-1], cfg["anchors"].get("port") or 2222)
 
 
+def machine_backup(cfg: dict) -> str:
+    """Where this machine backs up its own world every night (``USER@HOST:PATH``, its own folder in the main
+    machine's backup target: the main machine's agents' link gives it), on a machine of the house that keeps the
+    world and is not the main one; "" elsewhere (the main machine's nightly backup holds the world beside the life)."""
+    to = ((cfg.get("backup") or {}).get("to") or "").strip()
+    return to if to and "spark" not in roles_of(cfg) and world_here(cfg) else ""
+
+
 def backup_target(cfg: dict) -> str:
     """The backup machine's ssh, host:port, for the door's relay (empty: no nightly backup)."""
     text = ((cfg.get("backup") or {}).get("to") or "").strip()
@@ -811,8 +819,155 @@ def life_env(cfg: dict) -> Dict[str, object]:
     }
 
 
+#: The door's certificate for the console's and the life's pages (TLS), in the owner's settings: made by ./hbp up
+#: (self-signed, for this machine's names and addresses), its fingerprint said for the owner to check once.
+DOOR_TLS = "door-tls"
+#: Where the door reads it (deploy/compose.yaml, service door).
+DOOR_TLS_MOUNT = "/etc/hbp/tls"
+#: How long the door's certificate is good for (days); ./hbp up makes a new one a month before it ends.
+DOOR_TLS_DAYS = 3650
+
+
+def door_names(cfg: dict) -> List[str]:
+    """The names and addresses a browser on the home network reaches this machine's door by, for the door's
+    certificate: its address from setup, its host name (and ``.local``), the longer names the pages answer under
+    (``spark.home_names``), its address on the home network, and the loopback; each ``DNS:`` or ``IP:``."""
+    found: List[str] = []
+    host = socket.gethostname().split(".")[0]
+    names = [cfg["spark"].get("address") or "", host, f"{host}.local" if host else "", "localhost",
+             *re.split(r"[,\s]+", cfg["spark"].get("home_names") or ""), "127.0.0.1", "::1"]
+    try:
+        names.append(home_address(cfg)[0])
+    except (OSError, ValueError):
+        pass
+    for name in names:
+        name = (name or "").strip().strip("[]")
+        if not name:
+            continue
+        try:
+            entry = f"IP:{ipaddress.ip_address(name)}"
+        except ValueError:
+            if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", name):
+                continue
+            entry = f"DNS:{name.lower()}"
+        if entry not in found:
+            found.append(entry)
+    return found
+
+
+def door_fingerprint(cert: Path) -> str:
+    """The SHA-256 fingerprint of the certificate at ``cert`` (its DER), as browsers show it: ``AB:CD:...``."""
+    import hashlib
+    import ssl
+
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path(cert).read_text())).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
+def ensure_door_tls(cfg: dict, home: Path, docker: Optional["Docker"] = None) -> Tuple[str, bool]:
+    """The door's certificate and key in the owner's settings (``DOOR_TLS``), made here where there is none, where
+    this machine's names changed (a handover, a restore on another machine), or within a month of its end:
+    self-signed, ECDSA P-256, by ``openssl`` on the host (or, without it, by the image's Python). The key is
+    readable by the owner and the door's group alone (the owner's group: 0640, its folder 0750); it never leaves
+    this machine (not in a handover's settings, a restore's, or a night's backup). Returns its fingerprint, and
+    whether it is new (so ./hbp up says it, for the owner to check on the first visit)."""
+    folder = Path(home) / DOOR_TLS
+    cert, key, said = folder / "cert.pem", folder / "key.pem", folder / "names.json"
+    names = door_names(cfg)
+    try:
+        known = json.loads(said.read_text())
+    except (OSError, ValueError):
+        known = {}
+    fresh = cert.is_file() and key.is_file() and known.get("names") == names and \
+        float(known.get("until") or 0) - time.time() > 30 * 86400
+    if fresh:
+        return door_fingerprint(cert), False
+    folder.mkdir(parents=True, exist_ok=True)
+    gid = int(cfg["owner"].get("gid") or os.getgid())
+    subject = "/CN=" + next((n.split(":", 1)[1] for n in names if n.startswith("DNS:")), "hbp-door")[:60]
+    if shutil.which("openssl"):
+        made = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                               "-nodes", "-days", str(DOOR_TLS_DAYS), "-subj", subject, "-addext",
+                               "subjectAltName=" + ",".join(names), "-addext", "extendedKeyUsage=serverAuth",
+                               "-keyout", str(folder / ".key.new"), "-out", str(folder / ".cert.new")],
+                              capture_output=True, text=True)
+    elif docker is not None and not docker.dry:
+        made = docker.run(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+                           "-v", f"{folder}:/out", "--entrypoint", "python", f"hbp:{image_tag(cfg)}", "-c",
+                           DOOR_TLS_MAKER, subject[4:], str(DOOR_TLS_DAYS), *names], check=False, capture=True)
+    elif docker is not None and docker.dry:
+        print("(dry run) the door's certificate would be made here (openssl, or the image's Python)")
+        return "", False
+    else:
+        raise SystemExit("The door's certificate (the console's and the life's pages over TLS) is made with openssl: "
+                         "sudo apt install openssl, then ./hbp up again.")
+    if made.returncode != 0 or not (folder / ".key.new").is_file():
+        raise SystemExit(f"The door's certificate was not made: {(made.stderr or made.stdout or '').strip()[-300:]}")
+    for path, mode in ((folder / ".key.new", 0o640), (folder / ".cert.new", 0o644)):
+        try:
+            os.chown(path, -1, gid)
+        except OSError:
+            pass
+        os.chmod(path, mode)
+    os.replace(folder / ".key.new", key)
+    os.replace(folder / ".cert.new", cert)
+    write_private(said, json.dumps({"names": names, "made": time.time(),
+                                    "until": time.time() + DOOR_TLS_DAYS * 86400}) + "\n")
+    try:
+        os.chown(folder, -1, gid)
+    except OSError:
+        pass
+    os.chmod(folder, 0o750)
+    return door_fingerprint(cert), True
+
+
+#: The door's certificate made by the image's Python (``cryptography``) where the host has no openssl: argv is
+#: the subject's name, the days, then each ``DNS:`` or ``IP:`` name; written to /out as ./hbp up writes it.
+DOOR_TLS_MAKER = r"""
+import datetime, ipaddress, sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+key = ec.generate_private_key(ec.SECP256R1())
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, sys.argv[1])])
+alt = [x509.IPAddress(ipaddress.ip_address(n[3:])) if n.startswith('IP:') else x509.DNSName(n[4:]) for n in sys.argv[3:]]
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=int(sys.argv[2])))
+        .add_extension(x509.SubjectAlternativeName(alt), critical=False)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256()))
+open('/out/.key.new', 'wb').write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                    serialization.NoEncryption()))
+open('/out/.cert.new', 'wb').write(cert.public_bytes(serialization.Encoding.PEM))
+"""
+
+
+def door_tls_words(fingerprint: str, new: bool) -> str:
+    """What ./hbp up says of the door's certificate: on the first visit the browser warns (it is the owner's own,
+    not a public authority's), and the owner checks it shows this fingerprint before accepting it."""
+    return ((f"The console and the life's page are served over TLS with a certificate made here (yours, not a public "
+             f"authority's), so your browser warns on the first visit: check that the certificate it shows has the "
+             f"SHA-256 fingerprint\n  {fingerprint}\nthen accept it. ") if new else
+            f"The door's certificate (TLS for the console and the life's page): SHA-256 {fingerprint}. ") + \
+        f"It is in {DOOR_TLS}/cert.pem in your settings (./hbp console url says it again)."
+
+
+def tls_lines() -> str:
+    """A door server's TLS lines (``door_conf``): the door's certificate and key (``DOOR_TLS``, mounted at
+    ``DOOR_TLS_MOUNT``), and a plain HTTP request to its port sent to the same address over TLS."""
+    return (f"    ssl_certificate {DOOR_TLS_MOUNT}/cert.pem;\n    ssl_certificate_key {DOOR_TLS_MOUNT}/key.pem;\n"
+            f"    # A plain HTTP request to this port: sent to the same address over TLS.\n"
+            f"    error_page 497 =307 https://$host:$server_port$request_uri;")
+
+
 def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
-    """nginx's rules for the door (deploy/compose.yaml, service door)."""
+    """nginx's rules for the door (deploy/compose.yaml, service door). The pages that carry a token (the life's
+    page and its research API, the research page, the console) are served over TLS with the door's certificate
+    (``DOOR_TLS``; a plain request to one is sent to its https address); the stream ports (the agents' link and
+    the device links, each TLS with a pre-shared key end to end) are as they were."""
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
     _, page_ip = net_hosts(nets["page"])
@@ -829,7 +984,8 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         return f"""
   # {what}
   server {{
-    listen {cfg.get('bind') or '0.0.0.0'}:{port};
+    listen {cfg.get('bind') or '0.0.0.0'}:{port} ssl;
+{tls_lines()}
 {rules}
     location / {{
       proxy_pass http://{upstream};
@@ -838,7 +994,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
       # The client's own address, for the page's own home-network check (it believes this
       # header from the door's address only: HBP_TRUSTED_PROXY).
       proxy_set_header X-Forwarded-For $remote_addr;
-      proxy_set_header X-Forwarded-Proto "";
+      proxy_set_header X-Forwarded-Proto https;
       proxy_set_header X-Forwarded-Host "";
       proxy_set_header Forwarded "";
       proxy_set_header Upgrade $http_upgrade;
@@ -907,9 +1063,13 @@ http {{
   uwsgi_temp_path /tmp/uwsgi;
   scgi_temp_path /tmp/scgi;
   map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_prefer_server_ciphers off;
+  ssl_session_cache shared:door:1m;
+  ssl_session_timeout 1h;
 {page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).")}
 {page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules) if cfg.get("console", True) else ""}
+{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines()) if cfg.get("console", True) else ""}
 
   # The container's own health check.
   server {{
@@ -1196,6 +1356,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.robot.yaml")
     if backup_target(cfg) and world_here(cfg):
         files.append(DEPLOY / "compose.backup-world.yaml")    # the world beside the life: in the nightly backup
+    if machine_backup(cfg):
+        files.append(DEPLOY / "compose.backup-machine.yaml")  # the world on a machine of its own: its own backup
     return files
 
 
@@ -2003,6 +2165,8 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("anchors")
     if backup_target(cfg) and "brain" not in console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())):
         out.append("backup")                                   # the nightly backup (brain/backup.py)
+    if machine_backup(cfg):
+        out.append("backup-machine")                           # this machine's own world, every night
     return out
 
 
@@ -2411,6 +2575,10 @@ def cmd_setup(args) -> int:
         code = switch_body(cfg, home, docker, body_switch)
         if code:
             return code
+    if not docker.dry and cfg.get("console", True) and any(r in every for r in ("spark", "world", "gpu", "gateway")):
+        # The console's manager (the main machine) and the agents (every other) are the owner's user units:
+        # started at boot without a login only with lingering on.
+        console_module("commands").ensure_linger()
     if before and set(every) <= set(before):            # set up again: a setting changed
         print("\nNext: ./hbp up   # applies it: what it touches starts again")
         return 0
@@ -2805,6 +2973,9 @@ def cmd_up(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
+    tls = ensure_door_tls(cfg, home, docker) if "spark" in roles_of(cfg) else None   # the pages over TLS
+    if machine_backup(cfg):
+        print(machine_backup_words(cfg, home, ensure_backup_key(cfg, home, docker)))
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
         print(f"NOTE: {moved_words(role, entry)}.")
@@ -2816,6 +2987,8 @@ def cmd_up(args) -> int:
         (home / RESTORED).unlink(missing_ok=True)               # a restore's: the life lives on from it now
     refresh_device_beacon(cfg, home, docker)                    # the devices hear the coordinator's beacon
     say_after_up(cfg, home)
+    if tls is not None and tls[0]:
+        print(door_tls_words(*tls))
     say_visit(cfg, home)
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
     print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
@@ -2863,8 +3036,8 @@ def say_after_up(cfg: dict, home: Path) -> None:
     print()
     if "spark" in roles:
         name = cfg["spark"].get("address") or socket.gethostname()
-        print(f"The life's page: http://{name}:8080/mind (your page token: {home / 'page-token'})")
-        print(f"The research page: http://{name}:8090 · its log: ./hbp logs life -f")
+        print(f"The life's page: https://{name}:8080/mind (your page token: {home / 'page-token'})")
+        print(f"The research page: https://{name}:8090 · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
         if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
@@ -4293,11 +4466,61 @@ def add_here(args) -> int:
         print("\nIts core shard (deploy/compose.core-shard.yaml) waits at the Spark's core door on the core "
               "link alone, from ./hbp up on. ./hbp check here says whether the link is up, and the "
               "Spark's ./hbp check whether it is reachable, admitted, and how fast.")
+    for note in wsl_notes(Docker(dry=getattr(args, "dry_run", False))):   # a Windows PC, in WSL2
+        print(f"\nNOTE (WSL): {note}.")
     if args.agent:
         code |= agent_and_start(args, home, gpu, code)
     print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
           "and what it gives the brain.")
     return code
+
+
+#: Where the kernel says what it is: a WSL2 kernel names Microsoft.
+OSRELEASE = Path("/proc/sys/kernel/osrelease")
+
+
+def wsl_notes(docker: Optional[Docker] = None, osrelease: Path = OSRELEASE, systemd: Path = SYSTEMD,
+              run: Callable = subprocess.run) -> List[str]:
+    """On Windows, in WSL2 (docs/setup.md, "A Windows PC"): what this machine still needs for its part of the house,
+    each with its fix; none elsewhere, or when it has all of it. systemd in WSL (the agent and the console's manager
+    are systemd user units), mirrored networking (the house reaches what it serves, and it hears the main machine's
+    announcements), Docker Engine inside WSL rather than Docker Desktop (host networking and the link relay's socket
+    are this machine's own there), and WSL started with Windows."""
+    try:
+        release = osrelease.read_text().lower()
+    except OSError:
+        return []
+    if "microsoft" not in release and "wsl" not in release:
+        return []
+    notes = []
+    if not systemd.exists():
+        notes.append("systemd is off in WSL (the agent and the console's manager are systemd user units): in WSL, "
+                     "sudo sh -c 'printf \"[boot]\\nsystemd=true\\n\" >> /etc/wsl.conf'; then in Windows, wsl --shutdown, "
+                     "and open WSL again")
+    mode = ""
+    if shutil.which("wslinfo"):
+        mode = (run(["wslinfo", "--networking-mode"], capture_output=True, text=True).stdout or "").strip().lower()
+    if mode != "mirrored":
+        notes.append(f"WSL's networking is {mode or 'not said (an older WSL: NAT)'}: this machine's address must be its "
+                     f"own on the home network, for the house to reach what it serves (the speech recogniser, the world, "
+                     f"the main role) and for it to hear the main machine's announcements. In Windows (11 22H2 or newer), "
+                     f"%UserProfile%\\.wslconfig: [wsl2] networkingMode=mirrored, then wsl --shutdown; allow the ports "
+                     f"it serves in, once, in an administrator's PowerShell: Set-NetFirewallHyperVVMSetting -Name "
+                     f"'{{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}}' -DefaultInboundAction Allow. (Its agent's own link "
+                     f"and the GPU hosts connect out, and work either way.)")
+    if docker is not None and not docker.dry:
+        system = docker.output(["docker", "info", "--format", "{{.OperatingSystem}}"], check=False)
+        if "docker desktop" in system.lower():
+            notes.append("Docker here is Docker Desktop: its containers run in a VM of their own, so the door's and the "
+                         "link relay's host network and the relay's socket in your settings are not this machine's. "
+                         "Use Docker Engine inside WSL instead (curl -fsSL https://get.docker.com | sh in WSL, with "
+                         "Docker Desktop's WSL integration off for this distribution) and NVIDIA's Container Toolkit "
+                         "in WSL (the Windows NVIDIA driver gives WSL its GPU; install no Linux driver)")
+    notes.append("WSL starts when you open it, not with Windows: for this machine to rejoin the house after a "
+                 "reboot without you, start it with Windows (Task Scheduler: a task at startup, run whether you are "
+                 "logged on or not: wsl.exe -d <your distribution> --exec sleep infinity); with lingering on, its "
+                 "agent starts with it")
+    return notes
 
 
 def agent_and_start(args, home: Path, gpu: Sequence[str], code: int) -> int:
@@ -4652,6 +4875,8 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     if not docker.dry:
         write_private(folder / f"{who}.token", join)
         write_private(folder / "research.token", research)
+    if (home / DOOR_TLS / "cert.pem").is_file():           # the life's page is served over TLS with it
+        write_private(folder / "door-cert.pem", (home / DOOR_TLS / "cert.pem").read_text(), 0o644)
     entry = registry_entry(cfg, home, docker, who) if not docker.dry else None
     name = str((entry or {}).get("key") or "NAME")
     spark = cfg["spark"].get("address") or socket.gethostname()
@@ -4659,7 +4884,7 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
           f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
           f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
-          f"--research http://{spark}:8080")
+          f"--research https://{spark}:8080")
     return 0
 
 
@@ -5061,13 +5286,16 @@ def find_godot(given: str = "", fetch: bool = True) -> str:
 
 def visit_command(godot: str, address: str, name: str, token: Path, mic: bool = True, tts: bool = True,
                   vr: bool = False, research: str = "", research_token: Optional[Path] = None,
-                  headless: bool = False, extra: Sequence[str] = ()) -> List[str]:
-    """The Godot visit client's command line (docs/realistic-world.md, "Visit as the owner")."""
+                  headless: bool = False, extra: Sequence[str] = (), research_cert: Optional[Path] = None) -> List[str]:
+    """The Godot visit client's command line (docs/realistic-world.md, "Visit as the owner"); a researcher's
+    tools trust the door's own certificate (``research_cert``) where there is a copy of it."""
     command = [godot, *(["--headless"] if headless else []), *(["--xr-mode", "on"] if vr else []),
                "--path", str(REALISTIC), "--", "--visit", address, "--name", name, "--join-token-file", str(token)]
     command += [*(["--mic"] if mic else []), *(["--tts"] if tts else []), *(["--vr"] if vr else [])]
     if research:
         command += ["--research", research, "--research-token-file", str(research_token)]
+        if research_cert is not None:
+            command += ["--research-cert", str(research_cert)]
     return command + list(extra)
 
 
@@ -5088,11 +5316,14 @@ def cmd_visit(args) -> int:
         if not research_token.is_file():
             raise SystemExit(f"No research token at {research_token}: the owner's handover gives it beside your "
                              f"join token (research.token), or give it: --research-token FILE")
+    # The door's certificate (the life's page over TLS): beside the tokens, or this machine's own door's.
+    cert = next((c for c in (research_token.parent / "door-cert.pem", home / DOOR_TLS / "cert.pem")
+                 if c.is_file()), None) if research_token is not None else None
     godot = find_godot(args.godot, fetch=not args.dry_run)
     command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
                             tts=args.tts and not args.headless, vr=args.vr,
                             research=args.research, research_token=research_token, headless=args.headless,
-                            extra=args.client)
+                            extra=args.client, research_cert=cert)
     if args.dry_run:
         if not godot:
             print("# Godot is not here yet: ./hbp visit fetches it first (world/realistic/get_godot.py)")
@@ -5122,7 +5353,7 @@ def cmd_fetch(args) -> int:
           "-e", "REQUESTS_CA_BUNDLE=/hbp-ca.pem", "-e", "PIP_CERT=/hbp-ca.pem"] if args.ca_file else []
     base = [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *ca]
     if getattr(args, "missing", False):
-        return fetch_missing(cfg, roles, docker, base)
+        return fetch_missing(cfg, roles, docker, base, home)
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5189,11 +5420,14 @@ def gpu_fetch_words(cfg: dict, roles: Sequence[str]) -> List[str]:
     return words
 
 
-def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str]) -> int:
+def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str], home: Optional[Path] = None) -> int:
     """``./hbp fetch --missing``: only the models this machine serves that are not here yet, and nothing
     else (no books, no assets, no images): what a machine's agent runs before it starts a part the
-    console placed on it. With everything here it reaches no network. Returns nonzero when a model
-    could not be fetched."""
+    console placed on it, and what a machine that takes the main role runs before anything stops on the
+    main machine (``volumes.DockerLanding.prepare``). The life's (its teacher's tokenizer, its donor), the
+    GPU hosts', the household's voices where the world runs here, and the advisor's model where the plan
+    places the advisor here. With everything here it reaches no network. Returns nonzero when one could
+    not be fetched."""
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5202,6 +5436,13 @@ def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[st
     if "gpu" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles),
                             "--missing"], check=False).returncode
+    if "world" in roles and world_here(cfg):
+        # The household's voices (world/voices.py): a file already there and right is not fetched again.
+        code |= docker.run([*base, "fetch", "run", "python", "-m", "world.voices", "fetch", "--root",
+                            "/srv/hbp/models/voices"], check=False).returncode
+    if advisor_here(cfg):
+        # The advisor's model: made once (``fetch_advisor`` asks first whether it is made already).
+        code |= fetch_advisor(cfg, Path(home or hbp_home()), docker, base)
     print("Its models are here." if code == 0 else "A model it serves could not be fetched: its reason is above "
           "(this machine needs the internet once for it).")
     return code
@@ -5436,6 +5677,39 @@ def backup_target_of(cfg: dict, home: Path, given: str = "", interactive: bool =
     return target
 
 
+def ensure_backup_key(cfg: dict, home: Path, docker: Docker) -> bool:
+    """This machine's own backup key (``backup/key``, its folder the owner's alone), made where there is none:
+    its nightly backup's way into the backup machine, which the owner lets in there once. Whether it is new."""
+    B = backup_module()
+    state = home / BACKUP_STATE
+    state.mkdir(parents=True, exist_ok=True)
+    os.chmod(state, 0o700)
+    key = state / B.KEY
+    if key.exists() or docker.dry:
+        return False
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"hbp-backup@{machine_name(cfg)}",
+                    "-f", str(key)], check=True)
+    return True
+
+
+def machine_backup_words(cfg: dict, home: Path, new: bool) -> str:
+    """What ./hbp up says on a machine that backs up its own world: where, when, its last outcome, and until it
+    has one, the line that lets its key in on the backup machine (from this machine's address alone)."""
+    B = backup_module()
+    to = machine_backup(cfg)
+    user, host, path = B.parse_target(to)
+    public = (home / BACKUP_STATE / (B.KEY + ".pub"))
+    line, _ = B.describe_status(B.read_status(home / BACKUP_STATE))
+    address = home_address(cfg)[0]
+    let_in = (f"\nLet its key in on {host}, once, as {user or 'its account'} (its own key: it can do nothing else from "
+              f"here):\n  echo '{'from=' + chr(34) + address + chr(34) + ',' if address else ''}restrict "
+              f"{public.read_text().strip() if public.exists() else '(the key)'}' >> ~/.ssh/authorized_keys"
+              if new or not B.read_status(home / BACKUP_STATE).get("last_good") else "")
+    return (f"This machine's world is backed up every night at {(cfg.get('backup') or {}).get('at') or '05:20'} (the "
+            f"house's time) to {to}, checked, the last {(cfg.get('backup') or {}).get('keep') or B.KEEP} nights kept "
+            f"there; {line}.{let_in}")
+
+
 def schedule_backup(args) -> int:
     """./hbp backup --schedule nightly --to USER@HOST:PATH (or --off, or --now): the nightly backup
     (brain/backup.py) to another machine of the house, by the Spark's clock after the night. It
@@ -5540,7 +5814,8 @@ def full_backups(folder: str) -> List[dict]:
 def backup_list(cfg: dict, home: Path) -> dict:
     """``./hbp backup --list --json``: where the backups go and which there are, for the console: the nightly
     backup's machine, its nights as its last run found them, and when the last good one was; the folder for
-    full backups (keys included) and the ones in it; what a restore of each needs."""
+    full backups (keys included) and the ones in it; what a restore of each needs; the copies restores over a
+    living life kept of what they replaced (``replaced_copies``)."""
     B = backup_module()
     status = B.read_status(home / BACKUP_STATE)
     folder = backup_folder(cfg)
@@ -5550,7 +5825,25 @@ def backup_list(cfg: dict, home: Path) -> dict:
                         "keys": False},
             "folder": {"path": folder, "backups": full_backups(folder), "keys": True,
                        "reachable": bool(folder) and Path(folder).expanduser().is_dir()},
-            "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None}
+            "restored": json.loads((home / RESTORED).read_text()) if (home / RESTORED).is_file() else None,
+            "replaced": replaced_copies(home), "machines": machine_backups(home)}
+
+
+def machine_backups(home: Path) -> Dict[str, dict]:
+    """On the main machine: each machine of the house that backs up its own world, as its agent last said it
+    (``agents/NAME.json``'s ``backup``): where, its last good night and last try, and its key (for the line that
+    lets it in on the backup machine)."""
+    out: Dict[str, dict] = {}
+    for path in sorted((Path(home) / "agents").glob("*.json")):
+        try:
+            known = json.loads(path.read_text())
+            said = known.get("backup")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(said, dict) and said.get("to"):
+            out[path.stem] = {**{k: said.get(k) for k in ("to", "at", "keep", "last_good", "last_try", "public")},
+                              "address": known.get("address") or ""}
+    return out
 
 
 def set_backup_folder(cfg: dict, home: Path, folder: str) -> int:
@@ -5638,7 +5931,8 @@ def cmd_backup(args) -> int:
 #: What of a backup's settings folder a restore on a new machine leaves out: that machine's own (its moves,
 #: its agent, its handovers, the files ./hbp writes again from hbp.json), as a handover does
 #: (brain/console/handover.py STAYS, but hbp.json, the machines' list and the plan, which come back here).
-RESTORE_SKIPS = ("move", "agent", "handover", "live", "joins", "compose.env", "life.env", "door.conf", "compose.cards.yaml",
+RESTORE_SKIPS = ("move", "agent", "handover", "live", "joins", DOOR_TLS, "compose.env", "life.env", "door.conf",
+                 "compose.cards.yaml",
                  "web-gateway.toml", "code-writer.toml", "code-relay.toml", "caches-life.env", "caches-host.env",
                  "caches-asr.env")
 
@@ -5726,14 +6020,243 @@ def stop_for_restore(cfg: dict, home: Path, docker: Docker) -> None:
         docker.run([*compose(cfg, home, role_profiles(cfg)), "start", "door"], check=False)
 
 
+# ------------------------------------------------------------------ what a restore replaces: kept aside
+#: The copies a restore over a living life kept of what it replaced, one entry a restore (``./hbp moved`` lists
+#: them, the console's Data section shows them, and only the owner removes one: ``./hbp moved --remove-replaced``).
+REPLACED = "replaced.json"
+#: In the settings: each such restore's sealed copy of the record's rows lived since the backup (``seal_rows``).
+REPLACED_FOLDER = "replaced"
+#: What a copy aside must leave free on its disk: its size and a tenth more, and 2 GB beside it.
+ASIDE_MARGIN, ASIDE_SPARE = 1.1, 2 << 30
+#: A volume copied aside into one of its own, as root in a container (owners, modes, links, extended attributes
+#: kept), and checked against it file by file; nonzero where the copy is not whole.
+ASIDE_COPY = "cp -a /from/. /to/ && diff -r --no-dereference /from /to >/dev/null"
+#: In the image, as root, with no network: the record's rows in the copy kept aside (argv[1]: its folder, or its
+#: tar in the folder for full backups) past the newest row of the restored record (/v), exactly as they were
+#: written, into /out/record-since.jsonl, made the owner's (argv[2], argv[3]) and read-only; one line of JSON
+#: says how many, the first and last seq, the last one's hash and the file's SHA-256. Standard library only.
+ROWS_SINCE = r"""
+import hashlib, json, os, sys, tarfile
+from pathlib import Path
+
+
+def parsed(data):
+    for line in data.split(b'\n'):
+        if line.strip():
+            try:
+                row = json.loads(line)
+                yield int(row['seq']), str(row.get('hash', '')), line
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
+days = sorted((Path('/v') / 'days').glob('*.jsonl'))
+head, day = -1, ''
+for path in reversed(days):
+    found = [seq for seq, _, _ in parsed(path.read_bytes())]
+    if found:
+        head, day = max(found), path.stem
+        break
+
+
+def aside(where):
+    if os.path.isdir(where):
+        for path in sorted((Path(where) / 'days').glob('*.jsonl')):
+            if path.stem >= day:
+                yield path.read_bytes()
+        return
+    with tarfile.open(where) as tar:
+        for member in sorted(tar.getmembers(), key=lambda m: m.name):
+            name = member.name[2:] if member.name.startswith('./') else member.name
+            if member.isfile() and name.startswith('days/') and name.endswith('.jsonl') and Path(name).stem >= day:
+                yield tar.extractfile(member).read()
+
+
+kept = [(seq, h, line) for data in aside(sys.argv[1]) for seq, h, line in parsed(data) if seq > head]
+out = Path('/out/record-since.jsonl')
+out.write_bytes(b''.join(line + b'\n' for _, _, line in kept))
+os.chown(out, int(sys.argv[2]), int(sys.argv[3]))
+os.chmod(out, 0o400)
+print(json.dumps({'after': head, 'rows': len(kept), 'first': kept[0][0] if kept else None,
+                  'last': kept[-1][0] if kept else None, 'hash': kept[-1][1] if kept else '',
+                  'sha256': hashlib.sha256(out.read_bytes()).hexdigest()}))
+"""
+
+
+def replaced_copies(home: Path) -> List[dict]:
+    """The copies restores over a living life kept here (``REPLACED``), oldest first: each one's id, when, what
+    replaced it, where each volume's copy is (Docker volumes of their own, or the folder for full backups), its
+    size, and the record's rows lived since the backup, sealed (``seal_rows``)."""
+    try:
+        value = json.loads((Path(home) / REPLACED).read_text())
+    except (OSError, ValueError):
+        return []
+    return [e for e in value if isinstance(e, dict) and e.get("id")] if isinstance(value, list) else []
+
+
+def save_replaced(home: Path, entries: Sequence[dict]) -> None:
+    """``replaced_copies``' list written, the owner's alone."""
+    write_private(Path(home) / REPLACED, json.dumps(list(entries), indent=1, sort_keys=True) + "\n")
+
+
+def volume_room(docker: Docker, image: str, name: str) -> Tuple[int, int]:
+    """Volume ``name``'s bytes and the free bytes of the disk it is on, read in a container of ``image`` (no
+    network, read-only); ``(0, -1)`` where it does not say (a dry run)."""
+    said = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint", "sh",
+                          image, "-c", "du -sb /v | cut -f1; df -B1 --output=avail /v | tail -1"], check=False).split()
+    try:
+        return int(said[0]), int(said[1])
+    except (IndexError, ValueError):
+        return 0, -1
+
+
+def plan_aside(cfg: dict, docker: Docker, image: str, volumes: Sequence[str], what: str) -> dict:
+    """Where a restore over a living life keeps a copy of each of ``volumes`` (those that hold something) before it
+    replaces them: Docker volumes of their own beside them (``<project>_<volume>_replaced-<when>``) where their disk
+    has room for all of them (``ASIDE_MARGIN``, ``ASIDE_SPARE``), else the folder for full backups where it has.
+    SystemExit where neither has, saying so, before anything stops. ``what``: the backup it is replaced from."""
+    when = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    sizes, free = {}, -1
+    for volume in volumes:
+        sizes[volume], room = volume_room(docker, image, f"{cfg['project']}_{volume}")
+        free = room if free < 0 or 0 <= room < free else free
+    need = int(sum(sizes.values()) * ASIDE_MARGIN) + ASIDE_SPARE
+    entry = {"id": when, "at": dt.datetime.now().isoformat(timespec="seconds"), "t": time.time(), "from": what,
+             "bytes": sum(sizes.values()), "volumes": {v: {"bytes": sizes[v]} for v in volumes}}
+    if docker.dry or free >= need:
+        entry["kept"] = "volume"
+        for volume in volumes:
+            entry["volumes"][volume]["name"] = f"{cfg['project']}_{volume}_replaced-{when}"
+        return entry
+    folder = backup_folder(cfg)
+    room = shutil.disk_usage(folder).free if folder and Path(folder).is_dir() else -1
+    if room >= need:
+        entry.update(kept="folder", folder=str(Path(folder) / f"hbp-replaced-{when}"))
+        for volume in volumes:
+            entry["volumes"][volume]["name"] = f"{volume}.tar"
+        return entry
+    words = lambda n: f"{n / 1e9:.1f} GB" if n >= 0 else "an unknown amount"          # noqa: E731
+    raise SystemExit(f"Not restored, nothing stopped: what it would replace ({words(entry['bytes'])}) is copied aside "
+                     f"first, never lost, and there is no room for the copy: {words(need)} needed, Docker's disk has "
+                     f"{words(free)} free" + (f", the folder for full backups {words(room)}" if folder else
+                                              ", and no folder for full backups is set") +
+                     ". Make room, or set a folder on a disk with room (./hbp backup --set-folder PATH), then again.")
+
+
+def keep_aside(cfg: dict, docker: Docker, image: str, entry: dict) -> None:
+    """Each volume a restore replaces, copied as ``plan_aside`` chose, as root in a container with no network,
+    and checked whole (compared with it file by file) before anything of it is replaced: SystemExit when a copy
+    is not whole (nothing replaced; the copies made so far kept)."""
+    uid, gid = int(cfg["owner"]["uid"]), int(cfg["owner"]["gid"])
+    if entry["kept"] == "folder":
+        Path(entry["folder"]).mkdir(parents=True, exist_ok=True)
+        os.chmod(entry["folder"], 0o700)
+    for volume, kept in entry["volumes"].items():
+        name = f"{cfg['project']}_{volume}"
+        if entry["kept"] == "volume":
+            docker.run(["docker", "volume", "create", "--label", f"org.hbp.replaced={entry['id']}", "--label",
+                        f"org.hbp.volume={volume}", kept["name"]], capture=True)
+            done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
+                               f"{kept['name']}:/to", "--entrypoint", "sh", image, "-c", ASIDE_COPY], check=False)
+        else:
+            done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/from:ro", "-v",
+                               f"{entry['folder']}:/out", "--entrypoint", "sh", image, "-c",
+                               f"tar -C /from --numeric-owner --xattrs -cpf /out/{volume}.tar . && tar -C /from "
+                               f"--numeric-owner -df /out/{volume}.tar && chown {uid}:{gid} /out/{volume}.tar && "
+                               f"chmod 0400 /out/{volume}.tar"], check=False)
+        if done.returncode != 0:
+            raise SystemExit(f"Not restored: the copy of {name} kept aside is not whole ({done.returncode}), so nothing "
+                             f"was replaced; the copies made so far are kept (./hbp moved). Its containers start again.")
+
+
+def held_volumes(cfg: dict, docker: Docker, image: str, volumes: Sequence[str]) -> List[str]:
+    """Those of ``volumes`` (their names in compose) that are here and hold something: what a restore would replace."""
+    return [v for v in volumes
+            if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+            == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                    "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+
+
+def replace_aside(cfg: dict, home: Path, docker: Docker, image: str, aside: Optional[dict]) -> None:
+    """Everything here stopped for a restore (the door started again: ``stop_for_restore``) and, where it replaces
+    something (``aside``, from ``plan_aside``), that copied aside and checked first (``keep_aside``) and the copy
+    listed (``REPLACED``) before anything is replaced. Where a copy is not whole, what ran starts again: SystemExit."""
+    services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
+                             check=False).split() if aside else []
+    stop_for_restore(cfg, home, docker)
+    if aside is None:
+        return
+    try:
+        keep_aside(cfg, docker, image, aside)
+    except SystemExit:
+        if services:
+            docker.run([*compose(cfg, home, role_profiles(cfg)), "start", *services], check=False)
+        raise
+    save_replaced(home, [*replaced_copies(home), aside])
+
+
+def sealed_aside(cfg: dict, home: Path, docker: Docker, image: str, aside: Optional[dict]) -> None:
+    """Once a restore has replaced what ``aside`` kept: the record's rows lived since the backup sealed
+    (``seal_rows``), the entry kept with them, and where it all is said."""
+    if aside is None:
+        return
+    seal_rows(cfg, home, docker, image, aside)
+    save_replaced(home, [aside if e.get("id") == aside["id"] else e for e in replaced_copies(home)])
+    print(f"What it replaced is kept: {replaced_words(aside)}. Nothing removes it but you: ./hbp moved lists it, "
+          f"./hbp moved --remove-replaced {aside['id']} removes it.")
+
+
+def seal_rows(cfg: dict, home: Path, docker: Docker, image: str, entry: dict) -> None:
+    """After a restore that replaced the record: its rows lived since the backup (past the restored record's newest
+    row), from the copy kept aside, exactly as written, into ``replaced/<id>/record-since.jsonl`` in the settings,
+    read-only and the owner's, with what it holds and its SHA-256 beside it (``record-since.json``): sealed. Kept
+    in ``entry`` too."""
+    kept = entry["volumes"].get("record")
+    if not kept:
+        return
+    folder = Path(home) / REPLACED_FOLDER / entry["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in (folder.parent, folder):
+        os.chmod(path, 0o700)
+    where = (["-v", f"{kept['name']}:/a:ro"], "/a") if entry["kept"] == "volume" else \
+        (["-v", f"{entry['folder']}:/a:ro"], f"/a/{kept['name']}")
+    done = docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_record:/v:ro", *where[0],
+                       "-v", f"{folder}:/out", "--entrypoint", "python", image, "-c", ROWS_SINCE, where[1],
+                       str(int(cfg["owner"]["uid"])), str(int(cfg["owner"]["gid"]))], check=False, capture=True)
+    said = next((json.loads(line) for line in reversed((done.stdout or "").splitlines()) if line.startswith("{")), None)
+    if not said:
+        entry["record_since"] = {"why": "not sealed: " + ((done.stderr or "").strip()[-300:] or "no answer"),
+                                 "copy": "the whole record before the restore is in the copy kept aside"}
+        return
+    said.update(path=str(folder / "record-since.jsonl"), made=dt.datetime.now().isoformat(timespec="seconds"),
+                **{"from": entry.get("from")})
+    manifest = folder / "record-since.json"
+    write_private(manifest, json.dumps(said, indent=1, sort_keys=True) + "\n")
+    os.chmod(manifest, 0o400)
+    entry["record_since"] = said
+
+
+def replaced_words(entry: dict) -> str:
+    """A copy a restore kept aside, in words: when, what replaced it, where it is, and the record's rows sealed."""
+    where = (f"in Docker volumes of their own ({', '.join(v['name'] for v in entry['volumes'].values())})"
+             if entry.get("kept") == "volume" else f"in {entry.get('folder')}")
+    since = entry.get("record_since") or {}
+    rows = (f"; the record's {since['rows']} row(s) lived since the backup sealed in {since['path']}"
+            if since.get("path") else f"; the record's rows since: {since['why']}" if since.get("why") else "")
+    return (f"{entry['id']}: what the restore from {entry.get('from')} replaced ({entry.get('bytes', 0) / 1e9:.1f} GB), "
+            f"kept {where}{rows}")
+
+
 def cmd_restore(args) -> int:
     """./hbp restore DIR (or --backup NAME, from the folder set for full backups): a backup's volumes back into
     this machine's, and first, on a machine with no settings (a new disk), its settings folder with its keys
     (``restore_settings``). It refuses, before stopping anything, when a volume already holds a life (unless
-    --force). Then it stops the containers (the door started again), makes each volume as compose would (with
-    its labels, so ./hbp up takes it as its own) and fills it from its tar, as root in a container with no
-    network. It ends by saying what to do before ./hbp up: the withdrawals made since the backup, again, and
-    the anchors re-baselined."""
+    --force), and with --force when there is no room to keep a copy of it (``plan_aside``). Then it stops the
+    containers (the door started again), copies each volume it replaces aside, checked (``keep_aside``), makes
+    each volume as compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
+    root in a container with no network, and seals the record's rows lived since the backup (``seal_rows``).
+    It ends by saying what to do before ./hbp up: the withdrawals made since the backup, again, and the anchors
+    re-baselined."""
     if args.source or (args.night and not args.dir and not args.backup):
         return restore_night(args)
     if args.backup:
@@ -5767,15 +6290,13 @@ def cmd_restore(args) -> int:
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
     volumes = [v for v in backup_volumes(cfg) if (source / f"{v}.tar").exists()]
     # Looked at first, while everything still runs: a refusal stops nothing.
-    taken = [] if args.force else [
-        f"{cfg['project']}_{v}" for v in volumes
-        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
-        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
-                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
-    if taken:
-        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
-                         f"them with the backup's (everything lived since the backup is lost).")
-    stop_for_restore(cfg, home, docker)
+    taken = held_volumes(cfg, docker, image, volumes)
+    if taken and not args.force:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(cfg['project'] + '_' + v for v in taken)} hold a "
+                         f"life already. --force replaces them with the backup's: what they hold is copied aside first "
+                         f"(./hbp moved lists it; only you remove it), and the record's rows lived since are sealed.")
+    aside = plan_aside(cfg, docker, image, taken, source.name) if taken else None
+    replace_aside(cfg, home, docker, image, aside)
     for volume in volumes:
         name = f"{cfg['project']}_{volume}"
         # As compose makes it (its labels), so that ./hbp up takes it as its own on a new machine.
@@ -5784,6 +6305,7 @@ def cmd_restore(args) -> int:
         docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "-v", f"{source}:/backup:ro",
                     "--entrypoint", "sh", image, "-c",
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
+    sealed_aside(cfg, home, docker, image, aside)
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
     if "spark" in roles_of(cfg):
@@ -5802,7 +6324,8 @@ def restore_night(args) -> int:
     research and page tokens and the anchor key again, the rest is paired again (``without_keys``),
     and the volumes come through this machine's own backup key, made by ./hbp backup --schedule.
     Then as ``cmd_restore``: refused, before stopping anything, where a volume already holds a life
-    (unless --force); each volume emptied and filled from that night, as root in a container of the
+    (unless --force: what it replaces is kept aside first, ``plan_aside``, and the record's rows lived since
+    sealed); each volume emptied and filled from that night, as root in a container of the
     image on this machine's network (straight to the backup machine)."""
     without_keys = ("./hbp up makes the research and page tokens and the anchor key again (re-baseline the "
                         "anchors); pair the rest again: the world's being token (./hbp setup spark "
@@ -5857,15 +6380,14 @@ def restore_night(args) -> int:
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
     held = set(target.run(f"ls -1A {shlex.quote(target.path + '/' + night)}").stdout.split())
     volumes = [v for v in backup_volumes(cfg) if v in held]
-    taken = [] if args.force else [
-        f"{cfg['project']}_{v}" for v in volumes
-        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
-        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
-                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
-    if taken:
-        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
-                         f"them with the night {night}'s (everything lived since is lost).")
-    stop_for_restore(cfg, home, docker)
+    taken = held_volumes(cfg, docker, image, volumes)
+    if taken and not args.force:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(cfg['project'] + '_' + v for v in taken)} hold a "
+                         f"life already. --force replaces them with the night {night}'s: what they hold is copied "
+                         f"aside first (./hbp moved lists it; only you remove it), and the record's rows lived since "
+                         f"are sealed.")
+    aside = plan_aside(cfg, docker, image, taken, f"the night of {night}") if taken else None
+    replace_aside(cfg, home, docker, image, aside)
     state = home / BACKUP_STATE
     inside = B.Target(target.user, target.host, target.path, port=target.port,
                       key="/state/key" if (state / B.KEY).is_file() else "", known_hosts="/tmp/known_hosts",
@@ -5886,6 +6408,7 @@ def restore_night(args) -> int:
                     *(["-v", f"{state}:/state:ro"] if state.is_dir() else []), "--user", "0:0",
                     "--entrypoint", "sh", image, "-c",
                     f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; {empty}{fetch}"])
+    sealed_aside(cfg, home, docker, image, aside)
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
     if "spark" in roles_of(cfg):
@@ -5920,9 +6443,15 @@ def docker_disk(docker: Docker) -> Optional[Path]:
 def data_lines(cfg: dict, home: Path, docker: Docker, now: Optional[float] = None) -> Tuple[List[str], bool]:
     """./hbp status's and check's lines on what the life keeps (docs/data.md): the nightly backup
     (when the last good one was, how big; warned when one failed or it is older than 36 hours, or
-    none is set) and the disk the volumes are on (free, how fast it fills, the days left; warned
-    under 30; none set is said, not warned of). Returns the lines and whether any warns."""
+    none is set; on a machine that keeps the world, its own: ``machine_backup``) and the disk the
+    volumes are on (free, how fast it fills, the days left; warned under 30; none set is said, not
+    warned of). Returns the lines and whether any warns."""
     lines, warn = [], False
+    if machine_backup(cfg):
+        B = backup_module()
+        line, bad = B.describe_status(B.read_status(home / BACKUP_STATE), now=now)
+        lines.append(f"nightly backup of its world: {line}")
+        warn = warn or bad
     if "spark" in roles_of(cfg):
         B = backup_module()
         if (cfg.get("backup") or {}).get("to"):
@@ -7019,9 +7548,14 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     report.add("page: Docker's gateway", status in (403, None),
                f"{status}: a client seen from Docker's bridge is not home" if status == 403 else
                f"{status} (the life's page did not answer from here)" if status is None else f"{status}: NOT refused")
-    status = http_status("http://127.0.0.1:8080/api/state")
+    # Through the door, over TLS with its certificate (a plain request is only sent to the https address).
+    status = http_status("https://127.0.0.1:8080/api/state", cafile=home / DOOR_TLS / "cert.pem")
     report.add("page: through the door", status in (401, 502, None),
-               f"{status}: home, and a token is wanted" if status == 401 else f"{status}")
+               f"{status}: home, over TLS, and a token is wanted" if status == 401 else f"{status}")
+    plain = http_status("http://127.0.0.1:8080/api/state", follow=False)
+    report.add("page: never in plain HTTP", plain in (307, None),
+               f"{plain}: a plain request is sent to its https address, and carries nothing" if plain == 307 else
+               f"{plain}" if plain is None else f"{plain}: the door answers the page in plain HTTP (./hbp up writes it again)")
 
 
 #: Asked from inside the life's container: does its advisor answer, and what does it serve?
@@ -7843,13 +8377,24 @@ def _offline_as_root(docker: Docker, script: str, name: str, closing: bool) -> i
     return 0
 
 
-def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
-    """The HTTP status ``url`` answers with (an error's code too), asked directly (no proxy);
-    None when it cannot be reached within 10 seconds."""
+def http_status(url: str, headers: Optional[Dict[str, str]] = None, cafile: Optional[Path] = None,
+                follow: bool = True) -> Optional[int]:
+    """The HTTP status ``url`` answers with (an error's code too), asked directly (no proxy), over https
+    trusting ``cafile`` too where it is (the door's own certificate), a redirect followed unless ``follow``
+    is False (then its own status); None when it cannot be reached within 10 seconds."""
+    import ssl
     import urllib.error
     import urllib.request
 
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None                          # the redirect's own status, as an HTTPError
+
+    context = ssl.create_default_context()
+    if cafile is not None and Path(cafile).is_file():
+        context.load_verify_locations(cafile=str(cafile))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context),
+                                         *([] if follow else [Stay()]))
     try:
         with opener.open(urllib.request.Request(url, headers=headers or {}), timeout=10) as answer:
             return answer.status
@@ -8202,18 +8747,61 @@ def refuse_moved(cfg: dict, home: Path, docker: Optional[Docker], doing: str, ro
             raise SystemExit(f"Not {doing}: {moved_words(role, moved[role])}.")
 
 
+def remove_replaced(cfg: dict, home: Path, docker: Docker, ident: str, yes: bool) -> int:
+    """``./hbp moved --remove-replaced ID``: the copy a restore kept of what it replaced (``replaced_copies``)
+    removed, once the owner types its id (or --yes): its Docker volumes (only those labelled as that restore's
+    copy), its tars in the folder for full backups, and the record's rows it sealed. Nothing else does."""
+    entries = replaced_copies(home)
+    entry = next((e for e in entries if e.get("id") == ident), None)
+    if entry is None:
+        raise SystemExit(f"No copy {ident!r} kept by a restore here (./hbp moved lists them): nothing removed.")
+    print(f"This removes {replaced_words(entry)}. It cannot be taken back.")
+    if not (yes or (tty() and input(f"Type {ident} to remove it: ").strip() == ident)):
+        print("Nothing removed.")
+        return 1
+    if entry.get("kept") == "volume":
+        for kept in entry["volumes"].values():
+            label = docker.output(["docker", "volume", "inspect", "--format", '{{index .Labels "org.hbp.replaced"}}',
+                                   kept["name"]], check=False).strip()
+            if label == ident or docker.dry:
+                docker.run(["docker", "volume", "rm", kept["name"]], check=False)
+            elif label:
+                raise SystemExit(f"{kept['name']} is not this restore's copy ({label}): not removed. Look at it first.")
+    elif entry.get("folder"):
+        folder = Path(entry["folder"])
+        if folder.name == f"hbp-replaced-{ident}" and folder.is_dir() and not folder.is_symlink():
+            for kept in entry["volumes"].values():
+                (folder / kept["name"]).unlink(missing_ok=True)
+            try:
+                folder.rmdir()
+            except OSError:
+                print(f"{folder} holds more than the copy: left as it is.")
+    sealed = Path(home) / REPLACED_FOLDER / ident
+    if sealed.is_dir() and not sealed.is_symlink():
+        shutil.rmtree(sealed)
+    save_replaced(home, [e for e in entries if e.get("id") != ident])
+    print("Removed.")
+    return 0
+
+
 def cmd_moved(args) -> int:
-    """./hbp moved: the parts that moved from here and the copies kept here; ``--remove PART`` removes the
-    copy kept here of one (its volumes; the gateway's, which still runs here, kept), once the owner types
-    the machine it lives on now (or --yes), and only volumes whose note says they are that move's copy.
-    The settings keep that it moved: this machine never starts it again, unless it moves back."""
+    """./hbp moved: the parts that moved from here and the copies kept here, and the copies restores over a living
+    life kept of what they replaced (``replaced_copies``); ``--remove PART`` removes the copy kept here of one
+    (its volumes; the gateway's, which still runs here, kept), once the owner types the machine it lives on now
+    (or --yes), and only volumes whose note says they are that move's copy; ``--remove-replaced ID`` one copy a
+    restore kept (``remove_replaced``). The settings keep that it moved: this machine never starts it again,
+    unless it moves back."""
     cfg, home, docker = prepared(args)
+    if args.remove_replaced:
+        return remove_replaced(cfg, home, docker, args.remove_replaced, args.yes)
     moved = moved_parts(cfg, home, docker)
     if not args.remove:
         for role, entry in moved.items():
             print(moved_words(role, entry) + ".")
         if not moved:
             print("Nothing moved from here to another machine.")
+        for entry in replaced_copies(home):
+            print(f"Kept by a restore: {replaced_words(entry)}. ./hbp moved --remove-replaced {entry['id']} removes it.")
         return 0
     role = args.remove
     if role not in moved:
@@ -8584,7 +9172,9 @@ def parser() -> argparse.ArgumentParser:
                                              "copy kept here; --remove PART removes that copy, asked"))
     md.add_argument("--remove", choices=list(placement_module().STATEFUL), default="",
                     help="remove the copy kept here of a part that moved (its volumes), after you type its machine")
-    md.add_argument("--yes", action="store_true", help="--remove without asking")
+    md.add_argument("--remove-replaced", default="", metavar="ID",
+                    help="remove a copy a restore kept of what it replaced (its id, as ./hbp moved lists it)")
+    md.add_argument("--yes", action="store_true", help="--remove or --remove-replaced without asking")
     md.set_defaults(func=cmd_moved)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
@@ -8662,7 +9252,8 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     vi.add_argument("--tts", action=argparse.BooleanOptionalAction, default=True,
                     help="hear the being and the people through this PC's voices")
     vi.add_argument("--vr", action="store_true", help="a PC VR headset (OpenXR: Godot's --xr-mode on)")
-    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (http://spark:8080)")
+    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080; "
+                                                   "the door's certificate beside the tokens, door-cert.pem)")
     vi.add_argument("--research-token", default="",
                     help="the research token file (default: research.token beside the join token)")
     vi.add_argument("--headless", action="store_true",
