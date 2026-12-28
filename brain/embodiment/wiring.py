@@ -38,6 +38,39 @@ def build(brain, cfg) -> None:
     brain.motor_cortex = MotorCortex(cfg)
     # The efference copy goes to the cerebellum: its forward model of the body.
     brain.cerebellum.efference = EfferenceModel(cfg)
+    feel_the_body(brain)
+
+
+#: Where the drawing of a body's channels into the relay and the insula's tokens starts
+#: (``feel_the_body``): a generator of its own.
+BODY_SEED = 0xB0D7
+
+
+def feel_the_body(brain) -> None:
+    """A brain made with a body feels it from the start: its body's channels (``INTEROCEPTION``:
+    energy, rest, warmth, pain, health) enter the thalamic relay and the insula's "condition" token
+    through columns drawn as the columns beside them were (uniform within a linear layer's bound
+    for their fan-in), not at zero. At zero, as they were appended for brains made before them
+    (``interoception._grown_linear``), they stayed near it through a whole life of the lesion
+    study (900 rounds: column norms 0.2 to 0.37 where valence's were 1.0 to 1.1 in the relay and
+    sleep pressure's 2.9 in the token), and the readout, the memory and the anterior insula's
+    feeling carried none of its body (R^2 0.2 or less; docs/lesions.md, round seven). On a
+    generator of its own, so every other weight is what it was; a brain without a body, and a
+    life that gains one (its columns are its checkpoint's), keep them as they were."""
+    from ..regions.thalamus import Thalamus
+    from ..selfhood.interoception import InteroceptiveEncoder
+
+    group = list(InteroceptiveEncoder.GROUPS["condition"])
+    drawn_before = len(group) - InteroceptiveEncoder.APPENDED.get("condition", 0)
+    layers = ((brain.thalamus.relay[0], [CHANNEL_INDEX[name] for name in INTEROCEPTION], Thalamus.WIRED),
+              (brain.insula.encoder.projections["condition"][0], [group.index(name) for name in INTEROCEPTION],
+               drawn_before))
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed((torch.initial_seed() + BODY_SEED) % 2**63)
+        for layer, columns, fan_in in layers:
+            bound = 1.0 / max(fan_in, 1) ** 0.5
+            drawn = torch.empty(layer.weight.shape[0], len(columns)).uniform_(-bound, bound)
+            layer.weight[:, columns] = drawn.to(layer.weight)
 
 
 def _pad_id(brain) -> int:

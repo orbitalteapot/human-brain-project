@@ -130,6 +130,45 @@ def test_the_body_is_felt_and_new_channels_start_with_no_effect():
     assert "cold" in state.describe()
 
 
+def test_a_brain_with_a_body_feels_it_from_the_start(monkeypatch):
+    """Its body's channels were appended to the felt state with columns of zero in the thalamic
+    relay and the insula's tokens, and stayed near zero through a whole life of the lesion study
+    (column norms 0.2 to 0.37 where valence's were 1.0 to 1.1): nothing it perceived or read out
+    carried its body (docs/lesions.md, round seven). A brain made with a body draws them as the
+    columns beside them were, on a generator of its own: every other weight is what it was."""
+    from brain.embodiment import wiring
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.selfhood.interoception import CHANNEL_INDEX
+
+    cfg = tiny("text,scene")
+    torch.manual_seed(0)
+    felt = Brain(cfg).eval()
+    with monkeypatch.context() as patch:
+        patch.setattr(wiring, "feel_the_body", lambda brain: None)
+        torch.manual_seed(0)
+        numb = Brain(cfg).eval()
+    body = [CHANNEL_INDEX[name] for name in INTEROCEPTION]
+    group = list(InteroceptiveEncoder.GROUPS["condition"])
+    drawn = {"thalamus.relay.0.weight": body,
+             "insula.encoder.projections.condition.0.weight": [group.index(name) for name in INTEROCEPTION]}
+    before = numb.state_dict()
+    for name, tensor in felt.state_dict().items():
+        if name in drawn:
+            columns = drawn[name]
+            assert torch.count_nonzero(before[name][:, columns]) == 0             # as it was: zero
+            others = [c for c in range(tensor.shape[1]) if c not in columns]
+            assert torch.equal(tensor[:, others], before[name][:, others])
+            beside = float(tensor[:, others].norm(dim=0).max())
+            assert all(0.25 * beside < float(tensor[:, c].norm()) <= 1.5 * beside for c in columns), name
+        else:
+            assert torch.equal(tensor, before[name]), name
+    calm = InteroceptiveState(confidence=0.7).to_tensor(1)
+    hurt = InteroceptiveState(confidence=0.7, energy=0.0, rest=0.1, warmth=0.1, pain=0.9, health=0.2).to_tensor(1)
+    with torch.no_grad():
+        assert not torch.equal(felt.self_system.tokens(calm), felt.self_system.tokens(hurt))
+        assert torch.equal(numb.self_system.tokens(calm), numb.self_system.tokens(hurt))
+
+
 def test_a_brain_without_the_body_is_made_and_loads_exactly_as_before(monkeypatch):
     """Adding the body changed nothing for a brain without one: the same random draws,
     the same tensors (the five new interoceptive columns zero), and a checkpoint from

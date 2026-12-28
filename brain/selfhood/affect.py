@@ -355,8 +355,9 @@ def salience_target(targets: Dict[str, torch.Tensor]) -> torch.Tensor:
     expected), in [0, 1]; and, where it is measured (``targets["matters"]``: a lived moment),
     what matters to it (how much it hurts, how upset the people it is with are) on top of
     that, whatever else was felt: ``felt + matters x (1 - felt)``, as the chance of either of
-    two things. As one more term of the larger it counted only where it beat the two
-    appraisals, whose larger is 0.58 in a lived moment on the mean: in 2% of them."""
+    two things. As one more term of the larger it would count only where it beat the two
+    appraisals (their larger is 0.6 on the mean in a lived moment): in 2% of the lived moments
+    of the lesion study's rooms with half its days hurting, 0.4% without."""
     felt = torch.maximum(targets["arousal"].float(), targets["valence"].float().abs()).clamp(0.0, 1.0)
     matters = targets.get("matters")
     if matters is not None:
