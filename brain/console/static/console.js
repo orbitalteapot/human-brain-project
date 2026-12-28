@@ -1373,7 +1373,7 @@ function restoreDialog(chosen) {
   // A restore: what it brings back, what is lost (everything lived since), refused over the life here unless replaced.
   dialog(`Bring the life back to ${chosen.words}`, (box, close) => {
     const replace = h("input", { type: "checkbox" });
-    box.append(notice(`Everything the life lived since ${chosen.t ? when(chosen.t) : chosen.words} is lost: its memories, what it learned, what it said and saw, the record's rows since. It goes back in its life; nothing of it comes back later.`, "bad"),
+    box.append(notice(`The life goes back to ${chosen.t ? when(chosen.t) : chosen.words}: what it lived since (its memories, what it learned, what it said and saw, the record's rows since) is no longer the living life's. It is not deleted: over a life that is here, each volume is copied aside first and the record's rows since are sealed, kept until you remove them (below, and ./hbp moved).`, "bad"),
                h("p", { class: "secondary", text: chosen.keys ? "It holds your settings and every machine's key: on this machine they stay as they are." : "A night holds no keys: the ones here stay as they are, so no machine is paired again." }),
                h("p", { class: "secondary", text: "Everyone forgotten since is in it again: before the life starts, run every withdrawal made since again (this page then offers Start)." }),
                h("label", { class: "check" }, replace, "There is a life here now: replace it (refused without this)"),
@@ -1381,7 +1381,7 @@ function restoreDialog(chosen) {
                  h("button", { class: "primary danger", text: "Continue", onclick: () => {
                    close();
                    act("restore", { ...(chosen.backup ? { backup: chosen.backup } : { night: chosen.night }), ...(replace.checked ? { replace: true } : {}) },
-                       () => notice(replace.checked ? `It replaces the life that is here with ${chosen.words}: everything it lived since is lost.` : `Refused, before anything stops, if a life is here (then check "replace it").`, replace.checked ? "bad" : ""),
+                       () => notice(replace.checked ? `It replaces the life that is here with ${chosen.words}: what it lived since is copied aside first (refused, before anything stops, where there is no room), not lost.` : `Refused, before anything stops, if a life is here (then check "replace it").`, replace.checked ? "bad" : ""),
                        `Restore ${chosen.words}`);
                  } })));
   });
