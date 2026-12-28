@@ -725,3 +725,36 @@ def test_the_main_machine_gives_each_machine_its_worlds_backup_and_shows_how_it_
     P.save(main, {"brain": {"machine": "main", "mode": "cpu"}, "roles": {}}, by="a test")
     body = door.assignment_for("worldpc")
     assert body["backup"]["to"].endswith("machine-worldpc")
+
+
+# ------------------------------------------------------------------ M3: a Windows PC, in WSL2
+def test_add_on_wsl_says_what_a_windows_pc_still_needs_and_nothing_on_linux(tmp_path, monkeypatch):
+    release = tmp_path / "osrelease"
+    release.write_text("6.6.87.2-microsoft-standard-WSL2\n")
+    systemd = tmp_path / "systemd"
+    monkeypatch.setattr(hbp.shutil, "which", lambda name: "/usr/bin/wslinfo" if name == "wslinfo" else None)
+    mode = {"value": "nat"}
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, mode["value"] + "\n", "")
+
+    class Desktop(hbp.Docker):
+        def __init__(self):
+            super().__init__(dry=False)
+            self.dry = False
+
+        def output(self, command, check=True):
+            return "Docker Desktop\n" if "{{.OperatingSystem}}" in command else ""
+
+    notes = hbp.wsl_notes(Desktop(), release, systemd, run=run)
+    text = "\n".join(notes)
+    assert "systemd=true" in text and "networkingMode=mirrored" in text and "Docker Engine inside WSL" in text
+    assert "Task Scheduler" in text
+    systemd.mkdir()
+    mode["value"] = "mirrored"
+    notes = hbp.wsl_notes(hbp.Docker(dry=True), release, systemd, run=run)
+    assert len(notes) == 1 and "Task Scheduler" in notes[0], "all set but WSL's own start with Windows"
+    release.write_text("6.8.0-51-generic\n")
+    assert hbp.wsl_notes(None, release, systemd, run=run) == [], "on Linux: nothing"
+    docs = (REPO / "docs" / "setup.md").read_text()
+    assert "**A Windows PC (WSL2).**" in docs and "Set-NetFirewallHyperVVMSetting" in docs

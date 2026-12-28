@@ -104,6 +104,10 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 - **On a GTX 1080 PC**, NVIDIA's 580 driver branch: the Pascal helpers' image needs 525.60.13
   or newer (CUDA 12.6), llama.cpp's server image 570 or newer, and NVIDIA has said 580 is the
   last branch to support Pascal ([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers)).
+- **Linux, or Windows with WSL2.** Every machine runs Linux containers on its own Linux: a Linux
+  install (Ubuntu 24.04 LTS is what this guide uses), or on a Windows PC (a gaming PC that stays on
+  Windows) WSL2 with an Ubuntu inside it, Docker Engine and NVIDIA's Container Toolkit installed in
+  that Ubuntu, and WSL's systemd and mirrored networking on (below, "A Windows PC").
 - **Your own account in the `docker` group** (`sudo usermod -aG docker $USER`, then log in
   again), and `git` and any Python 3.9 or newer for `./hbp` itself (DGX OS's will do).
   Being in the `docker` group is being root on that machine: it is for you, the owner, alone.
@@ -769,6 +773,35 @@ from there too, or made the main machine. On the Spark `./hbp status` lists
 every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
 brains, its measured link). `./hbp fit` then says which brain the machines hold with it, where each
 part runs and how its nights train (`./hbp fit --with gpu:32gb` asks it before you buy one).
+
+**A Windows PC (WSL2).** A machine that stays on Windows joins the house from an Ubuntu in WSL2,
+with the same one line, once these are so (`./hbp add --join` checks each in WSL and says the fix
+for what is not):
+
+1. *WSL2 with Ubuntu* (`wsl --install -d Ubuntu-24.04` in an administrator's PowerShell), and
+   NVIDIA's Windows driver (Game Ready or Studio, 580 or newer for the main image): it gives WSL its
+   GPU, and `nvidia-smi` works in WSL. Install no Linux NVIDIA driver in WSL.
+2. *systemd in WSL* (Ubuntu's WSL images have it on; else `/etc/wsl.conf`: `[boot]` `systemd=true`,
+   then `wsl --shutdown`): the agent (and, on the main machine, the console's manager) are systemd
+   user units, with lingering on (`./hbp setup` turns it on).
+3. *Mirrored networking* (Windows 11 22H2 or newer; `%UserProfile%\.wslconfig`: `[wsl2]`
+   `networkingMode=mirrored`, then `wsl --shutdown`), and WSL's firewall letting the house in, once,
+   in an administrator's PowerShell: `Set-NetFirewallHyperVVMSetting -Name
+   '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow`. With WSL's default NAT the
+   machine has no address of its own on the home network: its agent's link and the GPU hosts work
+   (they connect out), but nothing the house must reach there does (the speech recogniser, a world,
+   the main role) and it cannot hear the main machine's announcements after a handover.
+4. *Docker Engine inside WSL* (`curl -fsSL https://get.docker.com | sh` there, your account in
+   `docker`) and *NVIDIA's Container Toolkit* in WSL (as on Linux, above), not Docker Desktop: Docker
+   Desktop runs containers in a VM of its own, so the door's host network and the link relay's socket
+   in your settings would not be this machine's.
+5. *WSL started with Windows*: WSL starts when something opens it. For the machine to rejoin the house
+   after a reboot by itself, a Task Scheduler task at startup, run whether you are logged on or not:
+   `wsl.exe -d Ubuntu-24.04 --exec sleep infinity`; its agent then starts with WSL (lingering).
+
+Then, in that Ubuntu, clone the repository and run the line the console showed (`./hbp add --join
+… --agent … --yes`). Not rehearsed here (no Windows machine): every step above is from WSL's and
+NVIDIA's own documentation, and `./hbp add` says what it finds missing.
 
 **The Spark's preset follows the GPU PC's card.** The 32 GB card serves the 27B teacher and
 DINOv2-L, which `spark-max` expects; the default `spark-donor` asks for the 9B, which nothing

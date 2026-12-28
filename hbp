@@ -4463,11 +4463,61 @@ def add_here(args) -> int:
         print("\nIts core shard (deploy/compose.core-shard.yaml) waits at the Spark's core door on the core "
               "link alone, from ./hbp up on. ./hbp check here says whether the link is up, and the "
               "Spark's ./hbp check whether it is reachable, admitted, and how fast.")
+    for note in wsl_notes(Docker(dry=getattr(args, "dry_run", False))):   # a Windows PC, in WSL2
+        print(f"\nNOTE (WSL): {note}.")
     if args.agent:
         code |= agent_and_start(args, home, gpu, code)
     print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
           "and what it gives the brain.")
     return code
+
+
+#: Where the kernel says what it is: a WSL2 kernel names Microsoft.
+OSRELEASE = Path("/proc/sys/kernel/osrelease")
+
+
+def wsl_notes(docker: Optional[Docker] = None, osrelease: Path = OSRELEASE, systemd: Path = SYSTEMD,
+              run: Callable = subprocess.run) -> List[str]:
+    """On Windows, in WSL2 (docs/setup.md, "A Windows PC"): what this machine still needs for its part of the house,
+    each with its fix; none elsewhere, or when it has all of it. systemd in WSL (the agent and the console's manager
+    are systemd user units), mirrored networking (the house reaches what it serves, and it hears the main machine's
+    announcements), Docker Engine inside WSL rather than Docker Desktop (host networking and the link relay's socket
+    are this machine's own there), and WSL started with Windows."""
+    try:
+        release = osrelease.read_text().lower()
+    except OSError:
+        return []
+    if "microsoft" not in release and "wsl" not in release:
+        return []
+    notes = []
+    if not systemd.exists():
+        notes.append("systemd is off in WSL (the agent and the console's manager are systemd user units): in WSL, "
+                     "sudo sh -c 'printf \"[boot]\\nsystemd=true\\n\" >> /etc/wsl.conf'; then in Windows, wsl --shutdown, "
+                     "and open WSL again")
+    mode = ""
+    if shutil.which("wslinfo"):
+        mode = (run(["wslinfo", "--networking-mode"], capture_output=True, text=True).stdout or "").strip().lower()
+    if mode != "mirrored":
+        notes.append(f"WSL's networking is {mode or 'not said (an older WSL: NAT)'}: this machine's address must be its "
+                     f"own on the home network, for the house to reach what it serves (the speech recogniser, the world, "
+                     f"the main role) and for it to hear the main machine's announcements. In Windows (11 22H2 or newer), "
+                     f"%UserProfile%\\.wslconfig: [wsl2] networkingMode=mirrored, then wsl --shutdown; allow the ports "
+                     f"it serves in, once, in an administrator's PowerShell: Set-NetFirewallHyperVVMSetting -Name "
+                     f"'{{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}}' -DefaultInboundAction Allow. (Its agent's own link "
+                     f"and the GPU hosts connect out, and work either way.)")
+    if docker is not None and not docker.dry:
+        system = docker.output(["docker", "info", "--format", "{{.OperatingSystem}}"], check=False)
+        if "docker desktop" in system.lower():
+            notes.append("Docker here is Docker Desktop: its containers run in a VM of their own, so the door's and the "
+                         "link relay's host network and the relay's socket in your settings are not this machine's. "
+                         "Use Docker Engine inside WSL instead (curl -fsSL https://get.docker.com | sh in WSL, with "
+                         "Docker Desktop's WSL integration off for this distribution) and NVIDIA's Container Toolkit "
+                         "in WSL (the Windows NVIDIA driver gives WSL its GPU; install no Linux driver)")
+    notes.append("WSL starts when you open it, not with Windows: for this machine to rejoin the house after a "
+                 "reboot without you, start it with Windows (Task Scheduler: a task at startup, run whether you are "
+                 "logged on or not: wsl.exe -d <your distribution> --exec sleep infinity); with lingering on, its "
+                 "agent starts with it")
+    return notes
 
 
 def agent_and_start(args, home: Path, gpu: Sequence[str], code: int) -> int:
