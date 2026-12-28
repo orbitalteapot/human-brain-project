@@ -97,7 +97,7 @@ moments, varying one stream and holding the rest still.
 | `read` | which of 12 passages it read, in two different surroundings (Wernicke's area) | identification | 1/12 |
 | `speak` | producing the words it read, teacher-forced, attending the workspace that read them (Broca's area) | token accuracy | the best constant answer |
 | `recall` | an episode it lived, cued by its first moment again without the words (hippocampus) | which stored episode the recalled memory resembles most | 1/episodes |
-| `predict` | its next moment: the cerebellum's prediction against the next moment as its world model is trained to predict it (perception and the scene through the EMA copy, no memory or self tokens; `continuity.perceived_target`), as the life grades its surprise (cerebellum) | R² against the mean | 0 |
+| `predict` | its next moment: the cerebellum's prediction against the next moment as its world model is trained to predict it (perception and the scene through the EMA copy, no memory or self tokens; `continuity.perceived_target`), as the life grades its surprise (cerebellum); **on eight days of the bench's kind from the eighth round (post hoc), see below**: 1,472 moments | R² against the mean | 0 |
 | `choose` | its choice following the situation (basal ganglia) | identification from its policy and value | 1/16 |
 | `drive` | hunger steering its aim: an apple in view, hungry and fed (hypothalamus) | P(aim at food \| hungry) − P(aim at food \| fed) | 0 |
 | `act` | aiming at the thing the caregiver meant (motor cortex) | probability of that target among those it could aim at | 1/options |
@@ -113,7 +113,7 @@ moments, varying one stream and holding the rest still.
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
 | `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean; **its stretch rebuilt in round six (post hoc), see below**: kitchens where the bodies go for things, scored on the moments they do (dopamine) | per moment a body goes for something, the error gone | 0 |
 | `learning_stability` | **added after round four (post hoc), see below**: the same stretch and the same striatum-only learning at a step six times larger, for forty steps; does the learning settle or run on (dopamine) | per moment a body goes for something, the share of its value's movement made in the first twenty steps | 0.5 |
-| `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
+| `surprise` | arousal rising when the next moment is another room's (noradrenaline); **matched from the eighth round (post hoc), see below**: the other room's moment as the one that came in whether words are heard and the person is in view, 640 items on eight days | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
 Three choices in this table need a reason:
@@ -250,6 +250,83 @@ Three choices in this table need a reason:
     senses are borrowed, perceives as before.
   - *Reported both ways.* The round's baseline and final brains are given on the bench as it was
     and as it is now (their intact probes), whatever they show.
+- **The eighth round made `surprise` compare like with like and gave `surprise` and `predict`
+  enough items to decide (post hoc: changes made after seeing that neither could give a
+  verdict).** The world-model round found that neither probe can, as it stands
+  ([round six](#results-after-round-six-the-world-model-the-eighth-round),
+  [training.md](training.md#round-six-the-world-model)). The rationale and rules below were
+  written here and committed before either changed probe was first run; their counts come from
+  what the confound is and from the intervals already published, not from the changed probes'
+  outcomes, and are reported whatever they show.
+  - *More days, the same day.* The bench lives its day (eight beings, 24 ticks: a social room
+    each, the caregiver acting, the same temperaments and needs at the start) as before, and for
+    these two probes seven more days of eight beings lived the same way, each from its own seed
+    (the bench's seed plus 1,000 times the day's number, for the rooms, the caregiver and the
+    draws): `Bench.days`, 8 by default. Each day is replayed as the bench replays its own, apart:
+    its eight beings share their episodic store, as the bench's do, and nothing else. The first
+    day is the bench's own, so every other probe's items are what they were. A day is as long as
+    before (the trace of the place has seen as many moments at each point of a day), its rooms are
+    of the same kind, and its moments are perceived and graded as before: more items, not an
+    easier question.
+  - *`predict`'s items.* Every moment after the first of every being of every day: 8 × 8 × 23 =
+    1,472 (184 before). The score is as before: per moment, the error a prediction that never
+    changes would make less the cerebellum's own error, over the mean of the first; the prediction
+    that never changes is the mean of all 1,472 moments (one constant for all 64 rooms, as before
+    one for the bench's eight); chance 0. *Why 1,472:* over 184 moments the interval is about
+    ±0.12 (0.09 [−0.02, 0.21] and 0.04 [−0.04, 0.11] on round six's brains: a per-moment spread
+    of 0.53 to 0.79). Over 1,472 it is about ±0.03 to ±0.04, so an R² of 0.05 has an interval
+    above zero and one of 0.1 is well clear; the room's own mean over its whole day scored 0.11 to
+    0.25 on those brains.
+  - *`surprise`'s confound.* At the two moments of each day the old probe asks about, the other
+    room's moment was taken from the being three along, five ticks later. On the bench's day
+    (which is the world's, the same for every brain) the moment that came has words in 10 of the
+    16 pairs and the other room's in 5; the two share whether words are heard in 9 of the 16,
+    whether the person is in view in 8, whether the body is moving in 8. And a moment with words is
+    further from any prediction: graded against the predictions the seven other rooms made the
+    tick before (expected in none of them), a moment with words gives an error 1.84 times one
+    without on round six's seed-0 brain (0.92 against 0.50) and 1.36 times on its baseline (1.17
+    against 0.87). On that baseline, among moments with words, its own voice among them gave 0.60
+    times the error of others' words alone, and a moving body 1.63 times a still one; among silent
+    moments the person in view gave 0.80 times; on the round's brain each of these was within 0.05
+    of 1. So the old pairs ordered which kind of moment the day put on each side, and round six
+    found the error larger for the moment that came in 69% of them, and arousal following it.
+  - *`surprise`'s pairs.* For each moment that came (a being's own next moment, tick n), its
+    counterfactual is a moment of another room of the same day (another of its eight beings, whose
+    episodes share the store as the old probe's did) that matches it on whether words are heard
+    (its text stream not empty) and whether the person is in view (seen, in the room or in the
+    mirror). Among those: the nearest tick of the day; then the fewest differences in whose words
+    they are (its own voice among them, or only others') and whether its body is moving; then the
+    earlier tick; then the room order (the being one along, two along, ...). Ticks before the fourth
+    are never taken (every thing there is new, as `Bench.scenes` leaves them out). Every room of the
+    bench is of one kind (a social room with the same furniture: the seeds move the portable things,
+    the person and the being), so room kind is matched by construction. A moment with no match in
+    its day is left out and counted in the probe's note (on the eight days at seed 0, before any
+    brain: every one of the 320 is matched, 274 at the same tick, none more than six ticks away, 306
+    matched by whose words and 259 by moving).
+  - *`surprise`'s moments.* In every day, every being at ticks 5, 9, 13, 17 and 21 (the second
+    moment of each stretch of four after the first: one per episode written), each with both of
+    the old probe's halves: 8 × 8 × 5 × 2 = 640 items (32 before). *Why 640:* round five saw the
+    locus coeruleus silenced take the probe from 0.72 to 0.56, a drop of 0.16, on 32 items, q 1.0.
+    Even if every item's two values differed by the most they can (a spread of 1), a drop of 0.16
+    is 4 standard errors over 640 items, past the permutation floor (p = 1/1001); in each of round
+    six's six 900-round matrices this round re-measures, 47 to 98 of its 1,012 cells sit at that
+    floor, and every one of them has q below 0.05.
+  - *Unchanged in `surprise`:* the question and the halves. Per pair, its arousal at the
+    counterfactual against at the moment that came, both begun from the same carried state (memory,
+    felt state, last prediction, the anatomy's state, the episodes and the narrative of the replay
+    at that tick); and its noradrenaline at the moment after (the being's own, both times) begun from
+    the felt state, memory and anatomy each left. 1 when higher with the counterfactual, 0.5 a tie,
+    0 otherwise; chance 0.5. The moment that came is the replay's own moment (the same computation
+    the old probe made again).
+  - *The old readings kept.* Each changed probe also gives its old reading (`readings["v1"]`: the
+    old pairs, or the 184 moments of the bench's day with their own mean, computed as before on the
+    same brain and the same replay). The matrix reports it beside the new (`readings` in its JSON,
+    and in its text), with its own interval, drops, deficits, qs (the matrix's Benjamini-Hochberg
+    over the same cells with the old reading's p in place of the new) and findings: the old and the
+    new on the same brains.
+  - *What it costs.* About seven replays and 40 counterfactual moments of eight more per lesion: on
+    this machine about 20 s on a lesion's 45 to 55 s. The matrix's run time is reported with its
+    first runs.
 - **Beside the probes, `choices`.** For each lesion, this records the share of the probes'
   moments whose winning choice it changes (`flips`) and how far it moves the choices
   without changing them (`lean`, total variation). The choices are the basal ganglia's
@@ -261,6 +338,10 @@ Three choices in this table need a reason:
 For each probe, the intact score has a 95% percentile bootstrap interval over its items. The
 probe is **above chance** when that interval clears chance. Only then can a lesion show a
 deficit.
+
+A probe changed after its results were seen keeps its old reading beside the new (`readings`, as
+`surprise` and `predict` do from the eighth round): the matrix gives it its own interval, cells and
+findings, its q from the matrix's Benjamini-Hochberg with its p in place of the new reading's.
 
 For each part and probe, the cell is computed from the same items, intact and lesioned:
 
