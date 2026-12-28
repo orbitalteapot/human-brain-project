@@ -34,8 +34,9 @@ asleep (fast in bed), warmth drifts to the room's and rises near the heater, wal
 a wall hurts, health falls while starving, freezing or in pain and recovers otherwise. With
 ``day_ticks``, a new day of the being's life begins every ``day_ticks`` ticks, and it begins it
 as a body does: hungry or fed, rested or tired (its energy and rest drawn anew, each over its
-whole range; on joining too). A life of a few hundred seconds otherwise lives in one corner of
-how a body can feel, the one it started in.
+whole range; on joining too), and half its days hurting (its pain drawn over its range). A life
+of a few hundred seconds otherwise lives in one corner of how a body can feel, the one it
+started in: in the lesion study's rooms its pain was above 0.1 in 2% of the moments it lived.
 
 **Assumptions about the real world** (see ``ASSUMPTIONS``): what an observation holds is
 exactly ``world/api.py``; these are the conventions this fake chose where the contract
@@ -420,6 +421,9 @@ class FakeWorld(WorldClient):
         # Drawn on a generator of its own, so the room and Ada do what they did.
         self.day_ticks = day_ticks
         self._days = random.Random(seed * 7919 + 0xDA7)
+        # Whether a day begins with a hurt (``_new_day``), on a generator of its own too: each
+        # day's energy and rest are what they were.
+        self._hurts = random.Random(seed * 7919 + 0xA1C)
         self.seed = seed
         self.social = social             # friendship: Ada's social life (her mood is always)
         # Who she is: her resting mood (``temperament``, -1 .. 1; None: drawn as anyone's) and
@@ -772,10 +776,12 @@ class FakeWorld(WorldClient):
 
     def _new_day(self, agent: Agent) -> None:
         """A new day of a being's life (``day_ticks``): it begins it hungry or fed, rested or tired,
-        its energy and rest each drawn over its whole range. Nothing without ``day_ticks``, or for
-        Ada's body."""
+        its energy and rest each drawn over its whole range, and half its days with a hurt (its pain
+        drawn over its range, fading as pain does; the other half without). Nothing without
+        ``day_ticks``, or for Ada's body."""
         if self.day_ticks and agent.kind == "being":
             agent.energy, agent.rest = self._days.random(), self._days.random()
+            agent.pain = max(0.0, 2.0 * self._hurts.random() - 1.0)
 
     def _regrow(self) -> None:
         due = [(t, i) for t, i in self._respawn if t <= self.tick]

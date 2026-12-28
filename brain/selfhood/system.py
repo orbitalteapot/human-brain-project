@@ -270,6 +270,7 @@ class SelfSystem(nn.Module):
         workspace: Optional[torch.Tensor] = None,
         introspect_from: Optional[torch.Tensor] = None,
         moment: Optional[Dict[str, torch.Tensor]] = None,
+        matters: Optional[torch.Tensor] = None,
     ) -> Dict[str, object]:
         """One full pass of the self-loop.
 
@@ -295,6 +296,11 @@ class SelfSystem(nn.Module):
         the amygdala's fast route and the default mode's self-model are then scored against
         what this pass measures (``losses``), and dopamine's error against the striatum's
         value is reported (``dopamine``).
+
+        ``matters`` ``[B]`` in [0, 1], where a lived moment measures it (training): how much
+        that moment mattered to it — how much it hurt, how upset the people it was with were
+        (``LifespanTrainer._what_matters``). Part of salience's label (``affect.salience_target``),
+        never of the appraisal it reads: the amygdala has to find it in the moment.
         """
         batch = memory.shape[0]
         device = memory.device
@@ -323,6 +329,8 @@ class SelfSystem(nn.Module):
         targets = self._affect_targets(
             normalized_surprise, float(learning_progress), float(expected_progress)
         )
+        if matters is not None and matters.numel() == batch:
+            targets["matters"] = matters.detach().float().reshape(-1).clamp(0.0, 1.0).to(device)
         affect = self.appraise(
             memory,
             novelty=targets["arousal"].to(memory.dtype),

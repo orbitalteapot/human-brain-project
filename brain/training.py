@@ -1506,6 +1506,8 @@ class LifespanTrainer:
                     # route and the default mode's self-model are scored against what this
                     # pass measures — the self cortex's own signal.
                     moment=current,
+                    # What mattered to it in this lived moment: part of salience's label only.
+                    matters=self._what_matters(batch, index),
                 )
                 observation["perturbed"] = perturbed.to(self.device)
                 observation["perturbed_stream"] = stream.to(self.device)
@@ -1676,7 +1678,8 @@ class LifespanTrainer:
                      * self._world_contrast(torch.cat(predictions), torch.cat(nexts),
                                             torch.cat(contexts)))
             readout = self._readout_senses(states, unseens, audio_present, text_present,
-                                           words=grounding_gate > 0.0, crossed=crossed)
+                                           words=grounding_gate > 0.0, crossed=crossed,
+                                           felt=self._felt_lived(felt_in, batch))
             if readout is not None:
                 term("readout_senses", self.cfg.readout_senses_weight * readout)
             foresight = self._foresight(states, felt_in, batch)
@@ -2103,7 +2106,7 @@ class LifespanTrainer:
         return drawn, given, changed
 
     def _readout_senses(self, states, unseen, audio_present, text_present, words: bool,
-                        crossed=None):
+                        crossed=None, felt=None):
         """What the workspace's readout must carry of each sense: the readout of each moment,
         through the workspace's head for that sense (``readout_heads``), told apart from the step's
         other moments and past ones (``readout_queues``) by what that sense brought this moment
@@ -2112,7 +2115,9 @@ class LifespanTrainer:
         without this nothing asked it to keep the senses, and the slow, predictable scene took its
         place (docs/lesions.md). Each sense where it was present: sight every moment it sees,
         hearing where there was sound, words where words were perceived; a row shown another
-        row's content (introspection's ``foreign``) leaves. The mean over the senses, or None."""
+        row's content (introspection's ``foreign``) leaves. And, in a lived step (``felt``: each
+        window's felt state, its body's channels in it), how it feels (``_readout_felt``), weighed
+        as one sense more. The mean over the senses, or None."""
         heads = getattr(self.model.prefrontal_cortex, "readout_heads", None)
         if not heads or not states:
             return None
@@ -2148,7 +2153,80 @@ class LifespanTrainer:
                                                   self.WORLD_TEMPERATURE, queue.negatives()))
             if bool(mask.any()):
                 queue.enqueue(target[: len(states) * rows][mask[: len(states) * rows]])
+        kept = self._readout_felt(heads, readout, clean, felt, crossed)
+        if kept is not None:
+            return (sum(losses) + kept) / max(len(losses), 1)
         return sum(losses) / len(losses) if losses else None
+
+    def _readout_felt(self, heads, readout, clean, felt, crossed=None) -> Optional[torch.Tensor]:
+        """What the workspace's readout must keep of how it feels: each lived moment's felt state
+        (``felt``: per window ``[B, channels]``, its body's channels in it), read from the readout
+        through the workspace's head for it (``readout_heads["felt"]``), against the felt state's
+        channels as the default mode reads them (``DefaultMode.against_usual``: against how it
+        usually feels, squashed, so every channel shares a range); and in the cue-conflict moment
+        (``crossed``), where the felt state was drawn apart from the senses, the one it was given.
+        The squared error summed over the channels, the mean over the moments. Nothing asked the
+        readout to keep it: where the words or the scene of a moment moved the readout the length
+        of itself, the felt state's mark on it turned with them, and its body's channels never
+        reached it (docs/lesions.md, round seven). None without a lived felt state, the head, or
+        a default mode."""
+        head = heads["felt"] if "felt" in heads else None
+        mode = getattr(self.model, "default_mode", None)
+        if head is None or mode is None or not felt:
+            return None
+        from .selfhood.interoception import widen
+
+        anchors = [head(readout)]
+        targets = [mode.against_usual(widen(torch.cat(felt).float()))]
+        masks = [clean]
+        if crossed is not None and len(crossed) > 4 and crossed[4] is not None:
+            anchors.append(head(crossed[1]))
+            targets.append(mode.against_usual(widen(crossed[4].detach().float())))
+            masks.append(torch.ones(crossed[1].shape[0], dtype=torch.bool, device=clean.device))
+        anchors, target = torch.cat(anchors).float(), torch.cat(targets).to(readout.device)
+        mask = torch.cat(masks).to(anchors.device).float()
+        error = (anchors - target).pow(2).sum(-1)
+        return (error * mask).sum() / mask.sum().clamp_min(1.0)
+
+    @staticmethod
+    def _what_matters(batch, index: int) -> Optional[torch.Tensor]:
+        """``[B]`` in [0, 1]: how much window ``index`` of a lived stretch mattered to it, the larger
+        of how much its body hurt (its pain, as the world gave it) and how upset the people it was
+        with were (how far below neutral the world knows their mood to be, the most upset of
+        them): part of the amygdala's label of how strongly the moment was felt
+        (``affect.salience_target``). Nothing in the label it had was the body's or anyone
+        else's: it was the two appraisals it is handed, and it read them off (docs/lesions.md,
+        round seven). None outside a world."""
+        world = batch.get("world") if isinstance(batch, dict) else None
+        if not isinstance(world, dict) or "interoception" not in world:
+            return None
+        from .embodiment.senses import INTEROCEPTION
+
+        pain = world["interoception"][:, index, INTEROCEPTION.index("pain")].float().clamp(0.0, 1.0)
+        if "mood" in world and "mood_mask" in world:
+            upset = (-world["mood"][:, index].float()).clamp(0.0, 1.0) * world["mood_mask"][:, index].float()
+            pain = torch.maximum(pain, upset.reshape(upset.shape[0], -1).amax(-1).to(pain.device))
+        return pain
+
+    @staticmethod
+    def _felt_lived(felt_in, batch) -> Optional[List[torch.Tensor]]:
+        """Each window's felt state ``[B, channels]`` as a lived step perceived it: the self-loop's
+        (``felt_in``) with its body's channels as the world gave them; None outside a world."""
+        world = batch.get("world") if isinstance(batch, dict) else None
+        if not isinstance(world, dict) or "interoception" not in world or not felt_in \
+                or any(f is None for f in felt_in):
+            return None
+        from .embodiment.senses import INTEROCEPTION
+        from .selfhood.interoception import CHANNEL_INDEX, widen
+
+        out = []
+        for index, given in enumerate(felt_in):
+            felt = widen(given.detach().float()).clone()
+            body = world["interoception"][:, index].to(felt.device, felt.dtype)
+            for column, name in enumerate(INTEROCEPTION):
+                felt[:, CHANNEL_INDEX[name]] = body[:, column]
+            out.append(felt)
+        return out
 
     def _policy_loss(self, states, observations=None, batch=None):
         """Advantage-weighted policy gradient, its advantage dopamine's error.

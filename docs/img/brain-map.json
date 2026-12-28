@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5068614679,
-  "trainable": 5068614679,
-  "grown": 1126894071,
+  "parameters": 5068663855,
+  "trainable": 5068663855,
+  "grown": 1126943247,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -1888,11 +1888,11 @@
    "band": "workspace",
    "does": "attends over every stream as tokens; CLS is the readout",
    "uncatalogued": false,
-   "parameters": 950790016,
-   "grown": 35280896,
+   "parameters": 950839192,
+   "grown": 35330072,
    "inherited": 915509120,
    "frozen": 0,
-   "trainable": 950790016,
+   "trainable": 950839192,
    "status": "mixed",
    "where": "Spark",
    "stacks": [
@@ -2370,6 +2370,23 @@
      ],
      "parameters": 2048,
      "status": "grown"
+    },
+    {
+     "name": "readout_heads.felt.weight",
+     "shape": [
+      24,
+      2048
+     ],
+     "parameters": 49152,
+     "status": "grown"
+    },
+    {
+     "name": "readout_heads.felt.bias",
+     "shape": [
+      24
+     ],
+     "parameters": 24,
+     "status": "grown"
     }
    ],
    "parts": [
@@ -2404,8 +2421,8 @@
     {
      "path": "readout_heads",
      "type": "ModuleDict",
-     "describe": "3 \u00d7 (MLP 2048 \u2192 128 \u2192 2048)",
-     "parameters": 1579008,
+     "describe": "4 parts",
+     "parameters": 1628184,
      "status": "grown"
     },
     {

@@ -1232,3 +1232,97 @@ def test_the_cingulate_is_scored_on_how_much_of_its_own_reading_was_right(text_d
     assert float(prediction_evidence(head(hidden[:, :-1])).shape[-1]) > 0
     cost = float(trainer._reading_confidence(hidden, head, tokens))
     assert 0.0 < cost <= 1.0
+
+
+# ------------------------------------------------------------------ round seven: how it feels, what matters
+def test_the_readout_keeps_how_it_feels_in_a_lived_step():
+    """Nothing asked the workspace's readout to keep the felt state: where the words or the scene of
+    a moment moved it the length of itself, the felt state's mark on it turned with them, and its
+    body's channels never reached it (docs/lesions.md, round seven). In a lived step it is asked to,
+    through a head of its own (zero at first) against the felt state's channels as the default mode
+    reads them, in the lived windows and in the cue-conflict moment; a film's step asks nothing.
+    The head is drawn, as the senses' heads are: it is read in training only, and a head of zeros
+    hands the readout no gradient toward a channel it does not already carry."""
+    from brain.selfhood.interoception import CHANNELS, InteroceptiveState
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    head = trainer.model.prefrontal_cortex.readout_heads["felt"]
+    assert head.out_features == len(CHANNELS) and float(head.weight.detach().abs().sum()) > 0.0
+    workspace = [p for n, p in trainer.model.named_parameters() if n.startswith("prefrontal_cortex.workspace.")]
+    found = []
+    keep = trainer._readout_felt
+
+    def spy(heads, readout, clean, felt, crossed=None):
+        value = keep(heads, readout, clean, felt, crossed)
+        if value is not None:
+            grads = torch.autograd.grad(value, [head.weight] + workspace, retain_graph=True, allow_unused=True)
+            found.append((float(value.detach()), len(felt), crossed is not None and crossed[4] is not None, grads))
+        return value
+    trainer._readout_felt = spy
+    life = life_for(trainer, count=3)
+    for _ in range(2):
+        life.step()
+    assert found, "a lived step asks the readout to keep how it feels"
+    value, windows, conflicted, grads = found[-1]
+    assert value > 0 and windows == cfg.sequence_length and conflicted
+    assert float(grads[0].abs().sum()) > 0                         # the head learns
+    assert any(g is not None and float(g.abs().sum()) > 0 for g in grads[1:])   # and so does the readout
+    # The target is the felt state against how it usually feels, read without moving it.
+    mode = trainer.model.default_mode
+    before = mode.usual.mean.clone()
+    felt = InteroceptiveState(valence=0.5, energy=0.2).to_tensor(2)
+    read = mode.against_usual(felt)
+    assert torch.equal(mode.usual.mean, before) and float(read.abs().max()) < 1.0
+    # A film's step (no world) asks nothing of it.
+    assert trainer._felt_lived([felt], {}) is None
+
+
+def test_what_hurts_and_who_is_upset_count_in_how_strongly_a_moment_is_felt():
+    """Salience's label was the larger of the two appraisals it is handed (unexpectedness, how much
+    better or worse than expected), so it read them off and nothing of the moment moved it: a bump
+    that hurt and a person crying moved it by less than a thousandth (docs/lesions.md, round seven).
+    In a lived moment what matters to it counts too, the larger of how much its body hurts and how
+    upset the people it is with are, on top of whatever else was felt; never as an appraisal it is
+    handed."""
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.selfhood.affect import salience_target
+
+    targets = {"arousal": torch.tensor([0.2, 0.6]), "valence": torch.tensor([-0.1, 0.0])}
+    assert salience_target(targets).tolist() == pytest.approx([0.2, 0.6])
+    # on top of whatever else was felt, as the chance of either
+    assert salience_target({**targets, "matters": torch.tensor([0.5, 0.1])}).tolist() == pytest.approx([0.6, 0.64])
+    # What matters, from a lived stretch: its pain, and the most upset of the people in view.
+    world = {"interoception": torch.zeros(2, 3, len(INTEROCEPTION)), "mood": torch.zeros(2, 3, 4),
+             "mood_mask": torch.zeros(2, 3, 4)}
+    world["interoception"][0, 1, INTEROCEPTION.index("pain")] = 0.7
+    world["mood"][1, 1] = torch.tensor([-0.4, -0.9, 0.5, 0.0])
+    world["mood_mask"][1, 1] = torch.tensor([1.0, 0.0, 1.0, 0.0])     # the second is no one it sees
+    from brain.training import LifespanTrainer
+
+    assert LifespanTrainer._what_matters({"world": world}, 1).tolist() == pytest.approx([0.7, 0.4])
+    assert LifespanTrainer._what_matters({}, 1) is None
+    # The self-loop takes it into the label and not into what it appraises.
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    system = trainer.model.self_system
+    memory = torch.zeros(2, cfg.memory_dim)
+    trainer.model.eval()                         # the running scales held: the same appraisal twice
+    with system.kept(), torch.no_grad():
+        plain = system.observe(memory, surprise=torch.zeros(2))
+        hurt = system.observe(memory, surprise=torch.zeros(2), matters=torch.tensor([1.0, 0.0]))
+    trainer.model.train()
+    assert "matters" not in plain["affect_targets"]
+    assert torch.equal(plain["affect"]["appraisal"], hurt["affect"]["appraisal"])
+    assert hurt["affect_targets"]["matters"].tolist() == [1.0, 0.0]
+    # And a lived step's training hands it over, window by window (living the stretch does not).
+    batch = life_for(trainer, count=2).rollout()
+    seen = []
+    observe = system.observe
+
+    def spy(memory, **kwargs):
+        seen.append(kwargs.get("matters"))
+        return observe(memory, **kwargs)
+    system.observe = spy
+    trainer.step("world", batch)
+    assert len(seen) == cfg.sequence_length and all(m is not None and m.shape == (2,) for m in seen)

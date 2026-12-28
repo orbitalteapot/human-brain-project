@@ -102,10 +102,7 @@ class RunningStandardiser(nn.Module):
         words of a sentence, not the padding after them); a batch with none of them leaves the
         statistics as they were. Without a branch on the data, so a pass on the meta device (the
         brain's map) runs the same code. None: every row counts."""
-        variance = self.square - self.mean.pow(2)
-        floor = variance.mean().clamp_min(1e-8) / self.GAIN ** 2
-        variance = variance.clamp_min(float(floor)).clamp_min(1e-6)
-        scaled = (x - self.mean.to(x.dtype)) * variance.rsqrt().to(x.dtype)
+        scaled = self.scaled(x)
         if self.training:
             with torch.no_grad():
                 flat = x.detach().float().reshape(-1, x.shape[-1])
@@ -116,6 +113,14 @@ class RunningStandardiser(nn.Module):
                 else:
                     self._take(flat, weight)
         return scaled
+
+    def scaled(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` ``(..., width)`` scaled as ``forward`` scales it, by the statistics as they are, which
+        it leaves as they were (in training too): for a reader that only reads them."""
+        variance = self.square - self.mean.pow(2)
+        floor = variance.mean().clamp_min(1e-8) / self.GAIN ** 2
+        variance = variance.clamp_min(float(floor)).clamp_min(1e-6)
+        return (x - self.mean.to(x.dtype)) * variance.rsqrt().to(x.dtype)
 
     def _take(self, flat: torch.Tensor, weight: Optional[torch.Tensor]) -> None:
         """Take the rows ``flat`` ``[N, width]`` into the running statistics (``weight`` ``[N, 1]``,
