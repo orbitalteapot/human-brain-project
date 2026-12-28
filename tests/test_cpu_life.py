@@ -328,7 +328,7 @@ def test_fit_puts_the_brain_in_ram_and_each_part_on_its_card():
     assert "card 0 GeForce GTX 1080: the brain's heaviest layers" in lines and "card 1 GeForce GTX 1070: the world" in lines
     alone = fit.place([owner])
     assert set(alone.cpu_roles["owner"]) == {"senses", "asr", "people", "advisor"}
-    assert any("senses' encoders on the CPU" in n for n in alone.notes)
+    assert any("senses' encoders on owner's CPU" in n and "past a live moment's 100 ms" in n for n in alone.notes)
     cpu_only = fit.place([fit.parse_spec("owner=cpu:128gb:12x2.7avx")])
     assert cpu_only.path == "cpu" and cpu_only.cpu_roles["owner"] == ["world", "senses", "asr", "people", "advisor"]
 
