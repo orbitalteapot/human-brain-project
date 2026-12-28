@@ -655,9 +655,10 @@ class AgentDestination:
     def __init__(self, door, name: str):
         self.door, self.name = door, name
 
-    #: The steps that take longer than an hour there: the life's image built (a handover's ``prepare``), and
+    #: The steps that take longer than an hour there: the life's image built and its models fetched (a handover's
+    #: ``prepare``: the advisor's model alone is a download of hours and an hour's making), and
     #: ``./hbp up`` with the main role (images built where missing, the life and the console's manager started).
-    LONG = {"prepare": 6 * 3600.0, "start": 3 * 3600.0}
+    LONG = {"prepare": 14 * 3600.0, "start": 3 * 3600.0}
 
     def ask(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
         """One step, asked of the destination's agent."""

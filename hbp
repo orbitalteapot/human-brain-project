@@ -5282,7 +5282,7 @@ def cmd_fetch(args) -> int:
           "-e", "REQUESTS_CA_BUNDLE=/hbp-ca.pem", "-e", "PIP_CERT=/hbp-ca.pem"] if args.ca_file else []
     base = [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *ca]
     if getattr(args, "missing", False):
-        return fetch_missing(cfg, roles, docker, base)
+        return fetch_missing(cfg, roles, docker, base, home)
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5349,11 +5349,14 @@ def gpu_fetch_words(cfg: dict, roles: Sequence[str]) -> List[str]:
     return words
 
 
-def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str]) -> int:
+def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[str], home: Optional[Path] = None) -> int:
     """``./hbp fetch --missing``: only the models this machine serves that are not here yet, and nothing
     else (no books, no assets, no images): what a machine's agent runs before it starts a part the
-    console placed on it. With everything here it reaches no network. Returns nonzero when a model
-    could not be fetched."""
+    console placed on it, and what a machine that takes the main role runs before anything stops on the
+    main machine (``volumes.DockerLanding.prepare``). The life's (its teacher's tokenizer, its donor), the
+    GPU hosts', the household's voices where the world runs here, and the advisor's model where the plan
+    places the advisor here. With everything here it reaches no network. Returns nonzero when one could
+    not be fetched."""
     code = 0
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
@@ -5362,6 +5365,13 @@ def fetch_missing(cfg: dict, roles: Sequence[str], docker: Docker, base: List[st
     if "gpu" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles),
                             "--missing"], check=False).returncode
+    if "world" in roles and world_here(cfg):
+        # The household's voices (world/voices.py): a file already there and right is not fetched again.
+        code |= docker.run([*base, "fetch", "run", "python", "-m", "world.voices", "fetch", "--root",
+                            "/srv/hbp/models/voices"], check=False).returncode
+    if advisor_here(cfg):
+        # The advisor's model: made once (``fetch_advisor`` asks first whether it is made already).
+        code |= fetch_advisor(cfg, Path(home or hbp_home()), docker, base)
     print("Its models are here." if code == 0 else "A model it serves could not be fetched: its reason is above "
           "(this machine needs the internet once for it).")
     return code

@@ -383,7 +383,13 @@ The new machine must be set up for it first, with its volumes left empty for it 
 --no-build` there, then `./hbp build`: not `./hbp up`, nor setup without `--no-build`, which fill
 them, and a move never lands over anything). The brain (the life) goes to another machine with the
 main role (below): dragging it there, or `./hbp move brain laptop:0`, is `./hbp main laptop:0`, and
-that machine needs nothing set up first.
+that machine needs nothing set up for the life first: before anything stops here, it builds the life's
+image where it has none and fetches the models the life needs where they are missing (the teacher's
+tokenizer and the donor of the life's preset, the advisor's model where the advisor follows the life,
+the household's voices where the world runs there: `./hbp fetch --missing`), each checked as `./hbp
+fetch` takes it. So it needs the internet once for them (a machine cut off with `./hbp offline`:
+`--undo` there first); without them the handover is refused, nothing stopped, saying what is missing.
+A world moved there fetches its voices the same way, at its check.
 The agents' link uses TLS with a pre-shared key: a Python 3.13 or
 newer on each machine (`python3.13`; `./hbp up` says when there is none).
 

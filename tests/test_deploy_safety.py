@@ -323,3 +323,111 @@ def test_a_researchers_visit_trusts_the_doors_certificate_beside_their_tokens(tm
     assert command[command.index("--research-cert") + 1] == str(tmp_path / "door-cert.pem")
     gd = (REPO / "world" / "realistic" / "scripts" / "visit_research.gd").read_text()
     assert "TLSOptions.client(cert)" in gd and "h.set_tls_options(_tls)" in gd
+
+
+# ------------------------------------------------------------------ B1: the new main machine has what the life needs
+def test_fetch_missing_takes_the_advisors_model_and_the_voices_where_they_run_here(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000", "--preset", "small-donor")
+    hbp.save_placement(tmp_path / "hbp", {"roles": {"advisor": {"machine": "this", "card": "cpu", "threads": 6}}})
+    code, ran = _run(tmp_path, monkeypatch, "fetch", "--missing")
+    words = [" ".join(c) for c in ran]
+    assert code == 0
+    assert any("scripts/fetch_models.py --role spark --preset small-donor --missing" in w for w in words)
+    assert any("-m world.voices fetch --root /srv/hbp/models/voices" in w for w in words), "the household's voices"
+    assert any("scripts/advisor_model.py download" in w for w in words), "the advisor's model, made where missing"
+    assert not any("fetch_corpora" in w for w in words), "nothing else: no books"
+
+
+class Taker(object):
+    """A stand-in machine that takes the main role: it answers the check, and its ``prepare`` says what it could
+    not have (``why``), recording what it was sent."""
+
+    def __init__(self, why=""):
+        self.asked, self.why = [], why
+
+    def ask(self, step, data, body=b""):
+        self.asked.append((step, data))
+        if step == "check":
+            return {"ok": True, "address": "192.168.1.20", "variant": "gpu", "roles": ["gpu"], "free_gb": 900}
+        if step == "prepare":
+            return {"ok": False, "why": self.why} if self.why else {"ok": True, "built": False, "fetched": True}
+        return {"ok": False, "why": "a stand-in stops here"}
+
+
+def test_a_handover_refuses_before_anything_stops_when_the_new_machine_cannot_have_the_lifes_models(tmp_path):
+    from brain.console import handover as HO
+
+    class Main(HO.Source):
+        def __init__(self):
+            self.stopped, self.rows = False, []
+
+        def quiet(self, role):
+            return ""
+
+        def problems(self, handover):
+            return []
+
+        def needs(self, handover):
+            return {"preset": "small-donor"}
+
+        def stop(self, role):
+            self.stopped = True
+
+        def start(self, role):
+            pass
+
+        def record(self, step, data):
+            self.rows.append(data)
+            return ""
+
+        def abandon(self, handover):
+            pass
+
+    main, there = Main(), Taker("the models the life needs are not all here (no internet)")
+    handover = HO.run(HO.Handover("h-1", "gamer", plan={"brain": {"machine": "gamer", "mode": "cpu"}}), main, there,
+                      tmp_path / "work", say=lambda text: None)
+    assert handover.state == "failed" and not main.stopped, "nothing stopped on the main machine"
+    assert "does not have what the life needs there" in handover.steps[-1]["words"]
+    assert "no internet" in handover.steps[-1]["words"]
+    prepare = dict(there.asked)["prepare"]
+    assert prepare["needs"] == {"preset": "small-donor"}, "the main role's preset, for its donor and tokenizer"
+
+
+def test_the_machine_that_takes_the_main_role_fetches_the_lifes_models_with_the_main_roles_settings(tmp_path,
+                                                                                                    monkeypatch):
+    from brain.console import volumes as VO
+
+    home = tmp_path / "gamer"
+    home.mkdir()
+    (home / "hbp.json").write_text(json.dumps({"roles": ["gpu"], "spark": {"preset": ""}, "project": "hbp"}))
+    (home / "agent").mkdir()
+    (home / "agent" / "agent.json").write_text(json.dumps({"name": "gamer"}))
+    (home / "agent" / "key").write_bytes(b"k" * 32)
+    seen = []
+
+    def run(command, **kwargs):
+        if command[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        scratch = Path(kwargs["env"]["HBP_HOME"])
+        seen.append({"words": command[2:], "cfg": json.loads((scratch / "hbp.json").read_text()),
+                     "plan": json.loads((scratch / "placement.json").read_text()),
+                     "key": (scratch / "agent" / "key").exists(), "name": (scratch / "agent" / "agent.json").exists()})
+        return subprocess.CompletedProcess(command, fetched, "a model could not be fetched", "")
+
+    monkeypatch.setattr(VO.subprocess, "run", run)
+    landing = VO.DockerLanding(SimpleNamespace(REPO=REPO), home)
+    plan = {"brain": {"machine": "gamer", "mode": "cpu"},
+            "roles": {"advisor": {"machine": "gamer", "card": "cpu", "threads": 6}}}
+    fetched = 0
+    answer = landing.prepare({"image": "gpu", "plan": plan, "needs": {"preset": "small-donor"}})
+    assert answer["ok"] and answer["fetched"], answer
+    assert [s["words"] for s in seen] == [["fetch", "--missing"]]
+    assert "spark" in seen[0]["cfg"]["roles"] and seen[0]["cfg"]["spark"]["preset"] == "small-donor"
+    assert seen[0]["plan"]["roles"]["advisor"]["machine"] == "gamer" and seen[0]["name"] and not seen[0]["key"]
+    assert json.loads((home / "hbp.json").read_text())["roles"] == ["gpu"], "its own settings unchanged"
+    assert not (home / "handover" / "prepare").exists(), "the scratch settings removed"
+    fetched = 1
+    answer = landing.prepare({"image": "gpu", "plan": plan, "needs": {"preset": "small-donor"}})
+    assert not answer["ok"] and "could not fetch them" in answer["why"] and "internet" in answer["why"]
+    assert not landing.prepare({"image": "gpu", "plan": plan, "needs": {"preset": "--all"}})["ok"]
