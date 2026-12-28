@@ -1734,6 +1734,11 @@ def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     ways = {str(req.get("path") or "card"): first, **others}
     chosen, why = choose_path(ways)
     out = dict(ways[chosen])
+    pick = path_pick(out)
+    if pick is not None and pick["preset"] != out.get("recommended"):
+        # A brain that understands language, living there by day and trained in turn by night, over
+        # one grown from nothing that trains whole.
+        out.update(recommended=pick["preset"], recommended_roomy=False, roomier=None, recommended_in_turn=True)
     out.update(chosen_path=chosen, path_why=why, paths={path: path_summary(sized, path) for path, sized in ways.items()})
     return out
 
@@ -1817,35 +1822,55 @@ def path_summary(sized: Dict[str, object], path: str) -> Dict[str, object]:
             "most_language": brief(most), "language_fits": bool(sized.get("language_fits"))}
 
 
+def path_pick(sized: Dict[str, object]) -> Optional[Dict[str, object]]:
+    """The brain a way of holding it offers (``path_summary``'s form): its recommended brain where
+    that understands language; else the largest that understands language and lives there by day,
+    its nights training it in turn (the owner's "keep it whole, train less": language over a brain
+    grown from nothing); else its recommended brain, grown; None where nothing fits."""
+    summary = path_summary(sized, "")
+    best, most = summary["recommended"], summary["most_language"]
+    if best is not None and best["language"]:
+        return best
+    return most or best
+
+
 def choose_path(ways: Dict[str, Dict[str, object]]) -> Tuple[str, str]:
     """Which way of holding the brain fit recommends, of ``ways`` (each a ``sizes`` answer, by path:
-    ``card``, ``offload``), and why in words: the one whose recommended brain understands language
-    over one whose does not (a brain grown from nothing learns words, not language), then the
-    faster (seconds a moment, its senses counted); a way with nothing that fits is never chosen
-    over one that has. Pure."""
+    ``card``, ``offload``), and why in words, by the brain each offers (``path_pick``): one that
+    understands language over one grown from nothing (a brain grown from nothing learns words, not
+    language), then one whose nights train it whole over one whose nights train it in turn, then the
+    faster (seconds a moment, its senses counted); a way with nothing is never chosen over one that
+    has. Pure."""
     def rank(item):
         path, sized = item
-        row = next((r for r in sized.get("rows") or [] if r["preset"] == sized.get("recommended")), None)
-        moment = float(((row or {}).get("speed") or {}).get("moment") or float("inf"))
-        return (row is not None, bool(row and row["language"]), -moment, path == "card")
+        pick = path_pick(sized)
+        moment = (pick or {}).get("moment")
+        return (pick is not None, bool(pick and pick["language"]), bool(pick and pick["fits"]),
+                -(moment if moment is not None else float("inf")), path == "card")
 
     ranked = sorted(ways.items(), key=rank, reverse=True)
     chosen, other = ranked[0][0], (ranked[1] if len(ranked) > 1 else None)
-    mine = path_summary(ways[chosen], chosen)["recommended"]
-    theirs = path_summary(other[1], other[0])["recommended"] if other else None
+    mine = path_pick(ways[chosen])
+    theirs = path_pick(other[1]) if other else None
     words = PATH_WORDS
+    there = words.get(other[0], other[0]) if other else ""
     if mine is None:
         return chosen, "nothing fits either way"
     if theirs is None:
-        return chosen, f"{words[chosen]}: {mine['preset']} fits; {words.get(other[0], other[0])}, nothing fits whole"
+        return chosen, f"{words[chosen]}: {mine['preset']} fits; {there}, nothing fits whole"
     if mine["language"] and not theirs["language"]:
-        return chosen, (f"{words[chosen]}: {mine['preset']} understands language; {words.get(other[0], other[0])} "
-                        f"holds only {theirs['preset']}, grown from nothing")
+        trains = "" if mine["fits"] else f" (its nights train it in turn: {mine['night']})"
+        return chosen, (f"{words[chosen]}: {mine['preset']} understands language{trains}; {there} holds only "
+                        f"{theirs['preset']}, grown from nothing")
+    if mine["fits"] and not theirs["fits"]:
+        return chosen, (f"{words[chosen]}: {mine['preset']} trains whole every night; {there}, "
+                        f"{theirs['preset']}'s nights train it in turn")
+
     def pace(moment):
         return f"~{moment:.2f} s a moment" if moment is not None else "speed not known"
 
     return chosen, (f"{words[chosen]}: {mine['preset']} at {pace(mine['moment'])}, faster than "
-                    f"{words.get(other[0], other[0])}'s {theirs['preset']} at {pace(theirs['moment'])}")
+                    f"{there}'s {theirs['preset']} at {pace(theirs['moment'])}")
 
 
 #: The ways of holding the brain, in words (``choose_path``).
@@ -2129,8 +2154,13 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
     out = []
     best, largest = rows.get(sized.get("recommended") or ""), rows.get(sized.get("largest") or "")
     roomier = rows.get(sized.get("roomier") or "")
-    if best:
-        held = f", {PATH_WORDS[sized['chosen_path']]}" if sized.get("chosen_path") in PATH_WORDS else ""
+    held = f", {PATH_WORDS[sized['chosen_path']]}" if sized.get("chosen_path") in PATH_WORDS else ""
+    if best and sized.get("recommended_in_turn"):
+        out.append(f"Recommended: {best['preset']}{held} ({best['trainable_b']:.2f}B trainable; understands language: "
+                   f"{best['language_words']}): it lives here by day, and its nights train {_night_words(best)}: "
+                   f"nothing that understands language trains whole here every night, and a brain grown from nothing "
+                   f"does not understand it. It is never cut down; more RAM trains more of it a night.")
+    elif best:
         out.append(f"Recommended: {best['preset']}{held} ({best['trainable_b']:.2f}B trainable; understands language: "
                    f"{best['language_words']}): {_spare(best)}"
                    + ("." if sized.get("recommended_roomy") else
@@ -2143,7 +2173,7 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
     if largest and largest is not best:
         out.append(f"The largest that fits is {largest['preset']} ({largest['trainable_b']:.2f}B; "
                    f"{largest['language_words']}): {_spare(largest)}.")
-    if not sized.get("language_fits"):
+    if not sized.get("language_fits") and not sized.get("recommended_in_turn"):
         small = sized.get("smallest_language")
         said = ""
         if small:
@@ -2233,10 +2263,13 @@ def _pace_lines(sized: Dict[str, object], best: Optional[Dict[str, object]]) -> 
               and r["trainable"] > best["trainable"] and r["night"]["mode"] != "rest"]
     more = max(living, key=lambda r: r["trainable"], default=None)
     if more:
+        pace = more["speed"]
+        keeps = ("real time" if pace.get("real_time") else
+                 f"about {pace['slowdown']:.0f}x slower than real time" if pace["slowdown"] >= 1.5 else
+                 "a little slower than real time")
         out.append(f"Understands more: {more['preset']} ({more['trainable_b']:.2f}B: {more['language_words']}), "
-                   f"~{more['speed']['moment']:.2f} s a moment (about {more['speed']['slowdown']:.0f}x slower than "
-                   f"real time); its nights here: {_night_words(more)}. A donor is chosen once, at birth "
-                   f"(./hbp fit --apply --preset {more['preset']} sets it).")
+                   f"~{pace['moment']:.2f} s a moment ({keeps}); its nights here: {_night_words(more)}. A donor is "
+                   f"chosen once, at birth (./hbp fit --apply --preset {more['preset']} sets it).")
     if fastest and fastest["preset"] != best["preset"]:
         out.append(f"Faster, still understanding language: {fastest['preset']} ({fastest['trainable_b']:.2f}B: "
                    f"{fastest['language_words']}), ~{fastest['speed']['moment']:.2f} s a moment, "

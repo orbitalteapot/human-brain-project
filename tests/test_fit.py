@@ -541,6 +541,20 @@ def test_a_modern_card_with_ram_counts_both_ways_and_the_plan_follows_the_one_re
     assert chosen == "card" and "faster" in why
     nothing = {"rows": [], "recommended": None, "largest": None, "language_fits": False}
     assert fit.choose_path({"card": nothing, "offload": way("small-donor", True, 0.5)})[0] == "offload"
+    # A 5080 with 64 GB: nothing that understands language trains whole either way, but in its RAM
+    # small-donor lives by day, its nights training it in turn: language over a grown 6gb on the card.
+    in_ram = way("16gb", False, 0.76)
+    in_ram["rows"].append(dict(in_ram["rows"][0], preset="small-donor", language=True, fits=False,
+                               night={"mode": "partial", "layers": [0, 1, 2], "total": 12}, speed={"moment": 0.22}))
+    chosen, why = fit.choose_path({"card": way("6gb", False, 0.02), "offload": in_ram})
+    assert chosen == "offload" and "small-donor understands language" in why and "in turn" in why
+    assert fit.path_pick(in_ram)["preset"] == "small-donor"
+    # Language both ways: whole nights over nights in turn, before speed.
+    on_card = way("small-donor", True, 0.13)
+    on_card["rows"][0].update(fits=False, night={"mode": "partial", "layers": [0], "total": 12})
+    on_card["recommended"] = None
+    chosen, why = fit.choose_path({"card": on_card, "offload": way("small-donor", True, 0.2)})
+    assert chosen == "offload" and "trains whole every night" in why
     result = {"machines": [gamer.as_dict()], "placement": placed.as_dict(), "sizes": {"chosen_path": "offload"}}
     plan = PL.from_fit(result, "spark-donor")
     assert plan["brain"]["mode"] == "offload" and plan["brain"]["card"] == "0" and plan["pace"] == "lockstep"
