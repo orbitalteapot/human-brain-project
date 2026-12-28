@@ -52,7 +52,7 @@ def feel_the_body(brain) -> None:
     through columns drawn as the columns beside them were (uniform within a linear layer's bound
     for their fan-in), not at zero. At zero, as they were appended for brains made before them
     (``interoception._grown_linear``), they stayed near it through a whole life of the lesion
-    study (900 rounds: column norms 0.2 to 0.37 where valence's were 1.0 to 1.1 in the relay and
+    study (900 rounds: column norms 0.13 to 0.37 where valence's were 1.0 to 1.2 in the relay and
     sleep pressure's 2.9 in the token), and the readout, the memory and the anterior insula's
     feeling carried none of its body (R^2 0.2 or less; docs/lesions.md, round seven). On a
     generator of its own, so every other weight is what it was; a brain without a body, and a

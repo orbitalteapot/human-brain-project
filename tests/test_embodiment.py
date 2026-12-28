@@ -133,7 +133,7 @@ def test_the_body_is_felt_and_new_channels_start_with_no_effect():
 def test_a_brain_with_a_body_feels_it_from_the_start(monkeypatch):
     """Its body's channels were appended to the felt state with columns of zero in the thalamic
     relay and the insula's tokens, and stayed near zero through a whole life of the lesion study
-    (column norms 0.2 to 0.37 where valence's were 1.0 to 1.1): nothing it perceived or read out
+    (column norms 0.13 to 0.37 where valence's were 1.0 to 1.2): nothing it perceived or read out
     carried its body (docs/lesions.md, round seven). A brain made with a body draws them as the
     columns beside them were, on a generator of its own: every other weight is what it was."""
     from brain.embodiment import wiring
