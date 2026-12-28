@@ -21,6 +21,9 @@ and ignore the parts they should not.
 OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py      # train (or reuse) a tiny brain, measure, draw
 python scripts/lesion_study.py --draw-only                       # redraw docs/img/lesions-*.svg from the JSON
 python -m brain.research.protocol run protocols/lesions.toml --checkpoint checkpoints/life.pt   # on a fork of the life
+# one seed's brain and its matrix, each seed in a cache of its own (without --seed: the cache's brain, whatever its seed)
+OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py --seed 1 --cache ~/.cache/hbp-lesions/seed-1 --rounds 900 --no-measures --out /tmp/lesions-seed-1
+python scripts/lesion_study.py --summarize /tmp/lesions-seed-0 /tmp/lesions-seed-1 /tmp/lesions-seed-2   # seeds side by side
 ```
 
 <picture>

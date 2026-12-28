@@ -3,6 +3,9 @@
     OMP_NUM_THREADS=1 nice -n 10 python scripts/lesion_study.py                # train (or reuse), measure, draw
     python scripts/lesion_study.py --cache /tmp/lesions --rounds 120           # where the trained brain is kept
     python scripts/lesion_study.py --draw-only                                 # redraw docs/img from the JSON
+    python scripts/lesion_study.py --cache /tmp/s1 --seed 1 --rounds 900 --no-measures --out /tmp/s1/out
+                                                                               # seed 1's brain and matrix
+    python scripts/lesion_study.py --summarize /tmp/s0/out /tmp/s1/out /tmp/s2/out   # several seeds, side by side
 
 It trains a tiny brain with the life's senses and a body (``text,hearing,vision,scene``,
 grown senses, the test suite's sizes) through the real paths the slow tests use: each round
@@ -10,7 +13,11 @@ one step of life in the fake room (``brain/embodiment/life.py``: rendered, the c
 guiding, the person talking), one step of the film, one of the books and one of speech
 (``LifespanTrainer.step``), every gate open. The trained brain is kept in ``--cache`` (a
 trainer checkpoint, opened with ``brain.checkpoint.load_payload``) and reused while its
-settings are the same.
+settings are the same. ``--seed N`` trains it from seed N (each seed in a cache of its own: a cache
+holding another seed's brain is trained over); without it the cache's brain is measured whatever
+its seed, and a new one is trained from seed 0. ``--summarize`` reads several matrices (one per
+seed) and gives each probe's intact score and each part's own jobs on each, and on how many each
+job is counted; it pools nothing (``docs/lesions.md``).
 
 Then the dissociation matrix (``brain/eval/lesions.py``, the probes of
 ``brain/eval/lesion_probes.py``): every part of the map lesioned in turn, every probe run;
@@ -249,14 +256,18 @@ def load(cache: Path):
     return brain, life.narrative, cfg, payload, trained
 
 
-def trained_brain(cache: Path, rounds: int = ROUNDS, log: Callable[[str], None] = print):
+def trained_brain(cache: Path, rounds: int = ROUNDS, log: Callable[[str], None] = print,
+                  seed: Optional[int] = None):
     """The trained tiny brain from ``cache``, training it first when there is none (or its
-    settings or rounds changed)."""
+    settings or rounds changed, or it was trained from another ``seed`` than the one asked; None:
+    any, and seed 0 for a new one)."""
     found = load(cache)
-    if found is not None and found[4].get("rounds") == rounds:
+    if found is not None and found[4].get("rounds") == rounds and \
+            (seed is None or int(found[4].get("seed", 0)) == int(seed)):
         return found
-    log(f"training the tiny brain: {rounds} rounds")
-    train(cache, rounds, log=log)
+    seed = 0 if seed is None else int(seed)
+    log(f"training the tiny brain: {rounds} rounds, seed {seed}")
+    train(cache, rounds, seed=seed, log=log)
     return load(cache)
 
 
@@ -567,13 +578,13 @@ def positive_control(brain, cfg, quick: bool = False) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ the study
 def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool = True,
-          log: Callable[[str], None] = print) -> Dict[str, Any]:
-    """Train (or reuse) the tiny brain, run the matrix (and the self-system's parts, and the
-    experiment's measures under lesions); the whole result."""
+          log: Callable[[str], None] = print, seed: Optional[int] = None) -> Dict[str, Any]:
+    """Train (or reuse) the tiny brain (from ``seed``: ``trained_brain``), run the matrix (and the
+    self-system's parts, and the experiment's measures under lesions); the whole result."""
     from brain.eval import lesions as L
 
     began = time.time()
-    brain, narrative, cfg, payload, trained = trained_brain(cache, rounds, log=log)
+    brain, narrative, cfg, payload, trained = trained_brain(cache, rounds, log=log, seed=seed)
     # The self's regions' own parts (docs/brain-anatomy.md): what each region holds, apart.
     subparts = [f"{region}.{name}" for region in ("insula", "amygdala", "anterior_cingulate", "parietal")
                 if getattr(brain, region, None) is not None
@@ -588,7 +599,7 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
                  "of the map silenced in turn, every probe run (brain/eval/lesions.py, "
                  "brain/eval/lesion_probes.py).",
         "brain": {"settings": trained["settings"], "rounds": trained["rounds"],
-                  "training_seconds": trained.get("seconds"),
+                  "seed": trained.get("seed", 0), "training_seconds": trained.get("seconds"),
                   "parameters": int(sum(p.numel() for p in brain.parameters())),
                   "steps": int(payload.get("steps", 0))},
         **matrix,
@@ -599,6 +610,41 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
         result["experiment"]["carried_by"] = carried(brain, cfg, payload, quick=quick, log=log)
     result["seconds"] = round(time.time() - began, 1)
     return result
+
+
+def seeds(results: Sequence[Dict[str, Any]], names: Optional[Sequence[str]] = None) -> List[str]:
+    """Several matrices side by side (one per seed, as ``write`` leaves them): each probe's intact
+    score on each (``*`` above chance), and each part's own jobs (and jobs the table puts elsewhere)
+    on each, with on how many of them each job is counted; for a changed probe, its other readings
+    the same way. Nothing is pooled: a job counted on every seed is the claim three seeds can make."""
+    names = list(names or [str(r.get("brain", {}).get("seed", i)) for i, r in enumerate(results)])
+    out = ["Intact (* above chance): " + " | ".join(f"seed {n}" for n in names)]
+    probes = [n for n in results[0]["probes"] if all(n in r["probes"] for r in results)]
+
+    def scores(entries):
+        return " | ".join("—" if e.get("intact") is None else f"{e['intact']:6.2f}{'*' if e.get('above_chance') else ' '}"
+                          for e in entries)
+    for name in probes:
+        out.append(f"  {name:19s} {scores([r['probes'][name] for r in results])}")
+        for version in (results[0].get("readings") or {}):
+            if all(name in (r.get("readings") or {}).get(version, {}).get("probes", {}) for r in results):
+                entries = [r["readings"][version]["probes"][name] for r in results]
+                out.append(f"  {name + ' (' + version + ')':19s} {scores(entries)}")
+    out.append("")
+    out.append("Jobs counted (own, or [elsewhere]), and on how many seeds:")
+    for version in [None] + list(results[0].get("readings") or {}):
+        counted: Dict[Tuple[str, str], int] = {}
+        for r in results:
+            findings = r["findings"] if version is None else (r.get("readings") or {}).get(version, {}).get("findings")
+            for key, verdict in ((findings or {}).get("parts") or {}).items():
+                for job in verdict.get("own", []):
+                    counted[(key, job)] = counted.get((key, job), 0) + 1
+                for job in verdict.get("elsewhere", []):
+                    counted[(key, f"[{job}]")] = counted.get((key, f"[{job}]"), 0) + 1
+        out.append(f"  {'as measured' if version is None else 'reading ' + version}:")
+        for (key, job), many in sorted(counted.items(), key=lambda kv: (-kv[1], kv[0])):
+            out.append(f"    {key:24s} {job:22s} {many} of {len(results)}")
+    return out
 
 
 def write(result: Dict[str, Any], out: Path = OUT) -> List[Path]:
@@ -723,8 +769,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--no-measures", action="store_true", help="the matrix only")
     parser.add_argument("--draw-only", action="store_true", help="redraw the pictures from the JSON in --out")
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=None,
+                        help="train the brain from this seed (a cache holding another seed's brain is "
+                             "trained over); without it the cache's brain is measured whatever its seed")
+    parser.add_argument("--summarize", type=Path, nargs="+", default=None, metavar="OUT",
+                        help="print several studies' matrices side by side (each OUT holding a lesions.json)")
     args = parser.parse_args(argv)
     torch.set_num_threads(max(1, args.threads))
+    if args.summarize:
+        results = [json.loads((folder / "lesions.json").read_text()) for folder in args.summarize]
+        for line in seeds(results):
+            print(line)
+        return 0
     os.environ.setdefault("HBP_DAY_ARCHIVE_DIR", str(args.cache / "day-frames"))
     os.environ.setdefault("HBP_DISK_FLOOR_GB", "0")
     if args.draw_only:
@@ -734,7 +790,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     from brain.eval.lesions import lines
 
-    result = study(args.cache, args.rounds, quick=args.quick, measures=not args.no_measures)
+    result = study(args.cache, args.rounds, quick=args.quick, measures=not args.no_measures, seed=args.seed)
     for line in lines(result):
         print(line)
     for row in (result.get("experiment") or {}).get("rows", []):
