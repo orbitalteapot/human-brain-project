@@ -61,6 +61,28 @@ setting) means nothing learns by day; `frozen` keeps what was learned today for 
 check and learns nothing new. An accelerated day of its infancy is checked the same way at its
 end, before its compressed night (`run_life.py`, `growing.py`).
 
+**An accelerated day's night learns from what that day lived, as a real day's does.** A real
+day's night relives its stretches and consolidates, practises and tunes on the journal of what
+it was told. An accelerated day learns from each stretch as it lives it, but nothing of it
+reached the journal: no Mind lives in its house to write one, so its compressed night's
+consolidate, practice and tune each said "nothing new in the journal since the last sleep"
+(docs/local-test-report.md, issue 30). Now what the people of the house said to it that day goes
+to the journal at the day's end, before its night (`growing.DayWords`): each line once, as
+`Nora: Good morning, Nova! I'm Nora.`, a passage each, the copy of the house it lived in named
+as itself, at most 64 KB a day; the log says how many lines went (`[grow] day 1: 37 lines said to
+it went to the journal its night learns from`). Its night's consolidate, tune and connect read
+them from the journal's marker, as any night does, and a `grow` phase in a real night
+(`--grow-when night`) writes them for the phases after it.
+
+Practice and improve learn through sleep too, from a file of their own written just before:
+sleep reads a journal only to its last blank line (one may be in the middle of a passage), and
+under a subword vocabulary — an inherited language's — that file had none, so they learned
+nothing and said the same. Their material now ends with a blank line (`practice.pack`).
+
+Connect still says `it cannot read yet` in an infancy: its round reads the night's text as
+moments only once the curriculum's reading or grounding gate opens (from a year of age), and an
+infancy of a few accelerated days is days old. That is by design: connections form while it lives.
+
 ## Ending on time, whatever the brain's size
 
 Every phase looks at its own deadline between the items of its work, never after a
@@ -388,8 +410,9 @@ trainer is built:
 |---|---|---|
 | **whole** | the whole brain's training state fits this machine | everything, as always |
 | **across** | it fits the Spark and the core shards that came | everything, across them (above) |
-| **partial** | it fits neither, but some workspace layers can train beside the rest of the brain | the rest of the brain, and **k of its L workspace layers**; the others are frozen all night |
-| **rest** | not even one workspace layer can | nothing; each training phase says why |
+| **partial** | it fits neither, but some workspace layers can train beside the rest of the brain | the rest of the brain, and **k of its L workspace layers** (and, where that trains every layer sooner, some of its language's layers); the others are frozen all night |
+| **partial, the smallest part** | not one layer can train beside the rest of the brain training, even at one row a step | **only tonight's layers**: the rest of the brain is frozen too (a PC with little memory) |
+| **rest** | not even one layer can, with everything else frozen | nothing; each training phase says why |
 
 **What fits** is counted with the cost model growth uses, at the bytes per parameter of the
 optimizer the trainer builds. What may reach the device is what the budget leaves after its
@@ -416,18 +439,50 @@ Adam step count where it stopped: a layer's state is never reset by having been 
 slow copy keeps following it, as every night (towards weights that do not move).
 
 **What trains besides the workspace.** The rest of the brain — the readers, speech, memory,
-self, choosing, drives and the pathways between them — trains in full on a partial night
-whenever one workspace layer fits beside it: the night's text phases (consolidate, practice)
-train exactly those parts (a text step never passes through the workspace). But a brain
-always trains on the machine it lives on. Where not one workspace layer fits beside its whole
-language (a grown workspace on one Spark, or spark-donor in a 128 GB PC, where its inherited
-speech and reading are most of what trains), the language's stacks of like layers (speech's
-decoder, reading's encoder) take turns as well, in a rotation of their own kept beside the
-rotation of the workspace's (`language_next`): a workspace layer and a language layer in turn
-while they fit, the vocabulary, the heads and every region training every night. Where even
-that does not fit at the night's rows a step, the night plans fewer rows (down to one; the
-plan says so, and the night trains at them). Only when not one layer fits at one row does
-the night rest.
+self, choosing, drives and the pathways between them — trains on every partial night: the
+night's text phases (consolidate, practice) train those parts (a text step never passes
+through the workspace). The language's stacks of like layers (speech's decoder, reading's
+encoder) may take turns as well, in a rotation of their own kept beside the workspace's
+(`language_next`), the vocabulary, the heads and every region training every night.
+
+**Every layer trains within the fewest nights, so more room never trains less**
+(`Costs.best`). Of every way to split tonight between workspace layers and language layers
+that fits, the night takes the one under which the stack that trains least tonight trains
+the largest share of its layers (every layer of both has trained within ⌈1 / that share⌉
+nights), then the most of both. Its whole language trains when that is best; otherwise its
+language takes turns too. Before, the language took turns only where not one workspace layer
+fitted beside it, so a card with more room could train less: small-donor on the owner's RTX
+5080 trained 1 of its 12 workspace layers with nothing beside it, and 4 of 12 and 5 of its 28
+language layers with 1.5 GB taken (docs/local-test-report.md, issue 5). Now it trains 7 of 12
+and 17 of 28 with nothing beside it, 3 and 7 with 1.5 GB taken, and less only as less room is
+left (`tests/test_night_turns.py`). Every split that fits in less room fits in more, so the
+choice can only improve with room; ``partial.trained`` compares two plans the same way where
+the advisor may yield its memory for a night.
+
+**Fewer rows, then the smallest useful part.** Where nothing fits at the night's rows a step,
+the night plans fewer rows (down to one; the plan says so, and the night trains at them).
+Where even one row leaves no layer room beside the rest of the brain training — a PC with
+little memory: a 16 GB PC whose 4 GB card holds the 6gb preset — the night no longer rests for
+ever: **only the smallest useful part trains**. The rest of the brain is frozen too (its
+weights and slow copy stay, without gradients or moments on the device, as a frozen layer's),
+and the layers that then fit train, in turns, as many as fit, chosen as above. The report says
+so (`trained 2 of 2 layers … and 3 of its 3 language layers, the rest of the brain frozen too;
+the rest on the next nights`), and `./hbp fit` counts such nights the same way. A phase whose
+steps read through none of tonight's layers (a text phase, on a night whose layers are
+reading's or the workspace's) learns nothing and says `nothing that trains tonight is on its
+reading path`; the journal's marker does not move, so a later night learns what it held. Only
+when not one layer fits, with everything else frozen, at one row, does the night rest.
+
+**What it may count as beside it.** On a PC whose card holds the brain resident, the night's
+budget counts the card less its reserve and whatever else is placed on that card. `./hbp`
+writes the second into the life's settings (`HBP_NEIGHBOURS_GB` in its `life.env`): every
+part the placement plan puts on the brain's card, by `./hbp fit`'s own figures — the world at
+medium quality (6.0 GB), the senses' frozen encoders (3.9), the speech recogniser (2.7), the
+household's models (4.0), a teacher host (11.2 for small-donor's; one by night in the senses'
+place counts the larger of the two), the advisor's and its night teacher's layers
+(`brain/placement.py`, `card_neighbours`). Before, it was a fixed 3.9 GB whenever the senses
+shared the card, and nothing for the rest (issue 4). A card with memory of its own is never
+budgeted as the Spark's pool, whatever the life's container mounts (issue 3, `on_the_spark`).
 
 **Growth waits** on a night that cannot train the whole brain: it does not fit, so it has no
 room to grow into. The tune phase's budget counts the whole brain (its room is none) and says
