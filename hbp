@@ -182,6 +182,10 @@ def defaults() -> dict:
                 # address on the core link, the link, this machine's interface and address on it.
                 "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
+        # The pages' ports on this machine's address, where the door listens (``page_ports``): the owner's console,
+        # the life's page and its research API, the research page. ./hbp setup --console-port, --life-port and
+        # --research-port change them where another program has one (docs/setup.md, "The pages' ports").
+        "ports": dict(PAGE_PORTS),
         # The nightly backup (./hbp backup --schedule nightly --to USER@HOST:PATH, brain/backup.py):
         # where to, when (the house's time, after the night), the nights kept there, the ssh port.
         "backup": {"to": "", "at": "05:20", "keep": 30, "port": 22},
@@ -192,6 +196,42 @@ def defaults() -> dict:
                     "code_writer": {"enabled": False, "model": "", **CODE_WRITER_BUDGET, **CODE_WRITER_PRICES}},
         "nets": {},
     }
+
+
+#: The pages' ports, as they are unless the owner chose others (hbp.json ``ports``; ``page_ports``).
+PAGE_PORTS = {"console": 8070, "life": 8080, "research": 8090}
+#: The ports this machine's door and its parts take otherwise: a page may not take one of them.
+FIXED_PORTS = {8800: "the world", 18079: "the door's health check", 8071: "the page shown while it grows up",
+               47470: "the console's manager", 47474: "the devices' beacon", 47475: "the device links",
+               47476: "the life's feature port", 47477: "the machines' agents", 47478: "the agents' link",
+               47480: "the gateway", 47481: "the code writer", 47483: "the main machine's announcements"}
+
+
+def page_ports(cfg: dict) -> Dict[str, int]:
+    """The pages' ports here (``PAGE_PORTS`` where hbp.json's ``ports`` names none): ``console``, ``life``,
+    ``research``. The door listens on them; every link and command that names a page uses them."""
+    given = cfg.get("ports") if isinstance(cfg.get("ports"), dict) else {}
+    out = {}
+    for name, default in PAGE_PORTS.items():
+        try:
+            out[name] = int(given.get(name) or default)
+        except (TypeError, ValueError):
+            out[name] = default
+    return out
+
+
+def port_problem(ports: Dict[str, int]) -> str:
+    """Why these pages' ports cannot be (out of range, the same port twice, one the door takes otherwise), ""
+    when they can."""
+    for name, port in ports.items():
+        if not 1 <= int(port) <= 65535:
+            return f"--{name}-port {port}: a port is 1 to 65535"
+        if int(port) in FIXED_PORTS:
+            return f"--{name}-port {port}: that port is {FIXED_PORTS[int(port)]}'s here; choose another"
+    taken = [p for p in ports.values() if list(ports.values()).count(p) > 1]
+    if taken:
+        return f"the pages' ports must differ: {taken[0]} is given twice ({', '.join(f'{k} {v}' for k, v in ports.items())})"
+    return ""
 
 
 #: The version of hbp.json's layout this ./hbp writes. A setting added later keeps its default
@@ -871,6 +911,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
     return {
         "WORLD": f"robot:{ROBOT_SOCKET}" if lives_in_robot(cfg) else "ws://world:8800",
         "CHECKPOINT": "checkpoints/life.pt",
+        # The owner's console's port on the door (hbp.json ports): its page alone may frame the life's two pages.
+        "HBP_CONSOLE_PORT": str(page_ports(cfg)["console"]),
         "CORPORA": "corpora",
         "LIFE_ARGS": " ".join(words),
         "HBP_EXPERIMENTS": f"{LIFE_REPO}/experiments",
@@ -1033,7 +1075,7 @@ def tls_lines() -> str:
 
 
 #: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).
-LIFE_PAGE_PORT = 8080
+LIFE_PAGE_PORT = PAGE_PORTS["life"]
 #: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py; the
 #: service progress, deploy/compose.yaml): its port, at its own address on the life's network (``progress_ip``).
 PROGRESS_PORT = 8071
@@ -1062,7 +1104,7 @@ def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, tim
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
-    request = urllib.request.Request(f"https://{host}:{LIFE_PAGE_PORT}{path}", data=data, headers=headers,
+    request = urllib.request.Request(f"https://{host}:{page_ports(cfg)['life']}{path}", data=data, headers=headers,
                                      method="POST" if body is not None else "GET")
     # The door answers only over TLS (``tls_lines``): its own certificate, which ./hbp up made, is trusted.
     import ssl
@@ -1163,6 +1205,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     _, page_ip = net_hosts(nets["page"])
     record_gw, _ = net_hosts(nets["record"])
     denied = not_home(cfg, docker_nets)
+    ports = page_ports(cfg)                     # where the door listens for each page (hbp.json ports)
     allow = ["    # Never home: Docker's own networks (a client seen through Docker's NAT or proxy",
              "    # appears from one of their gateways), then the home network, then no one."]
     allow += [f"    deny {cidr};" for cidr in denied]
@@ -1244,6 +1287,8 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
   # end); an answer may take the night's half hour to be written.
   server {{ listen {relay_gw}:{CODE_WRITER_PORT}; allow {nets['relay']}; deny all; proxy_timeout 40m;
     proxy_pass {code_writer_target(cfg)}; }}""")
+    console_rule = (console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines(),
+                                                         ports["console"]) if cfg.get("console", True) else "")
     return f"""# The door (deploy/compose.yaml, service door): nginx on the host's network. Written by ./hbp
 # up from hbp.json; it is the only way into the life's and the research page's networks, and
 # the only way out of the life's (to its world), the record's (to the anchors' machine) and the
@@ -1266,9 +1311,9 @@ http {{
   ssl_prefer_server_ciphers off;
   ssl_session_cache shared:door:1m;
   ssl_session_timeout 1h;
-{page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
-{page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines()) if cfg.get("console", True) else ""}
+{page(ports["life"], f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
+{page(ports["research"], f"{page_ip}:8090", "The research page (brain/research/page.py).")}
+{console_rule}
 
   # The container's own health check.
   server {{
@@ -2772,6 +2817,14 @@ def cmd_setup(args) -> int:
             anchors["from"] = args.anchor_from
     if args.anchor_port:
         anchors["port"] = args.anchor_port
+    chosen = {name: getattr(args, f"{name}_port", 0) for name in PAGE_PORTS}
+    if any(chosen.values()):
+        # The pages' ports (docs/setup.md, "The pages' ports"): the door listens there, every link names them.
+        ports = dict(page_ports(cfg), **{name: int(port) for name, port in chosen.items() if port})
+        problem = port_problem(ports)
+        if problem:
+            raise SystemExit(f"{problem} (nothing was saved)")
+        cfg["ports"] = ports
     ensure_nets(cfg, docker)
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
@@ -3435,8 +3488,9 @@ def say_after_up(cfg: dict, home: Path) -> None:
     print()
     if "spark" in roles:
         name = cfg["spark"].get("address") or socket.gethostname()
-        print(f"The life's page: https://{name}:8080/mind (your page token: {home / 'page-token'})")
-        print(f"The research page: https://{name}:8090 · its log: ./hbp logs life -f")
+        ports = page_ports(cfg)
+        print(f"The life's page: https://{name}:{ports['life']}/mind (your page token: {home / 'page-token'})")
+        print(f"The research page: https://{name}:{ports['research']} · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
         if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
@@ -5492,7 +5546,7 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
           f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
           f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
-          f"--research https://{spark}:8080")
+          f"--research https://{spark}:{page_ports(cfg)['life']}")
     return 0
 
 
@@ -5907,6 +5961,20 @@ def visit_command(godot: str, address: str, name: str, token: Path, mic: bool = 
     return command + list(extra)
 
 
+def research_address(cfg: dict, given: str) -> str:
+    """A researcher's ``--research`` as the visit client takes it: a full address as given; a bare name
+    (``spark``, ``spark:18080``) over https, at the life's page's port here (hbp.json ``ports``, else 8080)
+    where it names none."""
+    given = given.strip()
+    if not given or "://" in given:
+        return given
+    host = given.split("/", 1)[0]
+    bare = host.rsplit("]", 1)[-1] if host.startswith("[") else host
+    if ":" not in bare:
+        host = f"{host}:{page_ports(cfg)['life']}"
+    return f"https://{host}"
+
+
 def cmd_visit(args) -> int:
     """Visit it in its world: the Godot visit client, here (a desktop program: its window, your
     microphone, a headset), joining with your join token."""
@@ -5930,7 +5998,7 @@ def cmd_visit(args) -> int:
     godot = find_godot(args.godot, fetch=not args.dry_run)
     command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
                             tts=args.tts and not args.headless, vr=args.vr,
-                            research=args.research, research_token=research_token, headless=args.headless,
+                            research=research_address(cfg, args.research), research_token=research_token, headless=args.headless,
                             extra=args.client, research_cert=cert)
     if args.dry_run:
         if not godot:
@@ -8236,10 +8304,11 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                f"{status}: a client seen from Docker's bridge is not home" if status == 403 else
                f"{status} (the life's page did not answer from here)" if status is None else f"{status}: NOT refused")
     # Through the door, over TLS with its certificate (a plain request is only sent to the https address).
-    status = http_status("https://127.0.0.1:8080/api/state", cafile=home / DOOR_TLS / "cert.pem")
+    door = page_ports(cfg)["life"]                         # where the door listens for it (hbp.json ports)
+    status = http_status(f"https://127.0.0.1:{door}/api/state", cafile=home / DOOR_TLS / "cert.pem")
     report.add("page: through the door", status in (401, 502, None),
                f"{status}: home, over TLS, and a token is wanted" if status == 401 else f"{status}")
-    plain = http_status("http://127.0.0.1:8080/api/state", follow=False)
+    plain = http_status(f"http://127.0.0.1:{door}/api/state", follow=False)
     report.add("page: never in plain HTTP", plain in (307, None),
                f"{plain}: a plain request is sent to its https address, and carries nothing" if plain == 307 else
                f"{plain}" if plain is None else f"{plain}: the door answers the page in plain HTTP (./hbp up writes it again)")
@@ -9794,6 +9863,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--key", default="", help="anchors: the Spark's anchor key (ssh-ed25519 ...)")
     s.add_argument("--anchor-from", default=None, help="anchors: take the key only from this address (the Spark's)")
     s.add_argument("--anchor-port", type=int, default=0, help="anchors: its port (2222)")
+    s.add_argument("--console-port", type=int, default=0,
+                   help="the owner's console's port on this machine (8070), where another program has that one")
+    s.add_argument("--life-port", type=int, default=0, help="the life's page's and research API's port (8080)")
+    s.add_argument("--research-port", type=int, default=0, help="the research page's port (8090)")
     s.add_argument("--project", default="", help="the compose project's name (hbp)")
     s.add_argument("--owner-uid", default="", help="UID[:GID] the owner's tools run as (default: yours)")
     s.add_argument("--cpu", action="store_true", help="CPU images (tests, no GPU)")
@@ -9970,8 +10043,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     vi.add_argument("--tts", action=argparse.BooleanOptionalAction, default=True,
                     help="hear the being and the people through this PC's voices")
     vi.add_argument("--vr", action="store_true", help="a PC VR headset (OpenXR: Godot's --xr-mode on)")
-    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080; "
-                                                   "the door's certificate beside the tokens, door-cert.pem)")
+    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080, "
+                                                   "or the Spark's name alone: the life's page's port here; the door's "
+                                                   "certificate beside the tokens, door-cert.pem)")
     vi.add_argument("--research-token", default="",
                     help="the research token file (default: research.token beside the join token)")
     vi.add_argument("--headless", action="store_true",
