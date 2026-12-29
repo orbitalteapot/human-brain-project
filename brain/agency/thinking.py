@@ -53,6 +53,8 @@ import torch
 MAX_THOUGHTS = 50
 #: What precedes the answer in a practice prompt (``Item.prompt``).
 ANSWER_CUE = "Answer: "
+#: What its mind wanders over when nothing in particular is on it (``Wander``).
+WANDERING = "what I see and feel now"
 
 
 @dataclass
@@ -152,13 +154,25 @@ def _ids(tokenizer, text: str) -> List[int]:
 
 
 # ---------------------------------------------------------------- speaking on
+def drive(steps):
+    """Run a generator of steps (``think_steps``, ``speech_steps``, ``Mind.turn_steps``...) to its
+    end, at once: its value. What a caller with time does; a tick short of time advances it a few
+    steps at a time instead (``Unfinished``)."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
 @torch.no_grad()
-def continue_speech(speech, state: torch.Tensor, context: Optional[torch.Tensor],
-                    ids: Sequence[int], budget: int, *, greedy: bool = False,
-                    temperature: float = 0.7, stop: Sequence[int] = (),
-                    pad: Optional[int] = None) -> Tuple[List[int], str]:
-    """Its speech region continuing ``ids`` from its prefix (state and workspace), with
-    a cache: the new ids, and why it stopped (``closed``, ``end`` or ``budget``)."""
+def speech_steps(speech, state: torch.Tensor, context: Optional[torch.Tensor],
+                 ids: Sequence[int], budget: int, *, greedy: bool = False,
+                 temperature: float = 0.7, stop: Sequence[int] = (),
+                 pad: Optional[int] = None, least: int = 0):
+    """``continue_speech`` one token at a time: a generator that yields after each token and
+    returns ``(ids, why it stopped)``. ``least``: tokens before a stop may end it (a thought in a
+    talk is never empty)."""
     prefix = speech._prefix(state, context)
     tokens = torch.tensor([list(ids)], dtype=torch.long, device=state.device)
     sequence = torch.cat([prefix, speech.embedding(tokens)], dim=1) if len(ids) else prefix
@@ -166,12 +180,16 @@ def continue_speech(speech, state: torch.Tensor, context: Optional[torch.Tensor]
     offset = sequence.shape[1]
     out: List[int] = []
     stops = set(int(s) for s in stop)
+    barred = sorted(stops | ({int(pad)} if pad is not None else set()))
     for _ in range(max(int(budget), 0)):
         step = logits[:, -1].float()
         if hasattr(speech, "_speakable"):
             step = speech._speakable(step)
         if out and getattr(speech, "repeat_guard", False):       # as its speech region's own ``generate``
             step = speech._without_repeats(step, torch.tensor([out], dtype=torch.long, device=step.device))
+        if len(out) < int(least) and barred:
+            step = step.clone()
+            step[:, barred] = float("-inf")
         if greedy:
             chosen = step.argmax(dim=-1)
         else:
@@ -186,7 +204,18 @@ def continue_speech(speech, state: torch.Tensor, context: Optional[torch.Tensor]
         logits, caches = speech._run(speech.embedding(chosen.view(1, 1)), offset=offset,
                                      caches=caches)
         offset += 1
+        yield len(out)
     return out, "budget"
+
+
+def continue_speech(speech, state: torch.Tensor, context: Optional[torch.Tensor],
+                    ids: Sequence[int], budget: int, *, greedy: bool = False,
+                    temperature: float = 0.7, stop: Sequence[int] = (),
+                    pad: Optional[int] = None, least: int = 0) -> Tuple[List[int], str]:
+    """Its speech region continuing ``ids`` from its prefix (state and workspace), with
+    a cache: the new ids, and why it stopped (``closed``, ``end`` or ``budget``)."""
+    return drive(speech_steps(speech, state, context, ids, budget, greedy=greedy,
+                              temperature=temperature, stop=stop, pad=pad, least=least))
 
 
 def _where_it_speaks_from(session):
@@ -223,29 +252,47 @@ def inner(session):
 
 
 # -------------------------------------------------------------------- thinking
-@torch.no_grad()
-def think(session, question: str, *, config: Optional[ThinkConfig] = None,
-          where: str = "conversation") -> Thought:
-    """The whole act: write the monologue, then perceive it.
+def _in_a_talk(session, speech) -> bool:
+    """Whether its speech thinks in the talk's own words: inherited speech (``converses``), which
+    is given the moment as text (``talk.py``) and so thinks as it answers, in a line of its own."""
+    return bool(getattr(speech, "converses", False)) and hasattr(speech, "_new_lines")
 
-    Its speech region, from its current state and workspace, continues the question in
-    its thinking format for at most ``config.budget`` tokens; the monologue is then read
-    back through its reading region into the workspace (one moment of its life). Uses
-    no instrument. Returns the thought, with how far perceiving it moved the workspace.
-    """
+
+@torch.no_grad()
+def think_steps(session, question: str, *, config: Optional[ThinkConfig] = None,
+                where: str = "conversation", speaker: str = ""):
+    """``think`` one token at a time: a generator that yields after each token of the monologue
+    and once more after perceiving it, and returns the ``Thought``. A tick short of time takes a
+    few of its steps and lets the world go on (``live_in_world.py``); driven to its end it is
+    ``think``."""
     config = config or ThinkConfig()
     model, tokenizer = session.model, session.tokenizer
     speech = model.language_production
-    form = format_for(session)
     state, context = _where_it_speaks_from(session)
     limit = int(session.cfg.text_tokens)
     room = max(limit - int(config.budget), limit // 2)
-    framed = _ids(tokenizer, form.frame(question))[-room:]
-    emitted, stopped = continue_speech(
+    pad = getattr(tokenizer, "pad_id", None)
+    if _in_a_talk(session, speech):
+        # Inherited speech thinks where it answers: the moment, the talk so far and what was said,
+        # then a line of its own thought, which a line break ends (never empty).
+        from . import talk
+
+        name = "talk"
+        heard = "" if where == "idle" else question          # its mind wandering: the moment alone
+        framed = _ids(tokenizer, talk.thinking(session, heard, speaker))[-room:]
+        stops = speech._new_lines(state.device).nonzero().reshape(-1).tolist()
+        least = 1
+    else:
+        form = format_for(session)
+        name, least = form.name, 0
+        framed = _ids(tokenizer, form.frame(question or WANDERING))[-room:]
+        stops = form.stop_ids(tokenizer)
+    emitted, stopped = yield from speech_steps(
         speech, state, context, framed, min(int(config.budget), limit),
-        greedy=config.greedy, temperature=config.temperature,
-        stop=form.stop_ids(tokenizer), pad=getattr(tokenizer, "pad_id", None))
+        greedy=config.greedy, temperature=config.temperature, stop=stops, pad=pad, least=least)
     text = tokenizer.decode(emitted).strip() if emitted else ""
+    if name == "talk":
+        text = text[:-1].rstrip() if text.endswith(")") else text
     change = 0.0
     if text:
         before = session.last_outputs["workspace"].detach().float().reshape(-1)
@@ -253,8 +300,22 @@ def think(session, question: str, *, config: Optional[ThinkConfig] = None,
             session.perceive(text)
         after = session.last_outputs["workspace"].detach().float().reshape(-1)
         change = float(1.0 - torch.nn.functional.cosine_similarity(before, after, dim=0))
+        yield len(emitted) + 1
     return Thought(text=text, question=question, tokens=len(emitted), stopped=stopped,
-                   where=where, change=change, format=form.name)
+                   where=where, change=change, format=name)
+
+
+def think(session, question: str, *, config: Optional[ThinkConfig] = None,
+          where: str = "conversation", speaker: str = "") -> Thought:
+    """The whole act: write the monologue, then perceive it.
+
+    Its speech region, from its current state and workspace, continues the question in
+    its thinking format for at most ``config.budget`` tokens (inherited speech: in the talk's
+    own words, ``talk.thinking``); the monologue is then read back through its reading region
+    into the workspace (one moment of its life). Uses no instrument. Returns the thought,
+    with how far perceiving it moved the workspace.
+    """
+    return drive(think_steps(session, question, config=config, where=where, speaker=speaker))
 
 
 @torch.no_grad()
@@ -277,6 +338,25 @@ def speak_after(session, thought: Thought, *, max_len: int = 120, greedy: bool =
     return tokenizer.decode(emitted).strip() if emitted else ""
 
 
+@torch.no_grad()
+def speak_after_steps(session, thought: Thought, *, max_len: int = 120, greedy: bool = False,
+                      temperature: float = 0.7):
+    """``speak_after`` one token at a time (a generator returning the words)."""
+    form = format_for(session)
+    tokenizer = session.tokenizer
+    state, context = _where_it_speaks_from(session)
+    limit = int(session.cfg.text_tokens)
+    ids = _ids(tokenizer, form.frame(thought.question) + thought.text + form.close)
+    ids = ids[-max(limit - int(max_len), limit // 2):]
+    stops = [i for i in (ThinkingFormat._single(tokenizer, s) for s in ("<|im_end|>",))
+             if i is not None]
+    emitted, _ = yield from speech_steps(session.model.language_production, state, context, ids,
+                                         min(int(max_len), limit), greedy=greedy,
+                                         temperature=temperature, stop=stops,
+                                         pad=getattr(tokenizer, "pad_id", None))
+    return tokenizer.decode(emitted).strip() if emitted else ""
+
+
 # ------------------------------------------------------------- on a mind
 def config_of(mind) -> ThinkConfig:
     """The Mind's thinking settings (``think_config``), or the defaults."""
@@ -291,7 +371,13 @@ def can_think(mind) -> bool:
 
 def think_now(mind, question: str, where: str = "conversation") -> str:
     """A chosen ``think``, carried out for a Mind: the thought, recorded as its own."""
-    thought = think(mind.session, question, config=config_of(mind), where=where)
+    return drive(think_now_steps(mind, question, where=where))
+
+
+def think_now_steps(mind, question: str, where: str = "conversation"):
+    """``think_now`` one step at a time (``think_steps``): returns the thought's text."""
+    thought = yield from think_steps(mind.session, question, config=config_of(mind), where=where,
+                                     speaker=getattr(mind, "_speaker_now", "") or "")
     record(mind, thought)
     return thought.text
 
@@ -329,6 +415,14 @@ def reply_after(mind, thought: Thought) -> str:
                        temperature=config_of(mind).temperature)
 
 
+def reply_after_steps(mind, thought: Thought):
+    """``reply_after`` one token at a time (a generator returning the words)."""
+    settings = getattr(mind.session, "settings", None) or {}
+    return (yield from speak_after_steps(
+        mind.session, thought, max_len=int(settings.get("reply_max_bytes", config_of(mind).reply_tokens)),
+        greedy=not bool(settings.get("sample_replies", True)), temperature=config_of(mind).temperature))
+
+
 def snapshot(mind) -> Optional[Dict[str, object]]:
     """What ``/mind`` shows: the current thought and the last few."""
     if mind is None:
@@ -339,6 +433,103 @@ def snapshot(mind) -> Optional[Dict[str, object]]:
             "recent": [t.row() for t in kept[-5:]],
             "budget": config_of(mind).budget,
             "thought_count": len(kept)}
+
+
+# ------------------------------------------------------------ across ticks
+class Unfinished:
+    """A turn or a thought still in progress (``Mind.turn_steps``, ``Mind.wander_steps``): advanced
+    a few steps a tick, in the time the tick has to spare, so that a slow machine thinks and answers
+    across several ticks and the house never waits for it (``live_in_world.py``). ``kind``: ``turn``
+    (answering someone: it pauses to think) or ``wander`` (its own thought: it goes on doing what it
+    does). Measured: the ticks it took and the longest any tick spent on it."""
+
+    def __init__(self, steps, kind: str = "turn", said=None, answers=None):
+        self.steps, self.kind, self.said, self.answers = steps, kind, said, answers
+        self.done, self.value = False, None
+        self.ticks, self.taken, self.longest = 0, 0, 0.0
+        self.began = time.monotonic()
+
+    def advance(self, seconds: Optional[float] = None) -> bool:
+        """Take steps until it is done or ``seconds`` are spent (None: to its end; always at least
+        one step, so it moves on however short the tick). Returns whether it is done."""
+        if self.done:
+            return True
+        start = time.perf_counter()
+        self.ticks += 1
+        try:
+            while True:
+                try:
+                    next(self.steps)
+                    self.taken += 1
+                except StopIteration as finished:
+                    self.done, self.value = True, finished.value
+                    break
+                if seconds is not None and time.perf_counter() - start >= seconds:
+                    break
+        finally:
+            self.longest = max(self.longest, time.perf_counter() - start)
+        return self.done
+
+    def finish(self):
+        """Its end, at once (a page's turn or the night comes first): its value."""
+        self.advance(None)
+        return self.value
+
+    def close(self) -> None:
+        """Let it go unfinished (someone spoke while its mind wandered: it listens)."""
+        self.steps.close()
+        self.done = True
+
+    def measured(self) -> Dict[str, object]:
+        """What it cost: ticks, steps, the longest tick's share of it, and seconds from start to end."""
+        return {"kind": self.kind, "ticks": self.ticks, "steps": self.taken,
+                "longest_tick_s": round(self.longest, 4), "seconds": round(time.monotonic() - self.began, 3)}
+
+
+class Wander:
+    """When its mind may wander: the default mode network's thought, which nothing outside asked for.
+    An opening comes at most every ``GAP`` seconds, never within ``QUIET`` seconds of anyone speaking
+    or of its own words, and no more than ``HOURLY`` thoughts an hour are had this way; whether it
+    takes an opening is its policy's choice (``Mind.wander_steps``: think or not, learned from what
+    thinking did to it). A thought had this way is never said aloud, so it never adds to its talk
+    (``talk.Pace`` spaces out what it says). Counted in ticks of the world, as ``talk.Pace``."""
+
+    GAP, QUIET, HOURLY = 30.0, 10.0, 20
+
+    def __init__(self, tick_seconds: float = 0.2, gap: Optional[float] = None,
+                 quiet: Optional[float] = None, hourly: Optional[int] = None):
+        self.tick_seconds = float(tick_seconds)
+        self.gap = int((self.GAP if gap is None else gap) / self.tick_seconds)
+        self.quiet = int((self.QUIET if quiet is None else quiet) / self.tick_seconds)
+        self.hourly = int(self.HOURLY if hourly is None else hourly)
+        self.hour = int(3600.0 / self.tick_seconds)
+        self.offered: Optional[int] = None
+        self.spoken: Optional[int] = None
+        self.thoughts: List[int] = []
+        self.openings = 0
+
+    def heard(self, tick: int) -> None:
+        """Someone spoke, or it did: its mind is on that now."""
+        self.spoken = int(tick)
+
+    def due(self, tick: int) -> bool:
+        """Whether an opening comes now (the first ``GAP`` counted from the first tick it is asked)."""
+        tick = int(tick)
+        if self.offered is None:
+            self.offered = tick
+        self.thoughts = [t for t in self.thoughts if t <= tick and tick - t < self.hour]
+        return (len(self.thoughts) < self.hourly
+                and all(at is None or tick < at or tick - at >= wait
+                        for at, wait in ((self.offered, self.gap), (self.spoken, self.quiet))))
+
+    def opened(self, tick: int) -> None:
+        """An opening was given (taken or not)."""
+        self.offered = int(tick)
+        self.openings += 1
+
+    def thought(self, tick: int) -> None:
+        """It took one: a thought had."""
+        self.thoughts.append(int(tick))
 
 
 # ------------------------------------------------------ distilled reasoning

@@ -556,12 +556,22 @@ class Living:
             if self.mind.instruments.voice is not None:          # by day and by night
                 self.mind.instruments.voice = OneAtATime(self.mind.instruments.voice)
         self.day = self._day_learning()                                 # day learning
+        self.fast = self._fast_connections()                            # fast connections
+        # >>> think: a turn or a thought in progress across ticks (brain/agency/thinking.py
+        # ``Unfinished``), a line said while it was answering, its mind wandering, what each cost
+        from brain.agency.thinking import Wander
+
+        self._turn, self._waiting, self._rest_s = None, None, 0.0
+        self.wander = Wander() if getattr(args, "mind_wandering", "on") == "on" else None
+        self.thinking: list = []
+        # <<< think
         self.lock = threading.RLock()
         if self.mind is not None:                 # the page's /api/say waits its turn
             turn = self.mind.turn
 
             def locked(*a, **k):
                 with self.lock:
+                    self._settle_turn()             # think: a turn in the world ends first
                     self._learning_now()                                    # research
                     result = turn(*a, **k)
                     if self.research is not None and not self._world_turn:   # research
@@ -950,11 +960,14 @@ class Living:
         from brain.embodiment.night import relive_phase
         from brain.training import LifespanTrainer
 
+        self._settle_turn(close=True)    # think: it fell asleep thinking
         self._day_at_night()             # day learning: kept or dropped before the night trains
+        self._fast_at_night()            # fast connections: kept (into the weights) or let go
         self.save()
         args, cfg = self.args, self.cfg
         learnable = self._night_begins()                                # research
         self._day_row()                                                 # day learning: its row
+        self._fast_row()                                                # fast connections: its row
         # >>> core across machines, and a brain larger than its machines: how tonight trains is
         # decided at its start (brain/regionparallel/lifecore.py, brain/growth/partial.py) —
         # whole, across the core shards, only some workspace layers, or nothing
@@ -1394,6 +1407,99 @@ class Living:
         self._day_morning(saved=bool(saved and saved.get("saved")))     # day learning
         self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
 
+    # ------------------------------------------------------------- fast connections
+    def _fast_connections(self):
+        """Its fast connections (``brain/plasticity.py``, ``--fast-connections``): traces between its
+        regions written by each moment it lives, added to the night's weights (never changing them),
+        given to the session's moments; what it made today before it stopped taken back from beside
+        the checkpoint. None when the owner turned them off (a day's kept beside the checkpoint let go)
+        or the brain has no connectome."""
+        from brain.plasticity import FastConnections, mode_of, sidecar
+
+        kept = sidecar(self.args.checkpoint)
+        if mode_of(self.args) == "off" or getattr(self.model, "connectome", None) is None:
+            if kept.exists():
+                kept.unlink()
+            return None
+        research = self.research
+        record = (lambda row: research.write("fast", row, who="entity")) if research is not None else None
+        fast = FastConnections(self.model, record=record, seed=int(getattr(self.args, "seed", 0) or 0))
+        said = fast.restore(kept)
+        if said != "nothing kept":
+            print(f"[fast] the connections it made the day it stopped: {said}")
+        if getattr(self.args, "fork_day_learning", None) == "frozen":         # a fork: nothing learned
+            fast.freeze("fork", "a fork: nothing in it is learned from")
+        self.session.fast = fast
+        return fast
+
+    def _fast_at_night(self) -> None:
+        """The start of the night (after the day learning's check, before the night's trainer takes the
+        living brain's weights): each fast trace judged on the day's held-out moments, with it and
+        without; what helped consolidated into the connectome's pathways (so the night trains it with
+        the rest), under the continuity-of-self battery as a growth step is; the rest let go
+        (``FastConnections.night``). Its row is written once the night's ``begin`` row is
+        (``_fast_row``)."""
+        fast = getattr(self, "fast", None)
+        self._fast_decision = None
+        if fast is None:
+            return
+        with self.lock:
+            fast.freeze("night", "the night decides")
+            self._fast_decision = fast.night(step=self._trained_step(), age=self._age(),
+                                             keep=self._kept_under_continuity)
+        print(f"[night] fast: {self._fast_decision['summary']}")
+
+    def _kept_under_continuity(self, step, undo):
+        """A consolidation taken under the continuity-of-self battery (``guarded``): undone past its
+        thresholds. Before the battery has thresholds (its first ordinary nights) it is taken and said
+        to be unjudged. Returns ``(kept, words)``."""
+        from brain.eval.continuity_of_self import Being, NightLog, guarded, recorder
+
+        log = NightLog.beside(self.args.checkpoint)
+        if log.thresholds() is None:
+            step()
+            return True, f"not judged: {log.waiting()}"
+        session = self.session
+        life = getattr(session, "life", None)
+
+        def being():
+            return Being(model=self.model, cfg=self.cfg, device=self.device,
+                         self_model=self.mind.self_model if self.mind is not None else None,
+                         episodic=getattr(session, "episodic", None),
+                         people=copy.deepcopy(getattr(life, "people", None)),
+                         name=self.identity.name or "", life=getattr(session.continuity, "life", None),
+                         experience_seconds=float(getattr(session.state, "experience_seconds", 0.0) or 0.0))
+        try:
+            done = guarded(step, being, log, kind="consolidation", what="the day's fast connections consolidated",
+                           undo=undo, record=recorder(self.research))
+        except Exception as error:  # noqa: BLE001 — a battery that fails takes nothing back, and says so
+            return True, f"not judged: the battery failed ({type(error).__name__}: {error})"
+        return (not done.undone), done.verdict.words()
+
+    def _trained_step(self) -> int:
+        """The step its checkpoint was trained to (a new pathway's birth), else its connectome's latest."""
+        try:
+            from brain.checkpoint import load_payload
+
+            payload = load_payload(self.args.checkpoint, map_location="cpu", mmap=True)
+            return int(payload.get("step") or 0)
+        except Exception:  # noqa: BLE001 — none saved yet
+            connectome = getattr(self.model, "connectome", None)
+            return max([0] + [int(e.step) for e in getattr(connectome, "events", [])])
+
+    def _age(self) -> float:
+        """Its developmental age (0..1), as its clock gives it."""
+        target = float(getattr(self.cfg, "target_experience_seconds", 0.0) or 0.0)
+        seconds = float(getattr(self.session.state, "experience_seconds", 0.0) or 0.0)
+        return min(max(seconds / target, 0.0), 1.0) if target > 0 else 0.0
+
+    def _fast_row(self) -> None:
+        """The night's ``fast`` row: the decision with its numbers."""
+        decision = getattr(self, "_fast_decision", None)
+        if decision is not None and self.research is not None:
+            self.research.night("fast", summary=decision["summary"], kept=decision["kept"],
+                                report=_jsonable(decision["report"]))
+
     # ------------------------------------------------------------- day learning
     def _day_learning(self):
         """Its day learning (``brain/day_learning.py``, ``--day-learning``): a ``DayLearner`` on the
@@ -1484,7 +1590,13 @@ class Living:
     def _day_morning(self, saved: bool) -> None:
         """Morning: a new day on the weights the living brain has now. A night that saved its
         checkpoint saved what was folded into it; one that did not leaves it beside the
-        checkpoint (``DayLearner.folded``) for a restart to take back."""
+        checkpoint (``DayLearner.folded``) for a restart to take back. Its fast connections begin
+        a new day too (on the connectome the night left)."""
+        fast = getattr(self, "fast", None)                              # fast connections
+        if fast is not None:
+            with self.lock:
+                fast.thaw("night")
+                fast.begin_day()
         day = getattr(self, "day", None)
         if day is None:
             return
@@ -1566,7 +1678,7 @@ class Living:
             # but not answered: nobody on a screen is talking to it.
             spoken = [h for h in obs.heard
                       if h.text and not h.own and h.speaker not in MEDIA_SPEAKERS]
-            reply, result = None, None
+            reply, result, words = None, None, ""
             # The line most likely said to it (brain/embodiment/addressee.py): naming it,
             # facing it, near, a reply to it, its owner's or a session participant's; lines
             # between other people are heard (perceived below), not answered.
@@ -1584,28 +1696,29 @@ class Living:
                 if given:
                     self.named(given, said.speaker)
                 # <<< life
-                if self.mind is not None:
-                    self._world_turn = True             # research: recorded below, not as the page's
-                    try:
-                        result = self.mind.turn(words, said.speaker or "someone")
-                    finally:
-                        self._world_turn = False
-                    self._learn_from_turns()
-                    self._bound_pending()
-                else:
-                    result = session.respond(words, said.speaker or "someone")
-                reply = result["reply"]
-                self.replies.append((obs.tick, said.text, said.speaker, reply))
+            if self.mind is not None:
+                # think: its turn, or its own thought, in the time this tick has to spare: on a slow
+                # machine across several ticks, the house never waiting for it (``_mind_turn``)
+                said, result = self._mind_turn(obs, moment, said, words, heard_rows, began)
+            elif said is not None:
+                result = session.respond(words, said.speaker or "someone")
             else:
                 session.perceive(moment.heard_text)
                 if self.computer is not None:           # computer: alone at it, it may look something up
                     self.computer.idle(self.mind)
+            if result is not None:
+                reply = result["reply"]
+                self.replies.append((obs.tick, said.text, said.speaker, reply))
             outputs = session.last_outputs
             converses = getattr(self.model.language_production, "converses", False)
             may = self.pace.may(obs)
+            busy = self._turn is not None               # think: no remark of its own while it thinks
             actions, chosen = decide(self.model, outputs, [moment], session.tokenizer,
-                                     greedy=False, say_max=24, speak=may or not converses)
+                                     greedy=False, say_max=24, speak=(may or not converses) and not busy)
             action = actions[0]
+            if busy and self._turn.kind == "turn":      # think: answering someone, it stops to think
+                action = dataclasses.replace(action, forward=0.0, strafe=0.0, turn=0.0, verb="none",
+                                             target=None, say=None)
             if converses:                               # its own remarks: not all the time, nor the same
                 action.say = self.pace.remark(action.say, obs.tick) if not reply else None
             # >>> life: early in life a caregiver's hand may guide (``--live-guidance``)
@@ -1622,6 +1735,8 @@ class Living:
                                     .split())[:200] or None
                 if sent.say:
                     self.pace.said(sent.say, obs.tick)
+            if sent.say and self.wander is not None:    # think: its mind is on what it said
+                self.wander.heard(obs.tick)
             # <<< life
             # >>> friendship: whom it is speaking to; its errand (its own choice to help,
             # carried out by its skills, learned from as a guide); a request it put off,
@@ -1656,8 +1771,129 @@ class Living:
             if research is not None:                                    # research
                 self._record_tick(obs, said, result, heard_rows, sent, action, guided,
                                   {k: v[0] for k, v in chosen.items()}, needs, sample)
+            self._rest_of_tick()                                        # think: what follows a turn
             self._day_work(began)                                       # day learning
         self._timed(began, world_before)
+
+    # >>> think ------------------------------------------------- thinking across ticks
+    def _mind_turn(self, obs, moment, said, words: str, heard_rows: dict, began: float):
+        """(Under the life's lock.) The Mind's part of this tick (brain/agency/thinking.py). A line said
+        to it begins a turn (``Mind.turn_steps``), its mind wandering let go to listen; a line said while
+        it is still answering waits for that turn to end. With nothing asked of it its mind may wander
+        (``Wander``, ``Mind.wander_steps``: its policy's choice). A turn or thought in progress takes the
+        steps that fit what this tick has to spare (``_turn_seconds``; at least one, so it moves on) and
+        goes on next tick: on a slow machine it thinks and answers across several ticks, the house never
+        waiting for it. Answering someone, its own turn's moments are its perception; its mind wandering,
+        it perceives the world each tick and goes on doing what it does. Returns the line a turn that
+        ended this tick answered (else ``said``), and that turn's result (else None)."""
+        from brain.agency.thinking import Unfinished
+
+        turn = self._turn
+        if said is not None:
+            if self.wander is not None:
+                self.wander.heard(obs.tick)
+            if turn is not None and turn.kind == "wander":
+                turn.close()                                # it stops wandering to listen
+                turn = self._turn = None
+            if turn is None:
+                turn = self._turn = Unfinished(self.mind.turn_steps(words, said.speaker or "someone"),
+                                               "turn", said, heard_rows.get(id(said)))
+            else:
+                self._waiting = (said, words, heard_rows.get(id(said)))
+        elif turn is None and self._waiting is not None:
+            line, waited, answers = self._waiting
+            self._waiting = None
+            turn = self._turn = Unfinished(self.mind.turn_steps(waited, line.speaker or "someone"),
+                                           "turn", line, answers)
+        if turn is None or turn.kind == "wander":
+            self.session.perceive(moment.heard_text)
+            if self.computer is not None:           # computer: alone at it, it may look something up
+                self.computer.idle(self.mind)
+            if turn is None and self._may_wander(obs):
+                self.wander.opened(obs.tick)
+                turn = self._turn = Unfinished(self.mind.wander_steps(self._wandering_topic(obs)), "wander")
+        if turn is None:
+            return said, None
+        done = turn.advance(self._turn_seconds(began))
+        self._turn_end = time.perf_counter()
+        if not done:
+            return said, None
+        self._turn = None
+        self.thinking = (self.thinking + [turn.measured()])[-64:]
+        if turn.kind == "wander":
+            thought = turn.value
+            if thought is not None:
+                self.wander.thought(obs.tick)
+                if self.research is not None:
+                    self.research.said(thought.text, kind="thought", tick=obs.tick)
+            return said, None
+        self._learn_from_turns()
+        self._bound_pending()
+        if turn.answers is not None:
+            heard_rows[id(turn.said)] = turn.answers
+        return turn.said, turn.value
+
+    def _rest_of_tick(self) -> None:
+        """What the tick took after its turn's steps (its motor cortex, the record): kept as a running
+        estimate, so a turn's steps leave the rest of the tick its time (``_turn_seconds``)."""
+        end = getattr(self, "_turn_end", None)
+        if end is not None:
+            self._rest_s = 0.8 * self._rest_s + 0.2 * (time.perf_counter() - end)
+            self._turn_end = None
+
+    def _may_wander(self, obs) -> bool:
+        """Whether its mind may wander now: it can think, it is awake, no one is waiting for an answer,
+        and ``Wander`` gives an opening."""
+        from brain.agency.thinking import can_think
+
+        return (self.wander is not None and self._waiting is None and not obs.body.asleep
+                and can_think(self.mind) and self.wander.due(obs.tick))
+
+    def _wandering_topic(self, obs) -> str:
+        """What its mind wanders over: the last line said to it, within a few minutes; else nothing in
+        particular (the moment)."""
+        from brain.agency.talk import RECENT
+        from world.api import TICK_SECONDS
+
+        if self.replies:
+            tick, heard, _speaker, _reply = self.replies[-1]
+            if 0 <= obs.tick - tick <= RECENT / TICK_SECONDS:
+                return str(heard)
+        return ""
+
+    def _turn_seconds(self, began: float) -> Optional[float]:
+        """What this tick has to spare for a turn in progress: a tick of the world less what the tick
+        took so far and what the rest of it usually takes (None with ``--fast``: all of it now)."""
+        if getattr(self.args, "fast", False):
+            return None
+        from world.api import TICK_SECONDS
+
+        return max(TICK_SECONDS - (time.perf_counter() - began) - self._rest_s, 0.0)
+
+    def _settle_turn(self, close: bool = False) -> None:
+        """(Under the life's lock.) A turn in progress ended at once (the page's turn comes next: its
+        answer is said on the next tick), a wandering thought let go; at night (``close``) both let go:
+        it fell asleep thinking."""
+        with self.lock:
+            turn = self._turn
+            if turn is None:
+                return
+            if close or turn.kind == "wander":
+                turn.close()
+                self._turn = None
+                if close:
+                    self._waiting = None
+                return
+            turn.finish()
+
+    def thinking_cost(self) -> Dict[str, object]:
+        """What its turns and thoughts across ticks cost lately: how many, the ticks each took, and the
+        longest any tick spent on one (the house waited no longer than that)."""
+        done = list(self.thinking)
+        return {"count": len(done), "ticks": [d["ticks"] for d in done],
+                "longest_tick_s": max((d["longest_tick_s"] for d in done), default=0.0),
+                "in_progress": None if self._turn is None else self._turn.measured()}
+    # <<< think
 
     # >>> research ---------------------------------------------- what the tick writes
     def _record_heard(self, obs, **extra) -> dict:
@@ -1817,6 +2053,12 @@ class Living:
                 day.thaw("research")
             else:
                 day.freeze("research", "a research session asked not to be learned from")
+        fast = getattr(self, "fast", None)                              # fast connections: as still
+        if fast is not None:
+            if learning:
+                fast.thaw("research")
+            else:
+                fast.freeze("research", "a research session asked not to be learned from")
         if self.mind is not None:
             self.mind.journal = self._journal_now(self._journal)
             for queued in getattr(self.mind, "PENDING", ()):
@@ -2129,6 +2371,11 @@ class Living:
             from brain.day_learning import sidecar
 
             steps.append(("what it learned today", lambda: day.save(sidecar(self.args.checkpoint))))
+        fast = getattr(self, "fast", None)                              # fast connections
+        if fast is not None:
+            from brain.plasticity import sidecar as fast_sidecar
+
+            steps.append(("the connections it made today", lambda: fast.save(fast_sidecar(self.args.checkpoint))))
         with self.lock:
             save_each(steps)
 
@@ -2259,6 +2506,17 @@ def save_and_close(living) -> None:
         living.save()
     finally:
         living.close()
+
+
+def _jsonable(value):
+    """``value`` with every tensor left out (a ``fast`` row's report: what a distillation changed)."""
+    import torch
+
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items() if not torch.is_tensor(v)}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value if not torch.is_tensor(v)]
+    return value
 
 
 def kept_file(args, name: str) -> Path:
@@ -2442,6 +2700,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "bounded and checked at the start of each night): on; frozen (what it learned "
                              "today is kept for the night's check, nothing new is learned); off (nothing learns "
                              "by day, and a day's changes kept beside the checkpoint are let go)")
+    parser.add_argument("--fast-connections", choices=("on", "off"), default="on",
+                        help="whether connections form between its regions by day, from what happens together "
+                             "(brain/plasticity.py: fast traces added to the night's weights, never changing "
+                             "them; what helped is kept by the night, the rest let go): on; off (by day the "
+                             "brain computes exactly with the night's weights)")
+    parser.add_argument("--mind-wandering", choices=("on", "off"), default="on",
+                        help="whether, with nothing asked of it, its policy may choose to think (the default "
+                             "mode's thought, brain/agency/thinking.py ``Wander``: never said aloud, at most "
+                             "20 an hour, the rate learned): on; off")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--teacher", default="auto",
                         help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "

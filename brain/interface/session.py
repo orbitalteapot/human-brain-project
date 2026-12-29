@@ -144,6 +144,10 @@ class InteractionSession:
         # (``DayLearner.paced``); unpaced, it steps here whenever a step is due.
         self.day = None
         # <<< day learning
+        # >>> fast connections: the day's fast traces between its regions (brain/plasticity.py),
+        # given to each moment it lives; None: the night's weights alone. The life attaches them.
+        self.fast = None
+        # <<< fast connections
 
     # ------------------------------------------------------------------ senses
     def see(self, frame: np.ndarray) -> None:
@@ -326,6 +330,7 @@ class InteractionSession:
             appraise=appraise,
             **({"world": self.world} if self.world is not None else {}),   # embodiment
             **({"remembered": remembered} if remembered is not None else {}),  # life memory
+            **({"fast": self.fast} if self.fast is not None else {}),      # fast connections
         )
         self.self_observation = outputs["observation"]
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
