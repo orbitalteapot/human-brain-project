@@ -406,9 +406,12 @@ def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monke
         sign.write_text(f"LIFE_ARGS=--preset small-donor --device cpu --compute {compute} --lockstep\n")
         assert not B.on_the_spark(ram), compute
         assert B.neighbours(ram) == {} and B.headroom(ram) == max(0.1 * ram["total"], 2e9)
-    # The Spark's own life (no --compute: its card decides) is the Spark's plan, as before.
+    # The Spark's own life (no --compute: its card decides) is the Spark's plan, as before: its
+    # GB10 is one pool with its CPU. A card with memory of its own is a PC's, whatever its container
+    # mounts (docs/local-test-report.md, issue 3): its own reserve, never the Spark's plan.
     sign.write_text("LIFE_ARGS=--preset spark-donor --modalities text,hearing,vision,scene\n")
-    assert B.on_the_spark(ram) and B.on_the_spark({"gpu": True, "unified": False})
+    assert B.on_the_spark(ram) and B.on_the_spark({"gpu": True, "unified": True})
+    assert not B.on_the_spark({"gpu": True, "unified": False})
 
 
 def test_how_full_its_memory_is_is_read_without_loading_the_store(monkeypatch, tmp_path):
