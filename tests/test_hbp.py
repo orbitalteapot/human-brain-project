@@ -857,6 +857,69 @@ def test_a_checkout_git_will_not_read_is_said_plainly(tmp_path):
         os.environ["PATH"] = old
 
 
+def _git(repo, *words, check=True):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@localhost", *words],
+                          capture_output=True, text=True, check=check)
+
+
+def _image_code(bundle: Path, where: Path) -> Path:
+    """/opt/hbp/code as deploy/container/Dockerfile makes it from a bundle: branch main at its commit."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], check=True)
+    commit = _git(where, "bundle", "unbundle", str(bundle)).stdout.split()[0]
+    _git(where, "checkout", "-q", "-B", "main", commit)
+    return where
+
+
+def test_dirty_builds_follow_each_other_so_the_lifes_clone_takes_each_without_a_conflict(tmp_path):
+    """docs/local-test-report.md, issue 23: every --dirty build was a new commit on the same base, so the second
+    that changed the same lines conflicted with the first in the life's clone. Each now follows from the last."""
+    owner = tmp_path / "owner"
+    subprocess.run(["git", "init", "-q", "-b", "master", str(owner)], check=True)
+    (owner / "brain.py").write_text("one\n")
+    _git(owner, "add", "-A")
+    _git(owner, "commit", "-q", "-m", "first")
+    head = _git(owner, "rev-parse", "HEAD").stdout.strip()
+    (owner / "brain.py").write_text("two\n")
+    (tmp_path / "b1").mkdir()
+    hbp.bundle(owner, tmp_path / "b1" / "code.bundle", dirty=True)
+    first = _image_code(tmp_path / "b1" / "code.bundle", tmp_path / "image1")
+    life = tmp_path / "life"
+    subprocess.run(["git", "clone", "-q", str(first), str(life)], check=True)
+    (owner / "brain.py").write_text("three\n")
+    (tmp_path / "b2").mkdir()
+    hbp.bundle(owner, tmp_path / "b2" / "code.bundle", dirty=True)
+    second = _image_code(tmp_path / "b2" / "code.bundle", tmp_path / "image2")
+    pulled = _git(life, "pull", "--no-rebase", "--no-edit", str(second), "main", check=False)
+    assert pulled.returncode == 0, pulled.stdout + pulled.stderr
+    assert (life / "brain.py").read_text() == "three\n"
+    # The owner's checkout is as it was: their commit, their edits, their branches.
+    assert _git(owner, "rev-parse", "HEAD").stdout.strip() == head
+    assert (owner / "brain.py").read_text() == "three\n" and _git(owner, "status", "--porcelain").stdout.strip()
+    assert _git(owner, "branch", "--format=%(refname)").stdout.split() == ["refs/heads/master"]
+    # A clean build after a commit holding the change follows from that commit alone.
+    _git(owner, "commit", "-q", "-am", "three")
+    (tmp_path / "b3").mkdir()
+    assert hbp.bundle(owner, tmp_path / "b3" / "code.bundle", dirty=True) == _git(owner, "rev-parse",
+                                                                                   "HEAD").stdout.strip()
+
+
+def test_a_merge_that_fails_names_its_real_cause():
+    """The update's message names what stands in the way: the life's own change (by its id), your own earlier
+    --dirty build (which ./hbp update then overrides with your working tree), or no conflict at all."""
+    sep, field = "\x1e", "\x1f"
+    selfchange = f"{sep}abc123def4567{field}Self-change: tidy a loop{field}why\n\nSelf-Change-Id: sc-0042\n"
+    dirty = f"{sep}0011223344556677{field}" + hbp.DIRTY_SUBJECT.format(head="89abcdef0123") + f"{field}\n"
+    said = hbp.merge_words(["brain/agency/talk.py"], selfchange + dirty)
+    assert said["self_changes"] == ["sc-0042"] and said["dirty"] == ["001122334455"]
+    assert "the life's own change to brain/agency/talk.py (sc-0042)" in said["words"] and "undo" in said["words"]
+    only_mine = hbp.merge_words(["brain/agency/talk.py"], dirty)
+    assert not only_mine["self_changes"] and only_mine["dirty"]
+    assert "earlier ./hbp update --dirty of yours" in only_mine["words"] and "self-change" not in only_mine["words"]
+    none = hbp.merge_words([], "", "fatal: couldn't find remote ref main")
+    assert "not for a conflicting change" in none["words"] and "couldn't find remote ref main" in none["words"]
+    assert "undo" not in none["words"]
+
+
 class StatusDocker(hbp.Docker):
     """A running stack where the life starts again and again (a model not fetched), the ASR
     host is unhealthy and the rest is well."""

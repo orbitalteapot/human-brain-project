@@ -2404,10 +2404,20 @@ def git_out(repo: Path, *words: str) -> str:
     return done.stdout
 
 
+#: The last ``--dirty`` build's commit in the owner's repository (a ref of ./hbp's own, outside their branches):
+#: the next dirty build follows from it, so the life's clone, which merged it, takes the next as a step on.
+DIRTY_REF = "refs/hbp/dirty"
+#: The subject of a dirty build's commit (``bundle``): what ``merge_cause`` knows the owner's own builds by.
+DIRTY_SUBJECT = "The working tree of {head} as built by ./hbp build --dirty"
+
+
 def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     """A git bundle of the owner's commit (with its history) at ``dest``; with ``dirty`` the
-    working tree as it is, as one more commit on it (nothing in the owner's repository
-    changes). Returns what it holds, for the image's /opt/hbp/source."""
+    working tree as it is, as one more commit on it, which follows from the last dirty build's
+    too (``DIRTY_REF``) where the owner's commit does not already hold that: two dirty builds that
+    change the same lines never conflict in the life's clone (docs/local-test-report.md, issue 23).
+    Nothing of the owner's changes but that ref of ./hbp's own. Returns what it holds, for the
+    image's /opt/hbp/source."""
     head = git_out(repo, "rev-parse", "HEAD").strip()
     status = git_out(repo, "status", "--porcelain")
     ref = "refs/hbp/build"
@@ -2425,10 +2435,17 @@ def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
         subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
         tree = subprocess.run(["git", "-C", str(repo), "write-tree"], env=env, capture_output=True, text=True,
                               check=True).stdout.strip()
+        parents = ["-p", head]
+        last = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", DIRTY_REF + "^{commit}"],
+                              capture_output=True, text=True).stdout.strip()
+        if last and last != head and subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", last,
+                                                     head]).returncode != 0:
+            parents += ["-p", last]             # the last dirty build: this one follows from it
         commit = subprocess.run(["git", "-C", str(repo), "-c", "user.name=hbp build", "-c",
-                                 "user.email=hbp-build@localhost", "commit-tree", tree, "-p", head, "-m",
-                                 f"The working tree of {head[:12]} as built by ./hbp build --dirty"],
+                                 "user.email=hbp-build@localhost", "commit-tree", tree, *parents, "-m",
+                                 DIRTY_SUBJECT.format(head=head[:12])],
                                 capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "-C", str(repo), "update-ref", DIRTY_REF, commit], check=True)
     elif status.strip():
         print("NOTE: uncommitted changes are not in the image (it is built from your last commit; "
               "--dirty takes the working tree as it is)", file=sys.stderr)
@@ -6186,23 +6203,90 @@ def cmd_update(args) -> int:
         print("What it changed in itself (its newest commits):")
         docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "--no-pager", "log", "--oneline", "-10"]),
                    check=False)
-        merge = gate_command(cfg, home, docker, [
-            "git", "-C", LIFE_REPO, "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
-            "pull", "--no-rebase", "--no-edit", "/opt/hbp/code", "main"])
-        if docker.run(merge, check=False).returncode != 0:
+        pull = ["git", "-C", LIFE_REPO, "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
+                "pull", "--no-rebase", "--no-edit"]
+        merged = docker.run(gate_command(cfg, home, docker, [*pull, "/opt/hbp/code", "main"]), check=False,
+                            capture=True)
+        if merged.returncode != 0:
+            cause = merge_cause(cfg, home, docker, (merged.stderr or "") + (merged.stdout or ""))
             docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"]), check=False)
-            provision(cfg, home, docker)
-            docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
-            print("Your change conflicts with one of its own: nothing was merged, and the life lives on its own "
-                  "clone as it was (the rest runs your new images). Undo that self-change with the gate "
-                  "(./hbp changes list, then ./hbp changes undo ID; docs/operations.md, section 4), then "
-                  "./hbp update again.", file=sys.stderr)
-            return 1
+            if cause["files"] and cause["dirty"] and not cause["self_changes"]:
+                # Only your own earlier --dirty builds stand in its way (one built from another checkout, or before
+                # each followed from the last): your working tree now wins over them, as you meant.
+                print(f"Your change and an earlier ./hbp update --dirty of yours change the same lines of "
+                      f"{', '.join(cause['files'])}; no change of the life's own is there: your new working tree "
+                      f"is taken.")
+                merged = docker.run(gate_command(cfg, home, docker, [*pull, "-X", "theirs", "/opt/hbp/code", "main"]),
+                                    check=False, capture=True)
+                if merged.returncode != 0:
+                    docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"]),
+                               check=False)
+                    cause = merge_cause(cfg, home, docker, (merged.stderr or "") + (merged.stdout or ""))
+            if merged.returncode != 0:
+                provision(cfg, home, docker)
+                docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
+                print("Nothing was merged: the life lives on its own clone as it was (the rest runs your new images). "
+                      + cause["words"], file=sys.stderr)
+                return 1
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
     print("Updated: every container runs the new images" + ("; the life its clone with your change merged in."
                                                             if "spark" in roles_of(cfg) else "."))
     return 0
+
+
+def merge_cause(cfg: dict, home: Path, docker: Docker, said: str = "") -> dict:
+    """Why ./hbp update's merge into the life's clone failed, read in the clone while the merge stands (before
+    its abort): the files that conflict, and the clone's own commits that the update does not hold and that
+    change them, the life's self-changes (by their Self-Change-Id) apart from your own earlier ``--dirty``
+    builds (``DIRTY_SUBJECT``). ``said``: git's own words. Returns ``files``, ``self_changes``, ``dirty`` and
+    ``words``: the real cause for the owner, with what to do (docs/local-test-report.md, issue 23)."""
+    def git(*words: str) -> str:
+        done = docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, *words]), check=False,
+                          capture=True)
+        return (done.stdout or "") if done.returncode == 0 else ""
+
+    files = [f for f in git("diff", "--name-only", "--diff-filter=U").splitlines() if f.strip()]
+    log = git("log", "--format=%x1e%H%x1f%s%x1f%b", "HEAD", "--not", "MERGE_HEAD", "--", *files) if files else ""
+    return merge_words(files, log, said)
+
+
+def merge_words(files: Sequence[str], log: str, said: str = "") -> dict:
+    """``merge_cause``'s reading of the conflicting ``files`` and the clone's own commits that change them
+    (``git log --format=%x1e%H%x1f%s%x1f%b``), with git's own words (``said``)."""
+    self_changes, dirty, other = [], [], []
+    for block in log.split("\x1e"):
+        if not block.strip():
+            continue
+        commit, _, rest = block.strip("\n").partition("\x1f")
+        subject, _, body = rest.partition("\x1f")
+        found = re.search(r"^Self-Change-Id:\s*(\S+)", body, re.M)
+        if found:
+            self_changes.append(found.group(1))
+        elif subject.startswith(DIRTY_SUBJECT.split("{", 1)[0]) and subject.endswith("--dirty"):
+            dirty.append(commit[:12])
+        else:
+            other.append(f"{commit[:12]} ({subject[:60]})")
+    where = ", ".join(files)
+    if self_changes:
+        words = (f"Your change conflicts with the life's own change{'s' if len(self_changes) > 1 else ''} to {where} "
+                 f"({', '.join(self_changes)}): undo {'them' if len(self_changes) > 1 else 'it'} with the gate "
+                 f"(./hbp changes undo ID; docs/operations.md, section 4), or change other lines, then ./hbp update "
+                 f"again.")
+    elif dirty:
+        words = (f"Your change conflicts with an earlier ./hbp update --dirty of yours ({', '.join(dirty)}) in {where}, "
+                 f"and the merge that takes your new working tree failed too: commit your change and ./hbp update "
+                 f"again.")
+    elif other:
+        words = (f"Your change conflicts in {where} with commits in the life's clone that yours does not hold "
+                 f"({'; '.join(other[:3])}): commit your change on top of them, then ./hbp update again.")
+    elif files:
+        words = f"Your change conflicts in {where}: commit it, then ./hbp update again."
+    else:
+        tail = " ".join(line.strip() for line in said.strip().splitlines()[-3:])
+        words = (f"The merge into the life's clone failed, not for a conflicting change: git said: "
+                 f"{tail or 'nothing'} (./hbp logs selfchange; docs/operations.md).")
+    return {"files": list(files), "self_changes": self_changes, "dirty": dirty, "words": words}
 
 
 # ------------------------------------------------------------------ backups
