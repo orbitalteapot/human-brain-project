@@ -284,7 +284,7 @@ survive a restart.
 |---|---|---|
 | Working | seconds | Workspace + attention |
 | Recurrent trace | ~16s | Hippocampal GRU, trained with truncated BPTT |
-| **Fast connections** | hours | [`plasticity.py`](../brain/plasticity.py) — synaptic traces between regions, by day |
+| **Fast connections** | hours | [`plasticity.py`](../brain/plasticity.py), [`plasticity_layers.py`](../brain/plasticity_layers.py) — synaptic traces between regions and on every layer, by day |
 | **Episodic** | hours–years | [`EpisodicStore`](../brain/memory/episodic.py) — searchable, on disk |
 | Semantic | permanent | Cortical weights, via sleep consolidation |
 
@@ -297,6 +297,16 @@ the night begins each trace is judged on moments of the day it never learned fro
 without it; what helped becomes one of the connectome's pathways (the slow weights then do what
 the trace did), and the rest is let go. A few MiB and a few milliseconds a moment on any PC
 ([brain-anatomy.md](brain-anatomy.md#fast-connections-by-day-kept-by-sleep)).
+
+**Every layer adjusts by day.** Beside the pathways, every weight matrix of every part, the
+inherited language layers included, carries a low-rank fast trace added to its night's weight
+([`plasticity_layers.py`](../brain/plasticity_layers.py)): written each moment by a Hebbian rule
+gained by how much the moment mattered (the VTA's reward error, whose sign keeps good and bad apart,
+the locus coeruleus's surprise, the amygdala's salience, the basal forebrain's attention), bounded,
+fading over hours. Links form, strengthen, weaken and fade while it lives; a guard on its speech
+slows or stops the language layers' traces if what it inherited would suffer. At night what helped
+is made permanent in the layer's own weights, the rest is removed, and what grew is turned down
+([brain-anatomy.md](brain-anatomy.md#every-layer-by-day)).
 
 Episodes are written from **everything it experiences** — video, passages it reads,
 utterances it hears, and live conversation — gated by surprisal, so material it already

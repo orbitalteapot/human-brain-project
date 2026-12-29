@@ -490,16 +490,21 @@ none of these is an anatomical pair: each is a connectome candidate, and so each
 pathway. **Tentative pathways** open by day on any other candidate whose co-activity crosses the
 connectome's own threshold: the sketched co-variation of a source a moment ago with a target's input
 now, three times above its chance (the same co-variation against the source 64 moments earlier),
-over at least 200 moments; at most three a day, gated at 0.1 (the main ones at 0.25), active at
-once. A **thought re-perceived** is a moment like any other: it forms connections too.
+over at least 200 moments; up to eight open at once (`--fast-tentative`; below zero, no limit),
+gated at 0.1 (the main ones at 0.25), active at once. They **close by day** when they stop mattering
+(after 64 moments open: their evidence fell below half the threshold, or their trace faded below 5%
+of the largest it was), leaving room for another, each with its row. A **thought re-perceived** is a
+moment like any other: it forms connections too.
 
 **The rule.** The key is the source's activity a moment ago as a pathway reads it at birth (its
 layer norm at unit gain), at unit length, with the direction every moment shares projected out (so
 it tells moments apart); the value is the target's input now, less its running mean. Each moment,
 the delta rule: `F <- lambda F + eta m (v - F k) k^T / |k|^2`, and `0.25 F k` is added to the target's
 input the next moment the source is active. `eta` is 0.5: one moment writes half an association
-(instant). `m` is the moment's salience as affect weighs it, in [0.5, 2] (a third factor; the
-salience-weighted writing a trace took is its **tag**). `lambda` decays it with a half-life of
+(instant). `m` is how much the moment mattered, as its neuromodulators say at its end (the third
+factor: see *Every layer* below; the importance-weighted writing a trace took is its **tag**, and its
+writing under better- and worse-than-expected moments is counted apart, `good` and `bad`); a moment
+below the floor (0.05) writes nothing. `lambda` decays it with a half-life of
 **three hours** of wall time. One moment in eight, at random, is held out and never written: the
 night's test set.
 
@@ -553,6 +558,87 @@ night's log line and its `night` row (`phase: "fast"`).
 criterion asks whether an association held across the day; that it then helps the night's
 objectives is for the night's training and the connectome's own pruning (a pathway that never comes
 to matter goes) to show, and for the life's `fast` rows to tell.
+
+### Every layer, by day
+
+The owner's rule: *everything must be adjustable in real time*; it learns many times a day, and
+sleep only reinforces. So beside the pathways between regions, **every weight matrix of every part**
+carries a fast trace by day: the layers inside each region and those that carry one region into the
+next, the inherited language layers (speech, reading, the workspace and the self cortex) included.
+Code: `brain/plasticity_layers.py`; tests: `tests/test_plasticity.py`.
+
+* **The effective weight** is `W + F`: `W` the night's weight, never written by day; `F = U diag(S) V^T`
+  the day's trace, rank 8 where memory allows, a plain tensor on the layer's own device (not a
+  parameter or a buffer: checkpoints and the optimizer are unchanged), added by a forward hook so
+  every path that runs the layer (a moment, speech, a thought, a game) computes with it.
+* **The rule**, once a moment, from what the layer saw (the mean of its inputs and of its slow
+  outputs over every call since the last moment): the key is the input less its running mean, the
+  shared direction projected out, at unit length; the post-activity is the slow output less its
+  running mean, at unit length. The trace learns the Hebbian association `k -> s c sigma y` (`sigma`
+  the layer's typical gain, `||W||_F / sqrt(min(d_in, d_out))`; `c` 0.1; `s` the reward error's sign)
+  by the delta rule `F <- F + eta g (t - F k) k^T`: the Hebbian term with an Oja-style normalisation
+  (what the trace already reads along `k` subtracted, Oja 1982), so a repeated moment converges.
+  Singular values are bounded at a quarter of `sigma`; the trace decays with the same three-hour
+  half-life, every moment. Strengthening and weakening are the same rule: a worse-than-expected
+  moment writes against what was active together.
+* **Importance decides** (`importance`): `g = (1 - (1-reward)(1-surprise)(1-salience)) x (0.5 +
+  attention)`, from the **VTA**'s reward prediction error (`VentralTegmental.plasticity`, against the
+  day's running level of it: a lived day's error sits near one value, and only a change from it
+  matters), the **locus coeruleus**'s surprise (its phasic response above baseline), the
+  **amygdala**'s salience (above neutral) and the **basal forebrain**'s attention
+  (`BasalForebrain.plasticity`: acetylcholine's encoding mode, Hasselmo 2006). Below 0.05 nothing is
+  written. The sign of the reward error keeps **good and bad apart**: better than expected
+  potentiates what was active together, worse depresses it (the three-factor rule's signed
+  dopamine), and each layer counts both kinds of writing apart.
+* **Within the budget** (`plan_layers`): every trace's bytes are counted first; over the budget
+  (2% of the life's memory share, `brain/memory_budget.py`, or of the machine's), the held-out moments
+  are fewer, then the rank lower (to 2), then a prioritised subset is traced (the parts' own layers
+  before the language layers, the smallest first), each said in the log; never a crash. Layers of
+  nearby widths are padded (with zeros: exact) into a few groups so a moment's writes are batched,
+  and once a moment's 25 ms for them is spent (`layer_ms`) the groups left are written first the next
+  moment.
+* **Left out, with a reason in the log**: the connectome's own pathway layers (their fast connection
+  is the pathway trace), projections inside `nn.MultiheadAttention` and GRU cells (fused kernels),
+  convolutions (filter banks), embedding tables (read by index), a layer sharing its weight with one
+  already traced, and parts that run on another machine (`brain/regionparallel`'s `Elsewhere`). A
+  layer on another card keeps its trace on that card; one computed on another device than its weight
+  (the offload path) is not read or written there. A region grown at night is planned anew each
+  morning.
+* **Speech is guarded** (`SpeechGuard`): the speech's own next-token loss on a few plain held-out
+  sentences is measured at the start of the day (no trace read) and every 300 moments. Past 5% worse,
+  the language layers write at a quarter of the rate; past 10%, they stop for the day and are no
+  longer read; each with its row.
+* **The night** judges each layer's trace on held-out moments (one in eight, never written): the
+  importance-weighted error between what it would have been taught there and what it reads, against
+  nothing and against an unrelated moment, kept where it took away more than 2% beyond its rank's
+  share of its input width (what a trace of its rank gives any moment). What helped is **made
+  permanent** in the layer's own weight, `W <- W + lambda F` (exact in float32; the residual reported
+  in bf16), what did not is **removed**, and the night **turns down** what grew: `lambda = 0.9 x
+  min(1, 0.05 ||W|| / ||F||)`, so no weight grows by more than 5% in a night and every consolidation
+  is a tenth weaker than the day made it (the synaptic homeostasis hypothesis); the pathways' are
+  turned down the same tenth. A language layer's consolidation that raised the speech's held-out
+  loss past 5% is taken back; the whole is under the continuity battery. A consolidation no
+  checkpoint saved is added again after a restart where the weight is as it was before it (its
+  fingerprint), never twice.
+
+What it costs (`python -m brain.plasticity cost`, this machine's CPU, one thread, with a body, sight
+and hearing; the GPU figure is an estimate from its kernels, synchronisations and arithmetic):
+
+| Preset | Layers traced (left out) | Rank, held-out | Memory | A moment's write here | Reads a token here | GPU, estimated |
+|---|---|---|---|---|---|---|
+| tiny (test brain, 64 wide) | 159 (13) | 8, 32 | 3.8 MiB | 16 ms (whole moment 18 ms -> 53 ms) | (in the moment) | |
+| `cpu` (256) | 239 (14) | 8, 32 | 17.7 MiB | 12 ms | 2.7 ms | 18 ms |
+| `6gb` (768) | 285 (16) | 8, 32 | 58.7 MiB | 29 ms | 4.5 ms | 24 ms |
+| `small-donor` (1024) | 603 (48) | 8, 32 | 205 MiB | 95 ms (in 25 ms turns) | 12.6 ms | 47 ms |
+| `spark-donor` (2048) | 667 (54) | 8, 16 | 250 MiB | 196 ms (in 25 ms turns) | 19.7 ms | 54 ms |
+| `spark-max` (2560) | 605 (48) | 4, 16 | 264 MiB | 169 ms (in 25 ms turns) | 18.2 ms | 53 ms |
+
+(The budget here is 2% of this machine's 15 GiB.) The reads add 0.2% to 5.5% to the layers' own
+arithmetic; their cost here is the hooks' per-call overhead (some 20 microseconds a layer a call on
+the CPU), not arithmetic. On the larger presets a moment's writing is spread over several moments by
+its 25 ms limit, so every group is written every few moments; on the Spark's card the estimate is a
+quarter of the 200 ms tick. **Not yet done:** fusing the hooks' reads (one kernel for a block's
+layers) and the reads of a GPU measured rather than estimated.
 
 ## The regions grow
 

@@ -750,3 +750,34 @@ def test_layer_traces_survive_a_restart_and_an_unsaved_consolidation_is_added_ag
     assert torch.allclose(module.weight, consolidated, atol=1e-6)
     restart.restore(kept)                                   # already in it: not added twice
     assert torch.allclose(module.weight, consolidated, atol=1e-6)
+
+
+def test_a_moments_layer_writing_keeps_within_its_time_and_the_rest_waits_its_turn(tiny):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20, layer_ms=1e-9),
+                           log=_quiet_log)
+    assert len(fast.layers.groups) > 1
+    session.fast = fast
+    for line in LINES * 5:
+        session.perceive(line)
+    assert fast.layers.deferred > 0                                     # past its time: the rest waited
+    written = [g for g in fast.layers.groups if float(g.writes.sum()) > 0]
+    assert len(written) >= 3                                            # each group has its turn
+
+
+def test_a_reward_error_that_never_changes_stops_mattering_and_a_change_matters(tiny):
+    from brain.plasticity_layers import importance
+
+    model = Brain(tiny).eval()
+    baseline = {}
+
+    def moment(rpe):
+        return {"observation": {"affect_targets": {"valence": torch.tensor([rpe]), "arousal": torch.tensor([0.5])}},
+                "salience": torch.tensor([0.5]), "acetylcholine": torch.tensor([0.0])}
+
+    first = importance(moment(0.85), model, baseline=baseline)
+    for _ in range(600):
+        steady = importance(moment(0.85), model, baseline=baseline)
+    worse = importance(moment(0.2), model, baseline=baseline)
+    assert first["gate"] > 0.3 and steady["gate"] < FastSettings().floor      # the same every moment: dull
+    assert worse["gate"] > 0.5 and worse["sign"] == -1.0                      # worse than it usually goes

@@ -140,7 +140,8 @@ class FastSettings:
     running means'. The night: ``turn_down``, the share every consolidation is turned down by;
     ``ceiling``, the most a weight may grow in a night (of its norm). The speech guard: ``guard_bound``
     (the share its held-out loss may rise before the language layers slow; twice it, they stop) and
-    ``guard_every`` (moments between its measurements)."""
+    ``guard_every`` (moments between its measurements). ``layer_ms``: the most of a moment the layers'
+    writing takes (0: no limit); the groups past it are written first the next moment."""
 
     rank: int = 8
     eta: float = 0.5
@@ -176,6 +177,7 @@ class FastSettings:
     ceiling: float = 0.05
     guard_bound: float = 0.05
     guard_every: int = 300
+    layer_ms: float = 25.0
 
 
 def sidecar(checkpoint) -> Path:
@@ -401,6 +403,7 @@ class FastConnections:
         self.silent = False                                # the night: traces not read (it decides)
         self._pending: Optional[Dict[str, object]] = None  # a moment's keys and values, written at its end
         self.importance: Dict[str, float] = {}             # the last moment's, as the neuromodulators gave it
+        self.reward: Dict[str, float] = {}                 # the reward error's running mean and spread
         self.closed: List[Dict[str, object]] = []          # tentative pathways closed today
         self.layers = None
         self.begin_day()
@@ -617,7 +620,8 @@ class FastConnections:
         if not self.learning:
             return {}
         started = time.perf_counter()
-        found = importance(outputs, model if model is not None else self.model, self.settings.deadzone)
+        found = importance(outputs, model if model is not None else self.model, self.settings.deadzone,
+                           baseline=self.reward)
         self.importance = found
         gate, sign = float(found["gate"]), float(found["sign"])
         # Held out at random, one moment in ``held_every`` (never in step with a rhythm of the day).
@@ -964,12 +968,20 @@ class FastConnections:
 
     def morning(self, saved: bool) -> None:
         """After the night: what it consolidated is in the checkpoint the night ``saved`` (else it stays
-        kept beside it, ``unsaved``); a new day, writing again."""
+        kept beside it, ``unsaved``); a new day, writing again, every layer's traces planned anew on the
+        brain the night left (a region may have grown: its layers' shapes are new)."""
         if saved:
             self.unsaved = {}
             self.unsaved_layers = {}
         self.thaw("night")
         self.begin_day()
+        if self.layers is not None:
+            from .plasticity_layers import LayerTraces
+
+            self.layers.remove()
+            self.layers = LayerTraces(self.model, self, budget=float(self.settings.budget), log=self.log,
+                                      seed=self.seed)
+            self.layers.begin_day()
 
     @torch.no_grad()
     def consolidate(self, trace: Trace, step: int = 0, age: float = 0.0) -> Dict[str, object]:

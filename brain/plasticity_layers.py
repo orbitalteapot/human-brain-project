@@ -110,14 +110,19 @@ KIND_REASONS = {
 
 
 # ---------------------------------------------------------------------- importance
-def importance(outputs: Dict[str, object], model=None, deadzone: float = 0.1) -> Dict[str, float]:
+def importance(outputs: Dict[str, object], model=None, deadzone: float = 0.1,
+               baseline: Optional[Dict[str, float]] = None) -> Dict[str, float]:
     """How much a moment matters and which way, from the brain's neuromodulators (``outputs``: the
     moment's, after its self-loop). ``reward``: the VTA's reward prediction error's size
     (``VentralTegmental.plasticity``); ``surprise``: the locus coeruleus's phasic response above its
     baseline; ``salience``: the amygdala's, above neutral; ``attention``: the basal forebrain's
     (``BasalForebrain.plasticity``). ``gate = (1 - (1-reward)(1-surprise)(1-salience)) x (0.5 +
     attention)``; ``sign`` the reward error's (+1 under ``deadzone``: co-activity stored as it was).
-    With none of them (a stand-in moment) the moment counts as any other: gate 1, sign +1."""
+    With none of them (a stand-in moment) the moment counts as any other: gate 1, sign +1.
+    ``baseline`` (the living day's, ``FastConnections``): the reward error's running mean and spread,
+    moved by this moment; given, the error counts against them (better or worse than it usually goes
+    today, its z-score squashed: a lived day's error sits near one level, and only a change from it
+    matters)."""
     if not isinstance(outputs, dict):
         outputs = {}
     observation = outputs.get("observation") if isinstance(outputs.get("observation"), dict) else {}
@@ -150,6 +155,13 @@ def importance(outputs: Dict[str, object], model=None, deadzone: float = 0.1) ->
     if not found:
         return {"gate": 1.0, "sign": 1.0, "signals": 0}
     rpe = found.get("rpe", 0.0)
+    if baseline is not None and "rpe" in found:
+        mean, var = float(baseline.get("mean", 0.0)), float(baseline.get("var", 0.25))
+        rpe = math.tanh((found["rpe"] - mean) / (2.0 * max(math.sqrt(max(var, 0.0)), 0.05)))
+        delta = found["rpe"] - mean
+        baseline["mean"] = mean + 0.01 * delta
+        baseline["var"] = 0.99 * var + 0.01 * delta * delta
+        found["rpe"] = rpe
     reward = min(abs(rpe), 1.0)
     quiet = (1.0 - reward) * (1.0 - found.get("surprise", 0.0)) * (1.0 - found.get("salience", 0.0))
     gate = (1.0 - quiet) * (0.5 + found.get("attention", 0.5))
@@ -461,6 +473,7 @@ class LayerTraces:
         _ATTACHED[model] = self
         self.at = owner.clock()
         self.reverted = 0
+        self._next, self.deferred = 0, 0                # the round of groups a moment's time allows
         self.guard: Optional[SpeechGuard] = None
         if any(layer.language for layer in self.plan.layers):
             self.guard = SpeechGuard(model, settings, log)
@@ -471,6 +484,7 @@ class LayerTraces:
         and adds what its trace reads (once anything was written, unless the guard stopped it)."""
         module = group.modules[index]
         owner = self.owner
+        d_in, d_out = group.d_in[index], group.d_out[index]
 
         def hook(called, args, output):
             if called is not module or not args or not torch.is_tensor(output):
@@ -478,6 +492,8 @@ class LayerTraces:
             x = args[0]
             if not torch.is_tensor(x) or x.device != group.device or output.device != group.device:
                 return None                       # computed on another device (the offload path)
+            if x.shape[-1] != d_in or output.shape[-1] != d_out:
+                return None                       # grown since it was planned: planned anew each morning
             if owner.capturing:
                 with torch.no_grad():
                     group.note(index, x, output)
@@ -515,11 +531,20 @@ class LayerTraces:
         """One moment's writing into every layer that ran since the last: the Hebbian association of
         its key and its post-activity, signed by the reward error and gained by ``gate`` (nothing below
         the floor), by the delta rule, bounded; or, on a held-out moment, kept for the night instead.
-        Returns the layers written (or held out)."""
+        Within the tick: once ``layer_ms`` of the moment is spent, the groups left keep what they saw and
+        are written first the next moment (``deferred`` counts them). Returns the layers written."""
         settings = self.settings
         done = 0
         bad: Dict[torch.device, torch.Tensor] = {}
-        for group in self.groups:
+        started, budget = time.perf_counter(), float(settings.layer_ms) / 1000.0
+        order = self.groups[self._next:] + self.groups[:self._next]
+        for turn, group in enumerate(order):
+            if budget > 0 and turn and time.perf_counter() - started > budget:
+                # The moment's time for writing is spent: the rest keep what they saw, and are written first
+                # next moment (their sums then span those moments).
+                self._next = (self._next + turn) % max(len(self.groups), 1)
+                self.deferred += len(order) - turn
+                break
             if not any(group.counted):
                 continue
             calls = group.calls_now()
@@ -558,6 +583,8 @@ class LayerTraces:
             group.live = True
             group._cast = {}
             done += len(group.layers)
+        else:
+            self._next = 0
         found = sum(int(count) for count in bad.values())        # one read a device a moment
         self.reverted += found
         return done
