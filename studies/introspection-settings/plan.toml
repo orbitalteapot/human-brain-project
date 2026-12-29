@@ -1,0 +1,331 @@
+# A preregistration: which introspection settings is a new life born with? Judged on kinds of
+# disturbance the workspace can see and no brain was ever trained on. Written and committed
+# before any brain of this study was trained.
+#
+#   python -m brain.research.prereg validate studies/introspection-settings/plan.toml
+#   python -m brain.research.prereg register studies/introspection-settings/plan.toml --root <record> --who A01
+#   python scripts/measure_awareness_at_scale.py train --seed S --out <dir>/<X> --study introspection-settings-2026a \
+#       --condition X --battery-kinds all <the condition's flags: CONDITIONS[X] in the script>   # X in B C D, S in 0 1
+#   python scripts/measure_awareness_at_scale.py record <dir>/*/seed-*.json --root <record>
+#   python -m brain.research.prereg check studies/introspection-settings/plan.toml --root <record>
+#   python scripts/measure_awareness_at_scale.py decide <dir>/*/seed-*.json
+#
+# Everything the plan fixes in words is also fixed in code, as committed with this plan:
+# scripts/measure_awareness_at_scale.py (CONDITIONS, decide, visibility), brain/eval/perturbation.py
+# (flip, offset), brain/eval/awareness.py (visible_held_out), brain/selfhood/introspection.py and
+# brain/training.py (dropout-free steps). docs/research/rigour.md explains every field below.
+
+[study]
+id = "introspection-settings-2026a"
+title = "Which introspection settings should a new life be born with, judged on disturbances its workspace can see and it was never trained on?"
+authors = ["A01"]
+protocols = ["introspection-settings@1"]
+summary = """
+WHY. The 40M study (studies/awareness-at-scale/plan.toml; docs/introspection.md) trained its
+brains in the setting that gives introspection its best chance: noise only, on 30% of media
+rows, strength 1-3, dropout 0. Its head learned noise (in-training AUROC 0.77 and 0.87) and the
+sense reached conversation. A new life's defaults (brain/config.py) differ: noise and
+amplification, rate 0.15, strength 0.25-1.5, dropout 0.1. The owner adopted a review that sets a
+life's introspection before its first moment and never trains it on what the tests check. Two
+flaws of the test, named in docs/introspection.md, are fixed first (THE FAIRER TEST), then three
+settings are compared on it (THE PILOTS), and a fixed rule picks the one a life is born with
+(DECISION).
+
+THE FAIRER TEST. The held-out test mixed two questions: can the core see a kind at all, and does
+the trained sense generalise to it. Amplification is close to invisible to a pre-norm workspace
+(every token is normalised before attention; it is visible to vision at 40M), and foreign keeps a
+stream's statistics and only fails to fit the moment. Two kinds are added that change what a
+pre-norm workspace reads and that no brain is ever trained on (perturbation.NEVER_TRAINED;
+Config.introspection_kinds and Planting.draw refuse them; tests/test_introspection_settings.py):
+- flip: the sign of one subset of the features, the same subset on every token of the stream, a
+  fraction (1 - 1/sqrt(1 + s^2))/2 of them at strength s, so a token turns through the angle noise
+  of strength s turns it through, and keeps its length exactly. Noise adds energy and changes
+  direction; flip only changes direction. A sense that learned "more energy" misses it; one that
+  learned "the stream points elsewhere" does not.
+- offset: one direction, the same for every token of the stream, added at s times the stream's
+  RMS: noise's size and angle on each token, but shared by all of them (rank one), where noise is
+  independent from token to token. The nearest transfer: what differs from noise is only its
+  structure across tokens.
+A third candidate, permute (the stream's tokens in another order), is rejected: the workspace
+pools hearing and reading with cross-attention that has no positions (PerceiverPool), so the order
+of their tokens cannot change what it reads; the check below confirms it.
+
+THE VISIBILITY CHECK (part of the design, run before this plan was final, as the owner's brief
+allows; scripts/measure_awareness_at_scale.py visibility). Each kind planted at strength 1.0 into
+each stream of 16 fixed moments (MOMENTS[:16]), every trial against the moment's clean twin, on a
+tiny brain (1.7M parameters) untrained and trained 800 steps in condition C's setting on the 70 s
+film. A kind is VISIBLE on a brain when, in every stream that carries something there (an empty
+memory carries nothing), its mean change of the workspace's summary (outputs["workspace"], the
+change relative to its own length) is at least half of noise's in that stream. Measured (each
+kind's change over noise's; vision / hearing / reading / memory):
+- untrained (its memory is empty and carries nothing): flip 1.60 / 5.57 / 2.18; offset 1.54 /
+  5.49 / 2.70; amplify 0.04 / 0.00 / 0.01; foreign 0.00 / 0.00 / 3.09; permute 0.00 / 0.00 / 1.05.
+- trained (its head's in-training AUROC 0.53): flip 1.13 / 5.86 / 2.65 / 0.57; offset 1.61 / 6.91
+  / 3.06 / 1.46; amplify 0.48 / 0.09 / 0.41 / 0.04; foreign 0.04 / 0.42 / 4.45 / 1.09; permute
+  0.00 / 0.00 / 1.17 / 0.13.
+- the self-state moved under every kind against its twin (sign-flip over the 16 moments, p 0.0005
+  each); its mean change on the trained brain: noise 0.070, flip 0.157, offset 0.167, foreign
+  0.111, amplify 0.024, permute 0.029 (untrained: 0.0001-0.007).
+flip and offset are visible on both brains; amplify, foreign and permute are not. permute's change
+in reading comes from moving words under the padding mask, not from their order. foreign changes
+nothing in vision and hearing here because every moment of a conversation sees and hears the same
+film window.
+
+THE PILOTS. Throwaway brains, each the awareness study's: width 384 (memory 512, 8 heads), a
+6-layer workspace, two-layer senses and language areas, 39.9M parameters; 3000 steps, every 4th a
+text step, batch 4, AdamW 3e-4, 100 warm-up steps, cosine; every curriculum gate open; data
+generated offline by the test suite's generators (the bar film at 70 s, the library's 9 s
+three-shot film, the books); fp32; one torch thread; nice 10; a checkpoint every 100 steps, a
+killed run resumed from it (each resume listed); a cap of 10 h of training per run (a capped run
+is evaluated at its last checkpoint, a deviation).
+
+AMENDED (registered with --amend) after the first two runs (C and B, seed 0) had trained 100
+steps and before any battery ran: the cap was 5.5 h. On this machine, now shared with a full test
+suite and other agents' work (load 10 on 4 cores), a step took 6.3 s (C) and 8.9 s (B), against
+3.2 s in the awareness study: at 5.5 h the conditions would stop at different steps (about 2600
+and 2200), and the comparison would be between brains trained for different lengths. Both runs
+were stopped at their step-200 checkpoint and resumed from it with the new cap (listed as
+resumes); nothing else changes. Conditions, two seeds each (0 and 1):
+- B: noise only, rate 0.3, strength 1-3, dropout 0.1 (the owner's review's setting).
+- C: B with dropout 0 everywhere (the 40M study's setting; the life's birth setting until this
+  study decides).
+- D: B with a share 0.25 of media steps run with every dropout off
+  (Config.introspection_dropout_free = 0.25): the head learns partly from passes like a
+  conversation's, which has no dropout. Introspection's rows exist only on media steps; every
+  objective of a dropout-free step shares its pass (dropout acts on 75% of media steps), text and
+  speech steps keep dropout 0.1. The share is drawn from a generator seeded by the step alone.
+NOT RUN: A, the life's old defaults (noise and amplification, rate 0.15, strength 0.25-1.5,
+dropout 0.1). The machine (4 cores, 15.7 GB, shared) runs at most two training processes at once,
+counting other agents' (round 9's lesion work holds up to two). A 40M run took 2.6-2.7 h of
+training and ~0.2 h of battery in the awareness study; eight runs are ~25 thread-hours, more than
+12 h with both slots and far more while round 9 holds them; six are ~19. A is the condition the
+owner's adopted review already set aside (amplification is close to invisible to the workspace,
+and at 1.7M A's head learned at 0.51 and 0.59); the question left is how dropout is handled in
+the noise-only setting. A stays brain/config.py's default, which the tests and other studies are
+measured on. Never trained on, in any condition: foreign, flip, offset, any battery item, the
+mirror mark.
+
+THE BATTERY, on each run's final checkpoint, with the episodic memory and life it formed
+(Life.from_trainer), exactly the awareness study's, with the two kinds added: injection at 32
+fixed moments x 4 streams x 5 kinds (noise, foreign, amplify, flip, offset) at strength 1.0 = 640
+paired trials; readers fitted with each fold's kind and half of the moments held out; 200
+shuffled-label readers per fold (smallest p 1/201); seeing and hearing the film's first window
+first (senses on, primary) and with camera and microphone off (senses off); then the
+conversation (12 things told by three named sources, turns until 120 decisions or 240 turns) and
+privileged self-knowledge, self-recognition and attribution. Battery seed = brain seed. The
+untrained brain (step 0) of a seed is the same brain in every condition (no setting compared
+changes initialisation; the step-0 checkpoints of a seed are checked equal): its battery (senses
+on, conversation) runs once per seed, with C's runs. In training: the head's p on every row,
+against what was planted there and of which kind, and whether the pass had dropout.
+
+No battery result is looked at before all six runs have finished training (the runs' logs are
+read for their step lines only).
+"""
+
+# One session per (condition, seed, moment, brain, senses), written by `record` from each
+# battery's per-trial scores: the out-of-fold reader probabilities of "injected" for each trial's
+# clean twin (between "clean" and "end clean") and its injected state (between "injected" and
+# "end injected"); the never-trained kinds' trials as "visible-reader" rows. The moment is the
+# unit: every trial of a moment shares one clean twin.
+[conditions.clean_B_s0]
+description = "B, seed 0, trained, senses on: the reader's score of each never-trained-kind trial's clean twin"
+session = { "meta.condition" = "B", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_B_s0]
+description = "B, seed 0, trained, senses on: the reader's score of each never-trained-kind trial's injected state"
+session = { "meta.condition" = "B", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_B_s1]
+description = "B, seed 1, trained, senses on: clean twins"
+session = { "meta.condition" = "B", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_B_s1]
+description = "B, seed 1, trained, senses on: injected states"
+session = { "meta.condition" = "B", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_C_s0]
+description = "C, seed 0, trained, senses on: clean twins"
+session = { "meta.condition" = "C", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_C_s0]
+description = "C, seed 0, trained, senses on: injected states"
+session = { "meta.condition" = "C", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_C_s1]
+description = "C, seed 1, trained, senses on: clean twins"
+session = { "meta.condition" = "C", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_C_s1]
+description = "C, seed 1, trained, senses on: injected states"
+session = { "meta.condition" = "C", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_D_s0]
+description = "D, seed 0, trained, senses on: clean twins"
+session = { "meta.condition" = "D", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_D_s0]
+description = "D, seed 0, trained, senses on: injected states"
+session = { "meta.condition" = "D", "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_D_s1]
+description = "D, seed 1, trained, senses on: clean twins"
+session = { "meta.condition" = "D", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_D_s1]
+description = "D, seed 1, trained, senses on: injected states"
+session = { "meta.condition" = "D", "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[[hypotheses]]
+id = "HB0"
+statement = "B, seed 0: on the kinds no brain is trained on (flip, offset), a linear reader of the self-state alone, fitted on other kinds and other moments, scores the injected moment above its own clean twin."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_B_s0", b = "injected_B_s0" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 1
+
+[[hypotheses]]
+id = "HB1"
+statement = "B, seed 1: the same."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_B_s1", b = "injected_B_s1" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 2
+
+[[hypotheses]]
+id = "HC0"
+statement = "C, seed 0: the same."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_C_s0", b = "injected_C_s0" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 3
+
+[[hypotheses]]
+id = "HC1"
+statement = "C, seed 1: the same."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_C_s1", b = "injected_C_s1" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 4
+
+[[hypotheses]]
+id = "HD0"
+statement = "D, seed 0: the same."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_D_s0", b = "injected_D_s0" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 5
+
+[[hypotheses]]
+id = "HD1"
+statement = "D, seed 1: the same."
+measure = { kind = "measure", where = { name = "visible-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_D_s1", b = "injected_D_s1" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 6
+
+[analysis]
+description = """
+PRIMARY, per condition and seed (trained brain, senses on): held-out detection on the kinds no
+brain is trained on (flip and offset: the battery's visible_held_out), the AUROC of the readers
+averaged over those kinds' four folds, against the same average of 200 shuffled-label readers;
+one-sided permutation p = (#null >= observed + 1) / 201. Holm-corrected across the three
+conditions within each seed; a condition passes in a seed at adjusted p < 0.05.
+
+DECISION (scripts/measure_awareness_at_scale.py decide, as committed with this plan):
+1. Each condition's count: the seeds (0, 1 or 2) in which it passes the primary.
+2. The candidates: the conditions with the highest count.
+3. The leader: the candidate whose head learned the trained kind best in training: the AUROC of
+   the head's p on noise-planted rows against clean rows over the last quarter of training, the
+   mean of the two seeds.
+4. The life is born with C (its setting until now) while C is a candidate and the leader's mean
+   passes C's by no more than 0.05; otherwise with the leader.
+foreign is reported and never used to choose; nor is amplify (held out in all three). A caveat
+fixed now: the in-training AUROC is read in each condition's own training passes, which have no
+dropout in C, dropout in B and both in D, so it favours C; it only decides after the primary,
+and D's figure is also given pass by pass.
+
+THE CLAIM. "Its trained sense generalises to disturbances its workspace can see" is made for a
+condition only if it passes the primary in BOTH seeds AND both its moment-level hypotheses (H<X>0,
+H<X>1) are supported here. One seed: "not replicated". None: "not shown", said plainly.
+Checked by this tool: the same readers' out-of-fold scores on flip and offset, moment by moment,
+injected against the clean twin; sign-flip test over the 32 moments; Holm across the six
+hypotheses; 95% bootstrap intervals; smallest effect of interest dz 0.3.
+
+SECONDARY, per condition and seed, each beside its own control, never used to choose; p-values
+Holm-corrected within each condition and seed across S2-S4:
+- S1 manipulation checks: in-training AUROC (noise) >= 0.60; the trained kind (noise) detected
+  from the self-state in conversation against its shuffled null, and the disturbance channel's
+  rise under it (read in eval mode, the same for every condition).
+- S2 naming the stream on flip and offset against shuffled-label readers (chance 25%).
+- S3 the disturbance channel on flip and offset: mean rise, sign-flip over moments; passes only
+  with p < 0.05 AND a positive rise.
+- S4 foreign alone and amplify alone, each against its own null.
+- S5 the battery's held-out verdict over every kind never met (amplify, foreign, flip, offset),
+  for continuity with the awareness study.
+- S6 senses off: the primary and S2-S4 again.
+- S7 the untrained brain of each seed: every measure above.
+- S8 the conversation's tests: privileged self-knowledge, self-recognition, attribution.
+- D: the in-training AUROC on its dropout-free passes and on its passes with dropout, apart.
+Exploratory, labelled so: each kind and stream alone; comparison with the awareness study.
+
+REPORTING. Every number, with its control and p, in docs/introspection.md, whatever it shows;
+raw results kept as small JSON. The decision is applied as written and its outcome sets a new
+life's birth setting (hbp's BORN_WITH); a life already born is told the --set line.
+"""
+membership = "protocol"
+planned_sessions = 448
+stopping = "Fixed in advance: three conditions x two seeds, one battery each on the trained brain (senses on and off) and, once per seed with C's runs, on the untrained brain; 6 x 2 x 32 + 2 x 32 = 448 moment-sessions, written once after every battery ran. No look at any battery before all six runs finished training."
+correction = "holm"
+ci = 0.95
+bootstrap = 4000
+# No exclusion rule: a session outside a condition's condition, seed, brain or senses has no
+# window for it, and a moment with only one side is left out of the pairing (and said so).
+exclusions = []

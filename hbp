@@ -784,8 +784,18 @@ def life_option(cfg: dict, flag: str) -> Optional[str]:
     return value
 
 
+#: What a new life is born with beyond its preset, as run_life.py's ``--born-with`` (a life that has a
+#: brain keeps what it was born with; the owner's ``--life-args`` come after, and a ``--set`` there
+#: wins): introspection in the setting the 40M study found teaches its sense, noise only, on 30% of
+#: lived moments, strength 1-3, every moment it is trained on without dropout (condition C of
+#: studies/introspection-settings/plan.toml; docs/introspection.md, "What a new life is born with").
+BORN_WITH = ("introspection_kinds=noise", "introspection_rate=0.3", "introspection_strength_min=1",
+             "introspection_strength_max=3", "introspection_dropout_free=1")
+
+
 def life_env(cfg: dict) -> Dict[str, object]:
-    """What life.env holds: the life's command line (LIFE_ARGS: its preset and senses, the owner's
+    """What life.env holds: the life's command line (LIFE_ARGS: its preset and senses, what a new life
+    is born with (``BORN_WITH``), the owner's
     ``--life-args``, then the code writer's socket, the robot's body and the core shards where those
     are on, so they come after and win), its world (ws://world:8800, or the robot role's socket), its
     checkpoint and corpora, the battery's settings, and what it keeps where the owner chose (the
@@ -815,6 +825,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
         # The night's rows and the infancy's beings ./hbp fit --measure found learn the most a second.
         words += ["--night-rows", str(int(tuning.get("night_rows") or 4)),
                   "--beings", str(int(tuning.get("infancy_beings") or 4))]
+    for setting in BORN_WITH:
+        words += ["--born-with", setting]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
     if advisor_here(cfg):

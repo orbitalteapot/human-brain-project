@@ -235,3 +235,43 @@ def introspection_loss(out: Dict[str, torch.Tensor], perturbed: torch.Tensor,
         loss = loss + F.cross_entropy(out["stream_logits"][perturbed],
                                       stream.to(perturbed.device)[perturbed].long())
     return loss
+
+
+def dropout_free_step(cfg, step: int) -> bool:
+    """Whether training step ``step`` (the trainer's count before it) runs with every dropout
+    off: a share ``cfg.introspection_dropout_free`` of steps, drawn from a generator of its own
+    seeded by the step, so the draw takes nothing from the stream dropout and the senses' masks
+    draw from, and a resumed run draws as the first run would have."""
+    share = float(getattr(cfg, "introspection_dropout_free", 0.0) or 0.0)
+    if share <= 0.0:
+        return False
+    if share >= 1.0:
+        return True
+    generator = torch.Generator().manual_seed((2_000_029 * (int(step) + 1) + 104_729) % 2**63)
+    return bool(torch.rand(1, generator=generator)[0] < share)
+
+
+@contextlib.contextmanager
+def dropout_free(model: nn.Module) -> Iterator[None]:
+    """Every dropout in ``model`` off while the block runs, then each put back as it was.
+
+    For the introspective head to learn partly from passes like a conversation's
+    (``Config.introspection_dropout_free``): a conversation runs in eval mode, with no
+    dropout, and a head trained only under dropout reads a core it never meets there.
+    Training mode is kept for everything else (the running standardiser still learns, the
+    senses' masks still apply). Dropout is a ``torch.nn`` dropout module's ``p``, or a float
+    ``dropout`` an attention block passes to its kernel (``nn.MultiheadAttention`` and this
+    project's own)."""
+    saved = []
+    for module in model.modules():
+        if isinstance(module, nn.modules.dropout._DropoutNd):
+            saved.append((module, "p", module.p))
+            module.p = 0.0
+        elif isinstance(getattr(module, "dropout", None), float):
+            saved.append((module, "dropout", module.dropout))
+            module.dropout = 0.0
+    try:
+        yield
+    finally:
+        for module, name, value in saved:
+            setattr(module, name, value)
