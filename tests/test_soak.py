@@ -612,7 +612,12 @@ def test_turns_in_the_world_train_the_policy_unless_a_session_asks_not_to(tmp_pa
     living.research.end(quiet)
     assert len(mind._pending_states) == 0                       # the quiet turns were dropped
     decided = len(mind.decisions)
-    living.run(ticks=2)
+    # Until it chooses again: a tick need not hold a turn (the world's chatter is random, and a
+    # live run's timing is not fixed), so two ticks may pass with nothing chosen.
+    for _ in range(30):
+        living.run(ticks=1)
+        if len(mind.decisions) > decided:
+            break
     # What is queued is what it chose since: a turn may take more than one choice of mind (with
     # values for them, it may replay a memory before it attends to who spoke).
     assert 0 < len(mind._pending_states) <= len(mind.decisions) - decided

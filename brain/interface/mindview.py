@@ -84,6 +84,8 @@ EDGES: List[List[str]] = [
     ["prefrontal_cortex", "amygdala"], ["parietal", "amygdala"], ["anterior_cingulate", "amygdala"],
     ["vta", "amygdala"], ["locus_coeruleus", "amygdala"], ["amygdala", "thalamus"],
     ["amygdala", "locus_coeruleus"], ["amygdala", "self_cortex"],
+    # its lateral nucleus (round eight): the felt state as the insula holds it, and who is upset
+    ["insula", "amygdala"], ["temporoparietal", "amygdala"],
     # the anterior cingulate: monitoring, and control to the striatum and the workspace
     ["prefrontal_cortex", "anterior_cingulate"], ["language_production", "anterior_cingulate"],
     ["basal_ganglia", "anterior_cingulate"], ["anterior_cingulate", "insula"],
@@ -147,6 +149,9 @@ EMBODIED_EDGES: List[List[str]] = [
     ["basal_ganglia", "motor_cortex"],            # those values join the motor cortex's choice of target
     # the action sent, as the world answers it: its efference copy, next moment
     ["motor_cortex", "cerebellum"], ["motor_cortex", "scene_cortex"],
+    # its own voice, expected (round eight): the cerebellum's forward model of its speech, taken
+    # from what the ear hands the relay and the workspace
+    ["cerebellum", "thalamus"], ["cerebellum", "prefrontal_cortex"],
 ]
 WORLD_CHANNELS = ("energy", "rest", "warmth", "pain", "health")
 

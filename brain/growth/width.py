@@ -71,6 +71,8 @@ LAYOUTS: Dict[str, Dict[int, Tuple]] = {
     "anterior_cingulate.introspection.standardise.square": {0: ("rest", "D")},
     # Reading how someone feels: their tokens and their words (each the width), and the cues.
     "temporoparietal.feeling.0.weight": {1: ("D", "D", "rest")},
+    # The cerebellum's forward model of its own voice (round eight): what it said (the width), then when.
+    "cerebellum.speech.predict.weight": {1: ("D", "rest")},
 }
 #: Maps whose new input columns get small random weights (they read the width).
 READERS = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.GRUCell, nn.MultiheadAttention)
