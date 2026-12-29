@@ -421,6 +421,12 @@ class Brain(nn.Module):
             outputs["question_worth"] = question["worth"]
             outputs["uncertain_slot"] = slot_index
 
+        # >>> fast connections (brain/plasticity.py): the moment's end, once the self-loop has said how
+        # much it mattered (the neuromodulators' importance): what the day's traces write from it
+        fast = senses.get("fast")
+        if fast is not None and hasattr(fast, "conclude"):
+            fast.conclude(outputs, self)
+        # <<< fast connections
         return outputs
 
     def think(self, **kwargs) -> Dict[str, torch.Tensor]:

@@ -90,6 +90,8 @@ import torch.nn.functional as F
 
 #: The owner's choices (``--fast-connections``).
 MODES = ("on", "off")
+#: The owner's choice of which layers carry traces (``--fast-layers``).
+SCOPES = ("all", "parts", "none")
 #: The main pathways ``(source, target)``: what the brain's connectome has as candidates of them.
 PATHWAYS: Tuple[Tuple[str, str], ...] = (
     ("memory", "self"),             # what it holds in mind, into the self's tokens (the self cortex)
@@ -109,7 +111,7 @@ EVIDENCE_SOURCES = ("vision", "hearing", "reading", "workspace", "memory", "narr
 #: Writes in a day that were not finite before the day's writing stops.
 BROKEN = 3
 #: What the sidecar beside the checkpoint is called: ``<checkpoint>.fast.pt``; its format.
-SUFFIX, VERSION = ".fast.pt", 1
+SUFFIX, VERSION = ".fast.pt", 2
 
 
 @dataclass
@@ -124,7 +126,21 @@ class FastSettings:
     ``min_evidence``, ``lag``: the evidence a tentative one needs (signal over its lagged chance, the
     connectome's threshold), the moments it must have seen, and the lag of its chance; ``sketch``: the
     width of the evidence's random sketches; ``ridge``: the distillation's regularisation; ``refresh``:
-    writes between re-orthonormalisations."""
+    writes between re-orthonormalisations.
+
+    Tentative pathways **close by day** when they stop mattering: their evidence fell below
+    ``close_below`` of the threshold, or their trace faded below ``fade`` of its largest norm, after
+    ``min_open`` moments open. Importance (``brain/plasticity_layers.importance``): a moment whose gate is
+    below ``floor`` writes nothing; ``deadzone``: the reward error's size under which its sign is not
+    read. Every layer (``brain/plasticity_layers.py``): ``layers``, the scope (``all``, ``parts``: no
+    language layer, ``none``); ``layer_rank``, ``layer_held``: each layer trace's rank and held-out
+    moments (lowered to fit ``budget`` bytes; 0: a share of this machine's memory); ``layer_eta``: its
+    rate; ``layer_strength``: what an important moment teaches along its key, in units of the layer's
+    typical gain; ``layer_bound``: its largest singular value, in those units; ``layer_momentum``: its
+    running means'. The night: ``turn_down``, the share every consolidation is turned down by;
+    ``ceiling``, the most a weight may grow in a night (of its norm). The speech guard: ``guard_bound``
+    (the share its held-out loss may rise before the language layers slow; twice it, they stop) and
+    ``guard_every`` (moments between its measurements)."""
 
     rank: int = 8
     eta: float = 0.5
@@ -136,13 +152,30 @@ class FastSettings:
     held: int = 128
     least: int = 16
     margin: float = 0.02
-    tentative: int = 3
+    tentative: int = 8
     threshold: float = 3.0
     min_evidence: int = 200
     lag: int = 64
     sketch: int = 32
     ridge: float = 1e-3
     refresh: int = 64
+    close_below: float = 0.5
+    fade: float = 0.05
+    min_open: int = 64
+    floor: float = 0.05
+    deadzone: float = 0.1
+    layers: str = "all"
+    layer_rank: int = 8
+    layer_held: int = 32
+    layer_eta: float = 0.5
+    layer_strength: float = 0.1
+    layer_bound: float = 0.25
+    layer_momentum: float = 0.99
+    budget: float = 0.0
+    turn_down: float = 0.1
+    ceiling: float = 0.05
+    guard_bound: float = 0.05
+    guard_every: int = 300
 
 
 def sidecar(checkpoint) -> Path:
@@ -198,7 +231,9 @@ class Trace:
     """One fast connection ``source -> target``: ``F = U diag(S) V^T`` (``rank`` columns, each either
     orthonormal or zero with its singular value zero), its gate, the held-out moments, and its counts:
     writes, the salience-weighted writing (``tag``), writes not taken (``reverted``), the time it was
-    last decayed to (``at``) and, for a tentative one, when it opened and on what evidence."""
+    last decayed to (``at``) and, for a tentative one, when it opened and on what evidence; the importance
+    of its writing under a better-than-expected moment (``good``) and a worse one (``bad``) apart; its
+    largest norm (``peak``) and the moment it opened (``born``)."""
 
     name: str
     source: str
@@ -216,6 +251,10 @@ class Trace:
     opened: float = 0.0
     evidence: float = 0.0
     since_refresh: int = 0
+    good: float = 0.0
+    bad: float = 0.0
+    peak: float = 0.0
+    born: int = 0
 
     def norm(self) -> float:
         """Its Frobenius norm (its singular values')."""
@@ -356,7 +395,22 @@ class FastConnections:
         #: Pathways a night formed from a trace that no checkpoint has saved yet (a night that saved
         #: nothing): their weights, kept beside the checkpoint so a restart forms them again.
         self.unsaved: Dict[str, Dict[str, torch.Tensor]] = {}
+        #: Layer consolidations no checkpoint has saved yet: the factors added and the weight's
+        #: fingerprint after, so a restart adds them again where the weight is as it was before.
+        self.unsaved_layers: Dict[str, Dict[str, object]] = {}
+        self.silent = False                                # the night: traces not read (it decides)
+        self._pending: Optional[Dict[str, object]] = None  # a moment's keys and values, written at its end
+        self.importance: Dict[str, float] = {}             # the last moment's, as the neuromodulators gave it
+        self.closed: List[Dict[str, object]] = []          # tentative pathways closed today
+        self.layers = None
         self.begin_day()
+        # >>> every layer (brain/plasticity_layers.py): a trace on every weight matrix it can have
+        if self.settings.layers != "none" and isinstance(model, torch.nn.Module):
+            from .plasticity_layers import LayerTraces
+
+            self.layers = LayerTraces(model, self, budget=float(self.settings.budget), log=log, seed=seed)
+            self.layers.begin_day()
+        # <<< every layer
 
     # ------------------------------------------------------------------ what it is
     @property
@@ -368,12 +422,17 @@ class FastConnections:
     @property
     def active(self) -> bool:
         """Whether it reads or writes at all (it has traces or will write some)."""
-        return bool(self.traces) or self.learning
+        return bool(self.traces) or self.learning or (self.layers is not None and self.layers.live)
 
     @property
     def learning(self) -> bool:
         """Whether it writes now: not frozen, not paused, not broken."""
         return not self.reasons and not self._paused and not self.broken
+
+    @property
+    def capturing(self) -> bool:
+        """Whether its layers' hooks note what they see (while it learns, outside the night)."""
+        return not self.silent and not self.reasons and not self._paused and not self.broken
 
     @property
     def sources_read(self) -> set:
@@ -424,12 +483,14 @@ class FastConnections:
         return FastConnections._Held(self)
 
     def begin_day(self) -> None:
-        """A new day: no traces, the main pathways' empty and the day's evidence anew."""
+        """A new day: no traces, the main pathways' empty, every layer's empty, the day's evidence anew."""
         self.traces = {}
         for name in self.main:
             self.traces[name] = self._new(name, tentative=False)
         self.broken, self.reverted, self.moments = "", 0, 0
-        self.events = []
+        self.events, self.closed, self._pending, self.silent = [], [], None, False
+        if self.layers is not None:
+            self.layers.begin_day()
         self._held_rng = random.Random(self.seed + 101)
         self.evidence = Evidence(self.connectome.sources, self.connectome.targets,
                                  self.connectome.candidates, sketch=self.settings.sketch,
@@ -450,7 +511,7 @@ class FastConnections:
                      V=torch.zeros(d_s, r, device=device),
                      gate=self.settings.tentative_gate if tentative else self.settings.gate,
                      tentative=tentative, held=_Reservoir(self.settings.held, self.seed + 31 * index),
-                     at=self.clock(), opened=self.clock(), evidence=evidence)
+                     at=self.clock(), opened=self.clock(), evidence=evidence, born=self.moments)
 
     # ------------------------------------------------------------------ keys and values
     def _running(self, name: str, value: torch.Tensor, momentum: float = 0.999) -> torch.Tensor:
@@ -485,7 +546,7 @@ class FastConnections:
         """What its traces add to each target this moment, from the sources a moment ago:
         ``g F k`` summed by target (only finite reads)."""
         out: Dict[str, torch.Tensor] = {}
-        if not previous:
+        if not previous or self.silent:
             return out
         for trace in self.traces.values():
             if trace.writes == 0 or float(trace.S.max()) <= 0.0:
@@ -503,16 +564,16 @@ class FastConnections:
     @torch.no_grad()
     def moment(self, previous: Optional[Dict[str, torch.Tensor]], inputs: Dict[str, torch.Tensor],
                outputs: Dict[str, torch.Tensor]) -> None:
-        """Learn from one moment (``Wiring.finish``): ``previous``, the sources a moment ago;
-        ``inputs``, each target's input now as the anatomy gave it (before anything was added);
-        ``outputs``, the moment's (its salience). One moment in ``held_every``, at random, is held out."""
+        """Note one moment (``Wiring.finish``): ``previous``, the sources a moment ago; ``inputs``, each
+        target's input now as the anatomy gave it (before anything was added); ``outputs``, the moment's
+        so far. Its keys and values are kept, and written when the moment ends (``conclude``, from
+        ``Brain.moment`` once the self-loop has said how much it mattered); a moment noted before the
+        last one was concluded concludes that one first, as any other moment."""
+        if self._pending is not None:
+            self.conclude({})
         if not self.learning or not previous:
             return
         started = time.perf_counter()
-        self.moments += 1
-        # Held out at random, one moment in ``held_every`` (never in step with a rhythm of the day).
-        held = self.settings.held_every > 0 and self._held_rng.random() < 1.0 / self.settings.held_every
-        modulation = self._modulation(outputs)
         keys: Dict[str, torch.Tensor] = {}
         for source in self.sources_read:
             activity = previous.get(source)
@@ -540,33 +601,69 @@ class FastConnections:
             values[target] = torch.stack(centred)
         if self.evidence is not None and keys and values:
             self.evidence.observe({s: k[0] for s, k in keys.items()}, {t: v[0] for t, v in values.items()})
-        for trace in list(self.traces.values()):
-            if trace.source not in keys or trace.target not in values:
-                continue
-            unit, value = keys[trace.source], values[trace.target]
-            projected = self.project(trace.source, unit)
-            if held:
-                for u, v in zip(unit, value):
-                    trace.held.add((u, v))
-                continue
-            for k, v in zip(projected, value):
-                self._write(trace, k, v, modulation)
-        if not held and self.evidence is not None:
+        self._pending = {"keys": keys, "values": values, "seconds": time.perf_counter() - started}
+
+    @torch.no_grad()
+    def conclude(self, outputs: Dict[str, object], model=None) -> Dict[str, float]:
+        """The moment's end (``Brain.moment``, after its self-loop): how much it mattered and which way
+        (``plasticity_layers.importance``: the VTA's reward error, the locus coeruleus's surprise, the
+        amygdala's salience, the basal forebrain's attention); then the pathways' writes (gained by it)
+        and every layer's (signed by the reward error), or, one moment in ``held_every`` at random, both
+        held out for the night instead; tentative pathways opened and closed; the speech guard's
+        measurement when due. A moment below ``floor`` writes nothing. Returns the importance."""
+        from .plasticity_layers import importance
+
+        pending, self._pending = self._pending, None
+        if not self.learning:
+            return {}
+        started = time.perf_counter()
+        found = importance(outputs, model if model is not None else self.model, self.settings.deadzone)
+        self.importance = found
+        gate, sign = float(found["gate"]), float(found["sign"])
+        # Held out at random, one moment in ``held_every`` (never in step with a rhythm of the day).
+        held = self.settings.held_every > 0 and self._held_rng.random() < 1.0 / self.settings.held_every
+        if pending is not None:
+            self.moments += 1
+            keys, values = pending["keys"], pending["values"]
+            for trace in list(self.traces.values()):
+                if trace.source not in keys or trace.target not in values:
+                    continue
+                unit, value = keys[trace.source], values[trace.target]
+                if held:
+                    for u, v in zip(unit, value):
+                        trace.held.add((u, v))
+                    continue
+                if gate < self.settings.floor:
+                    continue
+                for k, v in zip(self.project(trace.source, unit), value):
+                    self._write(trace, k, v, gate, sign)
+        if self.layers is not None:
+            self._layers_moment(gate, sign, held)
+        if pending is not None and not held and self.evidence is not None:
             self._open_tentative()
-        self.times = (self.times + [time.perf_counter() - started])[-256:]
+            self._close_tentative()
+        spent = time.perf_counter() - started + (pending or {}).get("seconds", 0.0)
+        self.times = (self.times + [spent])[-256:]
+        return found
 
-    def _modulation(self, outputs: Dict[str, torch.Tensor]) -> float:
-        """How much this moment mattered, as affect weighs it (``salience_weight``), in [0.5, 2]."""
-        salience = outputs.get("salience") if isinstance(outputs, dict) else None
-        if not torch.is_tensor(salience):
-            return 1.0
-        try:
-            from .selfhood.affect import salience_weight
-
-            value = float(salience_weight(salience.detach()).float().mean())
-        except Exception:  # noqa: BLE001 — without a reading the moment counts as any other
-            return 1.0
-        return min(max(value, 0.5), 2.0) if math.isfinite(value) else 1.0
+    def _layers_moment(self, gate: float, sign: float, held: bool) -> None:
+        """Every layer's part of a moment's end: decayed to now, written (or held out), the day's writing
+        stopped after ``BROKEN`` writes that were not finite, and the speech guard when it is due."""
+        layers = self.layers
+        layers.decay_to(self.clock())
+        layers.write(gate, sign, held)
+        if layers.reverted and not self.broken:
+            self.reverted += layers.reverted
+            layers.reverted = 0
+            if self.reverted >= BROKEN:
+                self.broken = f"its layers' writes were not finite ({self.reverted} times today): no more writing today"
+                self.log(f"[fast] {self.broken}")
+                self._write_row({"event": "broken", "why": self.broken})
+        guard, every = layers.guard, int(self.settings.guard_every)
+        if guard is not None and every > 0 and self.moments and self.moments % every == 0 and layers.live:
+            row = guard.check(self, layers, self.moments)
+            if row is not None:
+                self._write_row(row)
 
     def _decay_to(self, trace: Trace, now: float) -> None:
         """Its singular values decayed to ``now`` (half-life ``half_life`` of wall time)."""
@@ -575,9 +672,11 @@ class FastConnections:
             trace.S = trace.S * (0.5 ** (elapsed / self.settings.half_life))
         trace.at = float(now)
 
-    def _write(self, trace: Trace, k: torch.Tensor, v: torch.Tensor, modulation: float) -> None:
+    def _write(self, trace: Trace, k: torch.Tensor, v: torch.Tensor, modulation: float, sign: float = 1.0) -> None:
         """One delta-rule write, rank one, truncated to the trace's rank and bounded; not taken if
-        anything in it is not finite."""
+        anything in it is not finite. ``modulation``: how much the moment mattered (its rate's gain);
+        ``sign``: whether it went better or worse than expected (counted apart, ``good`` and ``bad``: a
+        pathway's trace predicts what follows what, which does not change sign with the outcome)."""
         self._decay_to(trace, self.clock())
         power = float(k.pow(2).sum())
         if power <= 1e-8:
@@ -602,6 +701,11 @@ class FastConnections:
         trace.U, trace.S, trace.V = U, S, V
         trace.writes += 1
         trace.tag += modulation * float(error.norm() * rate)
+        if sign < 0:
+            trace.bad += modulation
+        else:
+            trace.good += modulation
+        trace.peak = max(trace.peak, float(S.norm()))
 
     def _not_taken(self, trace: Trace, why: str) -> None:
         trace.reverted += 1
@@ -612,9 +716,11 @@ class FastConnections:
             self._write_row({"event": "broken", "why": self.broken})
 
     def _open_tentative(self) -> None:
-        """Tentative pathways whose evidence crossed the threshold, up to the day's allowance."""
+        """Tentative pathways whose evidence crossed the threshold, up to the allowance open at once
+        (``tentative``; below zero, no limit): one that closed by day leaves room for another."""
         opened = sum(1 for t in self.traces.values() if t.tentative)
-        room = int(self.settings.tentative) - opened
+        cap = int(self.settings.tentative)
+        room = len(self.connectome.candidates) if cap < 0 else cap - opened
         if room <= 0 or self.moments % 16:
             return
         scores = self.evidence.scores(self.settings.min_evidence)
@@ -627,7 +733,39 @@ class FastConnections:
             self.log(f"[fast] a tentative pathway opened: {name} (evidence {score:.1f} x chance)")
             self._write_row(row)
 
+    def _close_tentative(self) -> None:
+        """Tentative pathways that stopped mattering, closed by day (after ``min_open`` moments open):
+        their co-activity evidence fell below ``close_below`` of the threshold, or their trace faded
+        below ``fade`` of the largest it had been. A closed one is gone (its trace let go, its row
+        written) and its pair may open again on new evidence."""
+        if self.moments % 16:
+            return
+        tentative = [t for t in self.traces.values() if t.tentative and self.moments - t.born >= self.settings.min_open]
+        if not tentative:
+            return
+        scores = self.evidence.scores(self.settings.min_evidence) if self.evidence is not None else {}
+        now = self.clock()
+        for trace in tentative:
+            self._decay_to(trace, now)
+            score = scores.get(trace.name)
+            why = ""
+            if score is not None and score < self.settings.close_below * self.settings.threshold:
+                why = f"its evidence fell to {score:.1f} x chance"
+            elif trace.peak > 0 and trace.norm() < self.settings.fade * trace.peak:
+                why = f"it faded to {trace.norm() / trace.peak:.1%} of its largest"
+            elif trace.writes == 0:
+                why = "nothing was written into it"
+            if not why:
+                continue
+            del self.traces[trace.name]
+            row = {"event": "closed", "pathway": trace.name, "why": why, "moment": self.moments,
+                   "writes": trace.writes, "open_moments": self.moments - trace.born}
+            self.closed.append(row)
+            self.log(f"[fast] a tentative pathway closed: {trace.name} ({why})")
+            self._write_row(row)
+
     def _write_row(self, row: Dict[str, object]) -> None:
+        """``row`` into the research record (never stopping the day if it cannot be written)."""
         if self.record is None:
             return
         try:
@@ -647,15 +785,20 @@ class FastConnections:
                             + self.evidence.lag * self.settings.sketch * len(self.evidence.sources))
         means = 4 * sum(m.numel() for m in self.means.values())
         times = sorted(self.times)
-        return {"bytes": sum(traces.values()) + evidence + means, "traces": traces, "evidence": evidence,
-                "moment_s": {"median": times[len(times) // 2] if times else 0.0,
-                             "longest": times[-1] if times else 0.0}}
+        layers = self.layers.bytes() if self.layers is not None else 0
+        return {"bytes": sum(traces.values()) + evidence + means + layers, "traces": traces, "evidence": evidence,
+                "layers": layers, "moment_s": {"median": times[len(times) // 2] if times else 0.0,
+                                               "longest": times[-1] if times else 0.0}}
 
     def summary(self) -> Dict[str, object]:
-        """Its traces now: each one's norm, writes, tag and held-out moments."""
-        return {name: {"norm": round(t.norm(), 6), "writes": t.writes, "tag": round(t.tag, 4),
-                       "held_out": len(t.held.rows) if t.held else 0, "tentative": t.tentative,
-                       "gate": t.gate} for name, t in self.traces.items()}
+        """Its traces now: each one's norm, writes, tag and held-out moments (and every layer's, in all,
+        under ``layers``)."""
+        out = {name: {"norm": round(t.norm(), 6), "writes": t.writes, "tag": round(t.tag, 4),
+                      "held_out": len(t.held.rows) if t.held else 0, "tentative": t.tentative,
+                      "gate": t.gate} for name, t in self.traces.items()}
+        if self.layers is not None:
+            out["layers"] = self.layers.summary()
+        return out
 
     # ------------------------------------------------------------------ the night
     @torch.no_grad()
@@ -691,12 +834,17 @@ class FastConnections:
     def night(self, step: int = 0, age: float = 0.0,
               keep: Optional[Callable[[Callable[[], Dict[str, object]], Callable[[Dict[str, object]], None]],
                                       Tuple[bool, str]]] = None) -> Dict[str, object]:
-        """The night's decision. Each trace decayed to now and judged (``judge``); what is kept is
-        consolidated into the connectome (``consolidate``), what is not is let go; then a new day
+        """The night's decision. No trace is read from now on (``silent``: the night decides on the slow
+        weights). Each pathway's trace and each layer's, decayed to now, is judged on the day's held-out
+        moments (``judge``, ``LayerTraces.judge``). What helped is made permanent (``consolidate``: into the
+        connectome; ``LayerTraces.consolidate``: into the layer's own weight), and the night turns down
+        what grew (``turn_down``, ``ceiling``); a language layer's consolidation that raised the speech's
+        held-out loss past ``guard_bound`` is taken back; what did not help is removed; then a new day
         begins. ``keep(step, undo)``: how the consolidation is taken (the continuity battery around it,
         ``live_in_world.py``; it may undo it, returning ``(kept, words)``); without one it is taken.
         Returns ``summary`` (words), ``kept`` (whether the brain changed) and ``report`` (every number)."""
         now = self.clock()
+        self.silent = True
         verdicts, kept_names = {}, []
         for name, trace in self.traces.items():
             self._decay_to(trace, now)
@@ -706,36 +854,54 @@ class FastConnections:
                               "errors": {k: _round(v) if isinstance(v, float) else v
                                          for k, v in (numbers or {}).items()},
                               "norm": _round(trace.norm()), "writes": trace.writes, "tag": _round(trace.tag),
+                              "good": _round(trace.good), "bad": _round(trace.bad),
                               "reverted": trace.reverted, "gate": trace.gate,
                               **({"evidence": _round(trace.evidence)} if trace.tentative else {})}
             if keep_it:
                 kept_names.append(name)
+        layer_verdicts: Dict[str, Dict[str, object]] = {}
+        if self.layers is not None:
+            self.layers.decay_to(now)
+            layer_verdicts = self.layers.judge()
+        kept_layers = [name for name, verdict in layer_verdicts.items() if verdict["kept"]]
         consolidated: Dict[str, Dict[str, object]] = {}
+        layers_done: Dict[str, Dict[str, object]] = {}
+        speech: Dict[str, object] = {}
 
         def step_now() -> Dict[str, object]:
             for name in kept_names:
                 consolidated[name] = self.consolidate(self.traces[name], step=step, age=age)
-            return consolidated
+            if kept_layers:
+                layers_done.update(self._consolidate_layers(kept_layers, layer_verdicts, speech))
+            return {"pathways": consolidated, "layers": layers_done}
 
         def undo(done: Dict[str, object]) -> None:
-            for name, how in done.items():
+            for name, how in done["pathways"].items():
                 self.take_back(name, how, step=step, age=age)
+            if self.layers is not None:
+                self.layers.undo(done["layers"])
 
         judged = ""
-        if kept_names:
+        if kept_names or kept_layers:
             if keep is None:
                 step_now()
             else:
                 taken, judged = keep(step_now, undo)
                 if not taken:
-                    for name in kept_names:
-                        verdicts[name]["kept"] = False
-                        verdicts[name]["why"] = f"undone: {judged}"
-                    consolidated = {}
+                    for verdict in [verdicts[n] for n in kept_names] + [layer_verdicts[n] for n in layers_done]:
+                        verdict["kept"] = False
+                        verdict["why"] = f"undone: {judged}"
+                    consolidated, layers_done = {}, {}
         for name, how in consolidated.items():
             verdicts[name]["consolidated"] = how
+        for name, how in layers_done.items():
+            layer_verdicts[name]["consolidated"] = {k: v for k, v in how.items() if k not in ("A", "B")}
+            self.unsaved_layers[name] = {k: how[k] for k in ("A", "B", "fingerprint", "before")}
+        for verdict in layer_verdicts.values():
+            verdict["kept"] = bool(verdict["kept"]) and "consolidated" in verdict
         let_go = [n for n, v in verdicts.items() if not v["kept"]]
         kept = [n for n, v in verdicts.items() if v["kept"]]
+        layers_kept = [n for n, v in layer_verdicts.items() if v["kept"]]
         words = []
         for name, verdict in verdicts.items():
             numbers = verdict["errors"]
@@ -746,28 +912,73 @@ class FastConnections:
                          f"{'kept: ' + how if verdict['kept'] else 'let go'} ({verdict['why']}: {said})")
         summary = (f"the day's fast connections ({self.moments} moments): "
                    f"{len(kept)} kept, {len(let_go)} let go" + ("; " + "; ".join(words) if words else ""))
+        layers_report: Dict[str, object] = {}
+        if self.layers is not None:
+            written = [n for n, v in layer_verdicts.items() if v["writes"]]
+            turned = [float(layer_verdicts[n]["consolidated"]["turned_down"]) for n in layers_kept]
+            layers_report = {
+                "traced": len(layer_verdicts), "written": len(written), "kept": layers_kept,
+                "removed": [n for n in written if n not in layers_kept],
+                "turned_down": _round(sum(turned) / len(turned)) if turned else 0.0,
+                "speech": speech, "guard": (self.layers.guard.history if self.layers.guard is not None else []),
+                "plan": {"rank": self.layers.plan.rank, "held": self.layers.plan.held,
+                         "bytes": self.layers.plan.bytes, "left_out": len(self.layers.plan.left_out)},
+                "by_layer": {n: {k: (_round(v) if isinstance(v, float) else
+                                     ({kk: _round(vv) if isinstance(vv, float) else vv for kk, vv in v.items()}
+                                      if isinstance(v, dict) else v)) for k, v in verdict.items()}
+                             for n, verdict in layer_verdicts.items() if verdict["writes"]}}
+            summary += (f"; every layer: {len(layer_verdicts)} traced, {len(written)} written, "
+                        f"{len(layers_kept)} made permanent (turned down by {layers_report['turned_down']:.0%}), "
+                        f"{len(written) - len(layers_kept)} removed")
         report = {"kept": kept, "let_go": let_go, "traces": verdicts, "moments": self.moments,
-                  "reverted": self.reverted, "opened": list(self.events), "cost": self.cost(),
+                  "reverted": self.reverted, "opened": list(self.events), "closed": list(self.closed),
+                  "cost": self.cost(), "layers": layers_report,
                   **({"continuity": judged} if judged else {}),
                   **({"broken": self.broken} if self.broken else {}),
                   **({"frozen": sorted(self.reasons)} if self.reasons else {})}
         self.begin_day()
-        return {"summary": summary, "kept": bool(kept), "report": report}
+        return {"summary": summary, "kept": bool(kept) or bool(layers_kept), "report": report}
+
+    def _consolidate_layers(self, names: Sequence[str], verdicts: Dict[str, Dict[str, object]],
+                            speech: Dict[str, object]) -> Dict[str, Dict[str, object]]:
+        """The kept layers' traces made permanent (``LayerTraces.consolidate``, turned down), the speech's
+        held-out loss measured before and after where a language layer is among them (``speech``), and the
+        language layers' taken back if it rose past ``guard_bound``. Returns what was done, by layer."""
+        layers = self.layers
+        guard = layers.guard
+        language = [n for n in names if verdicts[n]["language"]]
+        before = guard.loss() if guard is not None and language else None
+        done = layers.consolidate(names)
+        if before is None:
+            return done
+        after = guard.loss()
+        worse = (after - before) / max(abs(before), 1e-6) if after is not None else 0.0
+        speech.update({"before": _round(before), "after": _round(after), "worse": _round(worse)})
+        if worse > float(self.settings.guard_bound):
+            taken_back = {n: done.pop(n) for n in language if n in done}
+            layers.undo(taken_back)
+            for name in taken_back:
+                verdicts[name]["why"] = f"undone: its speech's held-out loss rose {worse:.1%}"
+            speech["undone"] = sorted(taken_back)
+        return done
 
     def morning(self, saved: bool) -> None:
         """After the night: what it consolidated is in the checkpoint the night ``saved`` (else it stays
         kept beside it, ``unsaved``); a new day, writing again."""
         if saved:
             self.unsaved = {}
+            self.unsaved_layers = {}
         self.thaw("night")
         self.begin_day()
 
     @torch.no_grad()
     def consolidate(self, trace: Trace, step: int = 0, age: float = 0.0) -> Dict[str, object]:
-        """A kept trace into the slow weights. Where the connectome has no pathway for its pair, one
-        forms whose weights reproduce the trace exactly (``exact``); where one formed earlier, its output
-        weights are fitted to add the trace's effect on the day's held-out moments (``distilled``, with
-        the share of that effect it could not reproduce). Returns how, with what it changed (to undo)."""
+        """A kept trace into the slow weights, turned down by ``turn_down`` (the night weakens what grew,
+        so nothing saturates). Where the connectome has no pathway for its pair, one forms whose weights
+        reproduce the trace exactly, turned down (``exact``); where one formed earlier, its output weights
+        are fitted to add the trace's effect on the day's held-out moments, turned down (``distilled``,
+        with the share of that effect it could not reproduce). Returns how, with what it changed (to
+        undo)."""
         from .regions.connectome import brain_dtype
 
         connectome = self.connectome
@@ -777,7 +988,8 @@ class FastConnections:
         if shared is not None:
             projection = projection - torch.outer(shared, shared)
         down = (trace.V.T @ projection) / math.sqrt(d_s)          # [r, d_s], on LN(a)
-        up = trace.gate * trace.U * trace.S                        # [d_t, r]
+        kept = 1.0 - float(self.settings.turn_down)                # the night's turn-down
+        up = kept * trace.gate * trace.U * trace.S                 # [d_t, r]
         if trace.name not in connectome.pathways:
             connectome.add(trace.name, int(step), float(age), score=float(trace.evidence),
                            dtype=brain_dtype(self.model))
@@ -787,7 +999,8 @@ class FastConnections:
             pathway.up.weight.zero_()
             pathway.up.weight[:, :r].copy_(up.to(pathway.up.weight.dtype))
             self.unsaved[trace.name] = {k: v.detach().cpu().clone() for k, v in pathway.state_dict().items()}
-            return {"how": "a new pathway reproducing it exactly", "kind": "exact", "pathway": trace.name}
+            return {"how": f"a new pathway reproducing it exactly, turned down by {1 - kept:.0%}", "kind": "exact",
+                    "pathway": trace.name, "turned_down": _round(1 - kept)}
         pathway = connectome.pathways[trace.name]
         rows = trace.held.stacked(trace.V.device) if trace.held is not None else None
         if rows is None:
@@ -802,8 +1015,9 @@ class FastConnections:
         before = pathway.up.weight.detach().clone()
         pathway.up.weight.add_(change.to(pathway.up.weight.dtype))
         residual = float((hidden @ change.T - wanted).pow(2).sum() / wanted.pow(2).sum().clamp_min(1e-12))
-        return {"how": f"distilled into its pathway ({residual:.1%} of its effect not reproduced)",
-                "kind": "distilled", "pathway": trace.name, "residual": _round(residual), "before": before}
+        return {"how": f"distilled into its pathway ({residual:.1%} of its effect not reproduced), turned down by "
+                       f"{1 - kept:.0%}", "kind": "distilled", "pathway": trace.name, "residual": _round(residual),
+                "turned_down": _round(1 - kept), "before": before}
 
     @torch.no_grad()
     def take_back(self, name: str, how: Dict[str, object], step: int = 0, age: float = 0.0) -> None:
@@ -831,13 +1045,17 @@ class FastConnections:
                 "means": {k: v.cpu() for k, v in self.means.items()}, "seen": dict(self.seen),
                 "scales": dict(self.scales), "moments": self.moments, "began": self.began,
                 "unsaved": {k: dict(v) for k, v in self.unsaved.items()},
+                "layers": self.layers.state() if self.layers is not None else {},
+                "unsaved_layers": {k: dict(v) for k, v in self.unsaved_layers.items()},
                 "frame": {"sources": dict(self.connectome.sources), "targets": dict(self.connectome.targets)}}
 
     def save(self, path) -> Optional[Path]:
         """``state()`` written atomically to ``path`` (``sidecar(checkpoint)``); nothing written (and an
         old file let go) when nothing was written today."""
         path = Path(path)
-        if not any(t.writes for t in self.traces.values()) and not self.unsaved:
+        layers = self.layers is not None and self.layers.live
+        if not any(t.writes for t in self.traces.values()) and not self.unsaved and not layers \
+                and not self.unsaved_layers:
             if path.exists():
                 path.unlink()
             return None
@@ -887,9 +1105,38 @@ class FastConnections:
             trace.held.seen = max(int(kept.get("held_seen") or 0), len(trace.held.rows))
             self.traces[name] = trace
             restored += 1
+        layers = self.layers.restore(state.get("layers") or {}) if self.layers is not None else 0
+        added = self._add_unsaved_layers(state.get("unsaved_layers") or {})
         return f"{restored} trace(s) of today taken back" + (
             f"; {', '.join(formed)} formed again (an earlier night kept them, and no checkpoint holds them)"
-            if formed else "")
+            if formed else "") + (f"; {layers} layer trace(s) taken back" if layers else "") + (
+            f"; {len(added)} layer consolidation(s) an earlier night made added again (no checkpoint holds them)"
+            if added else "")
+
+    @torch.no_grad()
+    def _add_unsaved_layers(self, unsaved: Dict[str, Dict[str, object]]) -> List[str]:
+        """Layer consolidations an earlier night made and no checkpoint saved, added again where the
+        layer's weight is as it was before them (its fingerprint); kept beside the checkpoint until a
+        night saves. A weight that changed since (a night trained it) is left as it is. The names added."""
+        from .plasticity_layers import fingerprint
+
+        added = []
+        where = self.layers.where if self.layers is not None else {}
+        for name, how in unsaved.items():
+            if name not in where:
+                continue
+            group, i = where[name]
+            weight = group.modules[i].weight
+            now = fingerprint(weight)
+            close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
+            if close(now, float(how.get("before", float("nan")))):
+                delta = how["A"].to(weight.device) @ how["B"].to(weight.device).T
+                weight.data.add_(delta.to(weight.dtype))
+                added.append(name)
+                self.unsaved_layers[name] = dict(how)
+            elif close(now, float(how.get("fingerprint", float("nan")))):
+                self.unsaved_layers[name] = dict(how)
+        return added
 
     @torch.no_grad()
     def _form_unsaved(self, unsaved: Dict[str, Dict[str, torch.Tensor]]) -> List[str]:
@@ -977,12 +1224,33 @@ def mode_of(args) -> str:
     return mode if mode in MODES else "on"
 
 
+#: The share of a life's memory (``brain/memory_budget.py``'s share, or this machine's) every layer's
+#: traces may hold.
+LAYER_SHARE = 0.02
+
+
+def settings_of(args) -> FastSettings:
+    """The owner's choices from parsed arguments: ``--fast-layers`` (scope), ``--fast-rank``,
+    ``--fast-tentative``; the layers' budget from the life's memory share where ``memory_budget.for_life``
+    sized it (``LAYER_SHARE`` of it), else this machine's (``plasticity_layers.default_budget``)."""
+    from .memory_budget import sizes_of
+
+    scope = str(getattr(args, "fast_layers", "all") or "all")
+    sizes = sizes_of(args)
+    budget = LAYER_SHARE * float(sizes.share) if sizes is not None and sizes.share > 0 else 0.0
+    return FastSettings(layers=scope if scope in SCOPES else "all",
+                        layer_rank=max(int(getattr(args, "fast_rank", 8) or 8), 1),
+                        tentative=int(getattr(args, "fast_tentative", 8)), budget=budget)
+
+
 # ---------------------------------------------------------------------- what it costs, measured
-def planned_bytes(cfg, settings: Optional[FastSettings] = None) -> int:
+def planned_bytes(cfg, settings: Optional[FastSettings] = None, layers: bool = True) -> int:
     """What its fast connections hold at their fullest on the brain ``cfg`` describes, counted from its
     widths: every main pathway and every tentative one a day may open (each as wide as the widest),
-    with its held-out moments full, the day's evidence over every candidate, and the running means.
-    None of it is in a checkpoint or an optimizer; by night it is let go once judged."""
+    with its held-out moments full, the day's evidence over every candidate, and the running means;
+    and (``layers``) every layer's trace as ``plasticity_layers.plan_layers`` plans it within the budget
+    (``settings.budget``; 0: ``default_budget``, a share of this machine's memory), its layers counted
+    on the meta device. None of it is in a checkpoint or an optimizer; by night it is let go once judged."""
     from .regions.connectome import anatomy, source_dims, target_dims
 
     settings = settings or FastSettings()
@@ -991,21 +1259,37 @@ def planned_bytes(cfg, settings: Optional[FastSettings] = None) -> int:
     main = [(s, t) for s, t in PATHWAYS if (s, t) in pairs]
     widest = max((sources[s] + targets[t] for s, t in pairs), default=0)
     each = lambda width: 4 * settings.rank * (width + 1) + 2 * settings.held * width  # noqa: E731
-    traces = sum(each(sources[s] + targets[t]) for s, t in main) + settings.tentative * each(widest)
+    tentative = len(pairs) if settings.tentative < 0 else int(settings.tentative)
+    traces = sum(each(sources[s] + targets[t]) for s, t in main) + tentative * each(widest)
     evidence_sources = [s for s in sources if s in EVIDENCE_SOURCES]
     evidence = 4 * (2 * len(pairs) * settings.sketch ** 2 + len(pairs)
                     + settings.sketch * (sum(sources.values()) + sum(targets.values()))
                     + settings.lag * settings.sketch * len(evidence_sources))
     means = 4 * (sum(sources.values()) + sum(targets.values()))
-    return int(traces + evidence + means)
+    total = int(traces + evidence + means)
+    if layers and settings.layers != "none":
+        total += layer_plan(cfg, settings).bytes
+    return total
+
+
+def layer_plan(cfg, settings: Optional[FastSettings] = None):
+    """``plasticity_layers.plan_layers`` for the brain ``cfg`` describes (its layers counted on the meta
+    device), within ``settings.budget`` (0: ``default_budget``)."""
+    from .plasticity_layers import default_budget, plan_layers, shapes_of
+
+    settings = settings or FastSettings()
+    layers, left = shapes_of(cfg)
+    return plan_layers(layers, settings.layer_rank, settings.layer_held, settings.least,
+                       float(settings.budget) or default_budget(), left, scope=settings.layers)
 
 
 def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
     """Its cost on the brain ``cfg`` describes, measured here without building the brain: a
     connectome of that brain's frame (its sources' and targets' widths), its traces written by
     ``moments`` moments of random activity (an association in each, so every trace writes), timed
-    as a living moment runs it (``afferent`` then ``moment``), on this machine's CPU. Returns the
-    seconds a moment took (median and longest), the bytes it holds, the traces and the widths."""
+    as a living moment runs it (``afferent``, ``moment`` then ``conclude``), on this machine's CPU.
+    Returns the seconds a moment took (median and longest), the bytes it holds, the traces and the
+    widths. Every layer's traces are measured apart (``plasticity_layers.measure_layers``)."""
     from types import SimpleNamespace
 
     from .regions.connectome import for_brain
@@ -1027,6 +1311,7 @@ def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
         started = time.perf_counter()
         fast.afferent(previous)
         fast.moment(previous, inputs, {})
+        fast.conclude({})
         seconds.append(time.perf_counter() - started)
         previous = current
     seconds = sorted(seconds[1:])
@@ -1036,13 +1321,24 @@ def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
             "threads": torch.get_num_threads()}
 
 
+#: What a GPU is counted at for the layers' estimate (``main``): the cost of one small kernel's launch,
+#: one synchronisation (a group's small SVDs go to the CPU), and the arithmetic a Spark-class card
+#: sustains on these thin products (a tenth of its peak).
+LAUNCH_S, SYNC_S, GPU_FLOPS = 10e-6, 50e-6, 10e12
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """``python -m brain.plasticity cost --preset small-donor [--modalities text,scene] [--moments N]``:
-    what its fast connections cost a moment and in memory on a preset's brain, measured here."""
+    """``python -m brain.plasticity cost --preset small-donor [--modalities text,scene] [--moments N]
+    [--budget-mib M]``: what its fast connections cost a moment and in memory on a preset's brain:
+    the pathways' measured here; every layer's (``--layers all|parts|none``) planned within the budget
+    and measured here on stand-in traces of its layers' shapes (its reads for one token a layer), with
+    an estimate for a GPU (``LAUNCH_S``, ``SYNC_S``, ``GPU_FLOPS``: kernels a moment, its synchronisations
+    and their arithmetic)."""
     import argparse
     import dataclasses
 
     from .config import Config, apply_preset, parse_modalities
+    from .plasticity_layers import measure_layers
 
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("what", choices=("cost",))
@@ -1050,16 +1346,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--modalities", default="text,hearing,vision,scene")
     parser.add_argument("--moments", type=int, default=64)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--layers", choices=SCOPES, default="all")
+    parser.add_argument("--budget-mib", type=float, default=0.0)
     args = parser.parse_args(argv)
     torch.set_num_threads(max(int(args.threads), 1))
+    settings = FastSettings(layers=args.layers, budget=float(args.budget_mib) * 2 ** 20)
     for preset in args.preset or ["cpu", "6gb", "small-donor"]:
         cfg = dataclasses.replace(apply_preset(Config(), preset), modalities=parse_modalities(args.modalities))
         found = measure(cfg, moments=args.moments)
         print(f"{preset:12s} model {found['model_dim']:5d} memory {found['memory_dim']:5d}  "
-              f"{len(found['traces'])} traces  {found['bytes'] / 2**20:5.2f} MiB now, "
-              f"{planned_bytes(cfg) / 2**20:5.2f} MiB at most  a moment "
+              f"{len(found['traces'])} pathway traces  {found['bytes'] / 2**20:5.2f} MiB now, "
+              f"{planned_bytes(cfg, settings, layers=False) / 2**20:5.2f} MiB at most  a moment "
               f"{1000 * found['moment_s']['median']:6.2f} ms (longest {1000 * found['moment_s']['longest']:6.2f}) "
               f"on {found['threads']} thread(s)")
+        if args.layers == "none":
+            continue
+        plan = layer_plan(cfg, settings)
+        cost = measure_layers(plan.layers, plan.rank, moments=max(min(int(args.moments), 16), 3))
+        kernels = 40 * cost["groups"] + 6 * len(plan.layers)       # a write's per group; reads' and notes' per layer
+        gpu = kernels * LAUNCH_S + cost["groups"] * SYNC_S + (cost["write_flops"] + cost["read_flops"]) / GPU_FLOPS
+        print(f"{'':12s} every layer: {len(plan.layers)} traced ({len(plan.left_out)} left out), rank {plan.rank}, "
+              f"{plan.held} held-out moments, {plan.bytes / 2**20:7.1f} MiB (budget "
+              f"{plan.budget / 2**20:.0f} MiB); a moment's write {1000 * cost['write_s']:7.2f} ms in "
+              f"{cost['groups']} groups, its reads {1000 * cost['read_s']:7.2f} ms a token here; reads add "
+              f"{100 * cost['read_share']:.2f}% to the layers' arithmetic; on a GPU about {1000 * gpu:.1f} ms a moment "
+              f"(estimated: {kernels} kernels)")
     return 0
 
 

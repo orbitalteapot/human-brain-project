@@ -1,0 +1,951 @@
+"""Every layer adjustable by day: a fast trace on every weight matrix of the living brain.
+
+The owner's rule: *everything must be adjustable in real time*. Like a person, it learns new
+things many times a day; links form, strengthen, weaken or fade while it lives, and sleep then
+decides what becomes permanent. ``brain/plasticity.py`` writes fast traces on the connectome's
+pathways *between* regions; this module puts one on **every weight matrix in every part** as
+well: the layers inside each region and those that carry one region into the next, the
+inherited language layers included (speech, reading, the workspace and the self cortex).
+
+**The effective weight.** A traced layer computes ``y = (W + F) x + b``: ``W`` the night's slow
+weight, never written by day, and ``F = U diag(S) V^T`` its day's trace, low rank (``rank``, 8
+where the memory allows), a plain tensor on the layer's own device (never a parameter or a
+buffer: the brain's state dict, its optimizer and every checkpoint are as they were). It is
+added by a forward hook (``torch.nn.Module.register_forward_hook``), so every path that runs the
+layer (a moment, speech, a thought, a game) computes with the day's weight.
+
+**The rule** (``LayerTraces.write``), once a moment, from what the layer saw this moment (the
+mean of its inputs ``x`` and of its slow outputs ``W x + b`` over every call since the last
+moment): the key ``k`` is the input less its running mean, the direction every moment shares
+projected out, at unit length; the post-activity ``y`` is the slow output less its running
+mean, at unit length. The trace learns the Hebbian association ``k -> s c sigma y`` (``sigma``
+the slow weight's typical gain, ``||W||_F / sqrt(min(d_in, d_out))``; ``c`` the ``strength``; ``s``
+the sign of the reward prediction error) by the delta rule ``F <- F + eta g (t - F k) k^T``: the
+Hebbian term ``t k^T`` with an Oja-style subtractive normalisation (what the trace already reads
+along ``k`` taken away: Oja 1982, whose decay is in the post-activity's square), so a repeated
+moment converges instead of growing. Its singular values are **bounded** (``bound`` x ``sigma``):
+nothing the day writes is larger than a fraction of what the night made. A moment's write is
+rank one, kept rank ``r`` by the incremental truncated SVD of ``brain/plasticity.py`` (Brand 2006),
+batched over every layer of one shape on one device (``_Group``): one small batched SVD a group
+a moment. The trace **decays** with a half-life of hours of wall time (``half_life``,
+``FastSettings``), every moment, written or not.
+
+**Importance decides** (``importance``): the write's gain ``g`` comes from the brain's own
+neuromodulators: the VTA's reward prediction error (``VentralTegmental.plasticity``: its sign and
+size), the locus coeruleus's surprise (its phasic response against its baseline), the amygdala's
+salience, and the basal forebrain's attention (``BasalForebrain.plasticity``: acetylcholine's
+encoding mode, Hasselmo 2006). ``g = (1 - (1-reward)(1-surprise)(1-salience)) x (0.5 +
+attention)``: any one of them can make a moment matter, attention scales it. A moment below the
+``floor`` writes nothing at all (a dull moment costs the hook's capture and nothing else). **Good
+and bad are kept apart**: a moment better than expected writes the association (``s = +1``,
+potentiation), one worse than expected writes against it (``s = -1``, depression: the
+three-factor rule's signed dopamine, Frémaux & Gerstner 2016), and each trace counts its good and
+its bad writing apart (``good``, ``bad``).
+
+**Within budget** (``plan_layers``): every trace's bytes (factors on its device, held-out moments
+on the CPU) are counted before anything is made. Over the budget (``FastSettings.budget``; 0:
+``default_budget``, a share of this machine's memory), its held-out moments are fewer, then its
+rank lower (down to 2), then only a prioritised subset is traced (the parts' own layers first,
+the language layers last, the smallest first), and the log says which and why. Never a crash.
+
+**What is left out, and why** (``eligible``): a connectome pathway's own layers (their fast
+connections are the pathway traces of ``brain/plasticity.py``); a projection inside
+``nn.MultiheadAttention``, a GRU cell, a convolution and an embedding table (fused kernels and
+tables read by index have no point where ``W + F`` can be added); a layer that shares its weight
+with one already traced (one trace each weight); a part that runs on another machine
+(``brain/regionparallel``: ``Elsewhere`` holds no weights here). A layer computed on another
+device than its weight (the offload path's units) keeps its trace but reads and writes only
+where its inputs are on that device.
+
+**Speech is guarded** (``SpeechGuard``): the language layers' traces must not degrade what it
+inherited. The speech's own next-token loss on a small held-out set of plain sentences is
+measured at the start of the day (with no trace) and every ``guard_every`` moments; past
+``guard_bound`` of it the language layers' writing slows (a quarter of the rate), past twice that it
+stops for the day and their traces stop being read; each said in the log and the record.
+
+**The night** (``judge``, ``consolidate``): each traced layer is judged on held-out moments of the
+day (one in ``held_every``, never written): the error, weighted by each moment's importance,
+between what the trace would have been taught there and what it reads (``with``), against
+nothing (``without``) and against the trace read from an unrelated held-out moment (``chance``).
+What helped is **made permanent**: ``W <- W + lambda F``, exact (in float32; the weight's own
+rounding in bf16, its residual reported); what did not is **removed**. Then the night **turns
+down** what grew: ``lambda = (1 - turn_down) x min(1, ceiling ||W|| / ||F||)``, so no layer grows
+by more than ``ceiling`` in a night and every consolidation is a little weaker than the day made
+it (the synaptic homeostasis hypothesis, Tononi & Cirelli 2003, 2014).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+import weakref
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+#: Top-level parts whose layers are the inherited language: speech and reading (and the lexicon).
+LANGUAGE_PARTS = ("language_production", "language_cortex", "lexicon")
+#: Plain sentences the speech guard measures speech on (not questions and answers: a measure of
+#: how well it still predicts ordinary written language, nothing it is taught to say).
+GUARD_LINES = (
+    "the cup is on the table by the window.",
+    "she opened the door and the room grew cold.",
+    "after the rain the street was quiet again.",
+    "he put the book back on the shelf.",
+    "the light in the kitchen was still on.",
+    "we walked home slowly through the park.",
+)
+#: Why a kind of module with a weight matrix has no trace (``eligible``).
+KIND_REASONS = {
+    nn.MultiheadAttention: "nn.MultiheadAttention computes its projections in one fused kernel: "
+                           "no point to add W + F",
+    nn.GRUCell: "a GRU cell computes its gates in one fused kernel: no point to add W + F",
+    nn.Conv1d: "a convolution's weight is a filter bank, not one matrix applied to activity",
+    nn.Conv2d: "a convolution's weight is a filter bank, not one matrix applied to activity",
+    nn.Embedding: "an embedding is a table read by index (a head tied to it, where a Linear, is traced)",
+}
+
+
+# ---------------------------------------------------------------------- importance
+def importance(outputs: Dict[str, object], model=None, deadzone: float = 0.1) -> Dict[str, float]:
+    """How much a moment matters and which way, from the brain's neuromodulators (``outputs``: the
+    moment's, after its self-loop). ``reward``: the VTA's reward prediction error's size
+    (``VentralTegmental.plasticity``); ``surprise``: the locus coeruleus's phasic response above its
+    baseline; ``salience``: the amygdala's, above neutral; ``attention``: the basal forebrain's
+    (``BasalForebrain.plasticity``). ``gate = (1 - (1-reward)(1-surprise)(1-salience)) x (0.5 +
+    attention)``; ``sign`` the reward error's (+1 under ``deadzone``: co-activity stored as it was).
+    With none of them (a stand-in moment) the moment counts as any other: gate 1, sign +1."""
+    if not isinstance(outputs, dict):
+        outputs = {}
+    observation = outputs.get("observation") if isinstance(outputs.get("observation"), dict) else {}
+    targets = observation.get("affect_targets") if isinstance(observation.get("affect_targets"), dict) else {}
+    found: Dict[str, float] = {}
+    vta = getattr(model, "vta", None)
+    error = targets.get("valence")
+    if error is None:
+        error = outputs.get("dopamine")
+    if torch.is_tensor(error):
+        signed = vta.plasticity(error) if vta is not None and hasattr(vta, "plasticity") else error.float().clamp(-1, 1)
+        found["rpe"] = _mean(signed)
+    arousal = targets.get("arousal")
+    if arousal is None and torch.is_tensor(outputs.get("surprise")) and model is not None \
+            and getattr(model, "locus_coeruleus", None) is not None and not model.training:
+        arousal = model.locus_coeruleus.phasic(outputs["surprise"])
+    if torch.is_tensor(arousal):
+        found["surprise"] = min(max(2.0 * (_mean(arousal) - 0.5), 0.0), 1.0)
+    salience = outputs.get("salience")
+    if salience is None:
+        salience = outputs.get("fast_salience")
+    if torch.is_tensor(salience):
+        found["salience"] = min(max(2.0 * (_mean(salience) - 0.5), 0.0), 1.0)
+    acetylcholine = outputs.get("acetylcholine")
+    forebrain = getattr(model, "basal_forebrain", None)
+    if torch.is_tensor(acetylcholine):
+        attention = (forebrain.plasticity(acetylcholine) if forebrain is not None and hasattr(forebrain, "plasticity")
+                     else (1.0 + acetylcholine.float().clamp(-1, 1)) / 2.0)
+        found["attention"] = min(max(_mean(attention), 0.0), 1.0)
+    if not found:
+        return {"gate": 1.0, "sign": 1.0, "signals": 0}
+    rpe = found.get("rpe", 0.0)
+    reward = min(abs(rpe), 1.0)
+    quiet = (1.0 - reward) * (1.0 - found.get("surprise", 0.0)) * (1.0 - found.get("salience", 0.0))
+    gate = (1.0 - quiet) * (0.5 + found.get("attention", 0.5))
+    sign = -1.0 if rpe < -abs(deadzone) else 1.0
+    return {"gate": float(gate), "sign": sign, "reward": reward, "rpe": rpe, "signals": len(found),
+            **{k: v for k, v in found.items() if k in ("surprise", "salience", "attention")}}
+
+
+def _mean(value) -> float:
+    """A tensor's (or a number's) mean as a finite float (0 where it is not finite)."""
+    number = float(value.detach().float().mean()) if torch.is_tensor(value) else float(value)
+    return number if math.isfinite(number) else 0.0
+
+
+# ---------------------------------------------------------------------- which layers, and how many
+@dataclass
+class Layer:
+    """One weight matrix a trace may sit on: its name, widths, whether it is a language layer, and
+    (in a living brain) its module."""
+
+    name: str
+    d_in: int
+    d_out: int
+    language: bool
+    module: Optional[nn.Module] = None
+
+
+def eligible(model: nn.Module) -> Tuple[List[Layer], Dict[str, str]]:
+    """Every weight matrix of ``model`` a trace can sit on (``nn.Linear`` whose forward is called),
+    and every other one left out with its reason (see the module's docstring)."""
+    from .regionparallel.regionset import Elsewhere
+
+    chosen: List[Layer] = []
+    left: Dict[str, str] = {}
+    seen: Dict[int, str] = {}
+    parents = dict(model.named_modules())
+    for name, module in model.named_modules():
+        if not name:
+            continue
+        top = name.split(".")[0]
+        if isinstance(module, Elsewhere):
+            left[name] = f"runs on another machine ({module.where}, brain/regionparallel): its traces would live there"
+            continue
+        if not isinstance(module, nn.Linear):
+            for kind, why in KIND_REASONS.items():
+                if isinstance(module, kind):
+                    left[name] = why
+            continue
+        if top == "connectome":
+            left[name] = "a connectome pathway: its fast connection is the pathway's own trace (brain/plasticity.py)"
+            continue
+        parent = parents.get(name.rpartition(".")[0])
+        if isinstance(parent, nn.MultiheadAttention):
+            continue                               # said once, for the attention itself
+        weight = getattr(module, "weight", None)
+        if weight is None or not torch.is_floating_point(weight) or weight.dim() != 2:
+            left[name] = "its weight is not a floating-point matrix (quantized or absent)"
+            continue
+        if id(weight) in seen:
+            left[name] = f"shares its weight with {seen[id(weight)]} (one trace for one weight)"
+            continue
+        seen[id(weight)] = name
+        chosen.append(Layer(name, int(weight.shape[1]), int(weight.shape[0]), top in LANGUAGE_PARTS, module))
+    return chosen, left
+
+
+def trace_bytes(d_in: int, d_out: int, rank: int, held: int) -> int:
+    """What one layer's trace holds, at its padded widths (``bucket``): its factors, running means and the
+    moment's sums in float32 (on its device), and its held-out moments in bf16 (on the CPU)."""
+    d_in, d_out = bucket(d_in), bucket(d_out)
+    rank = max(min(int(rank), d_in, d_out), 1)
+    width = d_in + d_out
+    return int(4 * (rank * (width + 1) + 3 * width + 8) + 2 * int(held) * (width + 1))
+
+
+def default_budget() -> float:
+    """The bytes every layer's traces may hold when the owner said nothing: 2% of the memory this
+    machine reports (``brain/memory_budget.py``), at least 32 MiB, at most 4 GiB."""
+    try:
+        from .memory_budget import read
+
+        total = float(read().total)
+    except Exception:  # noqa: BLE001 — unreadable: a small machine's share
+        total = 8 * 2.0 ** 30
+    return min(max(0.02 * total, 32 * 2.0 ** 20), 4 * 2.0 ** 30)
+
+
+@dataclass
+class LayerPlan:
+    """Which layers get a trace, at what rank and with how many held-out moments, the bytes that
+    takes and the budget it was planned in; what was left out and why; its log lines."""
+
+    layers: List[Layer]
+    rank: int
+    held: int
+    bytes: int
+    budget: float
+    left_out: Dict[str, str] = field(default_factory=dict)
+    lines: List[str] = field(default_factory=list)
+
+
+def plan_layers(layers: Sequence[Layer], rank: int, held: int, least: int, budget: float,
+                left_out: Optional[Dict[str, str]] = None, scope: str = "all") -> LayerPlan:
+    """The layers' traces within ``budget`` bytes: all of them at ``rank`` with ``held`` held-out
+    moments if they fit; else fewer held-out moments (down to ``least``), then a lower rank (halved,
+    down to 2), then a prioritised subset at that (the parts' own layers before the language layers,
+    the smallest first). ``scope``: ``all``, ``parts`` (no language layer) or ``none``."""
+    left = dict(left_out or {})
+    pool = list(layers)
+    if scope == "none":
+        left.update({layer.name: "the owner's scope: no layer traces (--fast-layers none)" for layer in pool})
+        pool = []
+    elif scope == "parts":
+        left.update({layer.name: "the owner's scope: no language layer (--fast-layers parts)"
+                     for layer in pool if layer.language})
+        pool = [layer for layer in pool if not layer.language]
+    budget = float(budget) if budget and budget > 0 else float("inf")
+    rungs = []
+    r = max(int(rank), 1)
+    for h in sorted({int(held), min(int(least), int(held))}, reverse=True):
+        rungs.append((r, h))
+    while r > 2:
+        r = max(r // 2, 2)
+        rungs.append((r, min(int(least), int(held))))
+    total = lambda rr, hh, chosen: sum(trace_bytes(x.d_in, x.d_out, rr, hh) for x in chosen)  # noqa: E731
+    lines: List[str] = []
+    for r, h in rungs:
+        if total(r, h, pool) <= budget:
+            used = total(r, h, pool)
+            why = "" if (r, h) == rungs[0] else (f" (the budget of {_mib(budget)} holds no more: rank {rank} with "
+                                                 f"{held} held-out moments would take {_mib(total(*rungs[0], pool))})")
+            lines.append(f"[fast] every layer gets a trace: {len(pool)} layers, rank {r}, {h} held-out moments, "
+                         f"{_mib(used)}{why}")
+            return LayerPlan(pool, r, h, used, budget, left, _left_lines(left, lines))
+    r, h = rungs[-1]
+    ranked = sorted(pool, key=lambda x: (x.language, trace_bytes(x.d_in, x.d_out, r, h), x.name))
+    chosen, used = [], 0
+    for layer in ranked:
+        cost = trace_bytes(layer.d_in, layer.d_out, r, h)
+        if used + cost > budget:
+            left[layer.name] = (f"over the budget of {_mib(budget)} (a prioritised subset: the parts' own layers "
+                                f"first, the language layers last, the smallest first)")
+            continue
+        chosen.append(layer)
+        used += cost
+    chosen.sort(key=lambda x: [layer.name for layer in pool].index(x.name))
+    lines.append(f"[fast] {len(chosen)} of {len(pool)} layers get a trace (rank {r}, {h} held-out moments, "
+                 f"{_mib(used)}): the budget of {_mib(budget)} holds no more; the rest are left out")
+    return LayerPlan(chosen, r, h, used, budget, left, _left_lines(left, lines))
+
+
+def _left_lines(left: Dict[str, str], lines: List[str]) -> List[str]:
+    """``lines`` and one more for each reason some layers were left out, with how many and where."""
+    by_reason: Dict[str, List[str]] = {}
+    for name, why in left.items():
+        by_reason.setdefault(why, []).append(name)
+    for why, names in sorted(by_reason.items(), key=lambda item: -len(item[1])):
+        parts = sorted({n.split(".")[0] for n in names})
+        lines.append(f"[fast] left out: {len(names)} ({', '.join(parts[:6])}{'...' if len(parts) > 6 else ''}): {why}")
+    return lines
+
+
+def _mib(value: float) -> str:
+    """Bytes in MiB, for a line."""
+    return "no limit" if not math.isfinite(value) else f"{value / 2 ** 20:.1f} MiB"
+
+
+# ---------------------------------------------------------------------- the traces
+def bucket(width: int) -> int:
+    """The width a layer's trace is padded to in its group (zeros: exact for every operation on it):
+    256 at least, then the next power of two up to 1024, then the next multiple of 1024. Layers of
+    nearby widths share a group, so a moment's writes are a few batched operations, not one set per
+    shape (a small brain's layers are one group)."""
+    width = max(int(width), 1)
+    if width <= 1024:
+        return max(256, 1 << (width - 1).bit_length())
+    return -(-width // 1024) * 1024
+
+
+class _Group:
+    """The traces of every traced layer of one size class (``bucket``) on one device, stacked and
+    zero-padded (``U [L, out, r]``, ``S [L, r]``, ``V [L, in, r]``) so a moment's writes are batched;
+    the moment's sums of what each layer saw (``sum_x``, ``sum_y``, ``calls``), running means, counts
+    and held-out moments. Each layer reads and notes only its own widths (``d_in``, ``d_out``)."""
+
+    def __init__(self, layers: List[Layer], rank: int, device: torch.device, held: int, seed: int):
+        from .plasticity import _Reservoir
+
+        self.layers = layers
+        self.modules = [layer.module for layer in layers]
+        self.device = device
+        self.d_in, self.d_out = [layer.d_in for layer in layers], [layer.d_out for layer in layers]
+        n, d_in, d_out = len(layers), bucket(max(self.d_in)), bucket(max(self.d_out))
+        self.rank = max(min(int(rank), d_in, d_out), 1)
+        zeros = lambda *shape: torch.zeros(*shape, device=device)  # noqa: E731
+        self.U, self.S, self.V = zeros(n, d_out, self.rank), zeros(n, self.rank), zeros(n, d_in, self.rank)
+        self.sum_x, self.sum_y = zeros(n, d_in), zeros(n, d_out)
+        self.mean_x, self.mean_y, self.seen = zeros(n, d_in), zeros(n, d_out), zeros(n)
+        self.writes, self.good, self.bad = zeros(n), zeros(n), zeros(n)
+        # Each layer's own view of the moment's sums (views: zeroed in place, never replaced).
+        self.noted = [(self.sum_x[i, :a], self.sum_y[i, :b]) for i, (a, b) in enumerate(zip(self.d_in, self.d_out))]
+        self.counted = [0] * n                             # calls this moment, by layer (no tensor op a call)
+        with torch.no_grad():
+            self.sigma = torch.stack([_typical_gain(layer.module.weight) for layer in layers]).to(device)
+        self.rate = torch.ones(n, device=device)          # the speech guard slows a language layer here
+        self.reading = [1.0] * n                           # 0: the guard stopped it (not read)
+        self.language = torch.tensor([layer.language for layer in layers], device=device)
+        self.live = False                                  # anything written since the day began
+        self.held = _Reservoir(held, seed)
+        self.since_refresh = 0
+        self._cast: Dict[torch.dtype, List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]] = {}
+
+    def factors(self, dtype: torch.dtype) -> List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+        """Each layer's ``(V diag(S), U^T)`` at its own widths in ``dtype`` (made once a write, not once a
+        call)."""
+        found = self._cast.get(dtype)
+        if found is None:
+            U, VS = self.U.to(dtype), (self.V * self.S.unsqueeze(-2)).to(dtype)
+            found = [(VS[i, :a], U[i, :b].transpose(0, 1)) for i, (a, b) in enumerate(zip(self.d_in, self.d_out))]
+            self._cast[dtype] = found
+        return found
+
+    def read(self, index: int, x: torch.Tensor) -> torch.Tensor:
+        """``F x`` for one layer's input ``[..., d_in]``: ``[..., d_out]``."""
+        VS, Ut = self.factors(x.dtype)[index]
+        return (x @ VS) @ Ut
+
+    def note(self, index: int, x: torch.Tensor, y: torch.Tensor) -> None:
+        """What one layer saw in one call: its inputs' mean and its slow outputs' mean, added to the
+        moment's sums (on its device, no synchronisation)."""
+        sum_x, sum_y = self.noted[index]
+        sum_x.add_(x.detach().reshape(-1, x.shape[-1]).mean(0, dtype=torch.float32))
+        sum_y.add_(y.detach().reshape(-1, y.shape[-1]).mean(0, dtype=torch.float32))
+        self.counted[index] += 1
+
+    def calls_now(self) -> torch.Tensor:
+        """The moment's calls by layer, ``[L]`` on its device (and the count begun anew)."""
+        calls = torch.tensor(self.counted, dtype=torch.float32).to(self.device)
+        self.counted = [0] * len(self.layers)
+        return calls
+
+    def change(self, index: int) -> torch.Tensor:
+        """One layer's trace as a matrix at its own widths, ``[d_out, d_in]``, float32."""
+        a, b = self.d_in[index], self.d_out[index]
+        return (self.U[index, :b] * self.S[index]) @ self.V[index, :a].T
+
+    def zero(self) -> None:
+        """No trace (a new day): every factor and count to zero, the means kept."""
+        for tensor in (self.U, self.S, self.V, self.writes, self.good, self.bad, self.sum_x, self.sum_y):
+            tensor.zero_()
+        self.counted = [0] * len(self.layers)
+        self.rate.fill_(1.0)
+        self.reading = [1.0] * len(self.layers)
+        self.live = False
+        self._cast = {}
+        self.held.rows, self.held.seen = [], 0
+
+    def bytes(self) -> int:
+        """What it holds now: every tensor on its device, and its held-out moments."""
+        device = sum(t.numel() for t in (self.U, self.S, self.V, self.sum_x, self.sum_y, self.mean_x,
+                                          self.mean_y, self.seen, self.writes, self.good, self.bad, self.sigma,
+                                          self.rate)) * 4
+        held = sum(sum(p.numel() for p in row) for row in self.held.rows) * 2
+        return int(device + held)
+
+
+def _typical_gain(weight: torch.Tensor) -> torch.Tensor:
+    """A weight's typical singular value, ``||W||_F / sqrt(min(d_out, d_in))`` (its RMS singular
+    value), float32, at least a small positive number."""
+    w = weight.detach()
+    norm = torch.linalg.vector_norm(w, dtype=torch.float32)
+    return (norm / math.sqrt(max(min(w.shape), 1))).clamp_min(1e-6)
+
+
+#: The layer traces attached to each living brain (a brain has one set: a new one takes the old off).
+_ATTACHED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+class LayerTraces:
+    """The fast traces on every traced layer of a living brain (``owner``: its ``FastConnections``,
+    whose ``learning``, ``silent`` and clock it reads). ``write`` once a moment; ``judge`` and
+    ``consolidate`` at night; ``begin_day`` anew."""
+
+    def __init__(self, model: nn.Module, owner, budget: float, log: Callable[[str], None] = print, seed: int = 0):
+        settings = owner.settings
+        self.model, self.owner, self.settings, self.log = model, owner, settings, log
+        layers, left = eligible(model)
+        layers = [layer for layer in layers if layer.module.weight.device.type != "meta"]
+        self.plan = plan_layers(layers, settings.layer_rank, settings.layer_held, settings.least,
+                                budget or default_budget(), left, scope=settings.layers)
+        for line in self.plan.lines:
+            log(line)
+        by_shape: Dict[Tuple[str, int, int], List[Layer]] = {}
+        for layer in self.plan.layers:
+            size = (str(layer.module.weight.device), bucket(layer.d_in), bucket(layer.d_out))
+            by_shape.setdefault(size, []).append(layer)
+        self.groups: List[_Group] = []
+        self.where: Dict[str, Tuple[_Group, int]] = {}
+        self.hooks = []
+        for index, ((device, _, _), members) in enumerate(sorted(by_shape.items())):
+            group = _Group(members, self.plan.rank, torch.device(device), self.plan.held, seed + 977 * index)
+            self.groups.append(group)
+            for i, layer in enumerate(members):
+                self.where[layer.name] = (group, i)
+                self.hooks.append(layer.module.register_forward_hook(self._hook(group, i)))
+        previous = _ATTACHED.get(model)
+        if previous is not None:
+            previous.remove()                     # one day's traces on a brain at once
+        _ATTACHED[model] = self
+        self.at = owner.clock()
+        self.reverted = 0
+        self.guard: Optional[SpeechGuard] = None
+        if any(layer.language for layer in self.plan.layers):
+            self.guard = SpeechGuard(model, settings, log)
+
+    # ------------------------------------------------------------------ the hook
+    def _hook(self, group: _Group, index: int):
+        """The forward hook of one traced layer: it notes what the layer saw (while the day learns)
+        and adds what its trace reads (once anything was written, unless the guard stopped it)."""
+        module = group.modules[index]
+        owner = self.owner
+
+        def hook(called, args, output):
+            if called is not module or not args or not torch.is_tensor(output):
+                return None                       # a copy of the brain, or an unusual call
+            x = args[0]
+            if not torch.is_tensor(x) or x.device != group.device or output.device != group.device:
+                return None                       # computed on another device (the offload path)
+            if owner.capturing:
+                with torch.no_grad():
+                    group.note(index, x, output)
+            if group.live and group.reading[index] and not owner.silent:
+                return output + group.read(index, x)
+            return None
+        return hook
+
+    def remove(self) -> None:
+        """Take every hook off the brain (its layers compute with the night's weights alone)."""
+        for handle in self.hooks:
+            handle.remove()
+        self.hooks = []
+
+    @property
+    def live(self) -> bool:
+        """Whether any trace has been written since the day began."""
+        return any(group.live for group in self.groups)
+
+    # ------------------------------------------------------------------ a moment
+    def decay_to(self, now: float) -> None:
+        """Every trace decayed to ``now`` (its half-life of wall time), written or not."""
+        elapsed = max(float(now) - float(self.at), 0.0)
+        half_life = float(self.settings.half_life)
+        if elapsed > 0.0 and half_life > 0.0:
+            factor = 0.5 ** (elapsed / half_life)
+            for group in self.groups:
+                if group.live:
+                    group.S.mul_(factor)
+                    group._cast = {}
+        self.at = float(now)
+
+    @torch.no_grad()
+    def write(self, gate: float, sign: float, held: bool) -> int:
+        """One moment's writing into every layer that ran since the last: the Hebbian association of
+        its key and its post-activity, signed by the reward error and gained by ``gate`` (nothing below
+        the floor), by the delta rule, bounded; or, on a held-out moment, kept for the night instead.
+        Returns the layers written (or held out)."""
+        settings = self.settings
+        done = 0
+        bad: Dict[torch.device, torch.Tensor] = {}
+        for group in self.groups:
+            if not any(group.counted):
+                continue
+            calls = group.calls_now()
+            fired = calls > 0
+            calls = calls.clamp_min(1.0).unsqueeze(-1)
+            x, y = group.sum_x / calls, group.sum_y / calls
+            group.sum_x.zero_()
+            group.sum_y.zero_()
+            if gate < settings.floor:
+                continue
+            k, t, valid = self._association(group, fired, x, y, sign)
+            if held:
+                group.held.add((k, t, valid.float(), torch.full((1,), float(gate), device=k.device)))
+                done += len(group.layers)
+                continue
+            rate = (min(settings.layer_eta * gate, 1.0) * group.rate * valid.float()).unsqueeze(-1)
+            error = t - torch.einsum("lr,lor->lo", torch.einsum("li,lir->lr", k, group.V) * group.S, group.U)
+            updated = _rank_one_batched(group.U, group.S, group.V, error * rate, k)
+            if updated is None:
+                bad[group.device] = bad.get(group.device, 0) + torch.ones((), device=group.device)
+                continue
+            U, S, V = updated
+            S = torch.minimum(S, (settings.layer_bound * group.sigma).unsqueeze(-1))
+            group.since_refresh += 1
+            if group.since_refresh >= settings.refresh:
+                U, S, V = _refactor_batched(U, S, V)
+                group.since_refresh = 0
+            finite = (torch.isfinite(U).flatten(1).all(1) & torch.isfinite(S).all(1) & torch.isfinite(V).flatten(1).all(1))
+            taken = finite & valid
+            group.U = torch.where(taken[:, None, None], U, group.U)
+            group.S = torch.where(taken[:, None], S, group.S)
+            group.V = torch.where(taken[:, None, None], V, group.V)
+            group.writes.add_(taken.float())
+            (group.good if sign > 0 else group.bad).add_(gate * taken.float())
+            bad[group.device] = bad.get(group.device, 0) + (valid & ~finite).float().sum()
+            group.live = True
+            group._cast = {}
+            done += len(group.layers)
+        found = sum(int(count) for count in bad.values())        # one read a device a moment
+        self.reverted += found
+        return done
+
+    def _association(self, group: _Group, fired: torch.Tensor, x: torch.Tensor, y: torch.Tensor, sign: float
+                     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The moment's key (its input less its running mean, the shared direction projected out, unit),
+        its taught value (``sign x strength x sigma x`` the unit post-activity less its running mean) and
+        which layers have both (they ran, and moved), each row a layer; the running means moved."""
+        momentum = float(self.settings.layer_momentum)
+        f = fired.float().unsqueeze(-1)
+        group.seen.add_(fired.float())
+        group.mean_x.copy_(f * (momentum * group.mean_x + (1 - momentum) * x) + (1 - f) * group.mean_x)
+        group.mean_y.copy_(f * (momentum * group.mean_y + (1 - momentum) * y) + (1 - f) * group.mean_y)
+        correction = (1.0 - momentum ** group.seen).clamp_min(1e-6).unsqueeze(-1)
+        mean_x, mean_y = group.mean_x / correction, group.mean_y / correction
+        shared = F.normalize(mean_x, dim=-1)
+        dx = x - mean_x
+        dx = dx - (dx * shared).sum(-1, keepdim=True) * shared
+        dy = y - mean_y
+        size_x, size_y = dx.norm(dim=-1), dy.norm(dim=-1)
+        valid = fired & (size_x > 1e-6 * (1 + mean_x.norm(dim=-1))) & (size_y > 1e-6 * (1 + mean_y.norm(dim=-1)))
+        valid = valid & torch.isfinite(size_x) & torch.isfinite(size_y)
+        k = torch.nan_to_num(dx / size_x.clamp_min(1e-12).unsqueeze(-1)) * valid.unsqueeze(-1)
+        unit_y = torch.nan_to_num(dy / size_y.clamp_min(1e-12).unsqueeze(-1)) * valid.unsqueeze(-1)
+        t = float(sign) * float(self.settings.layer_strength) * group.sigma.unsqueeze(-1) * unit_y
+        return k, t, valid
+
+    # ------------------------------------------------------------------ the speech guard
+    def slow_language(self, factor: float) -> None:
+        """The language layers' writing rate times ``factor`` (0: stopped, and their traces no longer read)."""
+        for group in self.groups:
+            group.rate.mul_(torch.where(group.language, torch.tensor(float(factor), device=group.device),
+                                        torch.tensor(1.0, device=group.device)))
+            if factor <= 0.0:
+                group.reading = [0.0 if layer.language else r for layer, r in zip(group.layers, group.reading)]
+                group._cast = {}
+
+    # ------------------------------------------------------------------ the night
+    @torch.no_grad()
+    def judge(self) -> Dict[str, Dict[str, object]]:
+        """Each traced layer on its held-out moments (the module's docstring): ``with``, ``without`` and
+        ``chance``, each importance-weighted; the moments; ``expected``, the share of the error a trace of
+        its rank takes away on any moment (its rank over its input's width: it must do better by
+        ``margin``); whether it is kept and why; its norm, writes and its good and bad writing."""
+        verdicts: Dict[str, Dict[str, object]] = {}
+        for group in self.groups:
+            norms = group.S.norm(dim=-1).tolist()
+            writes, good, bad = group.writes.tolist(), group.good.tolist(), group.bad.tolist()
+            rows = group.held.stacked(group.device)
+            numbers = None
+            if rows is not None:
+                k, t, valid, gate = rows                         # [n, L, in], [n, L, out], [n, L], [n, 1]
+                weight = valid * gate                            # [n, L]
+                read = torch.einsum("nlr,lor->nlo", torch.einsum("nli,lir->nlr", k, group.V) * group.S, group.U)
+                other = read.roll(1, dims=0) if read.shape[0] > 1 else torch.zeros_like(read)
+                total = weight.sum(0).clamp_min(1e-12)
+                numbers = {"with": ((t - read).pow(2).sum(-1) * weight).sum(0) / total,
+                           "without": (t.pow(2).sum(-1) * weight).sum(0) / total,
+                           "chance": ((t - other).pow(2).sum(-1) * weight).sum(0) / total,
+                           "moments": (weight > 0).float().sum(0)}
+                numbers = {key: value.tolist() for key, value in numbers.items()}
+            ranks = (group.S > 0).sum(-1).tolist()
+            for i, layer in enumerate(group.layers):
+                mine = None if numbers is None else {key: (int(v[i]) if key == "moments" else float(v[i]))
+                                                     for key, v in numbers.items()}
+                if mine is not None:
+                    # A trace learns the layer's own mapping on the subspace it met: on any moment at all it
+                    # gives about its rank's share of the input's width. Kept only beyond that.
+                    mine["expected"] = float(ranks[i]) / max(group.d_in[i], 1)
+                kept, why = self._verdict(writes[i], norms[i], mine)
+                verdicts[layer.name] = {"kept": kept, "why": why, "norm": norms[i], "writes": int(writes[i]),
+                                        "good": good[i], "bad": bad[i], "language": layer.language,
+                                        "errors": mine or {}}
+        return verdicts
+
+    def _verdict(self, writes: float, norm: float, numbers: Optional[Dict[str, float]]) -> Tuple[bool, str]:
+        """Whether one layer's trace is kept, and why."""
+        if writes <= 0 or norm <= 0.0:
+            return False, "nothing was written"
+        if numbers is None or numbers["moments"] < self.settings.least:
+            return False, f"too few held-out moments ({0 if numbers is None else numbers['moments']})"
+        if not all(math.isfinite(numbers[k]) for k in ("with", "without", "chance")):
+            return False, "its errors were not finite"
+        if not numbers["with"] < (1.0 - self.settings.margin - numbers.get("expected", 0.0)) * numbers["without"]:
+            return False, "it did not lower the held-out error (beyond what a trace of its rank gives any moment)"
+        if not numbers["with"] < numbers["chance"]:
+            return False, "it did no better than chance (read from an unrelated moment)"
+        return True, "it lowered the held-out error, above chance"
+
+    @torch.no_grad()
+    def consolidate(self, names: Sequence[str]) -> Dict[str, Dict[str, object]]:
+        """What helped, made permanent: ``W <- W + lambda F`` for each layer in ``names``, turned down
+        (``lambda = (1 - turn_down) x min(1, ceiling ||W|| / ||F||)``). Returns, by layer, ``lambda``, the
+        weight's growth, the rounding residual, what undoes it (``A``, ``B``: the factors added, ``A B^T``)
+        and the weight's fingerprint before and after (a restart adds it again where no checkpoint has it)."""
+        settings = self.settings
+        done: Dict[str, Dict[str, object]] = {}
+        for name in names:
+            group, i = self.where[name]
+            weight = group.modules[i].weight
+            change = group.change(i)                                    # [out, in] float32
+            size, base = float(change.norm()), float(torch.linalg.vector_norm(weight.detach(), dtype=torch.float32))
+            if not math.isfinite(size) or size <= 0.0:
+                continue
+            scale = (1.0 - float(settings.turn_down)) * min(1.0, float(settings.ceiling) * base / size)
+            delta = (scale * change).to(weight.device)
+            printed = fingerprint(weight)
+            before = weight.detach().float().clone() if weight.dtype != torch.float32 else None
+            weight.data.add_(delta.to(weight.dtype))
+            residual = 0.0
+            if before is not None:
+                residual = float((weight.detach().float() - before - delta).norm() / delta.norm().clamp_min(1e-12))
+            done[name] = {"lambda": _round(scale), "growth": _round(scale * size / max(base, 1e-12)),
+                          "residual": _round(residual), "turned_down": _round(1.0 - scale),
+                          "A": (scale * group.U[i, :group.d_out[i]] * group.S[i]).detach().cpu().clone(),
+                          "B": group.V[i, :group.d_in[i]].detach().cpu().clone(),
+                          "fingerprint": fingerprint(weight), "before": printed}
+        return done
+
+    @torch.no_grad()
+    def undo(self, done: Dict[str, Dict[str, object]]) -> None:
+        """Consolidations taken back (the continuity battery or the speech check refused them): each
+        layer's added factors subtracted (to within its weight's rounding)."""
+        for name, how in done.items():
+            if name not in self.where:
+                continue
+            group, i = self.where[name]
+            weight = group.modules[i].weight
+            delta = (how["A"].to(weight.device) @ how["B"].to(weight.device).T)
+            weight.data.copy_((weight.detach().float() - delta).to(weight.dtype))
+
+    def begin_day(self) -> None:
+        """A new day: every trace empty, the speech's baseline measured anew (with no trace)."""
+        for group in self.groups:
+            group.zero()
+        self.reverted = 0
+        self.at = self.owner.clock()
+        if self.guard is not None:
+            self.guard.begin(self.owner)
+
+    def summary(self) -> Dict[str, object]:
+        """The layers now: how many traced, written, the largest norm, held-out moments, the bytes."""
+        written = sum(int((g.writes > 0).sum()) for g in self.groups)
+        largest = max((float(g.S.norm(dim=-1).max()) for g in self.groups if len(g.layers)), default=0.0)
+        return {"traced": len(self.where), "written": written, "largest_norm": _round(largest),
+                "rank": self.plan.rank, "held_out": max((len(g.held.rows) for g in self.groups), default=0),
+                "bytes": self.bytes(), "left_out": len(self.plan.left_out)}
+
+    def bytes(self) -> int:
+        """What every layer's traces hold now."""
+        return sum(group.bytes() for group in self.groups)
+
+    # ------------------------------------------------------------------ beside the checkpoint
+    def state(self) -> Dict[str, object]:
+        """Every group's traces, means and counts (CPU), by its layers' names, for the sidecar."""
+        out = {}
+        for group in self.groups:
+            key = "|".join(layer.name for layer in group.layers)
+            out[key] = {name: getattr(group, name).detach().cpu() for name in
+                        ("U", "S", "V", "mean_x", "mean_y", "seen", "writes", "good", "bad", "rate")}
+            out[key]["live"] = group.live
+            out[key]["reading"] = list(group.reading)
+            out[key]["held"] = [tuple(p.cpu() for p in row) for row in group.held.rows]
+            out[key]["held_seen"] = group.held.seen
+        return out
+
+    def restore(self, state: Dict[str, object]) -> int:
+        """Traces kept beside the checkpoint back, for groups of the same layers and shapes; how many."""
+        restored = 0
+        for group in self.groups:
+            kept = state.get("|".join(layer.name for layer in group.layers))
+            if not isinstance(kept, dict):
+                continue
+            if any(tuple(kept[n].shape) != tuple(getattr(group, n).shape) for n in ("U", "S", "V")):
+                continue
+            for name in ("U", "S", "V", "mean_x", "mean_y", "seen", "writes", "good", "bad", "rate"):
+                setattr(group, name, kept[name].to(group.device))
+            group.live = bool(kept.get("live"))
+            group.reading = list(kept.get("reading") or group.reading)
+            group.held.rows = [tuple(row) for row in kept.get("held") or []][:group.held.capacity]
+            group.held.seen = max(int(kept.get("held_seen") or 0), len(group.held.rows))
+            group._cast = {}
+            restored += len(group.layers)
+        return restored
+
+
+def fingerprint(weight: torch.Tensor) -> float:
+    """A weight's fingerprint: the float64 sum of its entries (tells whether a consolidation is in it)."""
+    return float(weight.detach().to(torch.float64).sum())
+
+
+# ---------------------------------------------------------------------- the speech guard
+class SpeechGuard:
+    """Its inherited speech, measured: the speech's own next-token loss (``language_production.
+    language_model``) on ``GUARD_LINES``. ``begin`` takes the day's baseline (no trace read);
+    ``check`` compares and slows or stops the language layers' traces past ``guard_bound``."""
+
+    def __init__(self, model: nn.Module, settings, log: Callable[[str], None] = print):
+        self.model, self.settings, self.log = model, settings, log
+        self.baseline: Optional[float] = None
+        self.state = "writing"
+        self.history: List[Dict[str, object]] = []
+        self.tokens: Optional[torch.Tensor] = None
+        self.pad = 0
+
+    def _tokens(self) -> Optional[torch.Tensor]:
+        """The guard's lines as one padded batch of the brain's tokens (made once)."""
+        if self.tokens is None:
+            try:
+                from .data.tokenizer import tokenizer_for
+
+                tokenizer = tokenizer_for(self.model.cfg)
+                rows = [tokenizer.encode(line) for line in GUARD_LINES]
+                self.pad = int(getattr(tokenizer, "pad_id", 0) or 0)
+                width = max(int(r.shape[-1]) for r in rows)
+                batch = torch.full((len(rows), width), self.pad, dtype=torch.long)
+                for i, row in enumerate(rows):
+                    batch[i, :row.shape[-1]] = row.reshape(-1)
+                self.tokens = batch
+            except Exception as error:  # noqa: BLE001 — without a tokenizer the guard cannot measure
+                self.log(f"[fast] the speech guard cannot measure ({type(error).__name__}: {error})")
+                self.tokens = torch.zeros(0, 0, dtype=torch.long)
+        return self.tokens if self.tokens.numel() else None
+
+    @torch.no_grad()
+    def loss(self) -> Optional[float]:
+        """The speech's mean next-token loss on the guard's lines now, or None where it cannot be had."""
+        tokens = self._tokens()
+        speech = getattr(self.model, "language_production", None)
+        if tokens is None or speech is None or not hasattr(speech, "language_model"):
+            return None
+        device = next(speech.parameters()).device
+        tokens = tokens.to(device)
+        try:
+            logits = speech.language_model(tokens).float()
+        except Exception as error:  # noqa: BLE001 — a guard that cannot run says so, once
+            if self.state != "unmeasured":
+                self.log(f"[fast] the speech guard cannot measure ({type(error).__name__}: {error})")
+            self.state = "unmeasured"
+            return None
+        target = tokens[:, 1:]
+        value = F.cross_entropy(logits[:, :-1].reshape(-1, logits.shape[-1]), target.reshape(-1),
+                                ignore_index=self.pad, reduction="mean")
+        value = float(value)
+        return value if math.isfinite(value) else float("inf")
+
+    def begin(self, owner) -> None:
+        """The day's baseline: the speech's loss with no trace read."""
+        self.state, self.history = "writing", []
+        with owner.held():
+            self.baseline = self.loss()
+
+    def check(self, owner, layers: LayerTraces, moment: int) -> Optional[Dict[str, object]]:
+        """The speech's loss with the day's traces, against the baseline: past ``guard_bound`` the
+        language layers' writing slows to a quarter, past twice that it stops for the day (and their
+        traces are no longer read). Returns the row when it acted, else None."""
+        if self.baseline is None or self.state == "stopped":
+            return None
+        with owner.held():
+            now = self.loss()
+        if now is None:
+            return None
+        worse = (now - self.baseline) / max(abs(self.baseline), 1e-6)
+        self.history = (self.history + [{"moment": moment, "loss": _round(now), "worse": _round(worse)}])[-64:]
+        bound = float(self.settings.guard_bound)
+        if worse > 2 * bound:
+            layers.slow_language(0.0)
+            self.state = "stopped"
+            words = (f"its speech's held-out loss rose {worse:.1%} (past {2 * bound:.0%}): the language layers' "
+                     f"traces stop for the day and are no longer read")
+        elif worse > bound and self.state == "writing":
+            layers.slow_language(0.25)
+            self.state = "slowed"
+            words = (f"its speech's held-out loss rose {worse:.1%} (past {bound:.0%}): the language layers' "
+                     f"traces write at a quarter of the rate today")
+        else:
+            return None
+        self.log(f"[fast] {words}")
+        return {"event": "speech guard", "state": self.state, "baseline": _round(self.baseline), "loss": _round(now),
+                "worse": _round(worse), "moment": moment, "why": words}
+
+
+# ---------------------------------------------------------------------- the batched algebra
+def _rank_one_batched(U: torch.Tensor, S: torch.Tensor, V: torch.Tensor, a: torch.Tensor, b: torch.Tensor
+                      ) -> Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    """``U diag(S) V^T + a b^T`` truncated to rank ``r`` for every row of a batch (``U [L, o, r]``,
+    ``S [L, r]``, ``V [L, i, r]``, ``a [L, o]``, ``b [L, i]``): Brand's update, its small SVDs batched
+    (on the CPU: one copy a group). A row whose core is not finite is left as it was (its result is not
+    finite, and the caller keeps the old row). None if the SVD fails."""
+    r = S.shape[-1]
+    m = torch.einsum("lor,lo->lr", U, a)
+    p = a - torch.einsum("lor,lr->lo", U, m)
+    rho_a = p.norm(dim=-1)
+    P = p / rho_a.clamp_min(1e-10).unsqueeze(-1) * (rho_a > 1e-10).unsqueeze(-1)
+    n = torch.einsum("lir,li->lr", V, b)
+    q = b - torch.einsum("lir,lr->li", V, n)
+    rho_b = q.norm(dim=-1)
+    Q = q / rho_b.clamp_min(1e-10).unsqueeze(-1) * (rho_b > 1e-10).unsqueeze(-1)
+    K = torch.diag_embed(F.pad(S, (0, 1)))
+    K = K + torch.cat([m, rho_a.unsqueeze(-1)], -1).unsqueeze(-1) * torch.cat([n, rho_b.unsqueeze(-1)], -1).unsqueeze(-2)
+    finite = torch.isfinite(K).flatten(1).all(1)
+    K = torch.where(finite[:, None, None], K, torch.diag_embed(F.pad(S, (0, 1))).nan_to_num())
+    try:
+        A, sigma, Bt = torch.linalg.svd(K.cpu())
+    except RuntimeError:
+        return None
+    A, sigma, B = A.to(S.device), sigma.to(S.device), Bt.transpose(-1, -2).to(S.device)
+    U2 = torch.cat([U, P.unsqueeze(-1)], -1) @ A[..., :r]
+    V2 = torch.cat([V, Q.unsqueeze(-1)], -1) @ B[..., :r]
+    S2 = sigma[..., :r]
+    live = S2 > 1e-12 * S2.max(-1, keepdim=True).values.clamp_min(1e-30)
+    nan = torch.full_like(S2, float("nan"))
+    S2 = torch.where(finite.unsqueeze(-1), S2 * live, nan)
+    return U2 * live.unsqueeze(-2), S2, V2 * live.unsqueeze(-2)
+
+
+def _refactor_batched(U: torch.Tensor, S: torch.Tensor, V: torch.Tensor
+                      ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The same traces re-factored exactly (batched thin QR of each side, an SVD of the small core):
+    their columns orthonormal again after many updates' rounding."""
+    Qu, Ru = torch.linalg.qr(U * S.unsqueeze(-2))
+    Qv, Rv = torch.linalg.qr(V)
+    A, sigma, Bt = torch.linalg.svd((Ru @ Rv.transpose(-1, -2)).cpu())
+    A, sigma, B = A.to(S.device), sigma.to(S.device), Bt.transpose(-1, -2).to(S.device)
+    live = sigma > 1e-12 * sigma.max(-1, keepdim=True).values.clamp_min(1e-30)
+    return (Qu @ A) * live.unsqueeze(-2), sigma * live, (Qv @ B) * live.unsqueeze(-2)
+
+
+def _round(value, digits: int = 6):
+    """``value`` to ``digits`` significant digits, for a row."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value == 0:
+        return value
+    return float(f"{value:.{digits}g}")
+
+
+# ---------------------------------------------------------------------- what it costs, counted and measured
+def shapes_of(cfg) -> Tuple[List[Layer], Dict[str, str]]:
+    """The layers the brain ``cfg`` describes would trace, counted on the meta device (no weight is
+    made): ``eligible``'s answer for it."""
+    from . import hardware
+    from .brain import Brain
+
+    with hardware.sized(cfg) as (sized, _), torch.device("meta"), torch.random.fork_rng(devices=[]):
+        brain = Brain(sized)
+    layers, left = eligible(brain)
+    return [Layer(x.name, x.d_in, x.d_out, x.language) for x in layers], left
+
+
+def measure_layers(layers: Sequence[Layer], rank: int, moments: int = 16, tokens: int = 1, seed: int = 0,
+                   device: str = "cpu") -> Dict[str, float]:
+    """A moment's cost of every layer's traces of these shapes on ``device``, measured without the
+    brain: the layers in their groups (``bucket``) as stand-in traces, ``moments`` writes at full
+    importance, and one read of ``tokens`` rows per layer. Returns the seconds of a moment's write and of
+    its reads (median), the groups, the reads' floating-point operations (``read_flops``) and their share
+    of the layers' own (``read_share``), and a write's (``write_flops``)."""
+    generator = torch.Generator().manual_seed(seed)
+    by_shape: Dict[Tuple[int, int], int] = {}
+    for layer in layers:
+        size = (bucket(layer.d_in), bucket(layer.d_out))
+        by_shape[size] = by_shape.get(size, 0) + 1
+    stacks = []
+    for (d_in, d_out), count in by_shape.items():
+        r = max(min(rank, d_in, d_out), 1)
+        stacks.append([torch.zeros(count, d_out, r, device=device), torch.zeros(count, r, device=device),
+                       torch.zeros(count, d_in, r, device=device), d_in, d_out])
+    writes, reads = [], []
+    for _ in range(int(moments)):
+        started = time.perf_counter()
+        for stack in stacks:
+            U, S, V, d_in, d_out = stack
+            k = F.normalize(torch.randn(U.shape[0], d_in, generator=generator).to(device), dim=-1)
+            t = torch.randn(U.shape[0], d_out, generator=generator).to(device)
+            error = t - torch.einsum("lr,lor->lo", torch.einsum("li,lir->lr", k, V) * S, U)
+            updated = _rank_one_batched(U, S, V, 0.5 * error, k)
+            if updated is not None:
+                stack[0], stack[1], stack[2] = updated
+        writes.append(time.perf_counter() - started)
+        started = time.perf_counter()
+        for U, S, V, d_in, _ in stacks:
+            x = torch.randn(int(tokens), d_in, generator=generator).to(device)
+            for i in range(U.shape[0]):
+                ((x @ V[i]) * S[i]) @ U[i].T
+        reads.append(time.perf_counter() - started)
+    writes, reads = sorted(writes[1:] or writes), sorted(reads[1:] or reads)
+    own = sum(2.0 * x.d_in * x.d_out for x in layers)
+    added = sum(2.0 * max(min(rank, x.d_in, x.d_out), 1) * (x.d_in + x.d_out) for x in layers)
+    return {"write_s": writes[len(writes) // 2], "read_s": reads[len(reads) // 2], "groups": len(stacks),
+            "read_share": added / own if own else 0.0, "read_flops": added * int(tokens), "write_flops": 12.0 * sum(
+                max(min(rank, bucket(x.d_in), bucket(x.d_out)), 1) * (bucket(x.d_in) + bucket(x.d_out))
+                for x in layers)}

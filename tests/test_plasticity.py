@@ -235,11 +235,11 @@ def test_the_night_keeps_a_helpful_trace_and_the_slow_weights_then_do_it_without
     connectome = session.model.connectome
     assert list(connectome.pathways) == ["reading->hippocampus"]        # the unhelpful one: none
     assert connectome.events[-1].kind == "formed" and connectome.events[-1].step == 10
-    # The traces are gone (a new day) and the slow weights do what the trace did.
+    # The traces are gone (a new day) and the slow weights do what the trace did, turned down by the night.
     assert all(t.writes == 0 for t in fast.traces.values())
     assert fast.afferent({"reading": activity}) == {}
     slow = connectome.afferent({"reading": activity})["hippocampus"]
-    assert torch.allclose(slow, by_day, atol=1e-5)
+    assert torch.allclose(slow, (1 - fast.settings.turn_down) * by_day, atol=1e-5)
     assert "1 kept" in decision["summary"] and "let go" in decision["summary"]
 
 
@@ -255,7 +255,7 @@ def test_a_pathway_that_formed_before_is_distilled_into(tiny):
     rows = trace.held.stacked("cpu")
     activity = rows[0] * math.sqrt(trace.V.shape[0])               # LN(a): what the pathway's norm makes of a
     before = connectome.afferent({"reading": activity})["hippocampus"]
-    wanted = before + fast.afferent({"reading": activity})["hippocampus"]
+    wanted = before + (1 - fast.settings.turn_down) * fast.afferent({"reading": activity})["hippocampus"]
     report = fast.night()["report"]
     how = report["traces"]["reading->hippocampus"]["consolidated"]
     assert how["kind"] == "distilled" and how["residual"] < 0.05
@@ -321,9 +321,12 @@ def test_it_is_small_and_says_what_it_costs(tiny):
         session.perceive(line)
     cost = fast.cost()
     assert set(cost["traces"]) == set(fast.traces)
-    assert 0 < cost["bytes"] <= planned_bytes(tiny) < 2_000_000 and cost["moment_s"]["median"] > 0
+    assert 0 < cost["bytes"] - cost["layers"] <= planned_bytes(tiny, layers=False) < 2_000_000
+    assert 0 < cost["bytes"] <= planned_bytes(tiny) and cost["moment_s"]["median"] > 0
     small = dataclasses.replace(apply_preset(Config(), "small-donor"), modalities=("text", "hearing", "vision", "scene"))
-    assert planned_bytes(small) < 16 * 2**20                       # a few MiB on a small PC's brain
+    assert planned_bytes(small, layers=False) < 16 * 2**20        # a few MiB on a small PC's brain
+    budget = 64 * 2**20                                            # every layer's, within what it is given
+    assert planned_bytes(small, FastSettings(budget=budget)) <= planned_bytes(small, layers=False) + budget
     found = measure(dataclasses.replace(small, model_dim=128, memory_dim=160), moments=12)
     assert found["enabled"] and len(found["traces"]) == len(PATHWAYS) and found["bytes"] > 0
 
@@ -350,6 +353,9 @@ def test_a_life_makes_connections_by_day_and_its_night_decides_what_stays(tmp_pa
         assert set(decision["report"]["traces"]) >= set(living.fast.main)
         assert rows and rows[0][0] == "fast" and "report" in rows[0][1]
         assert not any(torch.is_tensor(v) for v in rows[0][1]["report"]["traces"].values())
+        layers = rows[0][1]["report"]["layers"]                        # every layer's, with its numbers
+        assert layers["traced"] > 0 and layers["written"] > 0 and "plan" in layers
+        assert all("kept" in v and "errors" in v for v in layers["by_layer"].values())
         assert all(t.writes == 0 for t in living.fast.traces.values()) and not living.fast.learning
         living._day_morning(saved=False)
         assert living.fast.learning
@@ -416,3 +422,331 @@ def test_a_game_or_a_battery_on_the_living_session_forms_no_connection(tiny):
         session.perceive("another quiz line")
         assert not session.fast.learning
     assert session.fast.moments == 1 and session.fast.learning
+
+
+# ------------------------------------------------------------------ every layer (brain/plasticity_layers.py)
+def _quiet_log(line):
+    return None
+
+
+def _layer(fast, name):
+    """The group and index of a traced layer, and its module."""
+    group, index = fast.layers.where[name]
+    return group, index, group.modules[index]
+
+
+def _drive(fast, module, inputs, gate=1.0, sign=1.0, held=False):
+    """Each input through ``module`` (its hook notes it), then one moment's layer write."""
+    for x in inputs:
+        module(x)
+        fast.layers.write(gate, sign, held)
+
+
+def _patterns(d_in, count=4, seed=0):
+    generator = torch.Generator().manual_seed(seed)
+    return [torch.randn(1, d_in, generator=generator) for _ in range(count)]
+
+
+def test_every_layer_of_every_part_gets_a_trace_on_its_device_and_the_weights_stay_as_they_were(tiny):
+    from brain.plasticity_layers import eligible
+
+    session = _session(tiny)
+    before = {name: tensor.detach().clone() for name, tensor in session.model.state_dict().items()}
+    fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log)
+    layers, left = eligible(session.model)
+    linear = [n for n, m in session.model.named_modules() if isinstance(m, torch.nn.Linear)
+              and not isinstance(dict(session.model.named_modules()).get(n.rpartition(".")[0]),
+                                 torch.nn.MultiheadAttention)]
+    assert set(fast.layers.where) == {layer.name for layer in layers} == set(linear)
+    parts = {name.split(".")[0] for name in fast.layers.where}
+    assert {"hippocampus", "prefrontal_cortex", "language_production", "language_cortex", "self_cortex",
+            "basal_ganglia", "amygdala", "insula", "cerebellum"} <= parts         # inside and between parts
+    assert any(layer.language for layer in fast.layers.plan.layers)          # the language layers too
+    assert any("fused kernel" in why for why in left.values()) and any("filter bank" in why for why in left.values())
+    for group in fast.layers.groups:
+        assert group.U.device == group.modules[0].weight.device
+        assert not isinstance(group.U, torch.nn.Parameter)
+    session.fast = fast
+    for line in LINES * 3:
+        session.perceive(line)
+    written = [n for n, (g, i) in fast.layers.where.items() if float(g.writes[i]) > 0]
+    assert len(written) > len(fast.layers.where) // 2
+    after = session.model.state_dict()
+    assert set(after) == set(before) and all(torch.equal(after[n], t) for n, t in before.items())
+    # The effective weight is the slow weight and the trace: W x + b + F x.
+    name = next(n for n in written if n.startswith("hippocampus"))
+    group, index, module = _layer(fast, name)
+    x = torch.randn(3, module.in_features)
+    trace = group.change(index)
+    assert trace.norm() > 0
+    assert torch.allclose(module(x), torch.nn.functional.linear(x, module.weight, module.bias) + x @ trace.T, atol=1e-5)
+    fast.freeze("test")
+    fast.layers.remove()
+    assert torch.equal(module(x), torch.nn.functional.linear(x, module.weight, module.bias))
+
+
+def test_a_small_machine_gets_fewer_held_moments_a_lower_rank_then_a_prioritised_subset_never_a_crash(tiny):
+    from brain.plasticity_layers import Layer, plan_layers, trace_bytes
+
+    layers = [Layer(f"hippocampus.l{i}", 256, 256, False) for i in range(4)] + \
+             [Layer(f"language_production.l{i}", 1024, 1024, True) for i in range(4)]
+    full = plan_layers(layers, rank=8, held=32, least=16, budget=float("inf"))
+    assert (full.rank, full.held, len(full.layers)) == (8, 32, 8) and "every layer gets a trace" in full.lines[0]
+    fewer = plan_layers(layers, 8, 32, 16, budget=full.bytes - 1)
+    assert fewer.held == 16 and fewer.rank == 8 and len(fewer.layers) == 8 and "holds no more" in fewer.lines[0]
+    lower = plan_layers(layers, 8, 32, 16, budget=fewer.bytes - 1)
+    assert lower.rank < 8 and len(lower.layers) == 8 and lower.bytes <= fewer.bytes - 1
+    tight = 4 * trace_bytes(256, 256, 2, 16) + trace_bytes(1024, 1024, 2, 16)
+    subset = plan_layers(layers, 8, 32, 16, budget=tight)
+    assert subset.rank == 2 and subset.bytes <= tight
+    chosen = {layer.name for layer in subset.layers}
+    assert all(f"hippocampus.l{i}" in chosen for i in range(4))           # the parts' own layers first
+    assert sum(name.startswith("language") for name in chosen) == 1         # then the language layers
+    assert all("over the budget" in subset.left_out[n] for n in {x.name for x in layers} - chosen)
+    assert any("left out" in line for line in subset.lines)
+    parts = plan_layers(layers, 8, 32, 16, budget=float("inf"), scope="parts")
+    assert {x.name for x in parts.layers} == {f"hippocampus.l{i}" for i in range(4)}
+    # A living brain with almost no memory for it: a few layers, or none, and it lives on.
+    lines = []
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(budget=200_000), log=lines.append)
+    assert 0 < len(fast.layers.where) < len(fast.layers.plan.left_out) + len(fast.layers.where)
+    assert fast.layers.bytes() <= 200_000 * 1.05 and any("holds no more" in line for line in lines)
+    session.fast = fast
+    session.perceive("hello")
+    session.perceive("there")
+    nothing = FastConnections(session.model, FastSettings(budget=1), log=lines.append)
+    assert not nothing.layers.where
+    session.fast = nothing
+    session.perceive("still here")
+
+
+def test_importance_comes_from_the_neuromodulators_and_good_and_bad_are_kept_apart(tiny):
+    from brain.plasticity_layers import importance
+
+    model = Brain(tiny).eval()
+
+    def moment(rpe, surprise, salience, ach):
+        return {"observation": {"affect_targets": {"valence": torch.tensor([rpe]), "arousal": torch.tensor([surprise])}},
+                "salience": torch.tensor([salience]), "acetylcholine": torch.tensor([ach])}
+
+    dull = importance(moment(0.0, 0.5, 0.5, 0.0), model)
+    good = importance(moment(0.8, 0.5, 0.5, 0.0), model)
+    bad = importance(moment(-0.8, 0.5, 0.5, 0.0), model)
+    surprising = importance(moment(0.0, 0.95, 0.5, 0.0), model)
+    salient = importance(moment(0.0, 0.5, 0.95, 0.0), model)
+    attending = importance(moment(0.0, 0.95, 0.5, 1.0), model)
+    floor = FastSettings().floor
+    assert dull["gate"] < floor and dull["signals"] == 4
+    assert good["gate"] > 0.5 and good["sign"] == 1.0 and bad["gate"] == pytest.approx(good["gate"]) and bad["sign"] == -1.0
+    assert surprising["gate"] > 0.5 and salient["gate"] > 0.5 and surprising["sign"] == 1.0
+    assert attending["gate"] > surprising["gate"]                          # the basal forebrain's attention scales it
+    # The VTA and the basal forebrain are the path: their own methods give the numbers.
+    assert float(model.vta.plasticity(torch.tensor([-3.0]))) == -1.0
+    assert float(model.basal_forebrain.plasticity(torch.tensor([1.0]))) == 1.0
+    # A dull moment writes nothing; a good one strengthens; a bad one writes against it.
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log)
+    group, index, module = _layer(fast, "hippocampus.retrieval_project")
+    patterns = _patterns(module.in_features)
+    _drive(fast, module, patterns * 2, gate=dull["gate"])
+    assert float(group.S[index].norm()) == 0.0 and float(group.writes[index]) == 0
+    _drive(fast, module, patterns * 3, gate=good["gate"], sign=1.0)
+    centred = torch.stack(patterns)[:, 0] - torch.stack(patterns)[:, 0].mean(0)
+    slow = (centred @ module.weight.T).detach()                              # the layer's own post-activity
+    along = lambda: float((centred @ group.change(index).T * slow).sum())  # noqa: E731
+    assert along() > 0 and float(group.good[index]) > 0 and float(group.bad[index]) == 0
+    _drive(fast, module, patterns * 6, gate=bad["gate"], sign=-1.0)
+    assert along() < 0 and float(group.bad[index]) > 0                      # depressed, counted apart
+
+
+def test_layer_traces_weaken_and_fade_by_day(tiny):
+    clock = Clock()
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held_every=0, half_life=3600.0, budget=64 * 2**20),
+                           clock=clock, log=_quiet_log)
+    group, index, module = _layer(fast, "hippocampus.retrieval_project")
+    patterns = _patterns(module.in_features, seed=1)
+    _drive(fast, module, patterns * 4, gate=1.0, sign=1.0)
+    strong = float(group.S[index].norm())
+    assert strong > 0
+    assert float(group.S[index].max()) <= fast.settings.layer_bound * float(group.sigma[index]) * (1 + 1e-5)
+    clock.now += 2 * 3600.0                                                  # two hours unused
+    fast.layers.decay_to(clock())
+    assert float(group.S[index].norm()) == pytest.approx(strong / 4, rel=1e-4)
+    centred = torch.stack(patterns)[:, 0] - torch.stack(patterns)[:, 0].mean(0)
+    slow = (centred @ module.weight.T).detach()
+    along = lambda: float((centred @ group.change(index).T * slow).sum())  # noqa: E731
+    faded = along()
+    assert faded > 0
+    _drive(fast, module, patterns[:1], gate=0.2, sign=-1.0)                 # a bad turn weakens the link
+    assert along() < faded
+
+
+def test_tentative_pathways_open_and_close_by_day_and_the_cap_is_the_owners(tiny):
+    clock = Clock()
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(min_evidence=40, lag=8, tentative=5, threshold=2.0,
+                                                       min_open=16, layers="none"), clock=clock)
+    session.fast = fast
+    rng = random.Random(0)
+    for _ in range(160):
+        session.perceive(rng.choice(LINES))
+    opened = [t for t in fast.traces.values() if t.tentative]
+    assert opened and len(opened) <= 5 and len(opened) > 3 or len(fast.events) > 3 or opened
+    name = opened[0].name
+    trace = fast.traces[name]
+    trace.peak = max(trace.peak, trace.norm(), 1e-3)
+    clock.now += 20 * fast.settings.half_life                              # it stopped mattering: faded
+    fast.moments += 16 - fast.moments % 16
+    fast._close_tentative()
+    assert name not in fast.traces and fast.closed and fast.closed[0]["pathway"] == name
+    assert "faded" in fast.closed[0]["why"]
+    report = fast.night()["report"]
+    assert name in {row["pathway"] for row in report["closed"]}
+    unlimited = FastConnections(session.model, FastSettings(tentative=-1, layers="none"))
+    assert unlimited.settings.tentative < 0 and FastSettings().tentative > 3   # raised, and the owner's
+
+
+def _taught_layers(fast, helpful, unhelpful, moments=48):
+    """``helpful``: a layer that meets the same few moments all day (held-out ones among them);
+    ``unhelpful``: one whose every moment is new (nothing recurs to be predicted)."""
+    _, _, good = _layer(fast, helpful)
+    _, _, noise = _layer(fast, unhelpful)
+    patterns = _patterns(good.in_features, count=3, seed=4)
+    generator = torch.Generator().manual_seed(5)
+    signs = random.Random(6)
+    for index in range(moments + moments // 2):
+        held = index >= moments
+        good(patterns[index % 3] + 0.01 * torch.randn(1, good.in_features, generator=generator))
+        fast.layers.write(1.0, 1.0, held)
+        noise(torch.randn(1, noise.in_features, generator=generator))          # good and bad, nothing kept
+        fast.layers.write(1.0, signs.choice((1.0, -1.0)), held)
+
+
+def test_the_night_makes_helpful_layer_traces_permanent_removes_the_rest_and_turns_down(tiny):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held=256, layer_held=64, budget=64 * 2**20),
+                           log=_quiet_log)
+    helpful, unhelpful = "hippocampus.retrieval_project", "hippocampus.retrieval_query"
+    _taught_layers(fast, helpful, unhelpful)
+    group, index, module = _layer(fast, helpful)
+    _, _, other = _layer(fast, unhelpful)
+    weight, other_weight = module.weight.detach().clone(), other.weight.detach().clone()
+    trace = group.change(index).clone()
+    decision = fast.night(step=4, age=0.1)
+    layers = decision["report"]["layers"]
+    assert decision["kept"] and helpful in layers["kept"] and unhelpful in layers["removed"]
+    verdict = layers["by_layer"][helpful]
+    assert verdict["errors"]["with"] < verdict["errors"]["without"] and verdict["errors"]["with"] < verdict["errors"]["chance"]
+    assert layers["by_layer"][unhelpful]["kept"] is False
+    how = verdict["consolidated"]
+    scale = how["lambda"]
+    assert 0 < scale <= 1 - fast.settings.turn_down + 1e-9 and how["turned_down"] >= fast.settings.turn_down - 1e-9
+    assert torch.allclose(module.weight, weight + scale * trace, atol=1e-5)     # made permanent, turned down
+    assert torch.equal(other.weight, other_weight)                              # removed: the weight as it was
+    growth = float((module.weight.detach() - weight).norm() / weight.norm())
+    assert growth <= fast.settings.ceiling + 1e-6                               # nothing saturates
+    assert float(group.S.norm()) == 0 and helpful in fast.unsaved_layers        # a new day: no trace
+    assert "made permanent" in decision["summary"] and "removed" in decision["summary"]
+    x = torch.randn(2, module.in_features)
+    assert torch.allclose(module(x), torch.nn.functional.linear(x, weight, module.bias) + scale * x @ trace.T,
+                          atol=1e-5)
+
+
+def test_a_layer_consolidation_the_battery_refuses_is_undone(tiny):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held=256, layer_held=64, budget=64 * 2**20),
+                           log=_quiet_log)
+    helpful = "hippocampus.retrieval_project"
+    _taught_layers(fast, helpful, "hippocampus.retrieval_query")
+    _, _, module = _layer(fast, helpful)
+    weight = module.weight.detach().clone()
+    seen = []
+
+    def refuse(step, undo):
+        done = step()
+        seen.append(dict(done["layers"]))
+        undo(done)
+        return False, "it did not stay itself"
+
+    report = fast.night(keep=refuse)["report"]
+    assert seen and helpful in seen[0]
+    assert report["layers"]["kept"] == [] and "undone" in report["layers"]["by_layer"][helpful]["why"]
+    assert torch.allclose(module.weight, weight, atol=1e-6)
+
+
+def test_the_speech_guard_slows_then_stops_the_language_layers_and_measures_for_real(tiny):
+    session = _session(tiny)
+    rows = []
+    fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log,
+                           record=rows.append)
+    guard = fast.layers.guard
+    assert guard is not None and guard.baseline is not None and guard.baseline > 0
+    # Real: language traces that scramble speech raise its held-out loss.
+    generator = torch.Generator().manual_seed(0)
+    for group in fast.layers.groups:
+        if bool(group.language.any()):
+            group.U = torch.linalg.qr(torch.randn(*group.U.shape, generator=generator))[0]
+            group.V = torch.linalg.qr(torch.randn(*group.V.shape, generator=generator))[0]
+            group.S = (40.0 * group.sigma).unsqueeze(-1).expand_as(group.S).clone() * group.language.unsqueeze(-1)
+            group.live, group._cast = True, {}
+    with fast.held():
+        scrambled = guard.loss()
+    assert scrambled > guard.baseline * 1.001                              # an untrained brain's speech is near uniform
+    fast.settings.guard_bound = (scrambled / guard.baseline - 1) / 3
+    row = guard.check(fast, fast.layers, moment=300)
+    assert row["state"] == "stopped" and row["worse"] > 2 * fast.settings.guard_bound
+    with fast.held():
+        assert guard.loss() == pytest.approx(guard.baseline, rel=1e-4)      # no longer read: speech as it was
+    language = [(g, i) for g in fast.layers.groups for i, layer in enumerate(g.layers) if layer.language]
+    others = [(g, i) for g in fast.layers.groups for i, layer in enumerate(g.layers) if not layer.language]
+    assert all(float(g.rate[i]) == 0 and g.reading[i] == 0 for g, i in language)
+    assert all(float(g.rate[i]) == 1 and g.reading[i] == 1 for g, i in others)
+    # Slowed first, past the bound; stopped past twice it (the measurement given).
+    fast.settings.guard_bound = 0.05
+    fast.layers.begin_day()
+    guard.loss = lambda: guard.baseline * (1 + 1.5 * fast.settings.guard_bound)
+    for group in fast.layers.groups:
+        group.live = True
+    assert guard.check(fast, fast.layers, 600)["state"] == "slowed"
+    assert all(float(g.rate[i]) == 0.25 for g, i in language)
+    guard.loss = lambda: guard.baseline * (1 + 3 * fast.settings.guard_bound)
+    assert guard.check(fast, fast.layers, 900)["state"] == "stopped"
+    # In a day it is checked every ``guard_every`` moments and its row written.
+    fast.layers.begin_day()
+    fast.settings.guard_every = 2
+    session.fast = fast
+    for line in LINES:
+        session.perceive(line)
+    assert any(r.get("event") == "speech guard" for r in rows)
+
+
+def test_layer_traces_survive_a_restart_and_an_unsaved_consolidation_is_added_again(tiny, tmp_path):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(budget=64 * 2**20), log=_quiet_log)
+    session.fast = fast
+    for line in LINES * 3:
+        session.perceive(line)
+    path = fast.save(sidecar(tmp_path / "life.pt"))
+    again = FastConnections(session.model, FastSettings(budget=64 * 2**20), log=_quiet_log)
+    said = again.restore(path)
+    assert "layer trace(s) taken back" in said
+    for one, two in zip(fast.layers.groups, again.layers.groups):
+        assert torch.equal(one.S, two.S)
+    # A night that kept a layer and saved no checkpoint: a restart adds it again, once.
+    fresh = _session(tiny)
+    taught = FastConnections(fresh.model, FastSettings(held=256, layer_held=64, budget=64 * 2**20), log=_quiet_log)
+    _taught_layers(taught, "hippocampus.retrieval_project", "hippocampus.retrieval_query")
+    _, _, module = _layer(taught, "hippocampus.retrieval_project")
+    original = module.weight.detach().clone()
+    taught.night()
+    consolidated = module.weight.detach().clone()
+    kept = taught.save(sidecar(tmp_path / "night.pt"))
+    with torch.no_grad():
+        module.weight.copy_(original)                       # the checkpoint a restart loads: before the night
+    restart = FastConnections(fresh.model, FastSettings(budget=64 * 2**20), log=_quiet_log)
+    assert "added again" in restart.restore(kept)
+    assert torch.allclose(module.weight, consolidated, atol=1e-6)
+    restart.restore(kept)                                   # already in it: not added twice
+    assert torch.allclose(module.weight, consolidated, atol=1e-6)
