@@ -70,6 +70,7 @@
         <label><input id="tv-sound" type="checkbox"> sound</label>
       </div>
       <div id="tv-status"></div><div id="subtitle"></div>
+      <div class="buttons"><a href="/share" target="_blank" rel="noopener">Share a screen, or watch YouTube together, on the television</a></div>
       <video id="film" playsinline muted></video>
       <h2>Radio</h2>
       <div class="buttons"><button id="radio-toggle" class="ghost" type="button">On / off</button><button id="radio-next" class="ghost" type="button">Next</button><span id="radio-status"></span></div>
@@ -214,7 +215,8 @@
   };
   function follow(el, player, sound) {
     // Keep this page's player on the same film and moment as the world's.
-    if (!player || !player.item) { if (!el.paused) el.pause(); el.style.display = el.tagName === "VIDEO" ? "none" : ""; return; }
+    // A screen someone shares (world/screen_share.py) is on their own screen: nothing to play here.
+    if (!player || !player.item || player.shared_by) { if (!el.paused) el.pause(); el.style.display = el.tagName === "VIDEO" ? "none" : ""; return; }
     const src = `/library/file/${encodeURIComponent(player.item)}`;
     if (el.dataset.item !== player.item) { el.dataset.item = player.item; el.src = src; }
     if (el.tagName === "VIDEO") el.style.display = "block";

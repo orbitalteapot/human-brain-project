@@ -65,6 +65,42 @@ expensive was paid for by someone else, and the part that has to be yours is che
 
 ---
 
+## Watching together: YouTube and anything else, on the house's television
+
+The being watches more than the owner's own films. **YouTube is watched together, never
+fetched**: YouTube's Terms of Service forbid downloading its videos and reaching it by automated
+means without its permission, so nothing in the house fetches, downloads, scrapes or plays
+YouTube by itself. Instead the owner plays what they like in their own browser, on their own PC,
+and shares that tab or screen to the house's television, live, as one casts to a television at
+home; the being watches what the owner watches, from the sofa. **What the owner shares is the
+owner's responsibility** (their account, their choice, the service's terms).
+
+* **The page** is the world's own: `/share` (`world/static/share.html`), behind your join token
+  (the owner's admin token, or a visitor's own join token; never a guest). *Watch YouTube
+  together*: paste a link, and YouTube's own embedded player (its privacy-enhanced embed,
+  `youtube-nocookie.com`) plays it in your browser, for you; then **Share this tab** sends the
+  tab's picture (five a second, at most 640 px) and its sound (16 kHz) to the world over its
+  WebSocket (`getDisplayMedia`, with `preferCurrentTab` where the browser has it). *Share another
+  tab or window* shares anything else. The page's policy lets it frame YouTube's embed alone and
+  run its own script alone; no YouTube data passes through the house's code but the live picture
+  and sound of your tab.
+* **Secure context.** Browsers share a screen only from `https://` (or `http://localhost` on the
+  world's own PC); through the door's HTTPS see `docs/first-deployment.md`.
+* **The television** shows it as a source beside films: `Media(source="screen",
+  item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle (no
+  speech recognition of it yet). A film that was playing pauses under it. The remote and the
+  being cannot change it; it ends when you stop, close the page, or no picture comes for 15 s.
+  Its sound is heard as a film's (`world/screen_share.py`, `world/activities.py`).
+* **Nothing of it is kept.** The world holds the newest picture in memory while the share is on;
+  its frames are never put in the day-frames archive (`docs/data.md`) nor kept as video or
+  thumbnails (the being's diary keeps only how much each picture changed, to cut scenes). The
+  research record says that a shared screen was watched, who shared it and for how long
+  (`shared_screen` rows), never what was on it.
+
+The reference world takes shares today; the Godot world does not yet (`docs/realistic-world.md`).
+
+---
+
 ## Your first film
 
 ```bash

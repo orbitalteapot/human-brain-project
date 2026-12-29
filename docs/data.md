@@ -129,6 +129,13 @@ stay in memory until there is room.
 `python -m brain.embodiment.day_frames check` reads every segment again (its SHA-256, decoded
 whole); `list` says each day's segments, frames and size.
 
+**A shared screen is never archived.** The frames of the ticks when a screen someone shares to
+the television (`world/screen_share.py`) was before its eyes are named in their stretch's
+description (`unarchived`) and archived black: the segment keeps its length and the index its
+ticks, and nothing of the shared picture is kept (`life.Recorder(private=...)`,
+`activities.shows_shared_screen`). The night may relive them from the spill like the rest of the
+day, before the raw files go.
+
 ## The brain's history
 
 Every save is kept in `checkpoints/history/life.pt/<when>.pt` as a hard link to the file just

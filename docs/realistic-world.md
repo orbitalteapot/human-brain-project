@@ -579,6 +579,10 @@ capsules that slide along what they hit.
 
 ## Differences from the reference world
 
+* **A shared screen** (`world/screen_share.py`, `docs/films.md`: how YouTube is watched
+  together) is taken by the reference world only for now: the Godot world does not serve the
+  share page or accept a share yet.
+
 * **Walls have thickness** (0.15 m, centred on the reference wall lines). Rooms are about
   7.5 cm smaller on each side. The mirror's glass is 8.7 cm in front of the wall line,
   so path lengths in the mirror are about 0.17 m shorter. Things and furniture stand

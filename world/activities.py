@@ -66,6 +66,18 @@ web gateway (``world/web_gateway.py``), never through the world: its ``Action.pa
 (``{"title", "text", "url"}``) is put on the screen of the computer it sits at, if that
 one is open. Every page shown is in ``history`` and the snapshot (``computers``).
 
+**A shared screen** (``world/screen_share.py``). The owner, or a visitor with their own join
+token, can share their own screen or browser tab to the television, live (how YouTube is
+watched together: ``docs/films.md``). While it is on, the television shows it in place of a
+film (a film that was playing is paused, and is there again when the share ends): watchers
+take in ``Media(source="screen", item="shared:<who>", title="Shared screen: <who>")`` with
+``position`` the seconds since it began, ``duration`` 0 (it is live), no subtitle, and its
+newest picture as the frame; its sound is heard as a film's (``Sound("film")``, and as sound in
+the ears of the beings in earshot, ``World.audio``). The remote and ``watch tv:<film>`` are
+refused while it is on ("<who> is sharing a screen"); ``watch tv`` watches it. It ends when
+the sharer stops, leaves, or sends no picture for ``screen_share.IDLE_SECONDS``. Nothing of it
+is kept: the history and snapshots say who shared and for how long.
+
 **Cooking.** Ingredients (the eggs, the potatoes, any food) put on the stove and
 ``cook``-ed become, after ``COOK_SECONDS``, one ``meal`` that gives more energy than
 they would raw: ``min(1, 0.1 + 1.4 x their sum)``.
@@ -83,6 +95,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 from .api import TICK_SECONDS, Heard, Media, Sound
 from .geometry import wrap as _wrap
 from .library import EYES_FIT
+from .screen_share import Share, check_audio
 
 SCREEN_RANGE = 7.0          # metres from the screen a film can be watched from
 SHARE_RANGE = 3.0           # others watching within this of a watcher are watching with it
@@ -332,6 +345,7 @@ class Activities:
         self.computers: Dict[str, Computer] = {t.id: Computer(t.id) for t in world.things.values()
                                                if t.kind == "computer"}
         self.hide: Optional[HideAndFind] = None
+        self.shares: Dict[str, Share] = {}                         # screen id -> a screen shared to it
         self.games: Deque[Dict[str, object]] = deque(maxlen=200)
         self.history: Deque[Tuple[int, str, str, str, str]] = deque(maxlen=2000)
         self._frames: "OrderedDict[Tuple[str, float, int], bytes]" = OrderedDict()
@@ -444,6 +458,9 @@ class Activities:
         p = self.screens.get(player) or self.radios.get(player)
         if p is None:
             return {"ok": False, "error": f"there is no {player} here"}
+        share = self.shares.get(p.id)
+        if share is not None and op != "volume":
+            return {"ok": False, "error": f"{share.who} is sharing a screen on the television"}
         for name, value in (("seconds", seconds), ("volume", volume)):
             try:
                 finite = value is None or math.isfinite(float(value))
@@ -493,7 +510,12 @@ class Activities:
         return {"ok": True, "state": self.player_state(p)}
 
     def player_state(self, p: Player) -> Dict[str, object]:
-        """A player's state (``Player.state``), with the film's subtitle on screen now."""
+        """A player's state (``Player.state``), with the film's subtitle on screen now; a screen
+        shared to it, while it is on (``shared_by``: who shares it)."""
+        share = self.shares.get(p.id)
+        if share is not None:
+            return {**Player(p.id, p.kind, share.item, share.title, self._shared_seconds(share), 0.0, True,
+                             p.volume).state(""), "shared_by": share.who}
         line = ""
         if p.kind == "screen" and p.item and self.library is not None:
             line = self.library.line_at(p.item, p.position)
@@ -515,7 +537,7 @@ class Activities:
         for p in list(self.screens.values()) + list(self.radios.values()):
             if p.kind == "radio" and p.id not in world.things:
                 continue
-            if not (p.item and p.playing):
+            if not (p.item and p.playing) or p.id in self.shares:
                 continue
             before = p.position
             p.position += TICK_SECONDS
@@ -535,6 +557,7 @@ class Activities:
                 else:
                     p.position, p.playing = p.duration, False
                     self._log("", "ended", p.item, p.title)
+        self._shares_on()
         self._read_on()
         self._computers_on()
         self._fly()
@@ -624,12 +647,16 @@ class Activities:
                 if self.watching.get(agent.id) == p.id:
                     del self.watching[agent.id]
                 continue
-            if p.item:
+            share = self.shares.get(p.id)
+            if share is not None:                        # a screen shared to it: live, no words of its own
+                size = self.frame_size_of(agent)
+                frame = share.frame(size) if size > 0 else None
+                out.append(Media("screen", share.title, share.item, self._shared_seconds(share), 0.0, "", True,
+                                 frame, size if frame is not None else 0, self._watching_with(agent, p)))
+            elif p.item:
                 size = self.frame_size_of(agent)
                 frame = self.frame(p.item, p.position, size) if size > 0 else None
-                shared = [self._name(agent, o) for o in world.agents.values()
-                          if o is not agent and math.hypot(o.x - agent.x, o.y - agent.y) <= SHARE_RANGE
-                          and self._eyes_on(o, p)]
+                shared = self._watching_with(agent, p)
                 line = self.library.line_at(p.item, p.position) if self.library is not None else ""
                 out.append(Media("screen", p.title, p.item, round(p.position, 3), round(p.duration, 3), line,
                                  p.playing, frame, size if frame is not None else 0, shared))
@@ -664,17 +691,125 @@ class Activities:
                 out.append(Media("music", "", "", 0.0, 0.0, self.menu("music"), False))
         return out
 
+    def _watching_with(self, agent, p: Player) -> List[str]:
+        """Who watches the screen with ``agent``: others within ``SHARE_RANGE`` whose eyes are on it."""
+        return [self._name(agent, o) for o in self.world.agents.values()
+                if o is not agent and math.hypot(o.x - agent.x, o.y - agent.y) <= SHARE_RANGE and self._eyes_on(o, p)]
+
+    # --------------------------------------------------------- a shared screen --
+    def _shared_seconds(self, share: Share) -> float:
+        return round((self.world.tick - share.started) * TICK_SECONDS, 3)
+
+    def share_start(self, who: str, screen: str = "tv", rate: int = 16000) -> Dict[str, object]:
+        """``who`` (admitted already: ``screen_share.admit``) begins sharing a screen to the
+        television ``screen``: refused while someone else shares; a film playing there is paused.
+        ``rate``: its sound's."""
+        p = self.screens.get(screen)
+        if p is None:
+            return {"ok": False, "error": f"there is no {screen} here"}
+        current = self.shares.get(screen)
+        if current is not None and current.who != who:
+            return {"ok": False, "error": f"{current.who} is sharing a screen on the television"}
+        try:
+            check_audio(b"", rate)
+        except ValueError as error:
+            return {"ok": False, "error": str(error)}
+        if current is None and p.item and p.playing:
+            p.playing = False
+            self._log(who, "pause", p.item, p.title)
+        share = self.shares[screen] = Share(who, screen, self.world.tick, rate)
+        self._log(who, "share", share.item, share.title)
+        return {"ok": True, "sharing": who, "item": share.item, "title": share.title}
+
+    def _share_of(self, who: str) -> Optional[Share]:
+        return next((s for s in self.shares.values() if s.who == who), None)
+
+    def share_frame(self, who: str, data: bytes) -> Optional[str]:
+        """A new picture of ``who``'s shared screen (``Share.take``); why it was refused, or None."""
+        share = self._share_of(who)
+        if share is None:
+            return "you are not sharing a screen (start first)"
+        try:
+            share.take(data)
+        except ValueError as error:
+            return str(error)
+        return None
+
+    def share_audio(self, who: str, pcm: bytes) -> Optional[str]:
+        """A piece of ``who``'s shared screen's sound: heard, as a film's sound is, by the beings
+        in earshot of the television (``World.audio``, from where it stands, as loud as it is where
+        each one is: distance and walls); a sleeper only when it is loud enough to wake it. Not
+        kept. Why it was refused, or None."""
+        from .world import AUDIO_KEEP, SOUND_LOUDNESS, WAKE_LOUDNESS, _r
+
+        share = self._share_of(who)
+        if share is None:
+            return "you are not sharing a screen (start first)"
+        try:
+            pcm = check_audio(pcm, share.rate)
+        except ValueError as error:
+            return str(error)
+        if not pcm:
+            return None
+        world, p = self.world, self.screens[share.screen]
+        x, y, _ = self._point(p)
+        share.sounds += 1
+        for listener in world.agents.values():
+            if not listener.present or listener.kind != "being":
+                continue
+            level = world.loudness(x, y, listener.x, listener.y, FILM_VOLUME * p.volume)
+            if level < SOUND_LOUDNESS or (listener.asleep and level < WAKE_LOUDNESS):
+                continue
+            distance = math.hypot(x - listener.x, y - listener.y)
+            bearing = world._bearing(listener, x, y) if distance > 1e-6 else 0.0
+            heard = world.audio.setdefault(listener.name, [])
+            heard.append(({"speaker": "film", "rate": share.rate, "loudness": _r(level), "bearing": _r(bearing),
+                           "distance": _r(distance), "voice": False}, pcm))
+            del heard[:-AUDIO_KEEP]
+        return None
+
+    def share_stop(self, who: str, why: str = "stopped") -> Optional[Dict[str, object]]:
+        """``who``'s share ends (``why``: stopped, left, idle): the picture let go, the television
+        back to what was on it (a film paused there stays paused). What it was, for the history
+        and the sharer: who, for how many seconds, how many pictures. None when none was on."""
+        share = self._share_of(who)
+        if share is None:
+            return None
+        del self.shares[share.screen]
+        seconds = self._shared_seconds(share)
+        share.drop()
+        for agent_id, screen in list(self.watching.items()):
+            if screen == share.screen:
+                agent = self.world.agents.get(agent_id)
+                if agent is not None:
+                    agent.events.append(f"{share.who} stopped sharing a screen")
+        self._log(who, f"share ended ({why}, {seconds:g} s)", share.item, share.title)
+        return {"by": share.who, "seconds": seconds, "frames": share.frames, "why": why}
+
+    def _shares_on(self) -> None:
+        """One tick of each screen shared: its sound (``Sound("film")``, as a film's), and a share
+        whose picture has not come for ``IDLE_SECONDS`` ends."""
+        for share in list(self.shares.values()):
+            if share.idle():
+                self.share_stop(share.who, "idle")
+                continue
+            p = self.screens[share.screen]
+            x, y, _ = self._point(p)
+            self.world._noises.append(_noise("film", x, y, FILM_SOUND * p.volume, p.id))
+
     # ------------------------------------------------------------- the world --
     def glows(self, furn) -> bool:
-        """Whether a television's screen is lit: a film is on, or it has films to offer (its
-        menu)."""
+        """Whether a television's screen is lit: a film is on, a screen is shared to it, or it has
+        films to offer (its menu)."""
         p = self.screens.get(furn.id)
-        return p is not None and (bool(p.item) or bool(self.films()))
+        return p is not None and (bool(p.item) or furn.id in self.shares or bool(self.films()))
 
     def furniture_state(self, furn) -> Dict[str, object]:
         """A piece of furniture's activity state for ``Seen.state``: a television lit and
-        playing, a stove lit while it cooks."""
+        playing (``shared`` while a screen is shared to it), a stove lit while it cooks."""
         if furn.id in self.screens:
+            if furn.id in self.shares:
+                return {"lit": True, "playing": True, "shared": True}
             return {"lit": self.glows(furn), "playing": self.screens[furn.id].playing}
         if furn.stove:
             return {"lit": furn.id in self.cooking}
@@ -718,6 +853,9 @@ class Activities:
             "games": list(self.games)[-10:],
             "history": [list(h) for h in list(self.history)[-20:]],
             "library": len(self.library.items) if self.library is not None else 0,
+            # who shares a screen to which television, and for how long (never what is on it)
+            "shares": {s.screen: {"by": s.who, "seconds": self._shared_seconds(s), "frames": s.frames}
+                       for s in self.shares.values()},
         }
 
     # ------------------------------------------------------- watch and listen --
@@ -751,7 +889,13 @@ class Activities:
         if self._sees_screen(agent, p, seen) is None:
             world._event(agent, "you cannot see the television from here")
             return
-        if item:
+        share = self.shares.get(p.id)
+        if share is not None:                            # a screen shared to it: watched, not changed
+            if item and item != share.item:
+                world._event(agent, f"{share.who} is sharing a screen on the television")
+                return
+            world._event(agent, f"you are watching {share.title}")
+        elif item:
             result = self.control("play", p.id, item=item, who=agent)
             if not result["ok"]:
                 world._event(agent, str(result["error"]))
@@ -1337,7 +1481,9 @@ class Activities:
         world = self.world
         if kind == "furniture" and obj.id in self.screens:
             p = self.screens[obj.id]
-            if p.item:
+            if obj.id in self.shares:
+                world._event(agent, f"the television shows {self.shares[obj.id].who}'s screen")
+            elif p.item:
                 self.control("toggle", p.id, who=agent)
                 world._event(agent, f"you pressed the television's button: {'playing' if p.playing else 'paused'}")
             elif self.control("play", p.id, who=agent)["ok"]:
@@ -1476,6 +1622,8 @@ class Activities:
         off the one they put on if no being or visitor is in the room (``stop``)."""
         world = self.world
         for p in self.screens.values():
+            if p.id in self.shares:
+                continue                                # someone shares a screen there: left as it is
             if op == "play" and not (p.item and p.playing):
                 if self.control("play", p.id, who=agent)["ok"]:
                     world._say(agent, f"Let's put a film on: {p.title}.")

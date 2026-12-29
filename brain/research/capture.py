@@ -426,6 +426,7 @@ class Capture:
         self._next_state = -math.inf
         self._warned_at: Dict[str, float] = {}           # kind -> when its loss was last said
         self._media: Tuple = ()
+        self._shared: Optional[Tuple[str, float, float]] = None   # a shared screen watched: by, first, last second
         self.closed = False
 
     @property
@@ -557,6 +558,26 @@ class Capture:
                                  "media": [{"source": s, "title": t} if s != "computer" else {"source": s}
                                            for s, t in media]},
                        tick=tick)
+        self._shared_screen(obs, tick)
+
+    def _shared_screen(self, obs, tick: Optional[int]) -> None:
+        """A screen shared to the television (``world/screen_share.py``) that it watched: once it is
+        no longer before it, a ``world`` row says that it watched one, who shared it (``by``, sealed
+        as a name) and for how many seconds. Never what was on it."""
+        from world.screen_share import PREFIX, is_shared
+
+        screen = next((m for m in getattr(obs, "media", None) or [] if m.source == "screen" and is_shared(m.item)),
+                      None)
+        by = screen.item[len(PREFIX):] if screen is not None else None
+        if self._shared is not None and self._shared[0] != by:
+            who, first, last = self._shared
+            seconds = round(max(last - first, 0.0), 1)
+            self.write("world", {"text": f"watched a screen {who} shared for {seconds:g} s", "kind": "shared_screen",
+                                 "by": who, "seconds": seconds}, tick=tick)
+            self._shared = None
+        if screen is not None:
+            first = self._shared[1] if self._shared is not None else float(screen.position)
+            self._shared = (by, first, float(screen.position))
 
     # ------------------------------------------------------------- its inside
     def state_due(self, arm: bool = True) -> bool:

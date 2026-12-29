@@ -356,6 +356,16 @@ The Godot client, your visitor name, your microphone (hold V to speak). Walk up 
 hello, give it a name ("your name is ..."). In lockstep the house moves at the being's pace.
 Your spoken words go to the speech recogniser on the PC's CPU: a few seconds for a sentence.
 
+### Watch YouTube together (share a screen to its television)
+
+On your PC, open the world's share page in Chrome or Edge: through the door's HTTPS where it
+serves the world's page, or on the world's own PC as `http://localhost:8800/share` (the reference
+world; browsers share a screen only from a secure context). Type your name and your join token,
+paste a YouTube link, press *Play here* (YouTube's own embedded player plays it in your
+browser), then *Share this tab* and include the tab's audio. The television in the house shows
+it live, and the being watches with you; *Stop sharing* (or closing the tab) ends it. Nothing of
+it is downloaded or kept; what you share is your responsibility (`docs/films.md`).
+
 ## 9. The laptop joins the house: the senses' card, and the daily anchor
 
 ```bash

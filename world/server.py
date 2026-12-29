@@ -88,6 +88,20 @@ for itself. ``world.realistic_client.RealisticWorld`` speaks all of them.
 The owner's library (``--library DIR``) is served under ``/library`` (``world/library.py``:
 the catalogue, the files for the page's player, frames, pages), to the home network only.
 
+**Sharing a screen to the television** (``world/screen_share.py``; how YouTube is watched
+together, ``docs/films.md``): ``/share`` is the page that does it, from a browser on the home
+network (``getDisplayMedia`` wants a secure context: open it through the door's HTTPS, or on
+this machine as ``http://localhost:8800/share``). Any connection, with the owner's admin token
+or a listed visitor's own join token, never a guest's::
+
+    -> {"type": "share", "op": "start", "name": "Owner", "token": T, "rate": 16000}
+    <- {"type": "share", "ok": true, "sharing": "Owner", "item": "shared:Owner", "title": ...}
+    -> binary b"F" + a JPEG of the screen | b"A" + PCM16 mono at "rate"   (live; nothing kept)
+    -> {"type": "share", "op": "stop"}     <- {"type": "share", "ok": true, "ended": {...}}
+
+The share ends when they stop, when the connection closes, or when no picture has come for
+``screen_share.IDLE_SECONDS``. Its bytes have a budget of their own (``screen_share.BUDGET``).
+
 The page sees the whole house from above (it is the owner's view, not the being's).
 Speech typed there travels like any speech, so a being near the owner's avatar hears it
 as ``Heard(speaker=<owner's name>)``.
@@ -135,6 +149,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from . import screen_share
 from .api import TICK_SECONDS, VERBS, Action, checked_size
 from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
@@ -522,6 +537,21 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     async def page() -> str:
         return (_STATIC / "index.html").read_text()
 
+    @app.get("/share", response_class=HTMLResponse)
+    async def share_page() -> HTMLResponse:
+        # The page that shares a screen to the television (and watches YouTube together through
+        # its official embedded player, in the owner's own browser). Its script only from here;
+        # frames only YouTube's privacy-enhanced embed; the referrer its embed needs (the page's
+        # origin, nothing of its path); the screen capture for this page alone.
+        return HTMLResponse((_STATIC / "share.html").read_text(), headers=screen_share.PAGE_HEADERS)
+
+    @app.get("/share.js")
+    async def share_script():
+        from fastapi.responses import Response
+
+        return Response((_STATIC / "share.js").read_text(), media_type="text/javascript",
+                        headers=screen_share.PAGE_HEADERS)
+
     @app.get("/api/map")
     async def plan() -> JSONResponse:
         return JSONResponse(world.place.to_dict())
@@ -554,14 +584,31 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         budget = Budget(*VISITOR_BUDGET)
         failures = 0
         admitted_as_owner = False
+        sharing: Optional[str] = None                  # whose screen this connection shares (screen_share)
+        share_bytes = screen_share.Budget()
         try:
             while True:
                 received = await ws.receive()
                 if received["type"] == "websocket.disconnect":
                     raise WebSocketDisconnect(received.get("code", 1000))
                 raw = received.get("text")
-                if raw is None:                        # a binary message: nothing here takes one
-                    await ws.send_text(json.dumps({"type": "error", "error": "messages here are JSON text"}))
+                if raw is None:                        # a binary message: a shared screen's picture or sound
+                    data = received.get("bytes") or b""
+                    if sharing is None or getattr(world, "activities", None) is None:
+                        await ws.send_text(json.dumps({"type": "error", "error": "messages here are JSON text"}))
+                        continue
+                    if not budget.spend() or not share_bytes.spend(len(data)):
+                        await ws.close(code=1008, reason="too much at once")
+                        return
+                    async with hub.lock:
+                        if data[:1] == b"F":
+                            why = world.activities.share_frame(sharing, data[1:])
+                        elif data[:1] == b"A":
+                            why = world.activities.share_audio(sharing, data[1:])
+                        else:
+                            why = "a shared screen's message is b'F' + a picture or b'A' + its sound"
+                    if why:
+                        await ws.send_text(json.dumps({"type": "share", "ok": False, "error": why}))
                     continue
                 if len(raw) > MAX_MESSAGE:
                     await ws.close(code=1009)          # too big: every message here is small
@@ -638,6 +685,35 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                                       "say": [], "verb": None}
                                 await ws.send_text(json.dumps({"type": "joined", "id": world.names[name], "name": name,
                                                                "guest": admission.guest, "map": world.place.to_dict()}))
+                    elif kind_of == "share":
+                        # A screen shared to the television (world/screen_share.py): the owner's or a
+                        # listed visitor's, with their own token; never a guest's.
+                        reply: Dict[str, Any] = {"type": "share", "ok": False, "error": "no television here"}
+                        op = str(message.get("op") or "start")
+                        if getattr(world, "activities", None) is None:
+                            pass
+                        elif op == "start":
+                            ok, who, why = screen_share.admit(rules, str(message.get("name") or ""),
+                                                              str(message.get("token") or ""))
+                            if not ok:
+                                failures += 1
+                                reply = {**token_refusal(why), "type": "share", "ok": False}
+                            else:
+                                rate = message.get("rate", 16000)
+                                async with hub.lock:
+                                    if sharing is not None and sharing != who:
+                                        world.activities.share_stop(sharing, "stopped")
+                                    reply = {"type": "share", **world.activities.share_start(
+                                        who, str(message.get("screen") or "tv"), rate)}
+                                sharing = who if reply.get("ok") else sharing
+                        elif op == "stop":
+                            async with hub.lock:
+                                ended = world.activities.share_stop(sharing, "stopped") if sharing else None
+                            sharing = None
+                            reply = {"type": "share", "ok": True, "ended": ended}
+                        else:
+                            reply = {"type": "share", "ok": False, "error": f"unknown share op {op}"}
+                        await ws.send_text(json.dumps(reply))
                     elif kind_of == "household_mode":
                         # Household modes for experiments (world/household_control.py): the owner's only.
                         from .household_control import admin_reply
@@ -775,6 +851,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         except WebSocketDisconnect:
             pass
         finally:
+            if sharing is not None and getattr(world, "activities", None) is not None:
+                async with hub.lock:
+                    world.activities.share_stop(sharing, "left")     # the share ends with its connection
             if kind == "host" and name is not None:
                 host = hub.hosts.get(name)
                 if host is not None and host["socket"] is ws:

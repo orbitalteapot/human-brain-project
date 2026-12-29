@@ -37,6 +37,12 @@ archived twice, only its raw file goes. A spill folder whose life has ended is a
 next life (``sweep``), never deleted unarchived: a file that cannot be read or encoded stays,
 and says so.
 
+**A shared screen is never kept** (``world/screen_share.py``): the frames of the ticks its eyes
+had someone's shared screen before them are named in their stretch's description
+(``unarchived``, offsets into its file), and are archived black, so the segment keeps its
+length and its index its ticks. The night may relive them from the spill, as it relives the day;
+they never reach the archive.
+
 **Forgetting** (``forget``): a person who withdraws is cut from the frames lived while they
 were there, as from every other store (``brain/research/governance.py``): the stretches lived
 within those times are taken out of their segments (the rest encoded again and checked before
@@ -115,18 +121,21 @@ def _write_json(path: Path, value: Dict[str, object]) -> None:
 
 
 def write_stretch(folder: Path, name: str, index: int, frames: np.ndarray, lead: int, day: str,
-                  sampled: bool = True, open_stretch: bool = False, t1: Optional[float] = None) -> Path:
+                  sampled: bool = True, open_stretch: bool = False, t1: Optional[float] = None,
+                  unarchived: Sequence[int] = ()) -> Path:
     """A closed stretch's frames (``[n, 3, H, W]`` uint8, its ``lead`` frames first) to
     ``<folder>/<name>.npy``, its description to ``<name>.json``. The description is written
     first, and the frames through a temporary file and a rename: a frames file that is there is
     whole, and is described. ``index``: its place in the day; ``sampled``: the night's sample
     keeps it (the night wants it until it is ``release``d); ``open_stretch``: the unfinished
-    stretch a life left as it ended. Returns the frames' file."""
+    stretch a life left as it ended; ``unarchived``: offsets of frames never to be archived (a
+    shared screen before its eyes: archived black). Returns the frames' file."""
     folder = Path(folder)
     _write_json(folder / f"{name}{SIDECAR}", {
         "index": int(index), "lead": int(lead), "ticks": int(len(frames) - lead), "day": day,
         "t1": float(time.time() if t1 is None else t1), "sampled": bool(sampled), "open": bool(open_stretch),
-        "night": bool(sampled and not open_stretch)})
+        "night": bool(sampled and not open_stretch),
+        **({"unarchived": sorted({int(i) for i in unarchived})} if len(unarchived) else {})})
     path = folder / f"{name}.npy"
     temporary = folder / f".{name}.npy.tmp"
     with open(temporary, "wb") as handle:
@@ -495,7 +504,12 @@ def _archive_day(day: Day, folder: Path, items: List[Tuple[Path, Dict[str, objec
             counts["left"] += 1
             continue
         lead = min(int(info.get("lead", 0)), len(frames))
-        batch.append((npy, info, frames[lead:]))
+        frames = frames[lead:]
+        hidden = [int(i) - lead for i in info.get("unarchived") or () if lead <= int(i) < lead + len(frames)]
+        if hidden:                                    # a shared screen: never archived (black)
+            frames = np.array(frames)
+            frames[hidden] = 0
+        batch.append((npy, info, frames))
         if sum(len(f) for _, _, f in batch) >= SEGMENT_FRAMES:
             _commit(day, folder, batch, counts, log)
             batch = []

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share a screen to the television</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 980px; padding: 1rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
+  h2 { font-size: 1.05rem; margin: 1.2rem 0 .4rem; }
+  section { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin: .8rem 0; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .4rem 0; }
+  input[type=text], input[type=password] { flex: 1 1 14rem; padding: .4rem; font: inherit; }
+  button { padding: .45rem .9rem; font: inherit; cursor: pointer; }
+  #player { width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000; display: none; }
+  #status { font-weight: 600; }
+  #status.on { color: #2a8; }
+  #status.off { color: inherit; }
+  #status.bad { color: #c44; }
+  small, .note { opacity: .8; }
+  video#preview { max-width: 320px; display: none; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Watch together on the house's television</h1>
+<p class="note">What you share here is shown live on the television in the house, and the being
+watches it with you, as one would on the sofa. Only the picture and the sound of what you share
+reach the house, as they happen; nothing of it is downloaded or kept. You are responsible for what
+you share.</p>
+
+<section aria-labelledby="who-h">
+  <h2 id="who-h">You</h2>
+  <div class="row">
+    <input id="name" type="text" autocomplete="off" placeholder="your name (the owner, or your name as a visitor)" aria-label="Your name">
+    <input id="token" type="password" autocomplete="off" placeholder="your join token" aria-label="Your join token">
+  </div>
+  <small>Only the owner and people with a join token can share. The token is sent to the house over
+  this page's own connection, never in an address.</small>
+</section>
+
+<section aria-labelledby="yt-h">
+  <h2 id="yt-h">Watch YouTube together</h2>
+  <div class="row">
+    <input id="link" type="text" autocomplete="off" placeholder="a YouTube link or video id" aria-label="A YouTube link or video id">
+    <button id="play" type="button">Play here</button>
+  </div>
+  <iframe id="player" title="YouTube's embedded player" referrerpolicy="strict-origin-when-cross-origin"
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+  <small>YouTube's own embedded player plays it here, in your browser, for you. Then share this tab
+  below: the television shows what this tab shows.</small>
+</section>
+
+<section aria-labelledby="share-h">
+  <h2 id="share-h">Share to the television</h2>
+  <div class="row">
+    <button id="share-tab" type="button">Share this tab</button>
+    <button id="share-any" type="button">Share another tab or window</button>
+    <button id="stop" type="button" disabled>Stop sharing</button>
+  </div>
+  <div class="row"><span id="status" class="off">Not sharing.</span></div>
+  <video id="preview" muted playsinline></video>
+  <small>Include the tab's sound when your browser asks. A share stops when you press Stop, close
+  this page, or stop it in your browser's own bar.</small>
+</section>
+<script src="/share.js"></script>
+</body>
+</html>

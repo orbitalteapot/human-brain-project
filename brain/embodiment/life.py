@@ -586,9 +586,13 @@ class Recorder:
         # <<< sight
 
     def add(self, tick: TickRecord, world: Dict[str, torch.Tensor], text: torch.Tensor,
-            video: Optional[torch.Tensor] = None, frame: Optional[torch.Tensor] = None) -> None:
+            video: Optional[torch.Tensor] = None, frame: Optional[torch.Tensor] = None,
+            private: bool = False) -> None:
         """``video``: the tick's whole window ``[T, 3, H, W]``; or ``frame``: only its newest
-        frame ``[3, H, W]`` (in [0, 1] or bytes), the window rebuilt when it is trained."""
+        frame ``[3, H, W]`` (in [0, 1] or bytes), the window rebuilt when it is trained.
+        ``private``: a shared screen was before its eyes (``activities.shows_shared_screen``): the
+        frame is never archived (``day_frames``: ``unarchived``)."""
+        tick.private = bool(private)
         tick.world = {k: v.detach().cpu() for k, v in world.items()}
         tick.text, tick.video = text.detach().cpu(), None if video is None else video.cpu()
         tick.change = torch.as_tensor(tick.change, dtype=torch.float32)
@@ -625,8 +629,9 @@ class Recorder:
             self.day = day_frames.house_day()
         frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
         try:
+            lead = len(frames) - len(ticks)
             path = day_frames.write_stretch(self.spill, f"{self.days}-{index}", index, torch.stack(frames).numpy(),
-                                            lead=len(frames) - len(ticks), day=self.day)
+                                            lead=lead, day=self.day, unarchived=_private(ticks, lead))
         except OSError as error:            # a full disk: they stay in memory (the life pauses soon)
             print(f"!! [frames] a stretch's frames could not go to disk ({error}): kept in memory")
             return
@@ -732,9 +737,10 @@ class Recorder:
             frames = list(self._leads.get(self.lived, [])) + [t.frame for t in self.open if t.frame is not None]
             if self.day is None:
                 self.day = day_frames.house_day()
+            lead = len(self._leads.get(self.lived, []))
             day_frames.write_stretch(self.spill, f"{self.days}-{self.lived}", self.lived, torch.stack(frames).numpy(),
-                                     lead=len(self._leads.get(self.lived, [])), day=self.day, sampled=False,
-                                     open_stretch=True)
+                                     lead=lead, day=self.day, sampled=False, open_stretch=True,
+                                     unarchived=_private([t for t in self.open if t.frame is not None], lead))
         self.clear()
         if self.archiver is not None:
             self.archiver.stop(timeout=wait)
@@ -742,6 +748,11 @@ class Recorder:
             import shutil
 
             shutil.rmtree(self.spill, ignore_errors=True)
+
+
+def _private(ticks: List[TickRecord], lead: int) -> List[int]:
+    """Offsets (past ``lead``) of the frames of ``ticks`` never to be archived: a shared screen."""
+    return [lead + n for n, tick in enumerate(ticks) if getattr(tick, "private", False)]
 
 
 #: Where a life keeps its day's frames for the night (``Recorder(spill=...)``).

@@ -297,6 +297,20 @@ together: watching a film on the sofa, reading, music on the radio, playing ball
 hide-and-find, a board game, cooking. `world/activities.py` implements them;
 `world/library.py` reads the library. Everything stays on the home network.
 
+### A shared screen
+
+The owner (or a visitor with their own join token) can share their own screen or browser tab to
+the television, live: `/share` on the world (`world/screen_share.py`, `docs/films.md`, "Watching
+together"; how YouTube is watched with it). While it is on, the television shows
+`Media(source="screen", item="shared:<who>", title="Shared screen: <who>")`, `position` the
+seconds since it began, `duration` 0, no subtitle, its newest picture as the frame (letterboxed,
+as a film's); its sound is `Sound("film")` and sound in the ears of beings in earshot
+(`World.audio`, `speaker` "film"). A film that was on pauses; the remote and `watch tv:<film>`
+are refused ("<who> is sharing a screen on the television"); `watch tv` watches it. The
+television's `Seen.state` says `shared: true`. It ends when the sharer stops, leaves or sends no
+picture for 15 s; the history and snapshots (`activities.shares`) keep who and how long, never
+the picture.
+
 ### The owner's library
 
 A folder of the owner's files on the world PC, or a NAS share mounted there, in any

@@ -29,6 +29,15 @@ life that runs for months would hold every one (the lifelog keeps what it watche
 from the observations themselves, ``brain/memory/recollection.py``). Pages read are kept the
 same way, a page a scene (a screenful of a page it looked up on its computer too).
 
+**A shared screen** (``world/screen_share.py``: the owner's own screen or tab, shared to the
+television live; how YouTube is watched together, ``docs/films.md``) is watched as a film is
+(``Media(source="screen", item="shared:<who>")``), with two differences. Its pictures are
+never kept, even for the length of a viewing: to cut what it watched into scenes the diary keeps
+only how much each picture changed from the one before (``FilmDiary._change``), and the frames
+its eyes took in while one was in front of it are not put in the day-frames archive
+(``shows_shared_screen``, ``life.Recorder``, ``docs/data.md``). And it is not changed for a
+film: the chooser never puts a film on over someone's shared screen.
+
 **Choosing** (``ActivityChooser``, called by ``life.Being.send``). Choosing to watch, read
 or listen is the motor cortex's (verbs and targets like any other); *what* to watch is
 filled in here when the choice is left open — ``watch tv`` on an idle television,
@@ -59,6 +68,7 @@ import torch
 import torch.nn.functional as F
 
 from world.api import TICK_SECONDS, Action, Media, Observation
+from world.screen_share import is_shared
 
 #: Reward for learning progress on an activity, and per tick of doing it with someone.
 CURIOSITY = 2.0
@@ -125,6 +135,17 @@ def media_frame(media: Media, size: int) -> Optional[torch.Tensor]:
     return image
 
 
+def shows_shared_screen(obs: Optional[Observation]) -> bool:
+    """Whether a screen shared to the television (``world/screen_share.py``) is before its eyes
+    now: watched (in its media), or a television in view that is showing one. The frames of such a
+    tick are never archived (``life.Recorder``, ``day_frames``)."""
+    if obs is None:
+        return False
+    if any(m.source == "screen" and is_shared(m.item) for m in obs.media):
+        return True
+    return any(isinstance(s.state, dict) and s.state.get("shared") for s in obs.seen)
+
+
 def _words(text: str) -> List[str]:
     return re.findall(r"[a-z']+", str(text).lower())
 
@@ -148,6 +169,10 @@ class Viewing:
     lines: List[Tuple[float, float, str]] = field(default_factory=list)
     company: Dict[str, int] = field(default_factory=dict)
     clock: Tuple[int, float] = (0, 0.0)          # world day and hour it began
+    # A shared screen's pictures are not kept as thumbnails: only how much each changed from the
+    # one before (``FilmDiary._change``); the one glance it compares with is let go at the next.
+    glance: Optional[torch.Tensor] = None
+    angle: float = 0.0
 
 
 class FilmDiary:
@@ -193,7 +218,7 @@ class FilmDiary:
             self._line(viewing, screen.position, screen.text)
         if not screen.playing:
             return
-        thumb = self._thumb(screen)
+        thumb = self._change(viewing, screen) if is_shared(screen.item) else self._thumb(screen)
         if thumb is not None and (not viewing.times or screen.position > viewing.times[-1] + 1e-6):
             viewing.thumbs.append(thumb)
             viewing.times.append(float(screen.position))
@@ -215,10 +240,29 @@ class FilmDiary:
         image = media_frame(screen, THUMB)
         return None if image is None else image.reshape(-1)
 
+    @staticmethod
+    def _change(viewing: Viewing, screen: Media) -> Optional[torch.Tensor]:
+        """A shared screen's picture as only how much it changed: ``[cos a, sin a]`` with ``a``
+        moved on by ``acos(1 - change)``, the change being the cosine distance from the picture
+        before, so ``visual_novelty`` of these points is that change. The picture itself is let go."""
+        import math
+
+        image = media_frame(screen, THUMB)
+        if image is None:
+            return None
+        flat = image.reshape(-1)
+        before, viewing.glance = viewing.glance, flat
+        if before is not None:
+            change = 1.0 - float(F.cosine_similarity(before, flat, dim=0))
+            viewing.angle += math.acos(max(-1.0, min(1.0, 1.0 - change)))
+        return torch.tensor([math.cos(viewing.angle), math.sin(viewing.angle)])
+
     # --------------------------------------------------------------- closing --
     def finish(self) -> Optional[object]:
         """Close the current viewing into scenes of that film's memory."""
         viewing, self.current, self._away = self.current, None, 0
+        if viewing is not None:
+            viewing.glance = None
         if viewing is None or (not viewing.times and not viewing.lines):
             return None
         from brain.film.memory import FilmMemory, SceneRecord
@@ -521,6 +565,9 @@ class ActivityChooser:
         taking in, and company while doing it."""
         total = 0.0
         heard = [h.text for h in obs.heard if h.speaker == "film"]
+        now = {m.item for m in obs.media}
+        for item in [i for i in self._expect if is_shared(i) and i not in now]:
+            del self._expect[item]                # what it expected of a shared screen goes with it
         for media in obs.media:
             if not media.item:
                 kind = "film" if media.source == "screen" else media.source
@@ -563,6 +610,8 @@ class ActivityChooser:
                 self.menus["film" if media.source == "screen" else media.source] = menu_items(media.text)
         if action.verb == "watch" and action.target in (None, "tv"):
             screen = next((m for m in obs.media if m.source == "screen"), None)
+            if screen is not None and is_shared(screen.item):
+                return action                    # someone's shared screen: watched with them, never changed
             if screen is not None and (not screen.item or self.bored("film", screen.item)):
                 chosen = self.pick("film", self.menus["film"], exclude=[screen.item] if screen.item else [])
                 if chosen is not None:
