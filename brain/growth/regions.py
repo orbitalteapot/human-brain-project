@@ -683,6 +683,11 @@ def grow(trainer, kind: str, region: str, budget=None, seed: int = 0, fold: bool
     deeper = kind.startswith("deepen")
     site = site_at(trainer.model, region) if "." in region else \
         pick(trainer.model, region, "deepen" if deeper else "widen", saturation, rows)
+    part = getattr(trainer.model, site.path.split(".", 1)[0], None)
+    if part is not None and any("_hbp_remote" in m.__dict__ for m in part.modules()):
+        # On a core shard as a part of the brain (brain/regionparallel/remote.py): it grows once the map
+        # brings it back to the life's machine.
+        raise ops.Refused(f"{site.path} is on another machine: it grows once the map brings it to this one")
     seen = (rows or {}).get(site.path)
     if deeper:
         return deepen_site(trainer, site, budget, rows=seen)

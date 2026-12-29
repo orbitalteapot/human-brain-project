@@ -142,10 +142,11 @@ def add_arguments(parser) -> None:
     group.add_argument("--core-wait", type=float, default=WAIT_SECONDS,
                        help="seconds a night waits at its start for its core shards")
     group.add_argument("--core-micro-batches", type=int, default=2)
-    group.add_argument("--brain-cards", choices=("auto", "off"), default="auto",
-                       help="auto: with no core shard named, the brain spans every card of this machine "
-                            "that trains it (one stage a card, its PCIe or NVLink: "
-                            "brain/regionparallel/cards.py); off: its first card only")
+    group.add_argument("--brain-cards", choices=("auto", "stages", "off"), default="auto",
+                       help="auto: with no core shard named, the whole brain spans every card of this machine "
+                            "that trains it, in this process (every stack cut in layers, every region whole on "
+                            "some card: brain/regionparallel/devicemap.py); stages: the workspace's layers "
+                            "alone, a process a card (brain/regionparallel/cards.py); off: its first card only")
 
 
 def settings_from(args) -> Optional[CoreSettings]:
@@ -166,7 +167,7 @@ class NightCore:
     """What a night's start found and decided."""
 
     settings: CoreSettings
-    decision: str                            # "pipeline" | "spark" | "partial" | "wait"
+    decision: str                            # "pipeline" | "cards" | "spark" | "partial" | "wait"
     why: str
     budget: object = None                    # the machines' budget at the start
     #: How tonight trains (``brain/growth/partial.py``): across, whole, partial or rest.
@@ -183,11 +184,17 @@ class NightCore:
     log: Callable[[str], None] = print
     #: The stages on this machine's own cards, when the night spans them (``cards.LocalStages``).
     local: object = None
+    #: The whole brain across this machine's cards in this process (``decision == "cards"``): the device
+    #: map the night's trainer is placed by (``brain/growth/stages.py``), and how it is made again after
+    #: growth (a function of the trainer).
+    devmap: object = None
+    replan: object = None
 
     @property
     def across(self) -> bool:
-        """Whether tonight trains across the Spark and its shards."""
-        return self.decision == "pipeline" and self.pipe is not None
+        """Whether tonight trains across the Spark and its shards (the workspace's stages, or the whole
+        brain's map with parts on them)."""
+        return self.decision in ("pipeline", "map") and self.pipe is not None
 
     @property
     def waits(self) -> bool:
@@ -213,10 +220,27 @@ class NightCore:
         from .pipeline import cut_workspace
 
         model = Brain(self.cfg)
-        if self.across:
+        if self.devmap is not None:
+            # The whole brain across this machine's cards: placed before the trainer is made of it, so
+            # no card ever holds the whole of it; the trainer's slow copy and moments follow. Across
+            # machines (``decision == "map"``) the parts the map puts on core shards go there, hollow here.
+            from .devicemap import place
+
+            placement = place(model, self.devmap, log=self.log)
+            made = make(model)
+            placement.adopt(made)
+            placement.replan = self.replan
+            if self.pipe is not None:
+                from .remote import attach
+
+                attach(self.pipe, placement, made)
+                made.core_missing = list(self.missing)
+            self.log(f"[cards] {placement.describe()}")
+            return made
+        if self.decision == "pipeline" and self.pipe is not None:
             cut_workspace(model, self.bounds[1])
         made = make(model)
-        if self.across:
+        if self.decision == "pipeline" and self.pipe is not None:
             self.pipe.attach(made, self.bounds)
             self.pipe.shares = list(self.shares or [])
             made.core_missing = list(self.missing)
@@ -235,6 +259,9 @@ class NightCore:
         if self.bounds:
             out["stages"] = [{"where": names[i] if i < len(names) else f"rank {i}",
                               "layers": f"{a}-{b - 1}"} for i, (a, b) in enumerate(zip(self.bounds, self.bounds[1:]))]
+        if self.devmap is not None:
+            out["map"] = {label: sum(1 for v in self.devmap.assign.values() if v == label)
+                          for label in self.devmap.devices}
         if self.plan is not None:
             # How tonight trains (whole, across, partial or rest) and its report line.
             out["plan"] = self.plan.as_dict()
@@ -299,10 +326,12 @@ def _shape(cfg) -> Dict[str, int]:
 
 def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, batch: int = 4,
                cap_gb: Optional[float] = None, log: Callable[[str], None] = print,
-               timeout: Optional[float] = None, checkpoint: Optional[Path] = None) -> NightCore:
+               timeout: Optional[float] = None, checkpoint: Optional[Path] = None,
+               memory: Optional[Dict[str, object]] = None) -> NightCore:
     """The night's start: admit what comes, measure, decide (the module's docstring).
     ``checkpoint``: the brain tonight loads, beside which the rotation of partial nights
-    stands (``brain/growth/partial.py``); without it a partial night starts at layer 0."""
+    stands (``brain/growth/partial.py``); without it a partial night starts at layer 0.
+    ``memory``: this machine's device as described (``budget.planned_memory``), not measured."""
     import torch
 
     from ..distributed.devices import Registry
@@ -324,7 +353,7 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
         night.write_status()
         return night
     shape: Dict[str, int] = {}
-    alone = measure_config(cfg, device, batch=batch, life_copy=life_copy, shape=shape)
+    alone = measure_config(cfg, device, batch=batch, life_copy=life_copy, shape=shape, memory=memory)
     found = _shape(cfg)
     layers = int(shape.get("layers") or found["layers"])
     hidden = int(shape.get("hidden") or found["hidden"])
@@ -345,7 +374,7 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
                               optimizer, cfg.param_dtype) for a in admitted]
         rooms += [StageRoom.of(name, {"total": 0.0}, optimizer, cfg.param_dtype, online=False,
                                why="did not come tonight") for name in night.missing]
-        budget = core_budget(alone, rooms, layers, hidden, dim, cfg=cfg, memory=device_memory(device),
+        budget = core_budget(alone, rooms, layers, hidden, dim, cfg=cfg, memory=memory or device_memory(device),
                              cap_gb=cap_gb)
         night.budget = budget
         absent = f"{', '.join(night.missing)} did not come" if night.missing else ""
@@ -354,7 +383,42 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
         # when it holds the brain, part of it when it holds some layers, or nothing tonight.
         night.plan = plan = plan_night(budget, start=start, absent=absent)
         night.why = plan.reason
-        if plan.mode == ACROSS:
+        whole = None
+        if plan.mode != ACROSS and admitted:
+            # The workspace's stages alone do not hold it (the rest of the brain must fit this Spark): the
+            # whole brain cut across this Spark and the shards that came (brain/growth/stages.py), its
+            # stacks' layers on the shards as parts of the brain (remote.py), its regions here.
+            from ..growth.stages import brain_budget, device_map, inventory_of
+
+            for room, shard in zip(rooms, admitted):
+                room.machine, room.link = shard.name, "10gbe"
+            whole = brain_budget(alone, rooms, inventory_of(cfg), cfg, layers=layers, hidden=hidden, dim=dim,
+                                 windows=int(batch) * int(cfg.sequence_length), cap_gb=cap_gb,
+                                 home_machine="this Spark")
+            tried = plan_night(whole, start=start, absent=absent)
+            if tried.mode == ACROSS:
+                night.budget, night.plan, plan = whole, tried, tried
+                night.why = plan.reason
+            else:
+                whole = None
+        if plan.mode == ACROSS and whole is not None:
+            placed = whole.plan_at()
+            names = [placed.rooms[i].label for i in placed.used if i > 0]
+            night.decision = "map"
+            night.admitted = [a for name in names for a in admitted if a.name == name]
+            labels = ["this Spark"] + [r.label for r in placed.rooms[1:]]
+            ranks = {name: f"rank:{rank}" for rank, name in enumerate(names, start=1)}
+            night.devmap = device_map(placed, [str(device)] + [ranks.get(r.label, "rank:0") for r in placed.rooms[1:]],
+                                      labels)
+            night.devmap.devices = {k: v for k, v in night.devmap.devices.items() if v != "rank:0"}
+            backend = "nccl" if torch.cuda.is_available() else "gloo"
+            store, token = door.assign(backend, only=names)
+            corelink.init(0, len(names) + 1, store, token, door.link, settings.networks, backend,
+                          allow_loopback=settings.allow_loopback, timeout=timeout or settings.timeout)
+            night.pipe = CorePipeline(micro_batches=settings.micro_batches, log=log,
+                                      names={rank: name for rank, name in enumerate(names, start=1)})
+            night.pipe.spool = settings.spool_folder()
+        elif plan.mode == ACROSS:
             used = budget.stages_used()
             names = [s.name for s in used]
             night.decision = "pipeline"
@@ -426,7 +490,8 @@ def cards_night(args, cfg, device, *, life_copy: bool = True, batch: int = 4,
         return None
     return cards.open_cards_night(cfg, device, found, life_copy=life_copy, batch=batch,
                                   cap_gb=getattr(args, "memory_budget_gb", None), log=log, checkpoint=checkpoint,
-                                  micro_batches=int(getattr(args, "core_micro_batches", 2) or 2))
+                                  micro_batches=int(getattr(args, "core_micro_batches", 2) or 2),
+                                  mode=cards.how(args))
 
 
 def night_plan(core: Optional[NightCore], args, cfg, device, *, life_copy: bool = True, batch: int = 4,

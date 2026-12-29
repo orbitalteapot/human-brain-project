@@ -483,6 +483,8 @@ class CorePipeline:
         self.spool: Optional[Path] = None
         #: A backward reached the shards and no step or clear followed it yet.
         self.dirty = False
+        #: Parts of the brain on the shards beside the workspace's layers (``remote.RemoteParts``).
+        self.parts = None
         self.growths: Dict[int, dict] = {}
         self._ids = 0
         self._held: Dict[int, bool] = {}            # undo points the shards keep: alive?
@@ -613,9 +615,12 @@ class CorePipeline:
     def load_stages(self, trainer, checkpoint: dict) -> int:
         """Each shard's layers from ``checkpoint`` (a whole brain's, as ``save`` writes it):
         weights, slow copy and Adam moments by name, taken out of it so the rest loads here
-        as one machine's would. Returns the tensors sent."""
+        as one machine's would. Parts of the brain on the shards (``remote.py``: ``self.parts``) get
+        theirs too. Returns the tensors sent."""
+        parts = getattr(self, "parts", None)
+        sent = parts.load(checkpoint) if parts is not None else 0
         if not self.installed:
-            return 0
+            return sent
         model = checkpoint.get("model") or {}
         target = checkpoint.get("target") or {}
         saved_names = checkpoint.get("optimizer_names")
@@ -626,7 +631,6 @@ class CorePipeline:
             by_name = {flat[int(i)]: s for i, s in state.items() if int(i) < len(flat)}
         elif state:
             self.log("[core] the checkpoint has no optimizer names: the shards' moments restart")
-        sent = 0
         mine = range(self.bounds[1])
         for rank in range(1, self.stages):
             indices = range(self.bounds[rank], self.bounds[rank + 1])
@@ -1559,16 +1563,27 @@ def serve(group=None, device: Optional[torch.device] = None, log=print,
     """A core shard's loop: do what the Spark says until it says stop."""
     from ..growth.budget import device_memory
 
+    from . import remote
+
     link = Link(group, device)
     if link.rank == 0:
         raise PipelineError("rank 0 is the Spark's side; a shard has a rank of 1 or more")
     stage: Optional[Stage] = None
+    # Parts of the brain beside (or instead of) workspace layers: regions, other stacks' layers
+    # (``remote.py``); every step, undo point and gathering covers both.
+    parts: Optional[remote.ShardParts] = None
     here = link.device if device is None else device
     while True:
         header = link.recv_header(0)
         command = header[0]
         if command == STOP:
             break
+        if command in remote.COMMANDS:
+            parts = remote.serve_part(link, header, parts, here)
+            continue
+        if stage is None and parts is not None and command != LOAD:
+            _parts_only(link, header, parts, spool, here)
+            continue
         if command == LOAD:
             stage = Stage(link.recv_blob(0), here)
             log(f"[core shard {link.rank}] workspace layers {stage.indices[0]}-{stage.indices[-1]} "
@@ -1593,34 +1608,49 @@ def serve(group=None, device: Optional[torch.device] = None, log=print,
         elif command == BACKWARD:
             stage.backward(link, header)
         elif command == NORM:
-            link.send_floats([stage.squared_norm()], 0)
+            link.send_floats([stage.squared_norm() + (parts.squared_norm() if parts else 0.0)], 0)
         elif command == STEP:
             values = link.recv_floats(0)
             stage.step(values[0], values[1], values[3:3 + int(values[2])])
+            if parts is not None:
+                parts.step(values[0], values[1], values[3:3 + int(values[2])])
         elif command == ZERO:
             stage.optimizer.zero_grad(set_to_none=True)
+            if parts is not None:
+                parts.zero()
         elif command == CLEAR:
             stage.optimizer.zero_grad(set_to_none=True)
             stage.calls.clear()
+            if parts is not None:
+                parts.clear()
         elif command == TRIAL_NORM:
             link.send_floats([stage.squared_norm(stage.trial_params()) if stage.trial_params() else 0.0], 0)
         elif command == TRIAL_STEP:
             values = link.recv_floats(0)
             stage.trial_step(values[0], values[2:2 + int(values[1])])
+            if parts is not None:
+                parts.clear()                     # only what a growth tries steps
         elif command == GATHER:
-            link.send_blob(stage.state(), 0, spool=spool if header[1] else None)
+            link.send_blob(remote.merged(stage.state(), parts.state() if parts else None), 0,
+                           spool=spool if header[1] else None)
         elif command == GRADS:
-            link.send_blob(stage.gradients(), 0)
+            link.send_blob({**stage.gradients(), **(parts.gradients() if parts else {})}, 0)
         elif command == RELOAD:
             stage.reload(link.recv_blob(0))
             if stage.restarted:
                 log(f"[core shard {link.rank}] {stage.restarted} tensors' moments restarted (unreadable here)")
         elif command == HOLD:
             stage.hold(header[1])
+            if parts is not None:
+                parts.hold(header[1], snapshot_folder(here))
         elif command == RESTORE:
             stage.restore(header[1])
+            if parts is not None:
+                parts.restore(header[1])
         elif command == FORGET:
             stage.forget(header[1])
+            if parts is not None:
+                parts.forget(header[1])
         elif command == GROW:
             noise = link.recv_floats(0)[0] if header[2] == WIDEN else 0.0
             count = stage.grow(header[1], header[2], header[3], header[4], noise)
@@ -1642,6 +1672,47 @@ def serve(group=None, device: Optional[torch.device] = None, log=print,
             raise PipelineError(f"unknown command {command}")
 
 
+def _parts_only(link: Link, header: List[int], parts, spool: Optional[Path], here) -> None:
+    """A command to a shard that holds parts of the brain and no workspace layer (``remote.py``): the
+    step's, an undo point's, a gathering's, as the workspace stage answers them."""
+    from ..growth.budget import device_memory
+    from . import remote
+
+    command = header[0]
+    if command == NORM:
+        link.send_floats([parts.squared_norm()], 0)
+    elif command == STEP:
+        values = link.recv_floats(0)
+        parts.step(values[0], values[1], values[3:3 + int(values[2])])
+    elif command in (ZERO,):
+        parts.zero()
+    elif command in (CLEAR, TRIAL_STEP):
+        if command == TRIAL_STEP:
+            link.recv_floats(0)
+        parts.clear()
+    elif command == TRIAL_NORM:
+        link.send_floats([0.0], 0)
+    elif command == GATHER:
+        link.send_blob(remote.merged(None, parts.state()), 0, spool=spool if header[1] else None)
+    elif command == GRADS:
+        link.send_blob(parts.gradients(), 0)
+    elif command == HOLD:
+        parts.hold(header[1], snapshot_folder(here))
+    elif command == RESTORE:
+        parts.restore(header[1])
+    elif command == FORGET:
+        parts.forget(header[1])
+    elif command == MEASURE:
+        memory = device_memory(here)
+        free = memory.get("free")
+        link.send_floats([float(memory["total"]), -1.0 if free is None else float(free), parts.measure(),
+                          float(bool(memory.get("gpu"))), float(bool(memory.get("unified"))), 0.0], 0)
+    elif command == RELEASE:
+        pass
+    else:
+        raise PipelineError(f"command {command} to a shard that holds no workspace layers")
+
+
 def squared_norm(params) -> float:
     """The squared gradient norm of ``params``, each in float32."""
     return float(sum(float(p.grad.detach().float().pow(2).sum()) for p in params if p.grad is not None))
@@ -1659,9 +1730,27 @@ def start_core(trainer, names: Sequence[str], link: str, networks: Sequence[str]
                allow_loopback: bool = False, timeout: float = 600.0, port: Optional[int] = None,
                store_port: Optional[int] = None, log=print) -> CorePipeline:
     """The Spark's side of a run with core shards: admit the named, enrolled shards over
-    TLS-PSK, start the group on the core link, prove the token, and cut the workspace —
-    in proportion to each process's memory (the Spark at half its own: it also runs the
-    rest of the brain), or at ``bounds``."""
+    TLS-PSK, start the group on the core link, prove the token (``open_core``), and cut the
+    workspace — in proportion to each process's memory (the Spark at half its own: it also runs
+    the rest of the brain), or at ``bounds``."""
+    pipe = open_core(names, link, networks, registry=registry, micro_batches=micro_batches,
+                     allow_loopback=allow_loopback, timeout=timeout, port=port, store_port=store_port, log=log)
+    layers = len(trainer.model.prefrontal_cortex.workspace.layers)
+    if bounds is None:
+        from ..growth.budget import device_memory
+
+        mine = float(device_memory(trainer.device)["total"]) * 0.5
+        bounds = plan_bounds(layers, [mine] + [s.memory or mine for s in pipe.admitted])
+    pipe.install(trainer, bounds)
+    return pipe
+
+
+def open_core(names: Sequence[str], link: str, networks: Sequence[str], *, registry=None,
+              micro_batches: int = 2, allow_loopback: bool = False, timeout: float = 600.0,
+              port: Optional[int] = None, store_port: Optional[int] = None, log=print) -> CorePipeline:
+    """The Spark's side of the core link, nothing placed yet: the named, enrolled shards admitted
+    over TLS-PSK, the group started on the core link and the token proved. The workspace's layers
+    (``install``) or any part of the brain (``remote.attach``) may then go to the shards."""
     from ..distributed.devices import Registry
     from . import corelink
 
@@ -1681,13 +1770,7 @@ def start_core(trainer, names: Sequence[str], link: str, networks: Sequence[str]
         door.close()
     pipe = CorePipeline(micro_batches=micro_batches, log=log,
                         names={rank: shard.name for rank, shard in enumerate(shards, start=1)})
-    layers = len(trainer.model.prefrontal_cortex.workspace.layers)
-    if bounds is None:
-        from ..growth.budget import device_memory
-
-        mine = float(device_memory(trainer.device)["total"]) * 0.5
-        bounds = plan_bounds(layers, [mine] + [s.memory or mine for s in shards])
-    pipe.install(trainer, bounds)
+    pipe.admitted = list(shards)
     return pipe
 
 

@@ -468,7 +468,6 @@ class Living:
     REPLIES = 1024
 
     def __init__(self, args, cfg, device, research=None):
-        from brain import Brain
         from brain.checkpoint import load_compatible
         from brain.embodiment.life import LIFE_ARCHIVE, Being, Recorder, day_frames_folder
         from brain.embodiment.senses import Perceiver
@@ -488,10 +487,15 @@ class Living:
         self._tools_before: dict = {}
         self._stale_at = 0.0                      # when to look for sessions nobody ended
         # <<< research
-        model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
+        # The living brain whole on its card, or, where its day does not fit there, across this
+        # machine's cards by the day's map (brain/regionparallel/devicemap.py), loaded mapped.
+        from brain.regionparallel.devicemap import day_map_for, living
+
+        model, self.day_placement = living(cfg, device, day_map_for(args, cfg, device))
         if args.checkpoint.exists():
             from brain.checkpoint import load_payload    # any optimizer backend's brain
-            payload = load_payload(args.checkpoint, map_location=device)
+            payload = (load_payload(args.checkpoint, map_location="cpu", mmap=True) if self.day_placement
+                       else load_payload(args.checkpoint, map_location=device))
             loaded, _, missing = load_compatible(model, payload.get("model", payload))
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()
@@ -951,6 +955,7 @@ class Living:
 
         rows = max(int(getattr(args, "night_rows", 4) or 4), 1)     # tuned by ./hbp fit --measure
         self.core = night_for(args, cfg, self.device, life_copy=True, batch=rows, checkpoint=args.checkpoint)
+        self._living_split(self.core)
         self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=rows,
                                checkpoint=args.checkpoint)
         if getattr(self.plan, "rows", 0):
@@ -1246,6 +1251,54 @@ class Living:
                   f"{info.get('end_reason')}, nobody had ended it")
     # <<< research
 
+    def _living_split(self, core) -> None:
+        """Tonight the whole brain across this machine's cards or the core shards by one map
+        (brain/regionparallel/devicemap.py, remote.py): the living copy split the same way, its share on
+        each card (on a shard, hollow here), so the living copy and the rest need not fit one card."""
+        devmap = getattr(core, "devmap", None)
+        if devmap is None:
+            return
+        from brain.regionparallel.devicemap import place
+
+        with self.lock:
+            self._day_map = getattr(self.day_placement, "map", None) if getattr(self, "day_placement", None) else None
+            if getattr(self, "day_placement", None) is not None:
+                self.day_placement.recut(devmap)
+            else:
+                self.day_placement = place(self.model, devmap)
+            if getattr(core, "pipe", None) is not None:
+                from brain.regionparallel.remote import LIVING, attach
+
+                attach(core.pipe, self.day_placement, space=LIVING)
+
+    def _living_home(self, core, report=None) -> None:
+        """Morning: the living copy's share on the core shards brought back here (from the shard, or, when
+        the night was abandoned or a shard lost, from the checkpoint it started from), and the living brain
+        placed as by day again (whole on its card, or across this machine's cards by the day's map)."""
+        devmap = getattr(core, "devmap", None)
+        placement = getattr(self, "day_placement", None)
+        if devmap is None or placement is None:
+            return
+        from brain.growth.stages import DeviceMap
+        from brain.regionparallel.remote import LIVING
+
+        with self.lock:
+            parts = getattr(getattr(core, "pipe", None), "parts", None)
+            if parts is not None and any(space == LIVING for space, _ in parts.parts):
+                try:
+                    if report is not None and report.abandoned:
+                        raise RuntimeError("the night was abandoned: its link is not asked")
+                    parts.bring_home(LIVING, self.device)
+                except Exception as error:  # noqa: BLE001 — a lost shard: its share from the checkpoint
+                    print(f"[night] the living brain's share on the core shards comes back from the checkpoint "
+                          f"({type(error).__name__}: {error})")
+                    parts.restore_home(LIVING, self.device, self.args.checkpoint)
+            day = getattr(self, "_day_map", None)
+            placement.recut(day or DeviceMap(home=devmap.home, devices={devmap.home: str(self.device)}))
+            if day is None:
+                placement.remove()
+                self.day_placement = None
+
     def _woke(self, report) -> None:
         """Morning: what the night kept is saved, and the living brain takes it."""
         from brain.agency.night import remember_night
@@ -1254,6 +1307,7 @@ class Living:
         self._wake_senses()                                             # night teacher: its senses back
         trainer = getattr(self, "trainer", None)
         core = getattr(self, "core", None)                              # core across machines
+        self._living_home(core, report)                                 # the living copy, whole again
         if trainer is None:
             if core is not None:
                 core.close()

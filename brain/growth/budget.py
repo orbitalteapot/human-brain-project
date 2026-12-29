@@ -660,6 +660,11 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
     if getattr(getattr(trainer, "core_pipeline", None), "installed", False):
         # The workspace's later layers on core shards: the machines' budget.
         return measure_core(trainer, batch=batch, stores=stores, life_copy=life_copy, cap_gb=cap_gb)
+    if getattr(trainer, "device_map", None) is not None:
+        # The whole brain across this machine's cards (brain/growth/stages.py): every card's room.
+        from .stages import measure_map
+
+        return measure_map(trainer, batch=batch, stores=stores, life_copy=life_copy, cap_gb=cap_gb)
     cfg = trainer.cfg
     memory = device_memory(trainer.device)
     trainable = sum(p.numel() for p in getattr(trainer, "_trainable", None) or

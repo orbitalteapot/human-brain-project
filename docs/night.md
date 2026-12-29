@@ -294,16 +294,19 @@ memory raises it by itself. Its summary ends with the figure, e.g. `room to grow
 
 **A machine's own cards first.** A machine with more than one card that trains the brain
 (Ampere or newer) spans them all with no setting (`--brain-cards auto`, the default; `off`
-keeps it on its first card): each other card serves a stage of the workspace in a process of the
-life's own, joined over loopback (NCCL over the machine's PCIe or NVLink;
-[brain/regionparallel/cards.py](../brain/regionparallel/cards.py)), and everything below holds
-for them as for core shards, without a door: the budget counts every card (each at what its
-helpers leave free), the cut gives each card layers by its speed within what its memory holds,
-the stages are cut again after every growth step and at every night's start, and a card added
-or taken away is used or left by itself. Only the workspace's layers are cut: the rest of the
-brain (its language, its regions) trains on the first card. A spread brain is bigger, not
-faster a moment; at night its rows in flight keep the cards busy
-([hardware.md](hardware.md#a-machines-cards-one-brain)).
+keeps it on its first card): **the whole brain** is cut across them in the life's own process
+(`brain/growth/stages.py`'s device map, [brain/regionparallel/devicemap.py](../brain/regionparallel/devicemap.py)):
+every stack in layers — the donor's reading and speech, the self cortex, the workspace, the senses'
+encoders — and every region whole on some card, each card's share by its speed within what its
+memory holds (each at what its helpers leave free). The night's brain is placed before its trainer
+is made, so no card ever holds the whole of it; each card keeps its parts' weights, gradients,
+optimizer moments, slow copy and living copy; one global clip covers them all. After every growth
+step the grown layer or unit takes its card, and the map is made again (`ops.recut`): whole layers
+and regions move with their slow copy and moments, and nothing about what the brain computes
+changes. A card added or taken away is used or left at the next night's start. `--brain-cards
+stages` keeps the older way: the workspace's layers alone, a process a card, the rest on the first
+card. A spread brain is bigger, not faster a moment; at night its rows in flight keep the cards busy
+([hardware.md](hardware.md#a-machines-cards-one-brain), [region-parallel.md](region-parallel.md#the-whole-brain-across-cards-and-machines)).
 
 Where the owner added core shards (`./hbp add NAME --roles core`; the life is started with
 `--core-shard NAME --core-link CIDR --core-address IP`, as `./hbp` writes them into its
@@ -319,6 +322,13 @@ which wait at it all day; the budget across the machines is measured from those 
 * **Across them**, when the brain as it is fits the Spark and the shards that came: each
   shard builds its stage and is given its part of the checkpoint by name; a shard that came
   but is not needed is let go.
+* **The whole brain across them** (`decision: map`), when the workspace's stages alone do not hold
+  it (the rest of the brain does not fit the Spark) but the whole brain's map does: its regions and
+  the stacks that grow stay on the Spark, the other stacks' layers (speech's, reading's, the
+  senses', and regions the life does not reach directly) go to the shards as parts of the brain
+  (`brain/regionparallel/remote.py`), hollow on the Spark, trained there with one global clip, saved
+  whole by name. The living copy's share of them goes too for the night and comes home in the morning
+  (from the checkpoint the night started from, if a shard is lost). Tonight those layers do not grow.
 * **On the Spark alone**, when no shard came (or none can hold a layer) and the brain fits
   the Spark: as every night did before shards; it grows only within the Spark's room.
 * **Part of it, on the Spark alone**, when even the shards that came cannot hold the brain

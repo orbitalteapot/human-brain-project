@@ -267,6 +267,11 @@ def _offload_follows(trainer) -> None:
     offload = getattr(trainer, "offload", None)
     if offload is not None:
         offload.refresh()
+    placement = getattr(trainer, "device_map", None)
+    if placement is not None:
+        # The brain across a machine's cards (brain/regionparallel/devicemap.py): what grew takes its
+        # card from the map, with its slow copy and moments; what was taken back leaves it.
+        placement.refresh()
 
 
 def _record_config(trainer, part: str = "workspace") -> None:
@@ -289,6 +294,14 @@ def _record_config(trainer, part: str = "workspace") -> None:
             trainer.cfg.workspace_ffn_hidden = width
 
 
+def _here(stack: nn.Module, words: str) -> None:
+    """``Refused`` when part of ``stack`` is on a core shard as a part of the brain
+    (``brain/regionparallel/remote.py``): it grows where its layers are only through the workspace's
+    pipeline; the map brings it home (``recut``) before it grows."""
+    if any("_hbp_remote" in module.__dict__ for module in stack.modules()):
+        raise Refused(f"{words} has layers on another machine: it grows once the map brings them to this one")
+
+
 # ------------------------------------------------------------------ deeper
 def identity_block(template: nn.Module) -> nn.Module:
     """A copy of ``template`` that computes the identity until training moves it."""
@@ -309,6 +322,7 @@ def deepen(trainer, budget: Optional[Budget] = None, part: str = "workspace") ->
         return _deepen_across(trainer, pipe, budget)
     words = STACK_WORDS[part]
     stack = stack_of(trainer.model, part)
+    _here(stack, words)
     template = stack.layers[-1]
     if not hasattr(getattr(template, "attention", None), "o_proj") or _swiglu(template) is None:
         raise Refused(f"{words}'s blocks cannot be grown as the identity")
@@ -632,6 +646,7 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
 
     words = STACK_WORDS[part]
     stack = stack_of(trainer.model, part)
+    _here(stack, words)
     ffns = [_swiglu(layer) for layer in stack.layers]
     if any(f is None for f in ffns):
         raise Refused(f"{words}'s blocks have no gated feed-forward to widen")
@@ -923,7 +938,15 @@ def recut(trainer, log: Callable[[str], None] = print, budget=None) -> Optional[
     weights, slow copy and moments, nothing else changes). Nothing on one machine.
     ``budget``: the machines' (``CoreBudget``), whose cut gives each card layers by its speed
     within what its memory holds (``cards.py``); used where it cuts as many stages as there are.
-    Returns the new bounds, or None when nothing moved."""
+    Returns the new bounds, or None when nothing moved. The whole brain across a machine's cards
+    (``trainer.device_map``: ``brain/regionparallel/devicemap.py``) is placed again by its map made
+    anew (``Placement.replan``): whole layers and parts move with their slow copy and moments."""
+    placement = getattr(trainer, "device_map", None)
+    if placement is not None and getattr(placement, "replan", None) is not None:
+        before = dict(placement.map.assign)
+        placement.recut(placement.replan(trainer))
+        if placement.map.assign != before:
+            log(f"[cards] cut again: {placement.describe()}")
     pipe = pipeline_of(trainer)
     if pipe is None:
         return None

@@ -14,9 +14,14 @@ saving whole by name — is the same code; only the way in differs:
 
 ``open_cards_night`` is ``lifecore.open_night`` for a machine's own cards: the budget across them
 (the head measured as the life's device, each other card at what its helpers leave free), the
-night's plan (``partial.plan_night``: across, whole, part, or rest), and, across, the stages
-started and their pipeline. ``lifecore.night_for`` opens one when no core shards are named and
-this machine has more than one card that trains the brain (``--brain-cards``).
+night's plan (``partial.plan_night``: across, whole, part, or rest), and, across, how the brain
+spans them. By default (``--brain-cards auto``) **the whole brain** is cut across them in this one
+process (``brain/growth/stages.py``'s map, ``devicemap.py``: every stack in layers, every region
+whole on some card, the living copy and the slow copy with what they copy): the night's trainer is
+made of a brain placed before it exists, so no card ever holds the whole of it. ``--brain-cards
+stages`` keeps the processes here, which cut the workspace's layers alone (the rest on the first
+card). ``lifecore.night_for`` opens one when no core shards are named and this machine has more
+than one card that trains the brain.
 
 The being cannot reach any of this (``brain/guard/selfchange.py`` protects
 ``brain/regionparallel/``).
@@ -122,12 +127,69 @@ def brain_devices(cards) -> List[str]:
     return [f"cuda:{c.index}" for c in list(cards)[1:] if c.trains]
 
 
+def map_night(cfg, device, cards, *, life_copy: bool = True, batch: int = 4, cap_gb: Optional[float] = None,
+              log: Callable[[str], None] = print, checkpoint=None, memory: Optional[dict] = None):
+    """The night's start with the whole brain cut across this machine's own cards, in this process
+    (``brain/growth/stages.py``, ``devicemap.py``): the brain's budget across them (``BrainBudget``:
+    the life's card measured as if it held the whole brain, each other card at what its helpers leave
+    free), the night's plan, and, across, the device map the night's trainer is placed by
+    (``NightCore.trainer``) and how it is made again after growth (``replan``). A ``NightCore``.
+    ``memory``: the life's card as described (``budget.planned_memory``), not measured."""
+    from ..growth.budget import measure_config
+    from ..growth.cards import rooms
+    from ..growth.partial import ACROSS, PARTIAL, REST, Rotation, plan_night
+    from ..growth.stages import brain_budget, device_map, inventory_of, measure_map
+    from .lifecore import CoreSettings, NightCore, _shape
+
+    shape: dict = {}
+    alone = measure_config(cfg, device, batch=batch, life_copy=life_copy, shape=shape, memory=memory)
+    found = _shape(cfg)
+    layers = int(shape.get("layers") or found["layers"])
+    hidden = int(shape.get("hidden") or found["hidden"])
+    dim = int(shape.get("dim") or cfg.model_dim)
+    usable = [c for c in cards if c.trains]
+    windows = int(batch) * int(cfg.sequence_length)
+    budget = brain_budget(alone, rooms(usable, alone.optimizer, cfg.param_dtype), inventory_of(cfg), cfg,
+                          layers=layers, hidden=hidden, dim=dim, windows=windows,
+                          head_speed=usable[0].tflops if usable else 0.0, cap_gb=cap_gb,
+                          home_machine=usable[0].machine if usable else "")
+    settings = CoreSettings(shards=[], link=LOOPBACK, networks=list(NETWORKS), allow_loopback=True)
+    night = NightCore(settings=settings, decision="wait", why="", cfg=cfg, log=log, checkpoint=checkpoint)
+    night.budget = budget
+    begin = Rotation.beside(checkpoint).start(layers) if checkpoint is not None else 0
+    night.plan = plan = plan_night(budget, start=begin, where="this machine's cards")
+    night.why = plan.reason
+    if plan.mode == ACROSS:
+        devices = [f"cuda:{c.index}" for c in usable]
+        night.decision = "cards"
+        night.bounds = budget.bounds()
+        night.devmap = device_map(budget.plan_at(), devices)
+
+        def replan(trainer, devices=devices):
+            """The map made again from the trainer's brain as it is now, on the same cards."""
+            measured = measure_map(trainer, batch=batch, life_copy=life_copy, cap_gb=cap_gb)
+            placed = measured.plan_at()
+            return device_map(placed, devices) if placed.fits else trainer.device_map.map
+
+        night.replan = replan
+    else:
+        night.decision = {PARTIAL: "partial", REST: "wait"}.get(plan.mode, "spark")
+    log(f"[cards] {night.why}")
+    return night
+
+
 def open_cards_night(cfg, device, cards, *, life_copy: bool = True, batch: int = 4,
                      cap_gb: Optional[float] = None, log: Callable[[str], None] = print,
-                     checkpoint=None, micro_batches: int = 2, start: Callable = None):
+                     checkpoint=None, micro_batches: int = 2, start: Callable = None, mode: str = "stages",
+                     memory: Optional[dict] = None):
     """The night's start on this machine's own cards (``lifecore.open_night`` without a door): the
     budget across them, the plan, and, when tonight trains across them, the stages started
-    (``start``: how, ``LocalStages`` by default) and their pipeline. A ``lifecore.NightCore``."""
+    (``start``: how, ``LocalStages`` by default) and their pipeline. A ``lifecore.NightCore``.
+    ``mode="map"`` (what the life asks by default): the whole brain across them in this process
+    (``map_night``) instead."""
+    if mode == "map" and start is None:
+        return map_night(cfg, device, cards, life_copy=life_copy, batch=batch, cap_gb=cap_gb, log=log,
+                         checkpoint=checkpoint, memory=memory)
     from ..growth.budget import core_budget, device_memory, measure_config
     from ..growth.cards import rooms
     from ..growth.partial import ACROSS, PARTIAL, REST, Rotation, plan_night
@@ -173,9 +235,18 @@ def open_cards_night(cfg, device, cards, *, life_copy: bool = True, batch: int =
 
 def wanted(args) -> bool:
     """Whether the life spans this machine's cards (``--brain-cards``: ``auto``, the default, where it
-    has more than one card that trains the brain and its brain is held on a card; ``off``)."""
+    has more than one card that trains the brain and its brain is held on a card; ``stages``, the
+    same with the workspace's layers alone in processes of their own; ``off``)."""
     choice = str(getattr(args, "brain_cards", "auto") or "auto")
     if choice == "off" or os.environ.get("HBP_BRAIN_CARDS") == "off":
         return False
     compute = str(getattr(args, "compute", "") or "")
     return not compute.startswith(("cpu", "offload"))
+
+
+def how(args) -> str:
+    """How the life spans this machine's cards when it does (``wanted``): ``map``, the whole brain in
+    this process (``--brain-cards auto``, the default), or ``stages``, the workspace's layers in
+    processes of their own (``--brain-cards stages``)."""
+    choice = str(getattr(args, "brain_cards", "auto") or "auto")
+    return "stages" if choice == "stages" or os.environ.get("HBP_BRAIN_CARDS") == "stages" else "map"

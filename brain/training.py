@@ -728,13 +728,14 @@ class LifespanTrainer:
         everything is here. The night's undo points (``brain/agency/sleep.py``) take one
         beside their own, so a round that is undone is undone there too."""
         pipeline = getattr(self, "core_pipeline", None)
-        return pipeline.hold() if pipeline is not None and pipeline.installed else None
+        return pipeline.hold() if pipeline is not None and (pipeline.installed or getattr(pipeline, "parts", None)) \
+            else None
 
     def restore_elsewhere(self, point) -> None:
         """Put back what is held on other machines to an undo point from ``hold_elsewhere`` (None:
         nothing)."""
         pipeline = getattr(self, "core_pipeline", None)
-        if point is not None and pipeline is not None and pipeline.installed:
+        if point is not None and pipeline is not None and (pipeline.installed or getattr(pipeline, "parts", None)):
             pipeline.restore(point)
 
     def _autocast(self):
@@ -3092,7 +3093,8 @@ class LifespanTrainer:
         path = Path(path)
         pipeline = getattr(self, "core_pipeline", None)
         frozen = getattr(self, "frozen", None)
-        if (pipeline is not None and pipeline.installed) or frozen is not None:
+        if (pipeline is not None and (pipeline.installed or getattr(pipeline, "parts", None))) or frozen is not None \
+                or getattr(self, "device_map", None) is not None:      # the brain across cards
             # Mapped from the file, not read into memory: the shards' parts go to them from
             # the page cache, and only this machine's are copied into its tensors (the
             # moments of layers frozen tonight stay in the file: brain/growth/frozen.py).
@@ -3133,7 +3135,7 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
-        if pipeline is not None and pipeline.installed:
+        if pipeline is not None and (pipeline.installed or getattr(pipeline, "parts", None)):
             # The workspace's later layers are on core shards: each gets its part (weights,
             # slow copy, moments by name), and the rest loads here as one machine's.
             pipeline.load_stages(self, checkpoint)

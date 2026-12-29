@@ -35,6 +35,9 @@ Modules:
 ``encoders``    frozen DINOv2 / Whisper encoders from a spec (pretrained or stand-in)
 ``features``    ``FeaturePool``: shards, prefetch, re-sharding, ``encode(window_ids)``
 ``launch``      ``train.py --split`` / ``scripts/preflight.py --split``
+``pipeline``    the workspace's layers in stages over core shards (``CorePipeline``, ``serve``)
+``devicemap``   the whole brain across a machine's cards in one process, by one device map
+``remote``      parts of the brain (regions, stack layers) on core shards, over the core link
 
 Owner's tooling only. The being cannot place, start or command a region: nothing under
 ``brain/agency`` imports this package (a test enforces it).

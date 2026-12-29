@@ -823,6 +823,113 @@ are adopted by `brain.optim.adopt_moments`, tested on its own), real link speeds
 throughput and the overlap the micro-batches buy, real memory against the budget's
 estimates, and how a brain larger than one Spark learns.
 
+## The whole brain across cards and machines
+
+The workspace's stages left the rest of the brain — the donor's language layers (reading's and
+speech's), every region, the senses' trainable encoders, memory and the living copy — whole on the
+first card, and that card capped the brain (`spark-max`'s rest is 7.3B: no 32 GB card holds it).
+Now every part of the brain is placed, by **one device map**
+([brain/growth/stages.py](../brain/growth/stages.py)).
+
+**The map.** The brain as units: every layer of every large stack (each `CorticalEncoder` or
+`HybridStack` inside a region: the workspace, the self cortex, reading, speech, the senses'
+encoders) and every region **whole** (a region is never split; regions that share a parameter —
+reading's lexicon is speech's — are one part). The cut is `balanced_bounds`' rules, generalised:
+
+* the cards in cut order, the life's machine's own first and contiguous, then each other machine's;
+* the regions on the life's card first (glue runs there, and a region off it costs two crossings a
+  call), the largest moved off first, each to the first card with room for the whole of it — of the
+  life's machine for a region the life reaches directly or that holds a stack (below), any machine's
+  for the others;
+* the stacks' layers in one contiguous run, the stacks that grow (workspace, self cortex) first and
+  on the life's machine, then reading's, speech's and the senses', each card's share by its speed
+  within its memory (the least time for the slowest card that still holds every layer);
+* by day the living copy the same way at its own bytes, card by card (fewer cards, fewer crossings).
+
+What still bounds the brain is the sum of the cards, and each region against the largest card (of
+the life's machine, for those that stay there). `./hbp fit` says both.
+
+**Within one machine: model parallel in one process**
+([brain/regionparallel/devicemap.py](../brain/regionparallel/devicemap.py)). Each module gets its
+card's label and its parameters and buffers go there (the same tensors: an optimizer keeps them);
+every module off the life's card, and every module called from a card other than its own, gets a
+*placed class* — a subclass of its own whose methods move what they are given to its card, run, and
+move what they return to the caller's card. A stack whose layers span cards passes each layer's
+output on where it is (one crossing at each card boundary), and its caches stay with their layers.
+`model.to(...)` changes the dtype and keeps every module on its card, and a copy (the slow copy) is
+placed as its original, so a trainer made of a placed brain never holds it whole on one card; the
+optimizer's moments are created and kept where each parameter is, the global clip is one norm over
+every card, and the slow copy's parts live where the weights they copy are. After every growth the
+placement follows (`ops._offload_follows` → `refresh`): a grown layer is on the card of the layer
+before it until the map is made again (`ops.recut` → `Placement.replan`), which moves whole layers
+and regions with their slow copy and moments. A checkpoint is the one-card checkpoint, by name; a
+placed trainer loads it mapped (`map_location="cpu"`, `mmap`), so no card ever holds all of it.
+The night on a machine's cards places the brain before its trainer exists
+(`cards.map_night`, `--brain-cards auto`); `--brain-cards stages` keeps the older processes that cut
+the workspace alone.
+
+**Across machines: parts on core shards**
+([brain/regionparallel/remote.py](../brain/regionparallel/remote.py)). A layer the map puts on a core
+shard goes there through the same door, the same token proof and the same refusal of a link that is
+not the core's own: on the Spark the module stays, hollow (its tensors' shapes on the meta device, out
+of the optimizer), and its calls go over the link — what it is given is sent as tensors and plain
+values (never code), the shard runs the method and sends back what it returns; with a gradient
+wanted, an autograd node sends back the gradient of what came back, and the shard returns the
+gradient of what it was given and keeps its own parameters'. The shard's loop is `pipeline.serve`'s:
+its squared norm joins the global clip, its step comes with the coefficient, the rates and the slow
+copy's momentum, undo points, gathering and loading by name cover it as the workspace stage. A
+weight the Spark holds for a call (`torch.func.functional_call` with it detached) is held on the
+shard too. By day, the same calls without a gradient, one moment at a time, each boundary's
+latency counted against the 0.2 s tick and the live senses' 100 ms deadline (`stages.day_across`:
+refused over Wi-Fi or the internet). A night decides it at its start
+(`lifecore.open_night`): the workspace's stages as before when they hold the brain; otherwise the
+whole brain's map when it fits the Spark and the shards that came (`decision: map`).
+
+Some regions stay on the life's machine (`stages.HOME_ONLY`), because the life reaches their weights
+or buffers directly rather than through a call, which a card of the life's process holds and a
+shard's does not: the cerebellum (its correction shrinks after each step, its predictor learns by
+day), the striatum (its critic learns by day), the self-system's parts and the default mode (their
+running statistics, which an abandoned step puts back), the connectome (it forms pathways at night);
+and a region that holds a stack (the glue between its layers: reading's and speech's lexicon,
+the workspace's and the self cortex's own parts). Every other region may go to a shard when the
+life's machine is full (the test puts the hippocampus there). A region or a stack with a part on a
+shard does not grow there (`ops.deepen`/`widen` and `regions.grow` refuse and say so, and the map
+keeps the growing stacks on the life's machine for any shape it grows to); the workspace's own
+pipeline still grows where its layers are.
+
+**Held equal to one card.** `tests/test_devicemap.py` (no GPU: every card is this CPU, each move
+counted and every tensor followed to its card by a torch function mode, which fails any operation
+given tensors of two cards, as a GPU would): a tiny donor brain with a body on five stand-in cards
+lives a stretch in two worlds and steps, in float64 — the same loss, the same weights, slow copy and
+moments, exactly, and not one operation mixing cards; growth (a workspace layer, 64 units, a self
+cortex layer) lands on a card and the re-cut moves three layers with their slow copy and moments,
+the next step the same; a checkpoint saved across the cards loads on one, and one card's loads
+across them; by day the living brain across four cards says the same words; the night on a
+machine's cards places the whole brain before its trainer exists. `tests/test_remote_parts.py`
+(two gloo processes on loopback, the shard admitted over TLS-PSK): the workspace's later layers on
+the shard as before and beside them a region (the hippocampus), three of speech's donor layers, one
+of reading's with its slow copy's and one of the self cortex's, two regions and a speech layer on a
+second stand-in card here: one step within 3×10⁻¹⁸ of the largest gradient and 3×10⁻¹⁷ of the
+weights, saved as one brain and loaded on one process exactly, loaded back by name; by day the same
+moment and words; in the morning the living copy's share comes home whole, from the shard or (the
+shard lost) from the checkpoint and the buffers kept when it went.
+
+**The living copy is split the same way.** On one machine the living brain is placed by the night's
+map at the night's start (each card its share) and stays placed by day. Across machines its parts the
+map puts on a shard go there for the night, as parts of a living brain (no gradient, no optimizer),
+and come home in the morning (`RemoteParts.bring_home`; `restore_home` when the shard was lost), so
+"the living copy and the rest" no longer has to fit the first card.
+
+Each call to a part on a shard is a round trip: a run of a stack's layers on one shard is one round
+trip a layer (sending the run as one call, as the workspace's pipeline does, is not built), which
+`./hbp fit` counts in a moment's and a night window's crossings.
+
+Not proven here: real GPUs (the moves are `.to(device)`; the placed classes and the checker say
+the glue never mixes cards in the paths the tests run, not in every path), NCCL, real link
+latencies, the speed of a moment or a night across cards (`./hbp fit` estimates them), a shard
+serving a living brain all day (the shards serve nights; the day across machines is counted and
+held equal in the test, not run by the life), and 8-bit weights by day (counted, not built).
+
 ## Only on the real machines
 
 * the step-time gain: the measured matmul TFLOPS is a proxy, and the Spark is
