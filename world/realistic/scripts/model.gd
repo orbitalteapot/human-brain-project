@@ -35,6 +35,23 @@ class Needs:
 	var warmth = 0.5
 	var pain = 0.0
 
+	## How fast the body can walk for what it needs, from 0.5 to 1 (world/body.py's pace): half
+	## speed exhausted (rest below C.EXHAUSTED); hungry (energy below C.HUNGRY), slower the
+	## hungrier, to half at C.STARVED.
+	func pace() -> float:
+		var scale := 0.5 if rest < C.EXHAUSTED else 1.0
+		if energy < C.HUNGRY:
+			scale = minf(scale, 0.5 + 0.5 * maxf(energy - C.STARVED, 0.0) / (C.HUNGRY - C.STARVED))
+		return scale
+
+	## The speed at or above which a bump may knock the body over and how often it does
+	## (world/body.py's stumbling): as given, or tired (rest below C.TIRED) at
+	## C.TIRED_FALL_SPEED of that speed and C.TIRED_FALL_CHANCE times as often.
+	func stumbling(fall_speed: float, fall_chance: float) -> Array:
+		if rest >= C.TIRED:
+			return [fall_speed, fall_chance]
+		return [fall_speed * C.TIRED_FALL_SPEED, minf(1.0, fall_chance * C.TIRED_FALL_CHANCE)]
+
 	## Moves the needs on by ``seconds`` of world time (the world calls it once a tick for
 	## every being). Energy falls, faster while walking (``speed`` against a 1.4 m/s walk) and
 	## slower asleep. Rest drains over 16 waking hours and comes back asleep, fastest lying

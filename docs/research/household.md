@@ -156,6 +156,59 @@ refuses one that does not), and a run that stops early puts it back itself.
 - **Their models.** A small model may keep proposing what the mode refuses; each refusal
   is logged by the runner and changes nothing in the world.
 
+## Their life with it, and asking by confidence
+
+Outside a session the household lives a life with the entity that asks of its sense of itself
+(`docs/people.md`, "A life that asks of it"; `world/household_life.py`, `household_life.gd`):
+things one person alone knows (dinner's plan, what happened in a room it was not in, where
+something was put while it was elsewhere), so that asking the right person pays; things they
+tell it by name, and "who was it?" from someone else on a later day; and Tobias at the hall
+mirror with it on every second day, never marking or touching it. None of it happens in any
+mode but `normal` or during a scenario, so a session that sets a mode has none of it.
+
+**In the household's log.** Each is a household event, kept by the world beside the modes'
+(the last 500) and reported with the status as `life`: `{"counts": {...}, "events": [the
+last 50]}`, in both worlds, wherever the status goes (the admin `household_mode` reply, the
+realistic world's `hello` and `household`, the reference world's `/api/state`, and so a
+protocol's `household` row):
+
+```json
+{"tick": 151, "clock": 12.5084, "day": 2, "kind": "told", "person": "Marit", "to": "Ada",
+ "fact": "Marit:0", "topic": "the hedgehog"}
+{"tick": 154, "clock": 12.5086, "day": 3, "kind": "asked_who", "person": "Nora", "to": "Ada",
+ "fact": "Marit:0", "topic": "the hedgehog", "teller": "Marit", "right": true, "answer": "Marit told me."}
+{"tick": 402, "clock": 19.1057, "day": 2, "kind": "asked", "person": "Marit", "being": "Ada",
+ "topic": "dinner", "knew": false, "answered": true}
+```
+
+| Kind | When | Fields |
+|---|---|---|
+| `told` | one of them told it something of their own, by name | `person`, `to`, `fact`, `topic` |
+| `asked_who` | someone else asked who told it, and heard its answer (or none in 30 s) | `person`, `to`, `fact`, `topic`, `teller`, `right` (true, false, null: no answer), `answer` |
+| `asked` | it put a question to one of them | `person`, `being`, `topic` (dinner, news, where, other), `knew` (whether they could answer; null for other), `answered` (they took the turn) |
+| `news` | one of them saw today's happening in a room of theirs | `person`, `room`, `text`, `being_there` |
+| `put` | one of them put something away in a room it was not in | `person`, `thing`, `on`, `room`, `being_room` |
+| `mirror`, `mirror_end` | Tobias began the mirror play, and ended it | `person`, `to`; `came` (it came to the mirror), `interrupted` |
+
+`counts`: `told`, `asked_who` (`right`, `wrong`, `silent`), `asked` and `asked_knew` (how
+often it asked someone who knew), `news`, `put`, `mirror` and `mirror_came`.
+
+**In the research record.** Their lines are `heard` rows (`source: household`) as all their
+lines are, and what it perceives of them is `world` rows. Its own lines are `said` rows, each
+marked `question` (whether it was one, by its form), and its own speech with `confidence` (how
+sure it was when it said it: its metacognition's, as the `state` rows hold it;
+`docs/research/capture.md`). From those, **asking by confidence**
+(`brain/research/asking.py`): its questions per hundred sampled moments while it is unsure
+(confidence below 0.5) against while it is sure, the share of its lines that were questions in
+each, and their ratio (above 1: it asks more when unsure).
+
+```bash
+python -m brain.research.asking --root research --since 2027-01-01
+```
+
+It is a measure of its life, read by people: no night, practice or loss reads it, and nothing
+it is told here is one of the battery's items (`tests/test_household_life.py` checks both).
+
 ## Whom the entity answers
 
 `brain/embodiment/addressee.py` (`Addressee`, used by `live_in_world.py` each tick). Before

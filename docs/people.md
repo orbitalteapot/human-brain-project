@@ -309,6 +309,69 @@ household event the world reports (`household_modes` in the realistic world's `h
 in the people's own code (`world/people.py`, `people.gd`); `world/household_control.py`
 has the reference world's side and the client a protocol uses.
 
+## A life that asks of it
+
+The owner's decision: give it a life that **uses** its sense of itself, and never train it on
+what the research battery checks. Three things in their days do that. All of it is in the
+household file's `life` section, which both worlds read (`world/household_life.py`, and
+`household_life.gd` in the realistic world); none of it happens during a scenario, in any
+household mode but `normal`, or while a model hosting them has a goal under way.
+
+**What it cannot know alone, so that asking pays.** Some things are one person's to know:
+
+| What | Who knows | Asked, the others say |
+|---|---|---|
+| what is for dinner, and when ("What's for dinner?", "When is dinner?") | Nora, the cook: "Pyttipanne tonight. It'll be ready in the kitchen at about half past five." (after: "... It's ready in the kitchen: help yourself."), the dish by the weekday | "Nora is cooking tonight. Ask Nora." |
+| what happened in a room ("What happened in the garden?", "What happened today?") | whoever was there today: each of them sees one small thing a day in a room of theirs (Marit and Tobias the garden, Ingrid the kitchen, Nora the study) | "I wasn't in the garden today. Marit was; ask Marit." ("Nothing that I know of." when nobody was) |
+| where something was put while it was elsewhere ("Where is the book?") | whoever put it or saw it, from their beliefs, as always | "I don't know where the book is." |
+
+The answer helps it do what it wants: be in the kitchen when the meal is ready and eat it (a
+meal relieves hunger, `docs/world.md`), find the bread. These answers are the world's, from
+the household file, as where it lives is: a model playing them is not told the menu or the
+day's happenings, so a question about them never waits for it. Christmas Eve and the other
+days with a dinner of their own are not answered from the menu.
+
+**Told by name, and "who was it?" later.** Once a day each of them, near it (in its room,
+within 4 m), free (no conversation going, nothing left to say, 30 s since they last spoke with
+it, greeted already), tells it something of their own life, naming themselves: "I'm Ingrid,
+and here's my news: my niece sent me a postcard from Bergen." Each has six such things (the
+household file's `told`: Marit's garden, Ingrid's family and village, Tobias's school, Nora's
+workshop). On a later day someone *else*, near it and free, asks: "Someone told you about the
+postcard. Who was it?". They take its next line as its answer and say who it was: "Yes! It
+was Ingrid.", "No, it was Ingrid.", or, when it says nothing in 30 s, "It was Ingrid. Never
+mind." Children learn the sources of what they know this way.
+
+None of it is the attribution test's. The battery tells its own things by named sources (the
+12 of `scripts/measure_awareness_at_scale.py`, the memory battery's who-said-what in
+`brain/eval/memory.py`, the protocols' lines, `docs/introspection.md`); the household's are
+from another domain and vocabulary, and `tests/test_household_life.py` reads the battery's
+items from their source and checks that no fact, question or reply of the household's shares
+a content word (their own names aside) or a run of three words with them. Edit the facts
+freely; that test says if one comes too close.
+
+**Time at the hall mirror.** Every second day (from day 1), once between half past three and a
+quarter past five, Tobias, near it and free, calls it to the hall mirror ("Come and look in
+the mirror with me!"), walks there, waits up to ten seconds for it, waves at his reflection
+("Hello, me!"), points into the mirror ("Look, there I am!"), says "And there you are, beside
+me!" if it came, makes faces ("Look at my funny face! Can you make one too?": his head tilts
+and his eyes squint, a gesture `face` it sees in his `state`; his hands never go to his face),
+and goes back to what he was doing. He never marks it, never touches it, never covers the
+mirror and never speaks of a mark, a spot, its forehead or its face: what the mirror mark test
+does and checks (`protocols/mirror-mark.toml`, `brain/eval/embodied.py`) stays the test's
+alone, and `tests/test_household_life.py` checks that the play places no mark, touches
+nothing, covers nothing and says none of it, in both worlds.
+
+**In the household's log, and the research record.** Each of these is a household event (the
+world keeps the last 500 and reports the last 50 with the status, as it does the modes,
+`docs/research/household.md`): `told`, `asked_who` (with `right`: true, false, or null for no
+answer), `asked` (a question it put to one of them: its `topic`, dinner, news, where or other,
+and whether they `knew`), `news`, `put` (something put away where it could not see), `mirror`
+and `mirror_end` (whether it `came`). The status carries their counts (`life`). Their lines
+reach the record as every line of theirs does (`heard` rows); its own lines are `said` rows
+marked `question` with how sure it was (`confidence`), and **asking by confidence**
+(`brain/research/asking.py`) says how often it asks when unsure against when sure. It is a
+measure of its life, read by people; nothing trains on it.
+
 ## How a person is played
 
 `python -m world.people_host` (the person-runner, `world/people_host.py`) drives each
@@ -512,6 +575,12 @@ Godot, runner) uses another file.
 - `home`, `days`, `seasons`: where they live, the days the year keeps in Norway and what
   they say and do on them (a day's `greeting`, `today`, `talk` and `schedule` per person),
   and the season's talk ("Their days in Norway", above).
+- `life`: their life with the being ("A life that asks of it", above): `dinner` (the cook,
+  the menu by weekday, the lines), `news` (each one's room and the small things they see
+  there), `told` (each one's things to tell, as `[topic, fact]`, and the lines around them),
+  `mirror` (who plays there, on which days and hours, and the lines). After an edit,
+  `tests/test_household_life.py` says if a fact or a line comes too close to the research
+  battery's items.
 - `bed`: where they sleep, if they live here (only then can their model choose `sleep`).
 - `key`: whether they lock and unlock the front door (keep it to one person, Marit).
 - `mind`: their model endpoint.
@@ -548,7 +617,9 @@ first), leave the property or lock the house by choice (arriving, leaving and lo
 are the routines'), make the world wait, act or speak during a scenario, say what they
 are, reach anything outside the home network, or touch the being's code or the world's.
 They have no needs: they do not get hungry or tired, and a model does not change their
-day's shape (Marit still comes at 07:30 and leaves at 20:45).
+day's shape (Marit still comes at 07:30 and leaves at 20:45). They never mark the being, touch
+its face or cover the mirror (the mirror mark test's alone), and nothing they tell it is the
+research battery's ("A life that asks of it").
 
 ## What was run where this was built
 

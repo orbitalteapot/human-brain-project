@@ -156,6 +156,91 @@
   },
 
 
+  "life": {
+    "about": "The household's life with the young one that asks of its sense of itself (docs/people.md, 'A life that asks of it'). Things it cannot know by itself, so that asking the right person pays: what is planned for dinner (only the cook knows; the others say whom to ask), what happened in a room it was not in (only who was there knows), and where someone put something while it was elsewhere (their beliefs, as always). Things told by name ('told'): once a day each of them, near it and free, tells it something of their own life, naming themselves; on a later day someone else asks who told it, listens to its answer and says who it was. Time at the hall mirror ('mirror'): on some days Tobias plays there with it: waving, pointing, making faces; never a mark, never a touch, never the mirror covered. Both worlds read this section (world/household_life.py, world/realistic/scripts/household_life.gd), and every change and every question it asks is a household event. Nothing here is the research battery's: tests/test_household_life.py checks that no fact, question or phrase shares a word or a three-word run with the battery's items.",
+    "near": 4.0,
+    "quiet_seconds": 30,
+    "listen_seconds": 30,
+    "dinner": {
+      "cook": "Nora",
+      "ready": 17.6,
+      "ready_words": "about half past five",
+      "asks": ["(?i)\\bwhat(?:'s|\\s+is)\\s+for\\s+(?:dinner|supper)\\b|\\bwhat\\s+(?:are|will)\\s+we\\s+(?:having|eating|have|eat)\\s+(?:for\\s+)?(?:dinner|supper|tonight)\\b|\\bwhen(?:'s|\\s+is)\\s+(?:dinner|supper)\\b|\\bwhen\\s+(?:do|will)\\s+we\\s+eat\\b|\\bis\\s+(?:dinner|supper)\\s+ready\\b"],
+      "menu": ["pyttipanne", "potato pancakes", "a cheese omelette with potatoes", "raspeballer", "a Spanish tortilla", "baked potatoes", "potato salad with egg"],
+      "before": "{Dish} tonight. It'll be ready in the kitchen at {ready}.",
+      "after": "{Dish}. It's ready in the kitchen: help yourself.",
+      "ask_cook": "{cook} is cooking tonight. Ask {cook}."
+    },
+    "news": {
+      "asks": ["(?i)\\bwhat\\s+happened\\s+(?:in|out\\s+in|at)\\s+the\\s+([a-z]+(?:\\s+room)?)\\b", "(?i)\\bwhat\\s+happened\\s+today\\b|\\banything\\s+happen\\w*\\s+today\\b"],
+      "elsewhere": "I wasn't in the {room} today. {who} was; ask {who}.",
+      "none": "Nothing that I know of.",
+      "happenings": {
+        "Marit": {"room": "garden", "lines": ["A woodpecker was drumming on the birch.", "Two magpies squabbled over a worm.", "A hare nibbled the lettuce.", "The frost made the spiderwebs sparkle.", "A squirrel buried something by the gate.", "A heron stood in the stream for an hour."]},
+        "Tobias": {"room": "garden", "lines": ["I saw a frog by the big stone!", "A crow chased me all round the shed!", "There's a snail with a stripy shell on the wall!", "There's a nest of ants under the bench!"]},
+        "Ingrid": {"room": "kitchen", "lines": ["The coffee pot boiled over.", "A sparrow sat on the windowsill and looked in.", "I found the lost lid for the big pan.", "Somebody left the crossword half done."]},
+        "Nora": {"room": "study", "lines": ["A moth was asleep on the bookshelf.", "The study clock stopped at ten past six.", "A little screw rolled out from under the chair."]}
+      }
+    },
+    "told": {
+      "intro": "I'm {teller}, and here's my news:",
+      "ask": "Someone told you about {topic}. Who was it?",
+      "right": "Yes! It was {teller}.",
+      "wrong": "No, it was {teller}.",
+      "silent": "It was {teller}. Never mind.",
+      "facts": {
+        "Marit": [
+          ["the hedgehog", "a hedgehog has made its nest under the rhubarb."],
+          ["the scarecrow", "I built a scarecrow, and I've named him Olav."],
+          ["the compost heap", "the compost heap is steaming in the frost."],
+          ["the wheelbarrow", "my wheelbarrow got a puncture, so I patched it."],
+          ["the plum tree", "I pruned the plum tree by the gate."],
+          ["the leeks", "the leeks I sowed by the fence have sprouted."]
+        ],
+        "Ingrid": [
+          ["the fiddle", "my grandson Sindre has started learning the fiddle."],
+          ["the quilt", "I finished a patchwork quilt for the church bazaar."],
+          ["the rowing boat", "my husband's rowing boat has been varnished."],
+          ["the choir", "our choir will perform at the harbour festival."],
+          ["the postcard", "my niece sent me a postcard from Bergen."],
+          ["the cinnamon buns", "I baked cinnamon buns for the whole street."]
+        ],
+        "Tobias": [
+          ["the ducklings", "our class hatched ducklings at school!"],
+          ["the wobbly tooth", "my wobbly tooth fell out at lunch!"],
+          ["the skateboard", "I can ride a skateboard without falling now!"],
+          ["the den", "Emil and I are building a den in the woods!"],
+          ["the spelling quiz", "I spelled every word on the quiz correctly!"],
+          ["the igloo", "we built an igloo in the schoolyard!"]
+        ],
+        "Nora": [
+          ["the tandem", "I fixed a tandem with a squeaky chain at the workshop."],
+          ["the unicycle", "someone brought a unicycle in for new tyres."],
+          ["the cargo bike", "the bakery bought a cargo bike from us."],
+          ["the mountain race", "I signed up for the mountain race."],
+          ["the pegboard", "I hung every spanner on a new pegboard."],
+          ["the old bicycle", "a customer brought in a bicycle from 1952."]
+        ]
+      }
+    },
+    "mirror": {
+      "who": "Tobias",
+      "every": 2,
+      "first": 1,
+      "from": 15.5,
+      "until": 17.25,
+      "near": 6.0,
+      "stand": 1.3,
+      "call": "Come and look in the mirror with me!",
+      "wave": "Hello, me!",
+      "self": "Look, there I am!",
+      "you": "And there you are, beside me!",
+      "faces": "Look at my funny face! Can you make one too?",
+      "end": "That was fun!",
+      "wait_seconds": 10
+    }
+  },
+
   "household": [
     {"name": "Marit", "height": 1.68, "color": [0.33, 0.55, 0.36], "speed": 1.2, "key": true,
      "look": {"skin": "brown", "hair": "brown", "eyes": "brown"},

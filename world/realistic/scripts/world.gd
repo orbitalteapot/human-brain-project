@@ -900,8 +900,8 @@ func _apply(a, action: Dictionary) -> void:
 		a.bumping = null
 
 
-## Walks a standing body for one tick: forward and sideways at its speeds (halved when
-## exhausted, less in pain or with overheated legs), with real collisions (the figure is
+## Walks a standing body for one tick: forward and sideways at its speeds (slower hungry,
+## halved when exhausted, less in pain or with overheated legs), with real collisions (the figure is
 ## moved and slid along what it meets, three tries). What it carries may slip; small things
 ## in its way are pushed along. Stopped short at speed (less than half the step done, faster
 ## than 0.2 m/s), it bumps into what it hit, once until it stops bumping.
@@ -910,8 +910,7 @@ func _move(a, forward: float, strafe: float) -> void:
 	var v_strafe = strafe * a.strafe_speed
 	var scale = 1.0
 	if a.needs != null:
-		if a.needs.rest < 0.1 or a.needs.energy < 0.05:
-			scale *= 0.5
+		scale *= a.needs.pace()                 # hungry slower, exhausted half (model.gd Needs)
 		if a.needs.pain > 0.6:
 			scale *= 0.6
 	scale *= Sensors.speed_scale(a)                 # API 3: an overheated leg is derated
@@ -994,7 +993,8 @@ func what(observer, tag: String) -> String:
 ## A body bumped into something (``tag``) at ``spd`` m/s: it is told, it makes a sound, and
 ## it hurts (by the contact force for a body with real sensors, else a little more the
 ## faster it went); a body it bumped into is told too. A being going faster than its fall
-## speed may fall (its fall chance): it drops what it holds.
+## speed may fall (its fall chance; tired, at a lower speed and more often): it drops what it
+## holds.
 func _bump(a, tag: String, spd: float) -> void:
 	_event(a, "you bumped into " + what(a, tag))
 	_noise("bump", a.x, a.y, 0.3, a.id)
@@ -1004,7 +1004,8 @@ func _bump(a, tag: String, spd: float) -> void:
 	if agents.has(tag):
 		var other = agents[tag]
 		other.events.append(what(other, a.id) + " bumped into you")
-	if spd >= a.fall_speed and a.kind == "being" and rng.randf() < a.fall_chance:
+	var falls: Array = [a.fall_speed, a.fall_chance] if a.needs == null else a.needs.stumbling(a.fall_speed, a.fall_chance)
+	if spd >= float(falls[0]) and a.kind == "being" and rng.randf() < float(falls[1]):   # tired: more often
 		a.posture = "fallen"
 		a.seat = null
 		a.seat_z = 0.0

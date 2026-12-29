@@ -34,7 +34,7 @@ import threading
 import urllib.request
 from typing import Callable, Dict, List, Optional
 
-from . import household_days
+from . import household_days, household_life
 
 SYNONYMS = {"tin": "box", "toy": "ball", "lantern": "lamp", "mug": "cup", "loaf": "bread",
             "fireplace": "hearth", "fire": "hearth", "tap": "sink"}
@@ -184,6 +184,9 @@ class TemplateMind:
         told = household_days.answer(person.world, text)
         if told is not None:
             return told
+        known = household_life.answer(person, asker, text)    # dinner, what happened: theirs to know
+        if known is not None:
+            return known
         words = _words(text)
         joined = " ".join(words)
         me = person.agent

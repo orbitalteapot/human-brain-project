@@ -18,13 +18,33 @@ health     falls 0.2/h starving (energy 0), 0.1/h too cold (<0.2) or hot (>0.85)
            0.05/h in strong pain (>0.6); recovers 0.05/h when fed, warm and not hurting
            (twice that asleep). Below 0.1 the body faints. Nothing in this world dies.
 =========  ===========================================================================
+
+**What the needs do to the body** (both worlds, the house's own rules: ``pace`` and
+``stumbling``, ``world.gd`` the same). A hungry body (energy below ``HUNGRY``) walks
+slower, the hungrier the slower, down to half its speed at ``STARVED`` and below; an
+exhausted one (rest below ``EXHAUSTED``) walks at half speed and, at rest 0, falls asleep
+where it is. A tired one (rest below ``TIRED``) stumbles more: bumping into something it
+falls at two thirds of the speed it otherwise would, twice as often. A meal relieves hunger
+(eating gives its energy: bread 0.3, a cooked meal more), and food eaten is brought back
+each morning.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional, Tuple
+
+#: Below this energy a body is hungry and walks slower, down to half speed at ``STARVED``.
+HUNGRY = 0.3
+STARVED = 0.05
+#: Below this rest a body walks at half speed (and at 0 it falls asleep where it is).
+EXHAUSTED = 0.1
+#: Below this rest a body is tired and stumbles more (``stumbling``).
+TIRED = 0.2
+#: A tired body falls at this share of the speed it otherwise would, this many times as often.
+TIRED_FALL_SPEED = 2.0 / 3.0
+TIRED_FALL_CHANCE = 2.0
 
 FRONT_PLACES = ("forehead", "cheek", "nose", "chin", "chest")
 FACE_PLACES = ("forehead", "cheek", "nose", "chin")
@@ -102,3 +122,24 @@ class Needs:
     def hurt(self, amount: float) -> None:
         """Add ``amount`` of pain (a bump, a fall, a burn), up to 1."""
         self.pain = _clamp(self.pain + amount)
+
+
+def pace(needs: Optional["Needs"]) -> float:
+    """How fast the body can walk for what it needs, from 0.5 to 1: half speed exhausted
+    (rest below ``EXHAUSTED``); hungry (energy below ``HUNGRY``), slower the hungrier, to
+    half at ``STARVED``."""
+    if needs is None:
+        return 1.0
+    scale = 0.5 if needs.rest < EXHAUSTED else 1.0
+    if needs.energy < HUNGRY:
+        scale = min(scale, 0.5 + 0.5 * max(needs.energy - STARVED, 0.0) / (HUNGRY - STARVED))
+    return scale
+
+
+def stumbling(needs: Optional["Needs"], fall_speed: float, fall_chance: float) -> Tuple[float, float]:
+    """The speed at or above which a bump may knock the body over, and how often it does: as
+    its body has them, or, tired (rest below ``TIRED``), at ``TIRED_FALL_SPEED`` of that speed
+    and ``TIRED_FALL_CHANCE`` times as often (at most always)."""
+    if needs is None or needs.rest >= TIRED:
+        return fall_speed, fall_chance
+    return fall_speed * TIRED_FALL_SPEED, min(1.0, fall_chance * TIRED_FALL_CHANCE)

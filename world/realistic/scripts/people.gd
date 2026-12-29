@@ -40,6 +40,7 @@ extends RefCounted
 const C = preload("res://scripts/consts.gd")
 const Conversation = preload("res://scripts/conversation.gd")
 const Days = preload("res://scripts/household_days.gd")
+const Life = preload("res://scripts/household_life.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
 const HIDDEN_PLACES := ["gate", "away"]
@@ -219,7 +220,8 @@ static func session_room(world) -> String:
 
 
 ## The household's modes now: each person's, the household's as one ("mixed" when they
-## differ), the last 50 events, and the modes there are.
+## differ), the last 50 events, the modes there are, and the household's life with it
+## ("life": its counts and its last 50 events, household_life.gd).
 static func household_status(world) -> Dictionary:
 	var people = {}
 	var modes = {}
@@ -232,7 +234,8 @@ static func household_status(world) -> Dictionary:
 	elif modes.size() > 1:
 		overall = "mixed"
 	var kept: Array = household_events(world)
-	return {"mode": overall, "people": people, "events": kept.slice(maxi(0, kept.size() - 50)), "modes": MODES}
+	return {"mode": overall, "people": people, "events": kept.slice(maxi(0, kept.size() - 50)), "modes": MODES,
+		"life": Life.summary(world)}
 
 
 ## {"ok": true, "event", "household"}, or {"error": why}.
@@ -873,10 +876,13 @@ class Person:
 			var speaker = entry[0]
 			var text: String = entry[1]
 			history.append([speaker.name if agent.known.has(speaker.id) else "someone", text])
+			if Life.listen(self, speaker, text):     # its answer to "who was it?"
+				continue
 			if talks and not silent_twin and _addressed(speaker, text) and _may_answer(speaker):
 				_take_turn(speaker, text)
 		inbox = []
 		_answer_awaiting(false)
+		Life.tick(self)                        # told by name, "who was it?", the mirror
 		if history.size() > 12:
 			history = history.slice(history.size() - 12)
 		if mode == "elsewhere" and me.present and not scripted:
@@ -907,6 +913,7 @@ class Person:
 			var People = load("res://scripts/people.gd")
 			grace = maxf(grace, float(People.host_settings().get("reply_grace_seconds", 12.0)) + 3.0)
 		var turn = conversations.turn(world.tick, speaker.id, text, named, "line", grace)
+		Life.asked(self, speaker, text, turn != null)    # its questions, logged
 		if turn == null:
 			return
 		if turn == "close":
@@ -960,6 +967,7 @@ class Person:
 					var b = _truth(t)
 					b["source"] = "did"
 					beliefs[thing_id] = b
+					Life.put(self, thing_id, target)   # put where it could not see
 					if world.things.has(target) and world.things[target].lid:
 						var kinds: Array = inside.get_or_add(target, [])
 						if not kinds.has(t.kind):
@@ -1314,7 +1322,7 @@ class Person:
 	## Runs one step of a plan: [whether the step is done, the action for this tick, or null
 	## when it took no time]. Steps: say, wait, verb, drop, stand, look, arrive, leave,
 	## rest, give, fidget, goto, face, sit, fetch, put, open, close, put_away, fire, lock,
-	## unlock, shut, restock, screen and tidy.
+	## unlock, shut, restock, screen, tidy and life (the mirror play's own, household_life.gd).
 	func _exec(step: Array) -> Array:
 		var kind: String = step[0]
 		var me = agent
@@ -1421,6 +1429,8 @@ class Person:
 				if world.activities != null:
 					world.activities.person_screen(me, str(step[1]))
 				return [true, null]
+			"life":                                # the mirror play (household_life.gd)
+				return Life.step(self, step)
 			"tidy":
 				var zone: String = world.layout.zone_at(Vector2(me.x, me.y))
 				for tid in beliefs:
@@ -1445,7 +1455,7 @@ class Person:
 	func _respond(speaker, text: String) -> void:
 		var People = load("res://scripts/people.gd")
 		var asks: bool = People.asks_nature(text)
-		if hosted and not scripted and not asks:
+		if hosted and not scripted and not asks and not Life.asks(text):
 			var fallback: String = world.mind.answer(self, speaker, text)
 			var uid = _note_addressed(speaker, text, null)
 			var grace = float(People.host_settings().get("reply_grace_seconds", 12.0))

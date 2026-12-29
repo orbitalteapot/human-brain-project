@@ -53,6 +53,15 @@ const REACH_ANGLE := deg_to_rad(100.0)
 const GESTURE_TICKS := 5
 const FALL_SPEED := 1.2
 const FALL_CHANCE := 0.25
+# What the needs do to the body, as world/body.py: hungry (energy below HUNGRY) slower, to half
+# speed at STARVED; exhausted (rest below EXHAUSTED) half speed; tired (rest below TIRED) it
+# stumbles more: it falls at TIRED_FALL_SPEED of its fall speed, TIRED_FALL_CHANCE times as often.
+const HUNGRY := 0.3
+const STARVED := 0.05
+const EXHAUSTED := 0.1
+const TIRED := 0.2
+const TIRED_FALL_SPEED := 2.0 / 3.0
+const TIRED_FALL_CHANCE := 2.0
 const FRONT_PLACES := ["forehead", "cheek", "nose", "chin", "chest"]
 const FACE_PLACES := ["forehead", "cheek", "nose", "chin"]
 
