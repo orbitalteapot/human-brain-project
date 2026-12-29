@@ -132,6 +132,10 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
+    sizes = getattr(args, "memory_sizes", None)        # small PCs: brain/memory_budget.py
+    text_rows = sizes.text_batch if sizes is not None else 4
+    if sizes is not None:
+        trainer.feature_depth = min(int(trainer.feature_depth), sizes.feature_depth)
     if offload is not None:
         # Once loaded (a load may make its slow copy anew); what it grows goes to the card at once.
         offload.attach_trainer(trainer)
@@ -197,7 +201,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
 
             day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
-                              state=args.state, measure=budget,
+                              state=args.state, measure=budget, batch_size=text_rows,
                               record=(lambda row: research.night("growth", accelerated=True, **row))
                               if research is not None else None)
         if phases:                               # >>> improve: as night.py wires it
@@ -205,7 +209,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
 
             phases["improve"] = live_in_world.improve_night(
                 args, trainer, args.journal, text_root(args.corpora), tuner, voice=voice,
-                log=log, batch_size=4, max_forgetting=0.02, research=research)
+                log=log, batch_size=text_rows, max_forgetting=0.02, research=research)
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
         if getattr(report, "lost", ""):
@@ -259,6 +263,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.device = "cpu"                      # the brain lives in RAM (its layers may compute on a card)
     choice, _ = choose_device(args.device, args.checkpoint.parent)
     device = resolve_device(choice)
+    from brain import memory_budget                  # its sizes from this machine's memory, said
+
+    memory_budget.for_life(args, cfg, device)
     schedule = LifeSchedule.load(args.checkpoint, own.accelerated_days, own.day_steps,
                                  own.grow_when)
     schedule.save()
@@ -276,6 +283,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                     preset=args.preset, modalities=cfg.modalities,
                                     stage="growing", days=schedule.days_done)
             grown = grow_now(args, own, cfg, device, schedule, research=research)
+            memory_budget.release("after its infancy")    # its trainer's memory, back to the system
             if research is not None:
                 research.life_stop(stage="growing", reason="grown" if grown else "failed",
                                    days=schedule.days_done)
