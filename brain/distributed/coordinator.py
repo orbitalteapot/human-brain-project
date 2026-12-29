@@ -62,7 +62,7 @@ it is not counted as a failure) and the model task gets the slot as soon as the 
 confirms it stopped. Model tasks are also considered before any other kind.
 
 **Aux brains.** ``aux_brains()`` lists the small models connected devices serve for
-``complete`` (each device's owner declared them; ``aux.py``): device, name, backend,
+``complete`` (each device's owner declared them; ``auxbrain.py``): device, name, backend,
 model, its parameter count where the server reports one, and health — what
 ``brain.remote`` offers the self as consultants.
 

@@ -217,7 +217,7 @@ def cmd_worker(args) -> int:
     )
     # Aux brains are checked before anything else is touched: a URL that is not this
     # device's loopback address stops the worker here (ValueError -> exit status 2).
-    from .aux import AuxBrains
+    from .auxbrain import AuxBrains
 
     aux = AuxBrains(args.aux or (), timeout=args.aux_timeout,
                     max_new_tokens=args.aux_max_tokens)

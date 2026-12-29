@@ -1,7 +1,7 @@
 """Aux brains: small models on the owner's phones and CPU-only PCs, consulted by the self.
 
 No llama.cpp or Ollama server exists here, so each is a fake on 127.0.0.1 written to the
-documented request and response shapes (``brain/distributed/aux.py``). A worker started
+documented request and response shapes (``brain/distributed/auxbrain.py``). A worker started
 with ``aux`` relays ``complete`` tasks to them: text in, text out; a URL that is not
 this device's loopback address stops it from starting; an undeclared name, an oversize
 prompt or answer, and a charging-only phone on battery are refused; ``build_mind`` with
@@ -32,7 +32,7 @@ from test_interfaces_mind import make_session  # noqa: E402
 from test_mind_round2 import favour, tiny  # noqa: E402,F401
 
 import brain.remote as remote  # noqa: E402
-from brain.distributed import aux, cli, tasks  # noqa: E402
+from brain.distributed import auxbrain as aux, cli, tasks  # noqa: E402
 from brain.distributed.coordinator import RemoteTaskError  # noqa: E402
 from brain.distributed.limits import Limits  # noqa: E402
 from brain.distributed.worker import Worker  # noqa: E402
@@ -416,7 +416,7 @@ def test_the_aux_relay_runs_with_torch_blocked_and_ignores_proxies(tmp_path, lla
             sys.modules[blocked] = None
         os.environ["http_proxy"] = os.environ["HTTP_PROXY"] = "http://192.0.2.1:9"
         import distributed.worker, distributed.cli
-        from distributed import aux, tasks
+        from distributed import auxbrain as aux, tasks
         from distributed.limits import Limits
         brains = aux.AuxBrains(["tiny=llamacpp:http://127.0.0.1:{llama.server_port}"],
                                timeout=10)
