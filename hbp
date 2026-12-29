@@ -182,6 +182,10 @@ def defaults() -> dict:
                 # address on the core link, the link, this machine's interface and address on it.
                 "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
+        # The pages' ports on this machine's address, where the door listens (``page_ports``): the owner's console,
+        # the life's page and its research API, the research page. ./hbp setup --console-port, --life-port and
+        # --research-port change them where another program has one (docs/setup.md, "The pages' ports").
+        "ports": dict(PAGE_PORTS),
         # The nightly backup (./hbp backup --schedule nightly --to USER@HOST:PATH, brain/backup.py):
         # where to, when (the house's time, after the night), the nights kept there, the ssh port.
         "backup": {"to": "", "at": "05:20", "keep": 30, "port": 22},
@@ -192,6 +196,42 @@ def defaults() -> dict:
                     "code_writer": {"enabled": False, "model": "", **CODE_WRITER_BUDGET, **CODE_WRITER_PRICES}},
         "nets": {},
     }
+
+
+#: The pages' ports, as they are unless the owner chose others (hbp.json ``ports``; ``page_ports``).
+PAGE_PORTS = {"console": 8070, "life": 8080, "research": 8090}
+#: The ports this machine's door and its parts take otherwise: a page may not take one of them.
+FIXED_PORTS = {8800: "the world", 18079: "the door's health check", 8071: "the page shown while it grows up",
+               47470: "the console's manager", 47474: "the devices' beacon", 47475: "the device links",
+               47476: "the life's feature port", 47477: "the machines' agents", 47478: "the agents' link",
+               47480: "the gateway", 47481: "the code writer", 47483: "the main machine's announcements"}
+
+
+def page_ports(cfg: dict) -> Dict[str, int]:
+    """The pages' ports here (``PAGE_PORTS`` where hbp.json's ``ports`` names none): ``console``, ``life``,
+    ``research``. The door listens on them; every link and command that names a page uses them."""
+    given = cfg.get("ports") if isinstance(cfg.get("ports"), dict) else {}
+    out = {}
+    for name, default in PAGE_PORTS.items():
+        try:
+            out[name] = int(given.get(name) or default)
+        except (TypeError, ValueError):
+            out[name] = default
+    return out
+
+
+def port_problem(ports: Dict[str, int]) -> str:
+    """Why these pages' ports cannot be (out of range, the same port twice, one the door takes otherwise), ""
+    when they can."""
+    for name, port in ports.items():
+        if not 1 <= int(port) <= 65535:
+            return f"--{name}-port {port}: a port is 1 to 65535"
+        if int(port) in FIXED_PORTS:
+            return f"--{name}-port {port}: that port is {FIXED_PORTS[int(port)]}'s here; choose another"
+    taken = [p for p in ports.values() if list(ports.values()).count(p) > 1]
+    if taken:
+        return f"the pages' ports must differ: {taken[0]} is given twice ({', '.join(f'{k} {v}' for k, v in ports.items())})"
+    return ""
 
 
 #: The version of hbp.json's layout this ./hbp writes. A setting added later keeps its default
@@ -604,6 +644,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
     world = cfg["world"]
     gpu = cfg["gpu"]
     render = world.get("render") or ("gpu" if var == "gpu" else "cpu")
+    if render == "gpu" and world_renders_on_cpu(cfg):
+        render = "cpu"                          # the plan puts the world on this machine's CPU: no card to draw on
     return {
         "HBP_PROJECT": cfg["project"],
         "HBP_CONFIG": str(home),
@@ -613,6 +655,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_OWNER_UID": cfg["owner"]["uid"],
         "HBP_OWNER_GID": cfg["owner"]["gid"],
         "HBP_NET_LIFE": nets["life"], "HBP_LIFE_GW": life_gw, "HBP_LIFE_IP": life_ip,
+        # The page shown while the life grows up (service progress), at its own address on the life's network.
+        "HBP_PROGRESS_IP": progress_ip(cfg), "HBP_PROGRESS_PORT": PROGRESS_PORT,
         "HBP_NET_PAGE": nets["page"], "HBP_PAGE_GW": page_gw, "HBP_PAGE_IP": page_ip,
         "HBP_NET_RECORD": nets["record"], "HBP_RECORD_GW": record_gw,
         "HBP_NET_WEB": nets["web"], "HBP_NET_WORLD": nets["world"],
@@ -745,15 +789,31 @@ def world_args(cfg: dict) -> str:
         # The brain thinks a moment slower than a tick (placement.json): the world waits for it.
         words += ["--pace", "lockstep"]
     entry = (plan.get("roles") or {}).get("world") or {}
+    rest = False
     if entry.get("card") not in (None, "cpu") and placed_here(cfg).get("world"):
         words += ["--quality", "medium"]        # what a card of 8 GB holds (brain/machines.py WORLD_GB)
         brain = plan.get("brain") or {}
         card = str(entry["card"])
         if brain.get("machine") == entry.get("machine") and card in brain_cards(brain) and card != str(brain.get("card")):
-            words += ["--rest-render"]          # its card is the brain's while every being sleeps
+            rest = True                         # its card is the brain's while every being sleeps
+    if world.get("kind") != "reference" and world_renders_on_cpu(cfg):
+        # In software (Mesa's llvmpipe) a frame costs the CPU's cores: none is drawn while no being is
+        # connected or every one sleeps (docs/local-test-report.md, issue 25: five cores for an empty house).
+        rest = True
+    if rest:
+        words += ["--rest-render"]
     if world.get("args"):
         words += shlex.split(world["args"])
     return " ".join(words)
+
+
+def world_renders_on_cpu(cfg: dict) -> bool:
+    """Whether the world here draws in software, on the CPU: its rendering ``cpu`` (``./hbp setup world --render
+    cpu``, or the CPU images), or the placement plan puts the world on this machine's CPU."""
+    world = cfg["world"]
+    render = world.get("render") or ("gpu" if variant(cfg) == "gpu" else "cpu")
+    entry = placed_here(cfg).get("world") or {}
+    return render == "cpu" or (bool(entry) and str(entry.get("card", "")) == "cpu")
 
 
 #: The life's senses when the settings name none (hbp.json's spark.modalities).
@@ -851,6 +911,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
     return {
         "WORLD": f"robot:{ROBOT_SOCKET}" if lives_in_robot(cfg) else "ws://world:8800",
         "CHECKPOINT": "checkpoints/life.pt",
+        # The owner's console's port on the door (hbp.json ports): its page alone may frame the life's two pages.
+        "HBP_CONSOLE_PORT": str(page_ports(cfg)["console"]),
         "CORPORA": "corpora",
         "LIFE_ARGS": " ".join(words),
         "HBP_EXPERIMENTS": f"{LIFE_REPO}/experiments",
@@ -1013,9 +1075,16 @@ def tls_lines() -> str:
 
 
 #: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).
-LIFE_PAGE_PORT = 8080
-#: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py).
+LIFE_PAGE_PORT = PAGE_PORTS["life"]
+#: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py; the
+#: service progress, deploy/compose.yaml): its port, at its own address on the life's network (``progress_ip``).
 PROGRESS_PORT = 8071
+PROGRESS_HOST = 11
+
+
+def progress_ip(cfg: dict) -> str:
+    """The progress page's address on the life's network (.11: the life's own is .10)."""
+    return str(ipaddress.ip_network(cfg["nets"]["life"]).network_address + PROGRESS_HOST)
 
 
 def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, timeout: float = 3.0) -> Dict[str, object]:
@@ -1035,7 +1104,7 @@ def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, tim
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
-    request = urllib.request.Request(f"https://{host}:{LIFE_PAGE_PORT}{path}", data=data, headers=headers,
+    request = urllib.request.Request(f"https://{host}:{page_ports(cfg)['life']}{path}", data=data, headers=headers,
                                      method="POST" if body is not None else "GET")
     # The door answers only over TLS (``tls_lines``): its own certificate, which ./hbp up made, is trusted.
     import ssl
@@ -1136,6 +1205,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     _, page_ip = net_hosts(nets["page"])
     record_gw, _ = net_hosts(nets["record"])
     denied = not_home(cfg, docker_nets)
+    ports = page_ports(cfg)                     # where the door listens for each page (hbp.json ports)
     allow = ["    # Never home: Docker's own networks (a client seen through Docker's NAT or proxy",
              "    # appears from one of their gateways), then the home network, then no one."]
     allow += [f"    deny {cidr};" for cidr in denied]
@@ -1175,7 +1245,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     growing = f"""
     error_page 502 @growing;
     location @growing {{
-      proxy_pass http://127.0.0.1:{PROGRESS_PORT};
+      proxy_pass http://{progress_ip(cfg)}:{PROGRESS_PORT};
       proxy_connect_timeout 2s;
     }}"""
 
@@ -1217,6 +1287,8 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
   # end); an answer may take the night's half hour to be written.
   server {{ listen {relay_gw}:{CODE_WRITER_PORT}; allow {nets['relay']}; deny all; proxy_timeout 40m;
     proxy_pass {code_writer_target(cfg)}; }}""")
+    console_rule = (console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines(),
+                                                         ports["console"]) if cfg.get("console", True) else "")
     return f"""# The door (deploy/compose.yaml, service door): nginx on the host's network. Written by ./hbp
 # up from hbp.json; it is the only way into the life's and the research page's networks, and
 # the only way out of the life's (to its world), the record's (to the anchors' machine) and the
@@ -1239,9 +1311,9 @@ http {{
   ssl_prefer_server_ciphers off;
   ssl_session_cache shared:door:1m;
   ssl_session_timeout 1h;
-{page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
-{page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines()) if cfg.get("console", True) else ""}
+{page(ports["life"], f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
+{page(ports["research"], f"{page_ip}:8090", "The research page (brain/research/page.py).")}
+{console_rule}
 
   # The container's own health check.
   server {{
@@ -2386,10 +2458,20 @@ def git_out(repo: Path, *words: str) -> str:
     return done.stdout
 
 
+#: The last ``--dirty`` build's commit in the owner's repository (a ref of ./hbp's own, outside their branches):
+#: the next dirty build follows from it, so the life's clone, which merged it, takes the next as a step on.
+DIRTY_REF = "refs/hbp/dirty"
+#: The subject of a dirty build's commit (``bundle``): what ``merge_cause`` knows the owner's own builds by.
+DIRTY_SUBJECT = "The working tree of {head} as built by ./hbp build --dirty"
+
+
 def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     """A git bundle of the owner's commit (with its history) at ``dest``; with ``dirty`` the
-    working tree as it is, as one more commit on it (nothing in the owner's repository
-    changes). Returns what it holds, for the image's /opt/hbp/source."""
+    working tree as it is, as one more commit on it, which follows from the last dirty build's
+    too (``DIRTY_REF``) where the owner's commit does not already hold that: two dirty builds that
+    change the same lines never conflict in the life's clone (docs/local-test-report.md, issue 23).
+    Nothing of the owner's changes but that ref of ./hbp's own. Returns what it holds, for the
+    image's /opt/hbp/source."""
     head = git_out(repo, "rev-parse", "HEAD").strip()
     status = git_out(repo, "status", "--porcelain")
     ref = "refs/hbp/build"
@@ -2407,10 +2489,17 @@ def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
         subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
         tree = subprocess.run(["git", "-C", str(repo), "write-tree"], env=env, capture_output=True, text=True,
                               check=True).stdout.strip()
+        parents = ["-p", head]
+        last = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", DIRTY_REF + "^{commit}"],
+                              capture_output=True, text=True).stdout.strip()
+        if last and last != head and subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", last,
+                                                     head]).returncode != 0:
+            parents += ["-p", last]             # the last dirty build: this one follows from it
         commit = subprocess.run(["git", "-C", str(repo), "-c", "user.name=hbp build", "-c",
-                                 "user.email=hbp-build@localhost", "commit-tree", tree, "-p", head, "-m",
-                                 f"The working tree of {head[:12]} as built by ./hbp build --dirty"],
+                                 "user.email=hbp-build@localhost", "commit-tree", tree, *parents, "-m",
+                                 DIRTY_SUBJECT.format(head=head[:12])],
                                 capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "-C", str(repo), "update-ref", DIRTY_REF, commit], check=True)
     elif status.strip():
         print("NOTE: uncommitted changes are not in the image (it is built from your last commit; "
               "--dirty takes the working tree as it is)", file=sys.stderr)
@@ -2728,6 +2817,14 @@ def cmd_setup(args) -> int:
             anchors["from"] = args.anchor_from
     if args.anchor_port:
         anchors["port"] = args.anchor_port
+    chosen = {name: getattr(args, f"{name}_port", 0) for name in PAGE_PORTS}
+    if any(chosen.values()):
+        # The pages' ports (docs/setup.md, "The pages' ports"): the door listens there, every link names them.
+        ports = dict(page_ports(cfg), **{name: int(port) for name, port in chosen.items() if port})
+        problem = port_problem(ports)
+        if problem:
+            raise SystemExit(f"{problem} (nothing was saved)")
+        cfg["ports"] = ports
     ensure_nets(cfg, docker)
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
@@ -2766,7 +2863,12 @@ def cmd_setup(args) -> int:
     if before and set(every) <= set(before):            # set up again: a setting changed
         print("\nNext: ./hbp up   # applies it: what it touches starts again")
         return 0
-    print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
+    spark_here = any(g.get("unified") for g in _nvidia_gpus())
+    print("\nNext:"
+          + ("\n  ./hbp fit --apply  # which brain fits this machine, and where each part runs (the presets' default, "
+             "spark-donor, is made for a DGX Spark; on a small PC fit leaves out what does not fit)"
+             if "spark" in every and not spark_here and not args.preset else "")
+          + "\n  ./hbp fetch        # once, with the internet: models"
           + ("\n  ./hbp enrol --voice me.wav   # you, before its first moment: 10-30 s of you speaking "
              "(docs/setup.md, step 7)" if "spark" in every else "")
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)"
@@ -3391,8 +3493,9 @@ def say_after_up(cfg: dict, home: Path) -> None:
     print()
     if "spark" in roles:
         name = cfg["spark"].get("address") or socket.gethostname()
-        print(f"The life's page: https://{name}:8080/mind (your page token: {home / 'page-token'})")
-        print(f"The research page: https://{name}:8090 · its log: ./hbp logs life -f")
+        ports = page_ports(cfg)
+        print(f"The life's page: https://{name}:{ports['life']}/mind (your page token: {home / 'page-token'})")
+        print(f"The research page: https://{name}:{ports['research']} · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
         if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
@@ -3700,6 +3803,8 @@ def cmd_grow(args) -> int:
 #: How long the sizes may take to count on this machine's own Python, in seconds (the first count of
 #: each preset measures its forward FLOPs: about half a minute for all of them).
 FIT_SECONDS = 600
+#: The threads the count computes with (brain/growth/fit.py ``COUNT_THREADS``), set before PyTorch starts too.
+FIT_THREADS = 1
 
 
 def fit_module():
@@ -3807,13 +3912,17 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
     (None, why it was not counted)."""
     # The request goes as one argument (a few kilobytes of JSON, nothing secret in it): no stdin through Docker.
     words = ["python", "-m", "brain.growth", "fit", "--request", json.dumps(request, separators=(",", ":"))]
+    # On one thread (brain/growth/fit.py COUNT_THREADS): thousands of tiny operations wait for every thread
+    # otherwise, and a machine of many cores stalls (docs/local-test-report.md, issue 10).
+    threads = {name: str(FIT_THREADS) for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")}
+    limited = ["env", *(f"{k}={v}" for k, v in threads.items()), *words]
     command: Optional[List[str]] = None
     if cfg is not None and docker is not None and not checkpoint and not missing_images(cfg, docker):
         if "spark" in roles_of(cfg):
-            command = as_life_command(cfg, home, docker, [*words, "--checkpoint", LIFE_CHECKPOINT],
+            command = as_life_command(cfg, home, docker, [*limited, "--checkpoint", LIFE_CHECKPOINT],
                                       cwd="/opt/hbp/code", interactive=False)
         else:
-            command = owner_command(cfg, home, words, interactive=False, workdir="/opt/hbp/code")
+            command = owner_command(cfg, home, limited, interactive=False, workdir="/opt/hbp/code")
     if command is None:
         import importlib.util
 
@@ -3823,7 +3932,8 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
         print("Counting the sizes (about half a minute)...", file=sys.stderr, flush=True)
         try:
             done = subprocess.run([sys.executable, *words[1:], *(["--checkpoint", checkpoint] if checkpoint else [])],
-                                  text=True, capture_output=True, cwd=REPO, timeout=FIT_SECONDS)
+                                  text=True, capture_output=True, cwd=REPO, timeout=FIT_SECONDS,
+                                  env=dict(os.environ, **threads))
         except subprocess.TimeoutExpired:
             return None, f"not counted: it took more than {FIT_SECONDS} s"
     elif docker.dry:
@@ -4020,7 +4130,7 @@ def fit_way(result: dict, mode: str = "") -> dict:
     wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
     others = placement.get("alternatives") or {}
     if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload"):
-        chosen = others.get(wanted) or others.get("offload")
+        chosen = others.get(wanted) or others.get("offload") or others.get("cpu")
         if isinstance(chosen, dict):
             return chosen
     return placement
@@ -4313,6 +4423,8 @@ def cmd_pair(args) -> int:
     cfg, home, docker = prepared(args)
     if args.name == "gateway":
         return pair_gateway(cfg, home, args)
+    if args.name == "hosts":
+        return pair_hosts(cfg, home, docker, args)
     address = device_address(cfg, args.name, args.address, docker)
     done = docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
@@ -4320,6 +4432,89 @@ def cmd_pair(args) -> int:
     if not done and getattr(args, "card", ""):
         propose_preset(cfg, home, args.card, getattr(args, "yes", False))
     return done
+
+
+#: What a device's join code is when it is not the life's (``brain/distributed/transport.py`` REPAIR, said by the
+#: host that the life refused): what ./hbp check looks for in the hosts' last words.
+NOT_PAIRED_WORDS = "does not know this device's join code"
+
+
+def pair_hosts(cfg: dict, home: Path, docker: Docker, args) -> int:
+    """./hbp pair hosts: the feature and teacher hosts that run beside the life on this machine (one machine:
+    ``./hbp setup all``) paired with the life anew, their old device revoked if this life has it, the new join
+    code kept as theirs (hbp.json gpu.features_join, teacher_join); then ./hbp up starts them with it. A new
+    life (or one restored from a backup) keeps its own devices' keys, so hosts holding the old code are refused
+    at their handshake for ever (docs/local-test-report.md, issue 26; docs/setup.md, "A new life")."""
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp pair hosts runs where the life is (the Spark, or ./hbp setup all)")
+    if "gpu" not in roles_of(cfg):
+        raise SystemExit("The feature and teacher hosts run on another machine: ./hbp pair NAME here prints the line "
+                         "to run there (./hbp setup gpu --join CODE), then ./hbp up there.")
+    name = HERE_ON_ONE_MACHINE[0]
+    docker.run(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "revoke", name],
+                               cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    address = device_address(cfg, name, args.address, docker)
+    done = docker.run(as_life_command(cfg, home, docker, [
+        "python", "-m", "brain.distributed", "pair", "--name", name, "--address", f"{address}:47475"],
+        cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    code = _join_code(done.stdout or "")
+    if docker.dry:
+        print(f"(dry run) the hosts here would be paired anew as {name}, their join code kept in {home / 'hbp.json'}")
+        return 0
+    if done.returncode != 0 or not code:
+        print((done.stderr or done.stdout or "no join code").strip(), file=sys.stderr)
+        return done.returncode or 1
+    cfg["gpu"]["features_join"] = cfg["gpu"]["teacher_join"] = code
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    print(f"The feature and teacher hosts here are paired with this life anew ({name}); their join code is kept "
+          f"in {home / 'hbp.json'}.\nNext: ./hbp up   # starts them with it: the life sees and hears again")
+    return 0
+
+
+def hosts_paired(cfg: dict, home: Path, docker: Docker) -> Optional[bool]:
+    """Whether the life knows the feature hosts' join code here (one machine: the device it names is enrolled
+    in the life's registry, not revoked); None where that is not known (no code, no registry read)."""
+    code = (cfg.get("gpu") or {}).get("features_join") or ""
+    if not code or "spark" not in roles_of(cfg) or docker.dry:
+        return None
+    try:
+        device, _ = _join_parts(code)
+    except SystemExit:
+        return False
+    text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "status", "--json"],
+                                         cwd="/opt/hbp/code", interactive=False), check=False).strip()
+    try:
+        rows = json.loads(text) if text else None
+    except ValueError:
+        return None
+    if not isinstance(rows, list):
+        return None
+    return any(isinstance(r, dict) and r.get("id") == device and not r.get("revoked") for r in rows)
+
+
+def check_hosts_paired(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
+    """./hbp check: the GPU hosts here joined with a code the life knows. On one machine the life's registry is
+    read; anywhere, a host the life refused at its handshake says so in its last words. Red, with how to pair
+    them again (a new life, or one restored from a backup, keeps its own devices' keys)."""
+    if "gpu" not in roles_of(cfg):
+        return
+    known = hosts_paired(cfg, home, docker) if "spark" in roles_of(cfg) else None
+    if known is False:
+        report.add("feature hosts: paired", False, "their join code is not this life's (a new life, or one restored "
+                                                   "from a backup): ./hbp pair hosts, then ./hbp up")
+        return
+    profiles = role_profiles(cfg)
+    for service in [s for s in ("features", "teacher") if s in profiles]:
+        info = inspect(docker, cfg, home, service) if not docker.dry else None
+        said = last_words(docker, info.get("Id", ""), 20) if info else []
+        if any(NOT_PAIRED_WORDS in line or "HANDSHAKE_FAILURE" in line for line in said):
+            report.add(f"{service}: paired", False,
+                       "the life refuses its join code (a new life, or one restored from a backup): "
+                       + ("./hbp pair hosts, then ./hbp up" if "spark" in roles_of(cfg) else
+                          "on the main machine ./hbp pair NAME, then here ./hbp setup gpu --join CODE and ./hbp up"))
+        elif known:
+            report.add(f"{service}: paired", True, "joined with a code the life knows")
 
 
 # ------------------------------------------------------------------ machines: ./hbp add
@@ -4420,12 +4615,34 @@ def machine_resources() -> dict:
             memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
         except (ValueError, OSError, AttributeError):
             memory = 0.0
+    # What Docker may use is what counts (Docker Desktop on Windows or a Mac keeps its containers in a VM of its
+    # own, with a limit of its own: 31 of the owner's 64 GB, docs/local-test-report.md), where it says less.
+    limit = docker_memory_gib()
+    machine = memory
+    if limit and (not memory or limit < memory - 0.5):
+        memory = limit
     gpus = _nvidia_gpus()
     for gpu in gpus:
         if gpu["unified"]:
             gpu["memory_gib"] = memory
-    return {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
-            "gpus": gpus, "docker": shutil.which("docker") is not None, "cpu": compute_module().cpu_info()}
+    out = {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
+           "gpus": gpus, "docker": shutil.which("docker") is not None, "cpu": compute_module().cpu_info()}
+    if memory != machine:
+        out["machine_memory_gib"] = round(machine, 1)
+    return out
+
+
+def docker_memory_gib() -> float:
+    """The memory Docker's engine may use, in GiB (``docker info``'s MemTotal: the machine's on Linux, Docker
+    Desktop's own VM's limit on Windows and macOS); 0 where it does not say (no Docker, no daemon)."""
+    if not shutil.which("docker"):
+        return 0.0
+    try:
+        done = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
+                              timeout=15)
+        return float(done.stdout.strip()) / 2**30 if done.returncode == 0 and done.stdout.strip().isdigit() else 0.0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
 
 
 def compute_module():
@@ -5351,11 +5568,10 @@ def check_people_models(cfg: dict, home: Path, docker: "Docker", report: "Report
     report.add("household's models: the model", bool(known.get("verified")),
                f"{known.get('file')}, made from its maker's own files and checked" if known.get("verified") else
                "; ".join(known.get("problems") or ["not read"]) + " (./hbp fetch makes it)")
-    info = inspect(docker, cfg, home, placement_module().PEOPLE_SERVICE)
-    state = (info or {}).get("State", {})
-    health = state.get("Health", {}).get("Status")
-    report.add("household's models: the server", bool(state.get("Running")) and health in (None, "healthy", "starting"),
-               f"{'running' if state.get('Running') else 'not running (./hbp up)'}{', ' + health if health else ''}; "
+    well, words = service_health(inspect(docker, cfg, home, placement_module().PEOPLE_SERVICE),
+                                 placement_module().PEOPLE_SERVICE)
+    report.add("household's models: the server", well,
+               f"{words.replace('not running', 'not running (./hbp up)', 1)}; "
                f"each person's mind: {people_url(cfg) or 'none'}")
 
 
@@ -5449,7 +5665,7 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
           f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
           f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
-          f"--research https://{spark}:8080")
+          f"--research https://{spark}:{page_ports(cfg)['life']}")
     return 0
 
 
@@ -5864,6 +6080,20 @@ def visit_command(godot: str, address: str, name: str, token: Path, mic: bool = 
     return command + list(extra)
 
 
+def research_address(cfg: dict, given: str) -> str:
+    """A researcher's ``--research`` as the visit client takes it: a full address as given; a bare name
+    (``spark``, ``spark:18080``) over https, at the life's page's port here (hbp.json ``ports``, else 8080)
+    where it names none."""
+    given = given.strip()
+    if not given or "://" in given:
+        return given
+    host = given.split("/", 1)[0]
+    bare = host.rsplit("]", 1)[-1] if host.startswith("[") else host
+    if ":" not in bare:
+        host = f"{host}:{page_ports(cfg)['life']}"
+    return f"https://{host}"
+
+
 def cmd_visit(args) -> int:
     """Visit it in its world: the Godot visit client, here (a desktop program: its window, your
     microphone, a headset), joining with your join token."""
@@ -5887,7 +6117,7 @@ def cmd_visit(args) -> int:
     godot = find_godot(args.godot, fetch=not args.dry_run)
     command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
                             tts=args.tts and not args.headless, vr=args.vr,
-                            research=args.research, research_token=research_token, headless=args.headless,
+                            research=research_address(cfg, args.research), research_token=research_token, headless=args.headless,
                             extra=args.client, research_cert=cert)
     if args.dry_run:
         if not godot:
@@ -5905,8 +6135,9 @@ def cmd_visit(args) -> int:
 def cmd_fetch(args) -> int:
     """./hbp fetch, once, with the internet: what this machine's roles need that the images do not
     hold, fetched by the images' own scripts. On the Spark the models of its preset and the books its
-    nights read (--corpora adds the speech, --no-corpora fetches neither); on the GPU PC its hosts'
-    models; on the world PC the owner's own assets, copied into the world's volume; the door's and
+    nights read (--books all: Project Gutenberg's whole collection, ~15 GB; --books small: a few of its books,
+    ~4 MB, for a small machine; --corpora adds the speech, --no-corpora fetches neither; --only-books
+    nothing else); on the GPU PC its hosts' models; on the world PC the owner's own assets, copied into the world's volume; the door's and
     SearXNG's images pulled, so ./hbp up needs no internet afterwards. On the Spark it ends by saying
     whether its nights have books. Returns nonzero when anything was not fetched."""
     cfg, home, docker = prepared(args)
@@ -5920,21 +6151,29 @@ def cmd_fetch(args) -> int:
     if getattr(args, "missing", False):
         return fetch_missing(cfg, roles, docker, base, home)
     code = 0
+    books = getattr(args, "books", "all") or "all"
+    only = bool(getattr(args, "only_books", False))
+    if only and "spark" not in roles:
+        raise SystemExit("--only-books: the books are the life's (the Spark's, or one machine's ./hbp setup all)")
     if "spark" in roles:
-        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
-                            "--preset", cfg["spark"].get("preset") or "spark-donor"], check=False).returncode
+        if not only:
+            code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
+                                "--preset", cfg["spark"].get("preset") or "spark-donor"], check=False).returncode
         # The books its nights need: consolidation replays what it knew and measures whether it
         # forgot on ordinary text, and stops without any (brain/agency/sleep.py); the daily
-        # battery reads it too. --corpora adds the speech; --no-corpora fetches neither.
-        corpora = ["--all"] if args.corpora else [] if args.no_corpora else ["--text"]
+        # battery reads it too. --books small: a few of Project Gutenberg's (~4 MB), for a small machine.
+        # --corpora adds the speech; --no-corpora (or --books none) fetches neither.
+        text = {"all": ["--text"], "small": ["--small-text"], "none": []}[books]
+        corpora = [] if args.no_corpora else (
+            (["--all"] if books == "all" else ["--speech", *text]) if args.corpora else text)
         if corpora:
             code |= docker.run([*base, "--user", f"{LIFE_UID}:{LIFE_UID}", "fetch", "run", "python",
                                 "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", *corpora],
                                check=False).returncode
-    if "gpu" in roles:
+    if "gpu" in roles and not only:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles)],
                            check=False).returncode
-    if "world" in roles and cfg["world"].get("kind") != "reference":
+    if "world" in roles and cfg["world"].get("kind") != "reference" and not only:
         # Nothing is downloaded for the world: the house is drawn as the project draws it. The
         # owner's own files in world/realistic/assets/ (textures, models, figures) are copied
         # into the world's assets volume, in place of what was there, and registered.
@@ -5943,22 +6182,22 @@ def cmd_fetch(args) -> int:
                             "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
                             "--dir", "/srv/hbp/world-assets"], check=False).returncode
         print("The world loads its assets when it next starts (./hbp compose restart world).")
-    if "world" in roles:
+    if "world" in roles and not only:
         # The household's voices (world/voices.py, docs/voices.md): Piper from its makers' release and
         # their voices from rhasspy/piper-voices, every file checked against its SHA-256.
         code |= docker.run([*base, "fetch", "run", "python", "-m", "world.voices", "fetch", "--root",
                             "/srv/hbp/models/voices"], check=False).returncode
-    if advisor_here(cfg):
+    if advisor_here(cfg) and not only:
         # The advisor's model, made once from its maker's own files with llama.cpp's own tools.
         code |= fetch_advisor(cfg, home, docker, base)
-    if people_models_here(cfg):
+    if people_models_here(cfg) and not only:
         # The household's model, where the plan runs it here: made the same way, every file checked.
         code |= fetch_people(cfg, home, docker, base)
     # The images that come from a registry (the door's nginx; the gateway's SearXNG; the advisor's
     # llama.cpp server), so that ./hbp up needs no internet afterwards and the machine can be cut off.
     pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if gateway_here(cfg) else []),
              *([placement_module().PEOPLE_SERVICE] if people_models_here(cfg) else []),
-             *(["advisor"] if advisor_here(cfg) else [])]
+             *(["advisor"] if advisor_here(cfg) else [])] if not only else ["door"]
     if pulls:
         code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
     if "spark" in roles:
@@ -6104,8 +6343,8 @@ def advisor_maker():
 
 
 #: The fix for a Spark whose nights have no books, in ./hbp's words.
-BOOKS_FIX = ("Fix: ./hbp fetch again once Project Gutenberg answers (the books, ~15 GB; behind a proxy, "
-             "--ca-file FILE), or give it books of your own, plain UTF-8 text, a few MB or more: ./hbp as-life "
+BOOKS_FIX = ("Fix: ./hbp fetch again once Project Gutenberg answers (the books, ~15 GB; --books small: a few of "
+             "them, ~4 MB, with --only-books nothing else; behind a proxy, --ca-file FILE), or give it books of your own, plain UTF-8 text, a few MB or more: ./hbp as-life "
              "sh -c 'mkdir -p corpora/text/own && cat > corpora/text/own/BOOK.txt' < BOOK.txt")
 
 
@@ -6169,23 +6408,90 @@ def cmd_update(args) -> int:
         print("What it changed in itself (its newest commits):")
         docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "--no-pager", "log", "--oneline", "-10"]),
                    check=False)
-        merge = gate_command(cfg, home, docker, [
-            "git", "-C", LIFE_REPO, "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
-            "pull", "--no-rebase", "--no-edit", "/opt/hbp/code", "main"])
-        if docker.run(merge, check=False).returncode != 0:
+        pull = ["git", "-C", LIFE_REPO, "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
+                "pull", "--no-rebase", "--no-edit"]
+        merged = docker.run(gate_command(cfg, home, docker, [*pull, "/opt/hbp/code", "main"]), check=False,
+                            capture=True)
+        if merged.returncode != 0:
+            cause = merge_cause(cfg, home, docker, (merged.stderr or "") + (merged.stdout or ""))
             docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"]), check=False)
-            provision(cfg, home, docker)
-            docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
-            print("Your change conflicts with one of its own: nothing was merged, and the life lives on its own "
-                  "clone as it was (the rest runs your new images). Undo that self-change with the gate "
-                  "(./hbp changes list, then ./hbp changes undo ID; docs/operations.md, section 4), then "
-                  "./hbp update again.", file=sys.stderr)
-            return 1
+            if cause["files"] and cause["dirty"] and not cause["self_changes"]:
+                # Only your own earlier --dirty builds stand in its way (one built from another checkout, or before
+                # each followed from the last): your working tree now wins over them, as you meant.
+                print(f"Your change and an earlier ./hbp update --dirty of yours change the same lines of "
+                      f"{', '.join(cause['files'])}; no change of the life's own is there: your new working tree "
+                      f"is taken.")
+                merged = docker.run(gate_command(cfg, home, docker, [*pull, "-X", "theirs", "/opt/hbp/code", "main"]),
+                                    check=False, capture=True)
+                if merged.returncode != 0:
+                    docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"]),
+                               check=False)
+                    cause = merge_cause(cfg, home, docker, (merged.stderr or "") + (merged.stdout or ""))
+            if merged.returncode != 0:
+                provision(cfg, home, docker)
+                docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
+                print("Nothing was merged: the life lives on its own clone as it was (the rest runs your new images). "
+                      + cause["words"], file=sys.stderr)
+                return 1
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
     print("Updated: every container runs the new images" + ("; the life its clone with your change merged in."
                                                             if "spark" in roles_of(cfg) else "."))
     return 0
+
+
+def merge_cause(cfg: dict, home: Path, docker: Docker, said: str = "") -> dict:
+    """Why ./hbp update's merge into the life's clone failed, read in the clone while the merge stands (before
+    its abort): the files that conflict, and the clone's own commits that the update does not hold and that
+    change them, the life's self-changes (by their Self-Change-Id) apart from your own earlier ``--dirty``
+    builds (``DIRTY_SUBJECT``). ``said``: git's own words. Returns ``files``, ``self_changes``, ``dirty`` and
+    ``words``: the real cause for the owner, with what to do (docs/local-test-report.md, issue 23)."""
+    def git(*words: str) -> str:
+        done = docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, *words]), check=False,
+                          capture=True)
+        return (done.stdout or "") if done.returncode == 0 else ""
+
+    files = [f for f in git("diff", "--name-only", "--diff-filter=U").splitlines() if f.strip()]
+    log = git("log", "--format=%x1e%H%x1f%s%x1f%b", "HEAD", "--not", "MERGE_HEAD", "--", *files) if files else ""
+    return merge_words(files, log, said)
+
+
+def merge_words(files: Sequence[str], log: str, said: str = "") -> dict:
+    """``merge_cause``'s reading of the conflicting ``files`` and the clone's own commits that change them
+    (``git log --format=%x1e%H%x1f%s%x1f%b``), with git's own words (``said``)."""
+    self_changes, dirty, other = [], [], []
+    for block in log.split("\x1e"):
+        if not block.strip():
+            continue
+        commit, _, rest = block.strip("\n").partition("\x1f")
+        subject, _, body = rest.partition("\x1f")
+        found = re.search(r"^Self-Change-Id:\s*(\S+)", body, re.M)
+        if found:
+            self_changes.append(found.group(1))
+        elif subject.startswith(DIRTY_SUBJECT.split("{", 1)[0]) and subject.endswith("--dirty"):
+            dirty.append(commit[:12])
+        else:
+            other.append(f"{commit[:12]} ({subject[:60]})")
+    where = ", ".join(files)
+    if self_changes:
+        words = (f"Your change conflicts with the life's own change{'s' if len(self_changes) > 1 else ''} to {where} "
+                 f"({', '.join(self_changes)}): undo {'them' if len(self_changes) > 1 else 'it'} with the gate "
+                 f"(./hbp changes undo ID; docs/operations.md, section 4), or change other lines, then ./hbp update "
+                 f"again.")
+    elif dirty:
+        words = (f"Your change conflicts with an earlier ./hbp update --dirty of yours ({', '.join(dirty)}) in {where}, "
+                 f"and the merge that takes your new working tree failed too: commit your change and ./hbp update "
+                 f"again.")
+    elif other:
+        words = (f"Your change conflicts in {where} with commits in the life's clone that yours does not hold "
+                 f"({'; '.join(other[:3])}): commit your change on top of them, then ./hbp update again.")
+    elif files:
+        words = f"Your change conflicts in {where}: commit it, then ./hbp update again."
+    else:
+        tail = " ".join(line.strip() for line in said.strip().splitlines()[-3:])
+        words = (f"The merge into the life's clone failed, not for a conflicting change: git said: "
+                 f"{tail or 'nothing'} (./hbp logs selfchange; docs/operations.md).")
+    return {"files": list(files), "self_changes": self_changes, "dirty": dirty, "words": words}
 
 
 # ------------------------------------------------------------------ backups
@@ -8126,10 +8432,11 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                f"{status}: a client seen from Docker's bridge is not home" if status == 403 else
                f"{status} (the life's page did not answer from here)" if status is None else f"{status}: NOT refused")
     # Through the door, over TLS with its certificate (a plain request is only sent to the https address).
-    status = http_status("https://127.0.0.1:8080/api/state", cafile=home / DOOR_TLS / "cert.pem")
+    door = page_ports(cfg)["life"]                         # where the door listens for it (hbp.json ports)
+    status = http_status(f"https://127.0.0.1:{door}/api/state", cafile=home / DOOR_TLS / "cert.pem")
     report.add("page: through the door", status in (401, 502, None),
                f"{status}: home, over TLS, and a token is wanted" if status == 401 else f"{status}")
-    plain = http_status("http://127.0.0.1:8080/api/state", follow=False)
+    plain = http_status(f"http://127.0.0.1:{door}/api/state", follow=False)
     report.add("page: never in plain HTTP", plain in (307, None),
                f"{plain}: a plain request is sent to its https address, and carries nothing" if plain == 307 else
                f"{plain}" if plain is None else f"{plain}: the door answers the page in plain HTTP (./hbp up writes it again)")
@@ -9027,6 +9334,25 @@ def check_kept(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
             report.add(name, "WARNING" not in detail, detail)
 
 
+def service_health(info: Optional[dict], service: str = "") -> Tuple[bool, str]:
+    """A service's container as ./hbp check judges it, as ./hbp status does (``troubles``): well when it
+    runs, is not unhealthy, and its restart policy has not started it again. A service in a crash loop
+    shows "Up 10 seconds" between two failed starts: its restart count and the Restarting state say so.
+    Returns (well, the words for it)."""
+    state = (info or {}).get("State") or {}
+    health = (state.get("Health") or {}).get("Status") if state.get("Running") else None
+    restarts = int((info or {}).get("RestartCount") or 0)
+    words = "restarting" if state.get("Restarting") else ("running" if state.get("Running") else "not running")
+    if restarts:
+        words += (f", started again {restarts} time{'s' if restarts != 1 else ''}: it keeps failing "
+                  f"(./hbp logs {service or 'SERVICE'} --tail 100; ./hbp status shows its last words)")
+    if health:
+        words += f", {health}"
+    well = bool(state.get("Running")) and not state.get("Restarting") and not restarts \
+        and health in (None, "healthy", "starting")
+    return well, words
+
+
 def cmd_check(args) -> int:
     """./hbp check: whether this machine's part is as it should be, one row each. Its images; on
     the Spark the life and its boundaries (``check_spark``); its card's plan; the core link; its
@@ -9047,6 +9373,7 @@ def cmd_check(args) -> int:
     check_kept(cfg, home, docker, report)               # the nightly backup, the disk (docs/data.md)
     if "gpu" in roles:
         check_card(cfg, report)
+        check_hosts_paired(cfg, home, docker, report)   # a new life's hosts, still on the old code
     check_core(cfg, home, docker, report)               # the core link, from this side
     if gateway_mode(cfg) in ("local", "remote"):
         check_gateway(cfg, home, docker, report)
@@ -9068,11 +9395,7 @@ def cmd_check(args) -> int:
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
         if service == "life":
             continue
-        info = inspect(docker, cfg, home, service)
-        state = (info or {}).get("State", {})
-        health = state.get("Health", {}).get("Status")
-        report.add(f"{service}", bool(state.get("Running")) and health in (None, "healthy", "starting"),
-                   f"{'running' if state.get('Running') else 'not running'}{', ' + health if health else ''}")
+        report.add(service, *service_health(inspect(docker, cfg, home, service), service))
     growing = life_growing(cfg, home, docker) if "spark" in roles else ""
     if growing:
         report.add("life's page", None, f"not yet: it is {growing}; its page opens when it moves into real "
@@ -9253,7 +9576,7 @@ def check_card(cfg: dict, report: "Report") -> None:
 
 
 SERVICES_BY_PROFILE = {
-    "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
+    "spark": ("life", "writer", "page", "progress", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "code-writer": ("code-writer",), "code-relay": ("code-relay",),
     "world": ("world", "voices"), "people": ("people",), "library": ("library",), "gpu": ("asr",),
@@ -9669,6 +9992,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--key", default="", help="anchors: the Spark's anchor key (ssh-ed25519 ...)")
     s.add_argument("--anchor-from", default=None, help="anchors: take the key only from this address (the Spark's)")
     s.add_argument("--anchor-port", type=int, default=0, help="anchors: its port (2222)")
+    s.add_argument("--console-port", type=int, default=0,
+                   help="the owner's console's port on this machine (8070), where another program has that one")
+    s.add_argument("--life-port", type=int, default=0, help="the life's page's and research API's port (8080)")
+    s.add_argument("--research-port", type=int, default=0, help="the research page's port (8090)")
     s.add_argument("--project", default="", help="the compose project's name (hbp)")
     s.add_argument("--owner-uid", default="", help="UID[:GID] the owner's tools run as (default: yours)")
     s.add_argument("--cpu", action="store_true", help="CPU images (tests, no GPU)")
@@ -9697,6 +10024,11 @@ def parser() -> argparse.ArgumentParser:
                                                           "(fetch_corpora.py --all)")
     f.add_argument("--no-corpora", action="store_true", help="spark: not even the books (its nights then cannot "
                                                              "consolidate: put a text corpus in its corpora/ yourself)")
+    f.add_argument("--books", choices=("all", "small", "none"), default="all",
+                   help="spark: the books its nights read: all of Project Gutenberg (~15 GB), a few of its books "
+                        "(small: ~4 MB, enough for a small machine), or none")
+    f.add_argument("--only-books", action="store_true", help="spark: the books alone, no model (the no-GPU "
+                                                             "rehearsal, whose tiny brain needs none)")
     f.add_argument("--missing", action="store_true", help="only the models it serves that are not here yet, nothing "
                                                            "else (no network when none is missing)")
     f.add_argument("--ca-file", default=None)
@@ -9845,8 +10177,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     vi.add_argument("--tts", action=argparse.BooleanOptionalAction, default=True,
                     help="hear the being and the people through this PC's voices")
     vi.add_argument("--vr", action="store_true", help="a PC VR headset (OpenXR: Godot's --xr-mode on)")
-    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080; "
-                                                   "the door's certificate beside the tokens, door-cert.pem)")
+    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (https://spark:8080, "
+                                                   "or the Spark's name alone: the life's page's port here; the door's "
+                                                   "certificate beside the tokens, door-cert.pem)")
     vi.add_argument("--research-token", default="",
                     help="the research token file (default: research.token beside the join token)")
     vi.add_argument("--headless", action="store_true",
@@ -9953,7 +10286,8 @@ anew). --without NAME, this, or all."""))
     ft.set_defaults(func=cmd_fit, docker=False)       # this machine and --with need no Docker
     pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone), or for "
                                             "its computer's gateway on another PC (./hbp pair gateway)"))
-    pr.add_argument("name", help="the device's name; gateway: the gateway PC")
+    pr.add_argument("name", help="the device's name; gateway: the gateway PC; hosts: the feature and teacher hosts "
+                                 "beside the life on this machine, paired anew (a new life, or one restored)")
     pr.add_argument("--address", default="", help="this Spark's address as the device (or the gateway PC) sees it")
     pr.add_argument("--new", action="store_true", help="gateway: a new key (the old one stops at the next ./hbp up)")
     pr.add_argument("--card", choices=CARDS, default="",

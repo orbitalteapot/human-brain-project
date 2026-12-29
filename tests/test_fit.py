@@ -170,26 +170,41 @@ def test_without_the_8bit_optimizer_spark_max_no_longer_trains_whole_and_spark_d
 
 
 # ------------------------------------------------------------------ what if
-def test_one_16gb_card_alone_holds_nothing_that_understands_language(owners):
-    machines, placement, sizes = answer(["gpu:16gb:12.0"], ["all"])
-    assert placement.core == "gpu-16gb"
-    # Everything else shares its card: the world, the senses, the recogniser, the teacher.
-    assert set(placement.on_core) == {"teacher", "world", "senses", "asr"}
-    assert not sizes["language_fits"]
-    assert not any(r["fits"] for r in sizes["rows"] if r["language"])
-    # The smallest that understands language is the 0.8B donor's (small-donor): not on this card either.
-    assert sizes["smallest_language"]["preset"] == "small-donor"
+def test_one_16gb_card_alone_holds_a_language_brain_by_day_once_its_helpers_move(owners):
+    """docs/local-test-report.md, issue 5: fit said small-donor needs 34 GB by day of a 16 GB card and that
+    nothing that understands language fits; 24 GB of that were the teacher, the world, the senses and the
+    speech recogniser it put on the brain's card. Before a size is rejected they move: the teacher is left out,
+    the recogniser and the world go to the machine's CPU, as the owner's PC ran small-donor."""
+    machines, placement, sizes = answer(["pc=cpu:31gb+5080"], ["all"])
+    assert placement.core == "pc"
+    assert set(placement.on_core) == {"teacher", "world", "senses", "asr"}          # as placed, before any brain
+    table = rows(sizes)
+    donor = table["small-donor"]
+    assert donor["lives"] and donor["day_gb"] <= donor["device_gb"] and donor["ram_fits"]
+    assert [(m["part"], m["to"]) for m in donor["moved"]] == [("teacher", "out"), ("asr", "cpu"), ("world", "cpu")]
+    assert set(donor["neighbours_gb"]) == {"the senses' frozen encoders"}         # the senses stay beside it
     text = "\n".join(fit.verdict_lines({"sizes": sizes}))
-    assert "Nothing that understands language fits these machines" in text
-    assert "that takes a donor model's layers" in text and "small-donor" in text
+    assert "Nothing that understands language fits" not in text
+    assert "Understands language and lives here by day: small-donor" in text
+    # The recommended brain fits whole, and the placement shown and written follows what it moved.
+    best = table[sizes["recommended"]]
+    assert best["fits"] and best["day_gb"] <= best["device_gb"]
+    result = {"machines": [m.as_dict() for m in machines], "placement": placement.as_dict(), "sizes": sizes}
+    shown = fit.chosen_placement(result)
+    assert not set(shown["on_core"]) & {m["part"] for m in best["moved"]}
+    from brain import placement as P
+
+    plan = P.from_fit(result, "small-donor", "")
+    assert plan["roles"]["teacher"] is None and plan["roles"]["world"]["card"] == "cpu"
+    assert plan["roles"]["asr"]["card"] == "cpu" and plan["roles"]["senses"]["machine"] == "pc"
 
 
 def test_one_32gb_card_alone(owners):
     machines, placement, sizes = answer(["pc=gpu:32gb:12.0"], ["all"])
     assert placement.core == "pc" and "world" in placement.on_core
     table = rows(sizes)
-    assert not sizes["language_fits"]
-    assert sizes["largest"] and not table[sizes["largest"]]["language"]
+    # With its helpers moved off the card (no RAM is known, so it is not counted), a donor fits whole.
+    assert sizes["language_fits"] and table[sizes["recommended"]]["language"]
     assert table[sizes["largest"]]["trainable"] > table["6gb"]["trainable"]
     assert not table["spark-donor"]["fits"] and not table["spark-max"]["lives"]
     # More card than the 16 GB one: a larger size fits.
@@ -569,25 +584,23 @@ def test_a_modern_card_with_ram_counts_both_ways_and_the_plan_follows_the_one_re
     assert PL.from_fit(result, "small-donor", "offload")["brain"]["mode"] == "offload"     # the owner's --path
 
 
-def test_both_ways_counted_on_a_5090_the_language_brain_held_in_ram_is_recommended(monkeypatch):
-    """Counted: on the 5090 resident, nothing that understands language fits whole beside its parts (a
-    grown 24gb does); in its 128 GB of RAM, its layers on the card, small-donor does, at about real
-    time. So fit recommends the RAM, says why, and says what the card alone would hold."""
-    monkeypatch.setattr(fit, "presets", lambda kind: ["small-donor", "24gb"])
+def test_both_ways_counted_on_a_5090_the_language_brain_resident_once_its_helpers_move(monkeypatch):
+    """Counted both ways. Resident on the 5090, small-donor fits whole once the parts beside it move off the card
+    (the teacher left out, the recogniser and the world on the CPU: docs/local-test-report.md, issue 5); in its
+    128 GB of RAM, its layers on the card, it fits too. Resident is faster: fit recommends it, says why, and what
+    the RAM way would hold."""
+    monkeypatch.setattr(fit, "presets", lambda kind, in_ram=False: ["small-donor", "24gb"])
     gamer = fit.parse_spec("gamer=cpu:128gb+5090:16x4.5avx2")
     placed = fit.place([gamer])
     sized = fit.sizes(json.loads(json.dumps(fit.request([gamer], placed))))
-    assert sized["chosen_path"] == "offload" and sized["path"] == "offload"
-    assert sized["recommended"] == "small-donor" and "understands language" in sized["path_why"]
-    assert sized["paths"]["card"]["recommended"]["preset"] == "24gb"
-    assert not sized["paths"]["card"]["recommended"]["language"] and not rows(sized)["small-donor"]["path"] == "card"
+    assert sized["chosen_path"] == "card" and sized["recommended"] == "small-donor"
     row = rows(sized)["small-donor"]
-    assert row["fits"] and row["speed"]["senses"]["sites"] == {"vision": "brain_card", "hearing": "brain_card"}
-    assert row["speed"]["moment"] > row["speed"]["brain_moment"] and row["speed"]["moment"] < 0.4
+    assert row["fits"] and row["path"] == "card" and {m["part"] for m in row["moved"]} >= {"teacher"}
+    assert row["ram_fits"] and row["ram_gb"] <= row["ram_of_gb"]
+    assert sized["paths"]["offload"]["recommended"]["preset"] == "small-donor"
     result = {"schema": fit.SCHEMA, "machines": [gamer.as_dict()], "placement": placed.as_dict(), "sizes": sized}
     text = "\n".join(fit.result_lines(result))
-    assert "Counted both ways" in text and "in RAM, its heaviest layers on its card" in text
-    assert "trained by the CPU; its heaviest layers computed on card 0 (GeForce RTX 5090)" in text
+    assert "Counted both ways" in text and "For small-donor to fit here:" in text
 
 
 def test_what_fit_applies_measures_and_says_to_run_follows_the_way_it_recommends():
@@ -673,3 +686,97 @@ def test_a_living_brain_that_is_full_is_told_what_would_let_it_grow():
     assert any(line.strip().startswith("next: about 3 GB") and "resumes by itself" in line for line in lines)
     assert any("grown at night where it was needed: cerebellum" in line for line in lines)
     assert any("full: the last night could not grow its cerebellum (deepen)" in line for line in lines)
+
+
+# ------------------------------------------------------------------ little memory
+def _alone(spec):
+    machines = fit.inventory(None, [], [spec], [])
+    placement = fit.place(machines)
+    sizes = fit.sizes(json.loads(json.dumps(fit.request(machines, placement)))) if placement.core else None
+    result = {"machines": [m.as_dict() for m in machines], "placement": placement.as_dict(), "sizes": sizes}
+    return placement, sizes, result
+
+
+@pytest.fixture(scope="module")
+def small_pcs():
+    """Each small PC alone, counted once: 8 GB and 16 GB without a GPU, 16 GB with a 6 GB Turing card (a 2060,
+    which cannot train the brain) and with a 4 GB Ampere laptop card, the owner's 64 GB with a 16 GB laptop card,
+    and the same as Docker Desktop saw it (31 GB)."""
+    return {spec: _alone(spec) for spec in ("pc=cpu:8gb", "pc=cpu:16gb", "pc=cpu:16gb+2060",
+                                            "pc=cpu:16gb+3050-laptop", "pc=cpu:64gb+5080", "pc=cpu:31gb+5080")}
+
+
+def _never_over(placement, sizes, result):
+    """Never more than a machine or a card holds: the brain recommended fits by day where it is held (its RAM
+    counted beside a card), and the plan fit writes puts the advisor only where the RAM holds it."""
+    if not sizes or not sizes.get("recommended"):
+        return
+    row = rows(sizes)[sizes["recommended"]]
+    assert row["lives"] and row["day_gb"] <= row["device_gb"], row["preset"]
+    if row.get("ram_gb") is not None:
+        assert row["ram_gb"] <= row["ram_of_gb"]
+    shown = fit.chosen_placement(result)
+    if shown.get("advisor"):
+        assert fit.plans.advisor_gb() + fit.ADVISOR_SPARE_GB <= result["machines"][0]["memory"] / fit.GB
+
+
+def test_a_small_pc_gets_the_largest_brain_that_fits_and_leaves_out_what_does_not(small_pcs):
+    """docs/local-test-report.md, issues 5 and 15, and the owner's "must work on any PC, even one with little
+    memory". Each machine gets a place for the life (never "nothing trains the brain"), the largest brain that
+    fits it (the small presets and the cpu one counted too), the optional parts that do not fit left out with
+    why, and never more than it holds."""
+    for spec, (placement, sizes, result) in small_pcs.items():
+        assert placement.core == "pc", spec
+        _never_over(placement, sizes, result)
+        # The advisor's 22 GB: the same room check with a card or without (on 31 GB without a card it was put
+        # beside everything else); not on any of these.
+        assert "advisor" in placement.unplaced and not placement.advisor or spec == "pc=cpu:64gb+5080", spec
+    # 8 GB, no GPU: nothing lives, and fit says what the least of them needs.
+    placement, sizes, result = small_pcs["pc=cpu:8gb"]
+    assert placement.path == "cpu" and sizes["recommended"] is None
+    text = "\n".join(fit.verdict_lines({"sizes": sizes}))
+    assert "No preset lives on these machines. The one that needs least, cpu" in text
+    # 16 GB, no GPU, and 16 GB with a 2060: the plumbing preset fits whole; its senses are grown (no feature
+    # host), and the household's models are left out (the people speak from their templates).
+    for spec in ("pc=cpu:16gb", "pc=cpu:16gb+2060", "pc=cpu:16gb+3050-laptop"):
+        placement, sizes, result = small_pcs[spec]
+        assert sizes["recommended"] == "cpu" and rows(sizes)["cpu"]["fits"], spec
+        moved = {(m["part"], m["to"]) for m in sizes["moved"]}
+        assert ("people", "out") in moved and ("senses", "out") in moved, spec
+        shown = fit.chosen_placement(result)
+        assert "people" in shown["unplaced"] and "templates" in shown["unplaced"]["people"]
+        assert "people" not in (shown["cpu_roles"].get("pc") or [])
+    assert small_pcs["pc=cpu:16gb+2060"][0].path == "offload"                # the 2060 computes its layers
+    assert small_pcs["pc=cpu:16gb+3050-laptop"][1]["chosen_path"] in ("offload", "cpu")   # 4 GB holds no brain
+    # The owner's PC as Docker Desktop saw it (31 GB): a brain resident on the card fits whole, its helpers moved
+    # off it; small-donor lives there by day, with the senses beside it, as the owner ran it.
+    placement, sizes, result = small_pcs["pc=cpu:31gb+5080"]
+    assert sizes["chosen_path"] == "card" and rows(sizes)[sizes["recommended"]]["fits"]
+    donor = rows(sizes)["small-donor"]
+    assert donor["lives"] and "the senses' frozen encoders" in donor["neighbours_gb"]
+    # With 64 GB: small-donor, the language brain, fits whole.
+    placement, sizes, result = small_pcs["pc=cpu:64gb+5080"]
+    assert sizes["recommended"] == "small-donor" and rows(sizes)["small-donor"]["fits"]
+    assert sizes["language_fits"]
+
+
+def test_fit_counts_on_one_thread_and_measures_each_config_once(monkeypatch):
+    """docs/local-test-report.md, issue 10: the count stalled for minutes where it could use every core. It is
+    counted on one thread, and the FLOPs of a config measured once for both ways it is counted (in RAM in fp32
+    with plain AdamW, on a card in bf16)."""
+    import torch
+
+    from brain import compute, modalities
+
+    seen = []
+    real = fit._sizes
+    monkeypatch.setattr(fit, "_sizes", lambda req, checkpoint=None: seen.append(torch.get_num_threads()) or {})
+    before = torch.get_num_threads()
+    fit.sizes({})
+    assert seen == [fit.COUNT_THREADS] == [1] and torch.get_num_threads() == before
+    monkeypatch.setattr(fit, "_sizes", real)
+    cfg = fit.new_life("16gb")
+    in_ram = compute.adapt(cfg, "cpu", {"bf16": False})
+    assert modalities._counted_as(json.dumps(dataclasses.asdict(cfg), sort_keys=True, default=str)) == \
+        modalities._counted_as(json.dumps(dataclasses.asdict(in_ram), sort_keys=True, default=str))
+    assert hbp.FIT_THREADS == 1

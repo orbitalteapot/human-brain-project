@@ -97,6 +97,10 @@ CARDS: Dict[str, Tuple[str, float, Tuple[int, int]]] = {
     "1080": ("GeForce GTX 1080", 8.0, (6, 1)),
     "1070": ("GeForce GTX 1070", 8.0, (6, 1)),
     "2060": ("GeForce RTX 2060", 6.0, (7, 5)),
+    # Small cards of ordinary PCs and laptops (4 to 6 GB): what a small machine has.
+    "3050-6gb": ("GeForce RTX 3050 6GB", 6.0, (8, 6)),
+    "3050-laptop": ("GeForce RTX 3050 Laptop GPU", 4.0, (8, 6)),
+    "1650": ("GeForce GTX 1650", 4.0, (7, 5)),
     "1080ti": ("GeForce GTX 1080 Ti", 11.0, (6, 1)),
     "h100-80gb": ("H100", 80.0, (9, 0)),
     "h200": ("H200", 141.0, (9, 0)),
@@ -111,7 +115,8 @@ CARDS: Dict[str, Tuple[str, float, Tuple[int, int]]] = {
 #: Other names for the same cards.
 CARD_ALIASES = {"h100": "h100-80gb", "a100": "a100-80gb", "rtx5090": "5090", "rtx5080": "5080",
                 "rtx4090": "4090", "rtx3090": "3090", "gtx1080": "1080", "gtx1080ti": "1080ti",
-                "gtx1070": "1070", "rtx2060": "2060"}
+                "gtx1070": "1070", "rtx2060": "2060", "rtx3050-6gb": "3050-6gb", "rtx3050-laptop": "3050-laptop",
+                "gtx1650": "1650"}
 #: The DGX Spark: its memory as the plans count it (``brain/machines.py``) and its GPU.
 SPARK_CARD = ("NVIDIA GB10", (12, 1))
 #: ``--with``'s forms, for the owner (``./hbp fit --help`` and docs/hardware.md show them).
@@ -587,6 +592,11 @@ def _choose_core(counted: Sequence[Machine]) -> Tuple[Optional[Machine], bool, s
     hosts = [m for m in counted if m.kind in ("gpu", "cpu") and m.memory and m.memory >= HOST_MIN_GB * GB]
     if hosts:
         return max(hosts, key=lambda m: (m.memory, m.host_path() == "offload", m.source == "here")), False, ""
+    # A smaller machine (16 GB, 8 GB, with or without a card that cannot train): the brain in its RAM too, where
+    # the small presets may fit (``sizes`` says which does, or that none does), never "nothing trains it".
+    small = [m for m in counted if m.kind in ("gpu", "cpu") and m.memory]
+    if small:
+        return max(small, key=lambda m: (m.memory, m.host_path() == "offload", m.source == "here")), False, ""
     cpus = [m for m in counted if m.kind == "cpu"]
     if cpus:
         return max(cpus, key=lambda m: m.memory), False, ""
@@ -610,10 +620,13 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     out.path = "trip" if trip else ("spark" if core.kind == "spark" else "card")
     if trip:
         return _place_trip(core, counted, out)
-    if core.kind == "gpu" and core.memory >= HOST_MIN_GB * GB and _offload_card(core) is not None:
+    if core.kind == "gpu" and core.memory and (core.memory < HOST_MIN_GB * GB or _offload_card(core) is not None):
         # Its card trains the brain, and its RAM could hold it too, its heaviest layers computed on
-        # that card: both are placed, and ``sizes`` counts both and says which it recommends.
-        out.alternatives["offload"] = _place_host(core, counted, Placement(core=core.name), beside_ram=True).as_dict()
+        # that card: both are placed, and ``sizes`` counts both and says which it recommends. On a small
+        # machine (less than HOST_MIN_GB) too, its layers on the CPU alone where the card is too small for
+        # them: a 4 GB card may hold no brain where its RAM holds a small one.
+        other = _place_host(core, counted, Placement(core=core.name), beside_ram=True)
+        out.alternatives[other.path] = other.as_dict()
     out.roles[core.name] = ["life"]
     shards = [m for m in counted if m is not core and m.kind == "spark"]
     shards += [m for m in counted if m is not core and m.kind == "gpu" and "core" in m.roles and not m.can("core")]
@@ -780,7 +793,13 @@ def _place_cards(core: Machine, counted: Sequence[Machine], out: Placement) -> P
             out.roles.setdefault(machine.name, []).append(role)
             placed[role] = machine.name
             continue
-        if role == "people":
+        if role == "people" and core.memory:
+            # On the brain's machine's CPU (llama.cpp's CPU server, as the owner's PC ran them): its RAM is
+            # counted with each brain (``sizes``), which leaves them out where it does not hold them.
+            out.cpu_roles.setdefault(core.name, []).append(role)
+            out.roles[core.name].append(role)
+            placed[role] = core.name
+        elif role == "people":
             out.phones.append("people")
         elif role == "teacher" and len(counted) > 1:
             out.unplaced[role] = ("no card here holds it (~10 GB or more, Turing or newer) beside what the cards "
@@ -1120,6 +1139,11 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement, besid
 #: What a machine whose card trains the brain keeps in its RAM beside the advisor (the life's
 #: stores and process, the other containers, the system), GB: an estimate.
 ADVISOR_SPARE_GB = 16.0
+#: Where the brain is held in RAM (the offload and cpu ways), what the advisor leaves it at the least beside
+#: the life's own (``ADVISOR_SPARE_GB``), GB: a small brain's day there. Below that the advisor is not placed;
+#: above it ``sizes`` counts each brain with the advisor and leaves the advisor out where that brain does not
+#: fit beside it.
+ADVISOR_BRAIN_GB = 16.0
 #: The RAM a PC whose card could train the brain needs to keep the advisor beside the brain held
 #: in its RAM (the offload way, ``_place_host``'s ``beside_ram``), GB: a language brain's day there
 #: (``small-donor``'s ~45 GB with its fork), the parts beside it (~25) and the advisor (~22). An
@@ -1145,9 +1169,16 @@ def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str,
                                    f"one with {plans.advisor_gb():.0f} GB of RAM to spare, runs it (docs/advisor.md)")
         return
     ram = plans.advisor_gb()
-    if taken is None and (not core.memory or core.memory / GB < ram + ADVISOR_SPARE_GB):
-        out.unplaced["advisor"] = (f"it needs {ram:.0f} GB of RAM beside the life's own "
-                                   f"({core.memory / GIB:.0f} GB here)" if core.memory else
+    # The same room check whether a card holds the brain or the RAM does (docs/local-test-report.md, issue 15:
+    # on 31 GB without a card it was put beside the brain, the world, the recogniser and the household's
+    # models): the life's own beside it, and where the brain is held in RAM, a brain too (``sizes`` leaves it
+    # out of a brain's count where that brain does not fit beside it).
+    spare = ADVISOR_SPARE_GB if taken is None else ADVISOR_SPARE_GB + ADVISOR_BRAIN_GB
+    if not core.memory or core.memory / GB < ram + spare:
+        out.unplaced["advisor"] = (f"it needs {ram:.0f} GB of RAM beside the life's own ({spare:.0f} GB"
+                                   + (", a brain held in RAM among it" if taken is not None else "")
+                                   + f"), and {core.name} has {core.memory / GIB:.0f} GB; no smaller advisor "
+                                   f"model is offered here (docs/advisor.md)" if core.memory else
                                    "this machine's RAM is not known (./hbp fit --with NAME=SPEC describes it)")
         return
     threads = plans.advisor_threads(int((core.cpu or {}).get("cores") or 0) or 4)
@@ -1530,12 +1561,13 @@ def new_life(name: str, modalities: str = ""):
     return dataclasses.replace(cfg, **changes)
 
 
-def presets(core_kind: str) -> List[str]:
+def presets(core_kind: str, in_ram: bool = False) -> List[str]:
     """The presets a table shows, smallest first: every one but the ``-chat`` twins (the same
-    size as their plain donors), and ``cpu`` only where the core has no GPU."""
+    size as their plain donors), and ``cpu`` only where the core has no GPU or holds the brain in its
+    RAM (``in_ram``: a small machine's card may not lift it far enough for another to fit)."""
     from ..config import PRESETS
 
-    names = [n for n in PRESETS if not n.endswith("-chat") and (n != "cpu" or core_kind == "cpu")]
+    names = [n for n in PRESETS if not n.endswith("-chat") and (n != "cpu" or core_kind == "cpu" or in_ram)]
     return names
 
 
@@ -1641,11 +1673,14 @@ def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool,
 HOST_RAM_GB = {"containers": 3.0, "world": 3.0, "senses": 3.0, "asr": 2.0, "people": 1.0}
 
 
-def _host_neighbours(roles: Sequence[str], on_cpu: Sequence[str]) -> Dict[str, float]:
+def _host_neighbours(roles: Sequence[str], on_cpu: Sequence[str], borrowed: bool = True) -> Dict[str, float]:
     """What shares a machine's RAM with a brain held there, in bytes: the other containers,
     each part placed on that machine (``roles``) and, for a part on its CPU (``on_cpu``), its
-    models in fp32 there (``brain.machines``' figures: estimates)."""
+    models in fp32 there (``brain.machines``' figures: estimates). ``borrowed``: the brain's senses are
+    frozen encoders a feature host serves; a brain whose senses are grown has no such host."""
     out = {"the other containers (writer, page, door, ...)": HOST_RAM_GB["containers"] * GB}
+    if not borrowed:
+        roles, on_cpu = [r for r in roles if r != "senses"], [r for r in on_cpu if r != "senses"]
     for role in roles:
         if role in HOST_RAM_GB:
             out[f"{ROLE_WORDS[role].split(' (')[0]} (its container)"] = HOST_RAM_GB[role] * GB
@@ -1664,6 +1699,199 @@ def _host_neighbours(roles: Sequence[str], on_cpu: Sequence[str]) -> Dict[str, f
         out[f"the advisor's working memory ({name}, llama.cpp)"] = \
             (plans.advisor_gb() - plans.advisor_gguf_gb()) * GB
         out[f"the advisor's weights ({name}), mapped from its file"] = advisor_mapped_gb("advisor" in on_cpu) * GB
+    return out
+
+
+#: What the life's own process holds in the RAM of a machine whose card holds the brain, beside its stores
+#: (``budget.episodic_bytes``): Python, PyTorch and CUDA's host side, a checkpoint on its way to the card, the
+#: frames and sound of a moment, GB: an estimate.
+LIFE_RAM_GB = 4.0
+
+
+def ram_headroom(total: float) -> float:
+    """What a machine's RAM keeps for its system (``budget.headroom`` for a CPU): a tenth, 2 GB at least."""
+    return max(0.10 * float(total), 2 * GB)
+
+
+def ram_beside_card(cfg, core: Machine, machine_roles: Sequence[str], on_cpu: Sequence[str],
+                    borrowed: bool = True) -> Dict[str, float]:
+    """What a machine whose card holds the brain needs of its RAM, in bytes, by what: its system, the life's
+    own process and stores, the other containers, each part placed on the machine (``machine_roles``) and
+    the models of those on its CPU (``on_cpu``: ``_host_neighbours``' figures). Estimates."""
+    from .budget import episodic_bytes
+
+    out = {"the system": ram_headroom(core.memory),
+           "the life's own process and its stores": LIFE_RAM_GB * GB + float(episodic_bytes(cfg, 1))}
+    out.update(_host_neighbours(machine_roles, on_cpu, borrowed))
+    return out
+
+
+# ------------------------------------------------------------------ what is moved for a brain to fit
+#: The parts a life lives without, each with what it does then: where a brain does not fit beside them, they
+#: are left out of its count and of the placement fit writes for it, said with why (``relieved``).
+OPTIONAL = {
+    "teacher": "the brain learns without distillation at home (with it on a training trip: ./hbp trip)",
+    "advisor": "the being has no advisor to consult",
+    "people": "the household's people speak from their templates (a phone's model can be anyone's mind)",
+    "asr": "visitors' speech is not made into words: typed words reach the life",
+}
+#: What leaves the brain's card where a brain does not fit beside it, in this order, the parts before it
+#: kept moved: the teacher (left out), then the speech recogniser and the world to the machine's CPU (in
+#: fp32; the world in software, its eyes slower), as the owner's PC ran small-donor (docs/local-test-report.md,
+#: issue 5). The senses' encoders go last, and only where the brain could not live by day otherwise.
+CARD_RELIEF = (("teacher", "out"), ("asr", "cpu"), ("world", "cpu"))
+LAST_RELIEF = (("senses", "cpu"),)
+#: What is left out of a machine's RAM where it does not hold a brain beside them, in this order.
+RAM_RELIEF = ("advisor", "people", "asr")
+
+
+def _rank(row: Dict[str, object]) -> Tuple[bool, bool, bool]:
+    """How good a count is: it fits whole, it lives by day, its nights train some of it."""
+    return bool(row["fits"]), bool(row["lives"]), bool(row["lives"] and row["night"]["mode"] != "rest")
+
+
+def relieved(cfg, preset: str, core: Machine, shards, req: Dict[str, object], where: Dict[str, object],
+             optimizer: str, life_copy: bool) -> Dict[str, object]:
+    """``preset``'s row on these machines (``_count``), with what must move for it to fit, said in its
+    ``moved`` (each ``{"part", "to": "cpu" | "out", "why"}``): before a size is rejected, the parts beside it
+    move off the brain's card to the machine's CPU (``CARD_RELIEF``, then ``LAST_RELIEF``), and the optional
+    ones are left out where the machine's RAM does not hold them (``RAM_RELIEF``, ``OPTIONAL``). A brain whose
+    senses are grown has no feature host to place. The first state that fits whole is taken; else the best
+    that lives by day (its nights training some of it before none); else, where nothing lets it live, the count
+    with everything moved (what it needs at the least). Pure but for the counting."""
+    host = str(where.get("path") or "") in ("offload", "cpu")
+    borrowed = getattr(cfg, "senses", "grown") == "pretrained"
+    card = [] if host else list(req.get("on_core") or [])
+    machine = list(where.get("roles") or [])
+    cpu = list(where.get("on_cpu") or [])
+    senses = dict(where.get("senses") or {})
+    moved: List[Dict[str, object]] = []
+    if not borrowed and "senses" in card + machine:
+        why = "its senses are grown, so there are no frozen encoders to serve (voices are enrolled by their signature)"
+        moved.append({"part": "senses", "to": "out", "because": "grown", "why": why})
+        card, machine, cpu = ([r for r in x if r != "senses"] for x in (card, machine, cpu))
+    teacher = True
+
+    def count():
+        kw = {k: v for k, v in where.items() if k not in ("roles", "on_cpu", "senses")}
+        row = _count(cfg, preset, core, shards, machine if host else card, optimizer, life_copy,
+                     own_cards=list(req.get("brain_cards") or []), link=str(req.get("link") or ""),
+                     on_cpu=cpu, senses=senses, machine_roles=None if host else machine, teacher=teacher, **kw)
+        row["moved"] = [dict(m) for m in moved]
+        return row
+
+    def ram_short(row) -> bool:
+        # Held in RAM, the brain and every part beside it share it; beside a card, the RAM is counted apart.
+        return not row["fits"] if host else bool(row.get("ram_gb") is not None and not row.get("ram_fits"))
+
+    def leave_out_of_ram() -> bool:
+        """The next optional part left out of the machine's RAM; whether there was one."""
+        for part in RAM_RELIEF:
+            if part in machine or part in cpu:
+                moved.append({"part": part, "to": "out", "because": "ram",
+                              "why": f"{core.name}'s RAM does not hold it beside this brain: {OPTIONAL[part]}"})
+                machine[:], cpu[:] = [r for r in machine if r != part], [r for r in cpu if r != part]
+                return True
+        return False
+
+    def card_step(steps) -> bool:
+        """The next part off the brain's card (``steps``); whether there was one."""
+        nonlocal teacher, senses
+        for part, to in steps:
+            local = part == "teacher" and teacher and _local_teacher_gb(preset, core) > 0
+            if part not in card and not local:
+                continue
+            if part == "teacher":
+                teacher = False
+                moved.append({"part": part, "to": "out", "because": "card",
+                              "why": f"{core.name}'s card does not hold it beside this brain: {OPTIONAL[part]}"})
+                card[:], machine[:] = [r for r in card if r != part], [r for r in machine if r != part]
+                return True
+            moved.append({"part": part, "to": to, "because": "card",
+                          "why": f"{core.name}'s card does not hold it beside this brain: on its CPU instead, "
+                                 + {"world": "drawn in software (its eyes slower; it rests while no being watches)",
+                                    "senses": "in fp32 (each moment perceives what they finished last)"}
+                                 .get(part, "in fp32")})
+            card[:] = [r for r in card if r != part]
+            cpu.append(part)
+            if part == "senses":
+                senses = {"sites": {"vision": "cpu", "hearing": "cpu"}, "machine": core.name, "cpu": core.cpu,
+                          "card": None, "live_ms": None, "standby": senses.get("standby") or {}}
+            return True
+        return False
+
+    row = best = count()
+    for steps in (CARD_RELIEF, LAST_RELIEF):
+        if steps is LAST_RELIEF and best["lives"]:
+            break                                  # the senses move only for a brain that cannot live otherwise
+        while not row["fits"]:
+            if not (ram_short(row) and leave_out_of_ram()) and not card_step(steps):
+                break
+            row = count()
+            if _rank(row) > _rank(best):           # the fewest moves for the best there is
+                best = row
+        if best["fits"]:
+            break
+    return best if best["lives"] else row
+
+
+def relieve(placement: Dict[str, object], moved: Sequence[Dict[str, object]]) -> Dict[str, object]:
+    """``placement`` (``Placement.as_dict``'s form) as a brain's count moved its parts (``relieved``): each moved
+    to the core's CPU there, each left out unplaced with why (the advisor's entry, and a night teacher that
+    is its model, gone with it). A new dict; the one given is not changed. Pure."""
+    out = json.loads(json.dumps(placement))
+    core = str(out.get("core") or "")
+    if not core or not moved:
+        return out
+    out.setdefault("roles", {}).setdefault(core, [])
+    out.setdefault("cpu_roles", {})
+    for move in moved:
+        part, to = str(move.get("part")), move.get("to")
+        out["on_core"] = [r for r in out.get("on_core") or [] if r != part]
+        for machine, by_card in (out.get("cards") or {}).items():
+            for index in [i for i, parts in by_card.items() if part in parts]:
+                by_card[index] = [r for r in by_card[index] if r != part]
+                if not by_card[index]:
+                    del by_card[index]
+                    (out.get("loads") or {}).pop(f"{machine}:{index}", None)
+        if to == "cpu":
+            for listed in (out["cpu_roles"].setdefault(core, []), out["roles"][core]):
+                if part not in listed:
+                    listed.append(part)
+            continue
+        for listing in (out["roles"], out["cpu_roles"]):
+            for name in listing:
+                listing[name] = [r for r in listing[name] if r != part]
+        out["phones"] = [r for r in out.get("phones") or [] if r != part]
+        out.setdefault("unplaced", {})[part] = str(move.get("why") or "left out")
+        if part == "advisor":
+            out["advisor"] = {}
+            night = dict(out.get("night_teacher") or {})
+            if night.get("kind") == "llama":
+                out["night_teacher"] = {"kind": "", "why": "the advisor, whose model it would be, is left out here"}
+            elif night.get("beside"):
+                out["night_teacher"] = {k: v for k, v in night.items() if k != "beside"}
+    words = [f"{ROLE_WORDS[str(m['part'])].split(' (')[0]} "
+             + (f"on {core}'s CPU" if m.get("to") == "cpu" else "left out") for m in moved]
+    # The notes that list parts say them as they are now.
+    gone = {str(m["part"]) for m in moved if m.get("to") == "out"}
+    notes = []
+    for note in out.get("notes") or []:
+        if note.startswith("beside the brain on "):
+            if out.get("on_core") and out.get("path") not in ("offload", "cpu"):
+                notes.append(f"beside the brain on {core}'s card, no other card holding them: "
+                             + ", ".join(ROLE_WORDS[r] for r in out["on_core"]))
+        elif note.startswith(f"on {core}'s CPU, no card being free for them: "):
+            on_cpu = [r for r in out["cpu_roles"].get(core) or [] if r != "advisor"]
+            if on_cpu:
+                notes.append(f"on {core}'s CPU, no card being free for them: " + ", ".join(ROLE_WORDS[r] for r in on_cpu)
+                             + (" (the world then renders in software: slow, its eyes at a few frames a second)"
+                                if "world" in on_cpu else ""))
+        elif "senses" in gone and ("the senses' encoders on " in note or "if the senses' host leaves" in note):
+            continue
+        else:
+            notes.append(note)
+    out["notes"] = notes + ["for its brain to fit here: " + "; ".join(words)]
     return out
 
 
@@ -1767,7 +1995,8 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
            optimizer: str, life_copy: bool, start: int = 0, where: str = "", path: str = "",
            card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = (),
            language_start: int = 0, senses: Optional[Dict[str, object]] = None,
-           own_cards: Sequence[Dict[str, object]] = (), link: str = "") -> Dict[str, object]:
+           own_cards: Sequence[Dict[str, object]] = (), link: str = "",
+           machine_roles: Optional[Sequence[str]] = None, teacher: bool = True) -> Dict[str, object]:
     """One brain on these machines: its budget on the core as the night measures it, across
     the shards when there are any, how tonight trains (``plan_night``; at fewer rows a step where
     the night's four leave nothing room, as ``frozen.plan_tonight`` plans it), its day, whether it
@@ -1782,12 +2011,13 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     from .stages import brain_budget, inventory_of
 
     host = path in ("offload", "cpu")
+    borrowed = getattr(cfg, "senses", "grown") == "pretrained"
     if host:
         from .. import compute
 
         cfg = compute.adapt(cfg, path, core.cpu or {"bf16": False})
         optimizer = "plain"
-        neighbours = _host_neighbours(roles, on_cpu)
+        neighbours = _host_neighbours(roles, on_cpu, borrowed)
         memory = planned_memory(core.name, core.memory, gpu=False, unified=False, neighbours=neighbours)
     else:
         neighbours = _neighbours_on_core(preset, cfg, roles, core)
@@ -1796,8 +2026,9 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
         memory = planned_memory(core.name, core.device, gpu=core.card is not None,
                                 unified=core.kind == "spark", neighbours=neighbours)
     shape: Dict[str, int] = {}
+    teacher_gb = 0.0 if host or not teacher else _local_teacher_gb(preset, core)
     alone = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
-                           teacher_gb=0.0 if host else _local_teacher_gb(preset, core), shape=shape)
+                           teacher_gb=teacher_gb, shape=shape)
     budget = alone
     local = [] if host else _own_rooms(core, own_cards, alone, cfg)
     layers, hidden = shape["layers"], shape["hidden"] or alone.hidden
@@ -1834,7 +2065,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
         # the smallest useful part (``smallest``: partial.plan_night), at as many rows as fit.
         for rows in fewer_rows(NIGHT_BATCH)[0 if smallest else 1:]:
             fewer = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
-                                   teacher_gb=0.0 if host else _local_teacher_gb(preset, core), batch=rows)
+                                   teacher_gb=teacher_gb, batch=rows)
             tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start,
                                smallest=smallest)
             if tried.trains and rows == NIGHT_BATCH:
@@ -1896,6 +2127,12 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             rooms[0].capacity = max(rooms[0].capacity - max(beyond, 0.0), 0.0)
         across_day = day_across(units, rooms, cfg, weights=weights)
         lives = across_day["how"] in ("whole", "across")
+    ram = None
+    if not host and machine_roles is not None and core.kind == "gpu" and core.memory:
+        # Its card holds the brain; the machine's RAM holds the life's own process and stores, the other
+        # containers and what runs on its CPU (docs/local-test-report.md, issue 5: never more than it holds).
+        ram = ram_beside_card(cfg, core, machine_roles, on_cpu, borrowed)
+        lives = lives and sum(ram.values()) <= core.memory
     fits = lives and plan.mode in (WHOLE, ACROSS)
     if plan.mode == ACROSS:
         roomy = budget.fits(budget.layers, budget.hidden, spend=1.0 - MARGIN)[0]
@@ -1915,7 +2152,11 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
            "night": dict(plan.as_dict(), need=_gb(plan.need), holds=_gb(plan.holds),
                          words=plan.trains_words(), every=_every(plan), language_every=_every(plan, True)),
            "optimizer": alone.optimizer, "neighbours_gb": {k: _gb(v) for k, v in neighbours.items()},
-           "day_counts": day_counts, "notes": list(alone.notes)}
+           "day_counts": day_counts, "notes": list(alone.notes), "moved": []}
+    if ram is not None:
+        row["ram_gb"] = _gb(sum(ram.values()))
+        row["ram_of_gb"] = _gb(core.memory)
+        row["ram_fits"] = sum(ram.values()) <= core.memory
     if across_day is not None:
         row["day_across"] = across_day
     if getattr(budget, "units", None) and plan.mode == ACROSS:
@@ -2086,7 +2327,36 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     return out
 
 
+#: The threads the sizes are counted with. The counting builds every preset on the meta device and runs
+#: small brains (widths 128 and 256) through PyTorch's FLOP counter: thousands of tiny operations, each of
+#: which, on many threads, waits for every thread (more than five minutes on 24 threads, beside a life, for
+#: what takes half a minute on one: docs/local-test-report.md, issue 10).
+COUNT_THREADS = 1
+
+
+class counting_threads:
+    """While inside, PyTorch computes on ``COUNT_THREADS`` threads (as it did before, after)."""
+
+    def __enter__(self):
+        import torch
+
+        self.before = torch.get_num_threads()
+        torch.set_num_threads(COUNT_THREADS)
+        return self
+
+    def __exit__(self, *_):
+        import torch
+
+        torch.set_num_threads(self.before)
+
+
 def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
+    """Counted on ``COUNT_THREADS`` threads (``counting_threads``): ``_sizes``."""
+    with counting_threads():
+        return _sizes(req, checkpoint)
+
+
+def _sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     """Which brain fits the machines of ``req`` (``request``'s form): a row for each preset
     (``_count``), the largest that fits, the one recommended (the largest that fits with
     ``MARGIN`` to spare, understanding language when one can), what ``./hbp grow`` reaches from
@@ -2110,7 +2380,9 @@ def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     if pick is not None and pick["preset"] != out.get("recommended"):
         # A brain that understands language, living there by day and trained in turn by night, over
         # one grown from nothing that trains whole.
-        out.update(recommended=pick["preset"], recommended_roomy=False, roomier=None, recommended_in_turn=True)
+        out.update(recommended=pick["preset"], recommended_roomy=False, roomier=None, recommended_in_turn=True,
+                   moved=list(next((r.get("moved") or [] for r in out.get("rows") or []
+                                    if r["preset"] == pick["preset"]), [])))
     out.update(chosen_path=chosen, path_why=why, paths={path: path_summary(sized, path) for path, sized in ways.items()})
     return out
 
@@ -2188,7 +2460,7 @@ def path_summary(sized: Dict[str, object], path: str) -> Dict[str, object]:
         pace = (row.get("speed") or {}).get("moment")
         return {"preset": row["preset"], "trainable_b": row["trainable_b"], "language": row["language"],
                 "language_words": row["language_words"], "fits": row["fits"], "night": _night_words(row),
-                "moment": round(float(pace), 3) if pace is not None else None}
+                "moment": round(float(pace), 3) if pace is not None else None, "moved": list(row.get("moved") or [])}
 
     return {"path": path, "recommended": brief(best), "largest": sized.get("largest"),
             "most_language": brief(most), "language_fits": bool(sized.get("language_fits"))}
@@ -2266,12 +2538,10 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
         optimizer = "plain"                 # the 8-bit optimizers are GPU kernels: AdamW in RAM
     where = _where(req)
     rows = []
-    for name in presets(core.kind):
+    for name in presets(core.kind, host):
         cfg = new_life(name, str(req.get("modalities") or ""))
-        row = _count(cfg, name, core, shards, where["roles"] if host else roles, optimizer, life_copy,
-                     own_cards=list(req.get("brain_cards") or []), link=str(req.get("link") or ""),
-                     **{k: v for k, v in where.items() if k != "roles"})
-        rows.append(row)
+        # Before a size is rejected, the parts beside it move off its card or are left out (``relieved``).
+        rows.append(relieved(cfg, name, core, shards, req, where, optimizer, life_copy))
     fitting = [r for r in rows if r["fits"]]
     largest = max(fitting, key=lambda r: r["trainable"], default=None)
     # Recommended: the largest that fits whole and understands language (any that fits, when
@@ -2280,8 +2550,22 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     # has less than ``MARGIN`` to spare beyond that, the largest with that room is named too.
     pool = [r for r in fitting if r["language"]] or fitting
     recommended = max(pool, key=lambda r: r["trainable"], default=None)
+    in_turn = False
+    if recommended is None or not recommended["language"]:
+        # Language over a brain grown from nothing (the owner's "keep it whole, train less"): the largest that
+        # understands language, lives here by day, and whose nights train it in turn (``path_pick``).
+        speaking = [r for r in rows if r["lives"] and r["language"] and r["night"]["mode"] != "rest"]
+        if speaking:
+            recommended, in_turn = max(speaking, key=lambda r: r["trainable"]), True
+    if recommended is None:
+        # Nothing fits whole: the largest that lives here by day, its nights training some of it, else resting
+        # (language first): what a new life here is made as, said plainly with how its nights go.
+        alive = [r for r in rows if r["lives"] and r["night"]["mode"] != "rest"] or [r for r in rows if r["lives"]]
+        pool = [r for r in alive if r["language"]] or alive
+        recommended = max(pool, key=lambda r: r["trainable"], default=None)
+        in_turn = recommended is not None
     roomier = None
-    if recommended is not None and not recommended["headroom"]:
+    if recommended is not None and not recommended["headroom"] and not in_turn:
         roomier = max((r for r in pool if r["headroom"]), key=lambda r: r["trainable"], default=None)
     grown = _grown(largest, memory_filling=False) if largest is not None else None
     speaking = [r for r in rows if r["language"]]
@@ -2309,9 +2593,10 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
         budget = largest["_budget"]
         nxt = next_step(budget, float(getattr(budget, "layer_cost", 0.0) or 0.0))
     return {"rows": [_public(r) for r in rows], "largest": largest["preset"] if largest else None,
+            "moved": list((recommended or {}).get("moved") or []),
             "spans": spans, "next": nxt, "link": req.get("link") or "",
             "path": path, "more_ram": more, "learning": learning, "senses_layouts": layouts,
-            "recommended": recommended["preset"] if recommended else None,
+            "recommended": recommended["preset"] if recommended else None, "recommended_in_turn": in_turn,
             "recommended_roomy": bool(recommended and recommended["headroom"]),
             "roomier": roomier["preset"] if roomier else None,
             "grown": grown, "brain": brain, "language_fits": language_fits,
@@ -2563,16 +2848,21 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
     roomier = rows.get(sized.get("roomier") or "")
     held = f", {PATH_WORDS[sized['chosen_path']]}" if sized.get("chosen_path") in PATH_WORDS else ""
     if best and sized.get("recommended_in_turn"):
+        nights = ("its nights rest here: not one layer fits beside it" if best["night"]["mode"] == "rest" else
+                  f"its nights train {_night_words(best)}")
+        why = ("nothing that understands language trains whole here every night, and a brain grown from nothing "
+               "does not understand it" if best["language"] else "no brain fits here whole")
         out.append(f"Recommended: {best['preset']}{held} ({best['trainable_b']:.2f}B trainable; understands language: "
-                   f"{best['language_words']}): it lives here by day, and its nights train {_night_words(best)}: "
-                   f"nothing that understands language trains whole here every night, and a brain grown from nothing "
-                   f"does not understand it. It is never cut down; more RAM trains more of it a night.")
+                   f"{best['language_words']}): it lives here by day, and {nights}: {why}. It is never cut down; "
+                   f"more memory trains more of it a night.")
     elif best:
         out.append(f"Recommended: {best['preset']}{held} ({best['trainable_b']:.2f}B trainable; understands language: "
                    f"{best['language_words']}): {_spare(best)}"
                    + ("." if sized.get("recommended_roomy") else
                       ": at the edge of the estimates. If the machine measures more, its nights train part of "
                       "its workspace in turn, and nothing is lost."))
+    if best and best.get("moved"):
+        out.append(f"For {best['preset']} to fit here: " + "; ".join(moved_words(best["moved"])) + ".")
     if roomier:
         out.append(f"With room to spare: {roomier['preset']} ({roomier['trainable_b']:.2f}B; "
                    f"{roomier['language_words']}): {_spare(roomier)} (./hbp fit --apply --preset "
@@ -2580,7 +2870,18 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
     if largest and largest is not best:
         out.append(f"The largest that fits is {largest['preset']} ({largest['trainable_b']:.2f}B; "
                    f"{largest['language_words']}): {_spare(largest)}.")
-    if not sized.get("language_fits") and not sized.get("recommended_in_turn"):
+    speaking = [r for r in rows.values() if r["lives"] and r["language"]]
+    if not sized.get("language_fits") and not (best and best["language"]) and speaking:
+        # One understands language and lives here by day (beside it what was moved), its nights resting: said,
+        # never "nothing that understands language fits" (docs/local-test-report.md, issue 5).
+        most = max(speaking, key=lambda r: r["trainable"])
+        out.append(f"Understands language and lives here by day: {most['preset']} ({most['trainable_b']:.2f}B: "
+                   f"{most['language_words']}), {most['day_gb']:.0f} GB by day of {most['device_gb']:.0f}; its nights "
+                   + ("rest here: not one layer fits beside it" if most["night"]["mode"] == "rest" else
+                      f"train {_night_words(most)}")
+                   + (f"; for it: {'; '.join(moved_words(most['moved']))}" if most.get("moved") else "")
+                   + f" (./hbp fit --apply --preset {most['preset']} sets it).")
+    elif not sized.get("language_fits") and not (best and best["language"]):
         small = sized.get("smallest_language")
         said = ""
         if small:
@@ -2592,8 +2893,30 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
                    "nothing learns words from a teacher's targets, but it will not really understand language: "
                    "that takes a donor model's layers." + said)
     if not best:
-        out.append("No preset fits these machines whole.")
+        least = min(rows.values(), key=lambda r: (r["day_gb"], r["trainable"]), default=None)
+        out.append("No preset lives on these machines." + (
+            f" The one that needs least, {least['preset']} ({least['trainable_b']:.2f}B), needs {least['day_gb']:.0f} "
+            f"GB by day here, of {least['device_gb']:.0f}"
+            + (f", even with {'; '.join(moved_words(least['moved']))}" if least.get("moved") else "")
+            + ": more memory, or another machine (./hbp fit --with NAME=SPEC says what it would hold)."
+            if least else ""))
     out.extend(_pace_lines(sized, best))
+    return out
+
+
+def moved_words(moved: Sequence[Dict[str, object]]) -> List[str]:
+    """What a brain's count moved for it to fit (``relieved``), a phrase each, with why."""
+    out = []
+    for move in moved:
+        what = ROLE_WORDS.get(str(move.get("part")), str(move.get("part"))).split(" (")[0]
+        why = str(move.get("why") or "")
+        if move.get("because") == "grown":
+            out.append(f"no {what.replace('the ', '', 1)}: its senses are grown")
+        elif move.get("to") == "cpu":
+            out.append(f"{what} on the machine's CPU, {why.rsplit('instead, ', 1)[-1]}")
+        else:
+            place = "RAM" if move.get("because") == "ram" else "card"
+            out.append(f"{what} left out (no room in the {place}): {why.split(': ', 1)[-1]}")
     return out
 
 
@@ -2779,18 +3102,38 @@ def result_lines(result: Dict[str, object], now: Optional[float] = None) -> List
     return out
 
 
-def chosen_placement(result: Dict[str, object], mode: str = "") -> Dict[str, object]:
+def chosen_placement(result: Dict[str, object], mode: str = "", preset: str = "") -> Dict[str, object]:
     """The placement of the way fit recommends holding the brain (``sizes``' ``chosen_path``), or of
     ``mode`` where the owner chose one (``offload``, ``cpu``: in RAM): ``result``'s own placement, or
-    the alternative it carries for that way (``Placement.alternatives``). Pure."""
+    the alternative it carries for that way (``Placement.alternatives``), with the parts moved as the brain
+    recommended (or ``preset``) needs them moved to fit (``moves_for``, ``relieve``). Pure."""
     placement = dict(result.get("placement") or {})
     wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
     others = placement.get("alternatives") or {}
     if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload"):
-        chosen = others.get(wanted) or others.get("offload")
+        chosen = others.get(wanted) or others.get("offload") or others.get("cpu")
         if chosen:
-            return dict(chosen)
-    return placement
+            placement = dict(chosen)
+    return relieve(placement, moves_for(result, placement, preset))
+
+
+def moves_for(result: Dict[str, object], placement: Dict[str, object], preset: str = "") -> List[Dict[str, object]]:
+    """What ``preset``'s count (the one recommended where none is named) moved to fit on ``placement``'s way
+    (``relieved``): its row's ``moved`` where the sizes are that way's, else that way's summary's (``paths``);
+    [] where it is not known."""
+    sized = result.get("sizes") or {}
+    preset = preset or str(sized.get("recommended") or "")
+    if not preset:
+        return []
+    if str(placement.get("path") or "") == str(sized.get("path") or placement.get("path") or ""):
+        row = next((r for r in sized.get("rows") or [] if r.get("preset") == preset), None)
+        return list((row or {}).get("moved") or [])
+    summary = (sized.get("paths") or {}).get(str(placement.get("path") or "")) or {}
+    for key in ("recommended", "most_language"):
+        brief = summary.get(key) or {}
+        if brief.get("preset") == preset:
+            return list(brief.get("moved") or [])
+    return []
 
 
 def dumps(result: Dict[str, object]) -> str:

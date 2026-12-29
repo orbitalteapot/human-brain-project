@@ -462,6 +462,53 @@ def test_people_are_scripted_during_scenarios(name, options):
     host.close()
 
 
+# ----------------------------------------------------- no one to host yet --
+def test_with_no_one_to_host_the_runner_waits_quietly_and_starts_when_someone_has_a_mind(tmp_path, monkeypatch,
+                                                                                       capsys):
+    """docs/local-test-report.md, issue 8: with no mind in the household file the person-runner's container
+    stopped with "No one to host" and was started again for ever. With --wait (deploy/compose.yaml gives it)
+    it says so once and waits, reading the household file again, and hosts whoever gets a mind."""
+    import os
+
+    import world.people_host as people_host
+
+    path = tmp_path / "household.json"
+    data = json.loads(HOUSEHOLD_FILE.read_text(encoding="utf-8"))
+    for card in data["household"]:
+        card["mind"] = {}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 3:                      # the owner gives one of them a mind meanwhile
+            data["household"][0]["mind"] = {"url": "http://127.0.0.1:9/v1", "model": "small"}
+            path.write_text(json.dumps(data), encoding="utf-8")
+            os.utime(path, (time.time() + 10, time.time() + 10))
+
+    class Started(Exception):
+        pass
+
+    def link(url, token):
+        raise Started(url)
+
+    monkeypatch.setattr(people_host.time, "sleep", nap)
+    monkeypatch.setattr(people_host, "SocketLink", link)
+    with pytest.raises(Started):
+        main(["--world", "ws://127.0.0.1:9/ws", "--household", str(path), "--memory", "", "--wait", "300"])
+    assert naps == [300, 300, 300]
+    said = capsys.readouterr().out
+    assert said.count("No one to host yet") == 1 and "waiting quietly" in said
+    # Without --wait it stops, as before (by hand, a mistake is said at once).
+    for card in data["household"]:
+        card["mind"] = {}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    os.utime(path, (time.time() + 20, time.time() + 20))
+    assert main(["--world", "ws://127.0.0.1:9/ws", "--household", str(path), "--memory", ""]) == 1
+    compose = (ROOT / "deploy" / "compose.yaml").read_text()
+    assert '"people", "--memory", "/srv/hbp/people/.people", "--wait", "300"' in compose
+
+
 # -------------------------------------------------------------- isolation --
 def test_endpoints_must_be_on_the_home_network(monkeypatch):
     for url in ("http://127.0.0.1:8080/v1", "http://192.168.1.40:11434/v1", "http://10.0.0.7:8080",

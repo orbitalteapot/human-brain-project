@@ -13,17 +13,17 @@ ports and networks could not clash with other stacks.
 | 2 | A brain with inherited language cannot be born on a GPU | Crash loop | tested |
 | 3 | On a PC, the night's budget reserves memory as on a DGX Spark | Nights would never train | in the patch, checked; fix tested |
 | 4 | The night's budget does not count the senses on the same card | Risk of running out of GPU memory | fix tested: every part on the card counted |
-| 5 | `fit` counts parts on the card that could run elsewhere | Says no talking brain fits, though one runs | suggestion |
+| 5 | `fit` counts parts on the card that could run elsewhere | Says no talking brain fits, though one runs | fixed (tests) |
 | 6 | The household's model server can use 8 GB more RAM than planned | RAM runs out | tested |
 | 7 | The person-runner crash-loops: `No module named 'world'` | No household members | tested |
-| 8 | The person-runner restarts for ever when nobody has a model | Restart loop | suggestion |
-| 9 | `./hbp check` calls a crash-looping service healthy | Faults are hidden | suggestion |
-| 10 | `./hbp fit` stalls when it may use every core | More than 5 minutes instead of 35 s | workaround tested |
+| 8 | The person-runner restarts for ever when nobody has a model | Restart loop | fixed (tests) |
+| 9 | `./hbp check` calls a crash-looping service healthy | Faults are hidden | fixed (tests) |
+| 10 | `./hbp fit` stalls when it may use every core | More than 5 minutes instead of 35 s | fixed (tests) |
 | 11 | The http-to-https redirect loses a remapped port | Browser lands on another program | tested |
-| 12 | The ports of the pages cannot be chosen | Clash with other programs on 8080 | suggestion |
-| 13 | The repository cannot be cloned on Windows | No files | workaround tested |
-| 14 | The only text corpus is all of Project Gutenberg, about 15 GB | Nights fail on small setups | workaround tested |
-| 15 | The placement plan can put the advisor where it does not fit | RAM overcommitted | suggestion |
+| 12 | The ports of the pages cannot be chosen | Clash with other programs on 8080 | fixed (tests) |
+| 13 | The repository cannot be cloned on Windows | No files | fixed (tests) |
+| 14 | The only text corpus is all of Project Gutenberg, about 15 GB | Nights fail on small setups | fixed (tests) |
+| 15 | The placement plan can put the advisor where it does not fit | RAM overcommitted | fixed (tests) |
 | 16 | The brain map never shows dopamine or acetylcholine | Shown as not measured | tested |
 | 17 | A young life with inherited language answers in gibberish: its speech never gets the words said to it | It cannot talk | tested, cause found |
 | 18 | Growing up leaves its memory on the card | 16.0 of 16.3 GB used until a restart | fix tested (on the CPU; not yet on a card) |
@@ -31,13 +31,13 @@ ports and networks could not clash with other stacks.
 | 20 | Nothing keeps a young body from walking into the same wall again | Pain at 0.6 or more for 28% of its time, four welfare alerts | tested in the reference world |
 | 21 | The caregiver's hand walks blindly into walls and never opens a door | A guided body is in pain almost all the time, and stays in one room | tested |
 | 22 | A short infancy teaches almost nothing: the learning rate is still warming up | Random movement and speech | fix tested |
-| 23 | `./hbp update --dirty` conflicts with its own earlier dirty builds | An update is refused and a self-change is blamed | worked around |
+| 23 | `./hbp update --dirty` conflicts with its own earlier dirty builds | An update is refused and a self-change is blamed | fixed (tests) |
 | 24 | Inherited speech mixes scripts | Chinese, Korean and Cyrillic letters in an English house | tested |
-| 25 | The world draws at full speed with nobody in it | Five processor cores used by an empty house | tested |
-| 26 | A new life on kept settings loses its sight and hearing | Training pauses for ever, with no hint how to pair again | worked around |
+| 25 | The world draws at full speed with nobody in it | Five processor cores used by an empty house | tested; `hbp` half fixed (tests) |
+| 26 | A new life on kept settings loses its sight and hearing | Training pauses for ever, with no hint how to pair again | fixed (tests) |
 | 27 | A life talks all the time and answers with stock sentences | Nobody can answer it, and "I'm not sure I understand" is common | in the code, not yet heard live |
 | 28 | The designed house is bare, and its bedroom and kitchen have no windows | Looks unreal | furnished; windows open |
-| 29 | The life's page answers "502 Bad Gateway" for hours while it grows up | Looks broken | tested |
+| 29 | The life's page answers "502 Bad Gateway" for hours while it grows up | Looks broken | tested; a service now (tests) |
 | 30 | The night after an accelerated day teaches almost nothing | About 5 minutes a day spent for little | cause found, fix tested |
 
 ## GPU and memory
@@ -76,6 +76,7 @@ ports and networks could not clash with other stacks.
 - **Cause:** about 24 of the 34 GB are other parts it places on the brain's card: teacher 11.2, world 6.0, senses 3.9, speech recogniser 2.7. The brain itself is about 10 GB.
 - **What worked:** `small-donor` resident on the card with the senses beside it, no teacher, and the world, speech recogniser and household models on the CPU.
 - **Suggested fix:** before rejecting a size, move the other parts to the CPU or leave out the optional teacher, and say what was moved.
+- **Fixed:** `brain/growth/fit.py` `relieved`: before a size is rejected the teacher is left out, the speech recogniser and the world move to the CPU, and (only for a brain that could not live by day otherwise) the senses; the optional parts are left out where the RAM does not hold them; the machine's RAM is counted beside the card; each row and the verdict say what moved, and `--apply` writes that placement. For this PC (31 GB): `12gb` resident, whole; `small-donor` lives by day beside the senses, its nights resting by today's night plan. `test_fit`.
 - **Related:** in `plan_night()`, a card with *more* room can train *less*. With nothing beside the brain, the plan was 1 of 12 workspace layers. With 1.5 GB taken, it was 4 of 12 and 5 of 28 language layers, because language layers only take turns when no workspace layer fits otherwise.
 - **Night half fixed and tested:** the night takes, of every split between workspace and language layers that fits, the one under which every layer has trained within the fewest nights (`partial.Costs.best`). The same card now trains 7 of 12 and 17 of 28 with nothing beside the brain, and 3 of 12 and 7 of 28 with 1.5 GB taken; across 0 to 4 GB taken it never trains less for more room. Where nothing fits beside the rest of the brain training, even at one row a step, only the smallest useful part trains (the rest frozen too), in turns, and says so: a night on a PC with little memory no longer rests for ever.
 
@@ -97,17 +98,20 @@ ports and networks could not clash with other stacks.
 
 - **Symptom:** `No one to host: give people a 'mind' in the household file, or a default --mind.`, then exit and restart without end.
 - **Suggested fix:** wait quietly, as `people-models` does while its model is missing, or leave the profile out when no mind is configured.
+- **Fixed:** `world/people_host.py --wait` (compose gives 300 s): said once, waits, reads the household again. `test_people_host`.
 
 ### 9. `./hbp check` calls a crash-looping service healthy
 
 - **Symptom:** `[ ok ] people: running` after 11 restarts. `./hbp status` did report it.
 - **Suggested fix:** use the restart count and the `Restarting` state, as `status` does.
+- **Fixed:** `service_health` in `hbp`. `test_hbp`.
 
 ### 10. `./hbp fit` stalls when it may use every core
 
 - **Symptom:** it says "about half a minute" but had not finished after three minutes on 24 threads with no life running, and after five with one.
 - **Workaround tested:** with `OMP_NUM_THREADS=5`, three counts side by side finished in 34 seconds.
 - **Suggested fix:** set a thread limit for the count. A stack trace showed time spent initialising weights in `kaiming_uniform_`, so building on the meta device may also help.
+- **Fixed:** the count runs on one thread (`fit.COUNT_THREADS`, and `OMP_NUM_THREADS=1` for its process): one FLOP measurement took 9.4 s on 4 threads and 0.8 s on one here. Each config's FLOPs are measured once for both ways (`modalities._counted_as`), and the meta brain's counts once a config (`budget._META_COUNTS`). The FLOP count runs real small brains (widths 128, 256): it cannot run on the meta device (`torch.unique` in `brain/regions/borrowed.py` has no meta kernel); the brains the budget counts already are on it. The owner's PC's count: 32 s on a shared 4-core machine at a load of 11.
 
 ## Setup
 
@@ -121,6 +125,7 @@ ports and networks could not clash with other stacks.
 
 - **Symptom:** the door always listens on 8080, 8090 and 8070 on the host's network, and cannot start if another program has one of them.
 - **Suggested fix:** settings in `hbp.json` and options in `./hbp setup`.
+- **Fixed:** `./hbp setup --console-port --life-port --research-port` (hbp.json `ports`), carried to the door, the console, `console url`, `visit`, check and the docs. `test_deploy_safety`.
 
 ### 13. The repository cannot be cloned on Windows
 
@@ -128,17 +133,20 @@ ports and networks could not clash with other stacks.
 - **Cause:** `AUX` is a reserved device name on Windows.
 - **Workaround tested:** `git -c core.protectNTFS=false reset --hard HEAD`.
 - **Suggested fix:** rename the module, and add a test that refuses reserved names.
+- **Fixed:** `brain/distributed/auxbrain.py`; `tests/test_windows_names.py`.
 
 ### 14. The only text corpus is all of Project Gutenberg, about 15 GB
 
 - **Symptom:** nights stop with `no ordinary text under corpora` until there are books. The documented no-GPU recipe skips `fetch`, so its nights fail this way.
 - **Workaround tested:** five public-domain books (3.2 MB) as `.txt` files in `corpora/text`.
 - **Suggested fix:** a small choice, for example `./hbp fetch --books small`.
+- **Fixed:** `./hbp fetch --books small` (nine Gutenberg books, ~4 MB, from its own site) and `--only-books`; the no-GPU recipe uses both. `test_hbp`.
 
 ### 15. The placement plan can put the advisor where it does not fit
 
 - **Symptom:** without a GPU, on 31 GB of RAM, `./hbp place` put the 22.4 GB advisor beside the brain, world, speech recogniser and household models. With the GPU in the plan it was left out correctly.
 - **Suggested fix:** the same check in both cases, or a smaller advisor model.
+- **Fixed:** one room check with or without a card (a brain held in RAM counted beside it), and fit leaves it out of a brain's count where that brain does not fit beside it, said with why. The code has no smaller advisor that would help a small PC (the dense 27B is slower and still ~17 GB). `test_fit`.
 
 ## The life's page and speech
 
@@ -220,6 +228,7 @@ ports and networks could not clash with other stacks.
 - **Cause:** every dirty build is a new commit on the same base commit, so two of them that change the same lines conflict when merged into the life's clone.
 - **Worked around:** the same merge with `-X theirs`, after checking that the clone held only dirty builds.
 - **Suggested fix:** base each dirty build on the last one, and name the real cause in the message.
+- **Fixed:** each dirty build follows from the last (`refs/hbp/dirty`); a failed merge names the life's self-changes by id, or takes the new working tree over the owner's own earlier dirty builds, or gives git's words. `test_hbp`.
 
 ### 24. Inherited speech mixes scripts
 
@@ -234,12 +243,14 @@ ports and networks could not clash with other stacks.
 - **Symptom:** the realistic world on the CPU renderer used 498 to 543% processor time with no being and no visitor connected.
 - **Cause:** `_rest_render_now` rests only when a connected being sleeps, and `hbp` passes `--rest-render` only in some placements.
 - **Fix tested:** with `--rest-render` the world also rests while no being is connected, at 60 loops a second: 20%. `hbp` should pass it for a CPU-rendered world too.
+- **Fixed:** `hbp` passes it for a world drawn on the CPU (CPU images, `--render cpu`, or the plan's world on the CPU, which then renders there). `test_hbp`.
 
 ### 26. A new life on kept settings loses its sight and hearing
 
 - **Symptom:** after `life-home` was replaced, the life logged `Training paused: no connected host serves vision, hearing, speaker`, and the features host `SSLV3_ALERT_HANDSHAKE_FAILURE`, for ever.
 - **Cause:** the enrolled devices are kept in the life's volume, and the features host keeps the old join code.
 - **Workaround tested:** `./hbp pair`, then `./hbp setup … --features-join CODE` and `./hbp up`. A command for starting a new life would avoid this.
+- **Fixed:** `./hbp pair hosts` then `./hbp up` (docs/setup.md, "A new life"); the host's error and the life's log say the code is not this life's and how to pair again; `./hbp check` is red with the command. `test_hbp_machines`, `test_distributed_fixes`.
 
 ### 27. A life talks all the time and answers with stock sentences
 
@@ -256,7 +267,7 @@ ports and networks could not clash with other stacks.
 
 - **Cause:** with `--grow-when now` the life opens its page only after the last accelerated day, and the door has nothing else to show.
 - **Fix tested:** `deploy/container/progress.py` reads the life's log and shows the day, the step, the learning error and the expected finish. The door shows it in place of its own error page (`error_page 502`); the status stays 502, so checks see what they saw before.
-- **Open:** it was started by hand (`docker run`, host network, the log folder mounted read-only). It should be a service in `deploy/compose.yaml`.
+- **Fixed:** the service `progress` in `deploy/compose.yaml` (the life's account, its home read-only, its own address on the life's network); the door's 502 page comes from it. `test_progress_page`, `test_hbp`.
 
 ### 30. The night after an accelerated day teaches almost nothing
 

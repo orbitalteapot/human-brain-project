@@ -22,6 +22,15 @@ lives in the PC's **RAM** and the CPU trains it. Two ways it can compute
 `./hbp fit --measure` times both on the PC itself, and `./hbp fit --apply` takes the faster.
 Do that first (step 4).
 
+**On another PC, a smaller one.** `./hbp fit` places the life on any machine (below 24 GB of RAM the
+brain is held in RAM too) and recommends the largest brain that fits it, moving what is beside the
+brain off its card or leaving out the optional parts (the advisor, the household's models, the
+teacher) where they do not fit, each said with why; `./hbp fit --apply` writes it. On Windows the
+memory that counts is Docker Desktop's own limit, which `./hbp` reads. What it says for 8 GB, 16 GB,
+16 GB with a small card and a 64 GB laptop is in [hardware.md](hardware.md), "Fit it to your
+machines". A no-GPU first day: [setup.md](setup.md), "Without a GPU" (`./hbp fetch --books small
+--only-books` gives its nights a few books).
+
 ```
             the PC (owner)                                         the laptop
  ┌─────────────────────────────────────────────────────────┐    ┌───────────────────────┐

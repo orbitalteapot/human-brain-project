@@ -33,6 +33,29 @@ runs, and how its nights train, and it asks the same of any machines you are thi
  counted)                      the PCs by their cards' plans     reaches; your living brain's nights
 ```
 
+**Before a size is rejected, what is beside it moves.** On a PC whose card holds the brain, the
+teacher is left out, then the speech recogniser and the world go to the machine's CPU (the world
+drawn in software, resting while no being watches), and only for a brain that could not live by day
+otherwise the senses' encoders too; the optional parts (the advisor, the household's models: the
+people then speak from their templates, the speech recogniser) are left out where the machine's RAM
+does not hold them beside the brain. Each row says what it moved (`--json`: `moved`), the verdict
+says it for the brain recommended, and `--apply` writes the placement that way. The machine's RAM is
+counted beside the card too (the life's own process and stores, the containers, what runs on the
+CPU), and where Docker has a limit of its own (Docker Desktop on Windows and macOS) that limit is
+the machine's memory. A machine of any size gets a place for the life: below 24 GB the brain is held
+in RAM too, where the small presets and the `cpu` one are counted, and fit recommends the largest
+that fits whole (else the largest that lives by day, its nights said), or says plainly what the least
+of them needs. The count runs on one thread and takes about half a minute (docs/local-test-report.md,
+issues 5, 10 and 15). What it says for small PCs, by these estimates:
+
+| Machine | A new life gets | Left out, moved |
+|---|---|---|
+| 8 GB, no GPU | none lives: the `cpu` preset needs ~11 GB by day | the household's models, the recogniser, the advisor; no feature host (grown senses) |
+| 16 GB, no GPU | `cpu`, whole every night (6gb and 8gb live by day, their nights rest) | the household's models, the advisor; no feature host |
+| 16 GB and a 4-6 GB card (2060, 3050) | `cpu` in RAM (its layers on the card where it computes them) | the same |
+| 64 GB and a 16 GB laptop card (5080), Docker Desktop's 31 GB | `12gb` resident; `small-donor` lives there by day beside the senses, its nights resting | the teacher; the world and the recogniser on the CPU |
+| the same with all 64 GB | `small-donor` in RAM, its heaviest layers on the card, whole every night | the household's models and the recogniser (RAM) |
+
 For the owner's machines, on the Spark (the four PCs enrolled with `./hbp add` and reported
 through `./hbp status`):
 

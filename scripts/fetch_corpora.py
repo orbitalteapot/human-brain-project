@@ -7,6 +7,7 @@ was itself guessing.
 
     speech  LibriSpeech 960h        clean, accurately labelled — CTC converges on this
     text    Project Gutenberg       volume of clean prose
+    small   a few Gutenberg books   a few MB, for a small machine or a first day (--small-text)
     text+   FineWeb-Edu (optional)  modern, factual prose; Gutenberg stops at 1928
     video   yours                   what film is genuinely good for: grounding words in things
 
@@ -17,6 +18,7 @@ Everything except video is fetched by this script and by the pipeline that calls
 Video is the one corpus you supply; nothing here will ever try to download it.
 
     python scripts/fetch_corpora.py --all --root corpora
+    python scripts/fetch_corpora.py --small-text --root corpora      # a few MB: ./hbp fetch --books small
     python scripts/fetch_corpora.py --speech --text --root corpora
     python scripts/fetch_corpora.py --modern-text --modern-text-shards 4
 
@@ -81,6 +83,13 @@ GUTENBERG_MIRRORS = (
     "https://gutenberg.pglaf.org/cache/epub/feeds/txt-files.tar.zip",
     "https://aleph.gutenberg.org/cache/epub/feeds/txt-files.tar.zip",
 )
+#: A few of its public-domain books, each one file from Project Gutenberg's own site (its number there and
+#: the book): the small corpus (``--small-text``, ``./hbp fetch --books small``), a few MB in all, so that a
+#: small machine's nights have ordinary text to read without the whole collection's ~15 GB.
+GUTENBERG_BOOK = "https://www.gutenberg.org/cache/epub/{number}/pg{number}.txt"
+SMALL_BOOKS = ((11, "Alice's Adventures in Wonderland"), (16, "Peter Pan"), (55, "The Wonderful Wizard of Oz"),
+               (74, "The Adventures of Tom Sawyer"), (113, "The Secret Garden"), (236, "The Jungle Book"),
+               (271, "Black Beauty"), (1342, "Pride and Prejudice"), (2591, "Grimms' Fairy Tales"))
 LIBRISPEECH_100 = "https://www.openslr.org/resources/12/train-clean-100.tar.gz"
 LIBRISPEECH_MIRRORS = (
     "https://us.openslr.org/resources/12/train-clean-100.tar.gz",
@@ -112,6 +121,20 @@ SOURCES: Dict[str, dict] = {
         "min_files": 1_000,
         "min_gb": 1.0,
         "optional": False,
+    },
+    "small_text": {
+        "url": GUTENBERG_BOOK.format(number=SMALL_BOOKS[0][0]),
+        "mirrors": (),
+        # Inside the text corpus's folder, as FineWeb-Edu is: the nights read every .txt under corpora/text.
+        "folder": "text/small",
+        "note": f"{len(SMALL_BOOKS)} public-domain books from Project Gutenberg, one file each (~4 MB): enough "
+                f"for a small machine's nights to have ordinary text to read.",
+        "size_gb": 0.004,
+        "suffixes": {".txt"},
+        "min_files": len(SMALL_BOOKS),
+        "min_gb": 1.0 / 1024,               # 1 MiB: the books are each a few hundred KB
+        "optional": False,
+        "in_all": False,                    # --all fetches the whole collection, which holds these
     },
     "speech": {
         "url": LIBRISPEECH_100,
@@ -442,9 +465,12 @@ def parquet_to_text(archive: Path, destination: Path, *, column: str = "text",
 
 
 def unpack(archive: Path, destination: Path) -> None:
-    """Extract an archive, or convert a data file, into the corpus folder."""
+    """Extract an archive, convert a data file, or copy a plain-text book, into the corpus folder."""
     if archive.suffix == ".parquet":
         parquet_to_text(archive, destination)
+    elif archive.suffix == ".txt":
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / archive.name).write_bytes(archive.read_bytes())
     else:
         extract(archive, destination)
 
@@ -558,6 +584,8 @@ def urls_for(name: str, shards: int = DEFAULT_MODERN_SHARDS) -> List[List[str]]:
     if name == "modern_text":
         count = max(1, min(int(shards), FINEWEB_EDU_SHARDS))
         return [[FINEWEB_EDU_SHARD.format(shard=index)] for index in range(count)]
+    if name == "small_text":
+        return [[GUTENBERG_BOOK.format(number=number)] for number, _ in SMALL_BOOKS]
     return [[source["url"], *source.get("mirrors", ())]]
 
 
@@ -695,9 +723,10 @@ def books_line(found: Dict[str, object]) -> str:
         return (f"{found['files']:,} files of ordinary text ({int(found['bytes']) / 1e9:.2f} GB) in "
                 f"{found['root']}: its nights replay them and measure on them whether it forgot")
     return (f"NO BOOKS: its nights have no ordinary text to read in {found['root']} (its journal aside). "
-            f"{NO_BOOKS_MEANS} Fix: python scripts/fetch_corpora.py --text --root "
+            f"{NO_BOOKS_MEANS} Fix: python scripts/fetch_corpora.py --small-text --root "
             f"{Path(str(found['root'])).parent if Path(str(found['root'])).name == 'text' else found['root']} "
-            f"(Project Gutenberg, ~15 GiB), or put plain-text books (UTF-8 .txt) under {found['root']}.")
+            f"(a few public-domain books, ~4 MB; --text: all of Project Gutenberg, ~15 GiB), or put plain-text "
+            f"books (UTF-8 .txt) under {found['root']}.")
 
 
 # ------------------------------------------------------------------------ fetching
@@ -832,7 +861,8 @@ def chosen(args: argparse.Namespace) -> List[str]:
     extras: 28 GiB should never arrive because somebody typed --all.
     """
     return [name for name in SOURCES
-            if getattr(args, name) or (args.all and not SOURCES[name].get("optional", False))]
+            if getattr(args, name) or (args.all and not SOURCES[name].get("optional", False)
+                                       and SOURCES[name].get("in_all", True))]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

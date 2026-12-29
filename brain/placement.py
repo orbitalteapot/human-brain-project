@@ -70,7 +70,8 @@ PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr",
           "people": PEOPLE_SERVICE, "gateway": "gateway", "advisor": "advisor"}
 #: Every container a part runs as (deploy/compose.yaml's services): what stops and starts with it.
 SERVICES = {
-    "brain": ("life", "writer", "selfchange", "gate", "page", "door", "web-relay", "code-relay", "record-jobs"),
+    "brain": ("life", "writer", "selfchange", "gate", "page", "progress", "door", "web-relay", "code-relay",
+              "record-jobs"),
     "teacher": ("teacher",), "senses": ("features",), "world": ("world", "people", "library"), "asr": ("asr",),
     "people": (PEOPLE_SERVICE,), "gateway": ("web-net", "gateway", "searxng", "code-writer"), "advisor": ("advisor",),
 }
@@ -478,8 +479,13 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
     others = placement.get("alternatives") or {}
     if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload") and \
-            (others.get(wanted) or others.get("offload")):
-        placement = others.get(wanted) or others["offload"]          # held in RAM, as fit recommends
+            (others.get(wanted) or others.get("offload") or others.get("cpu")):
+        placement = others.get(wanted) or others.get("offload") or others["cpu"]    # held in RAM, as fit recommends
+    # The parts the chosen brain's count moved to fit (to the machine's CPU, or left out: brain/growth/fit.py
+    # ``relieved``), as the plan places them.
+    from .growth import fit as counted
+
+    placement = counted.relieve(placement, counted.moves_for(result, placement, chosen))
     listed = {m["name"]: m for m in result.get("machines") or []}
     core = placement.get("core")
     if not core or placement.get("trip"):

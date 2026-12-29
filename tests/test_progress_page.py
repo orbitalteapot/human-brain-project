@@ -38,3 +38,31 @@ def test_a_compressed_day_is_read(tmp_path):
     (tmp_path / "2026-01-01.log.gz").write_bytes(gzip.compress("\n".join(LOG[:3]).encode()))
     (tmp_path / "2026-01-02.log").write_text("\n".join(LOG[3:]), encoding="utf-8")
     assert progress.read(progress.lines_of(tmp_path))["day"] == 2
+
+
+def test_it_is_a_service_the_door_shows_in_place_of_502():
+    """docs/local-test-report.md, issue 29: it was started by hand (docker run, host network). Now the service
+    progress: the life's account, its home read-only, an address of its own on the life's network, which the
+    door's 502 page is taken from (the status stays 502)."""
+    import importlib.machinery
+
+    yaml = __import__("pytest").importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    loader = importlib.machinery.SourceFileLoader("hbp_progress", str(root / "hbp"))
+    hbp = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(hbp)
+    service = yaml.safe_load((root / "deploy" / "compose.yaml").read_text())["services"]["progress"]
+    assert service["profiles"] == ["spark"] and service["user"] == "10001:10001"
+    assert service["volumes"] == ["life-home:/srv/hbp/life:ro"]
+    assert service["networks"]["life"]["ipv4_address"].startswith("${HBP_PROGRESS_IP")
+    assert "network_mode" not in service and "ports" not in service           # no way in but the door's
+    assert service["command"][:3] == ["run", "python", "/opt/hbp/code/deploy/container/progress.py"]
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["nets"] = hbp.choose_nets([])
+    conf = hbp.door_conf(cfg)
+    assert "error_page 502 @growing;" in conf and "127.0.0.1:8071" not in conf
+    env = hbp.compose_env(cfg, Path("/h"))
+    assert env["HBP_PROGRESS_IP"] == hbp.progress_ip(cfg) and env["HBP_PROGRESS_IP"].endswith(".11")
+    assert f"proxy_pass http://{env['HBP_PROGRESS_IP']}:8071;" in conf
+    assert "progress" in hbp.SERVICES_BY_PROFILE["spark"]

@@ -15,7 +15,7 @@ A worker never accepts connections and never runs anything that is not a registe
 task kind (``tasks.py``).
 
 **Aux brains.** ``aux`` lists the small models its owner runs on the device under
-llama.cpp or Ollama (``--aux NAME=llamacpp:http://127.0.0.1:PORT``; ``aux.py``). Each
+llama.cpp or Ollama (``--aux NAME=llamacpp:http://127.0.0.1:PORT``; ``auxbrain.py``). Each
 is checked to be on this device's loopback address when the worker starts — anything
 else stops it from starting — and their names become the only names a ``complete``
 task may ask for. The ``hello`` advertises them (name, backend, the model the server
@@ -37,7 +37,7 @@ from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 
 from . import DEFAULT_BEACON_PORT, PROTOCOL_VERSION
 from . import tasks as task_registry
-from .aux import AuxBrains
+from .auxbrain import AuxBrains
 from .capabilities import battery as read_battery, probe
 from .devices import JoinCode, parse_address
 from .discovery import BeaconListener

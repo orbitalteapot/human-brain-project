@@ -203,6 +203,26 @@ def test_the_door_lets_in_the_home_network_but_never_dockers_ranges(tmp_path):
     assert f"listen {record_gw}:47422; allow {cfg['nets']['record']}; deny all; proxy_pass nas.lan:2222;" in conf
 
 
+def test_a_world_drawn_on_the_cpu_rests_while_no_being_watches():
+    """docs/local-test-report.md, issue 25: the realistic world drawn in software used five cores for an empty
+    house; --rest-render was passed only for a world on a card the brain takes by night. Now for a world on the
+    CPU too: the CPU images, --render cpu, or the plan putting it on this machine's CPU (then it draws there)."""
+    cpu = _cfg("all", variant="cpu")
+    assert "--rest-render" in hbp.world_args(cpu)
+    gpu = _cfg("all")
+    assert "--rest-render" not in hbp.world_args(gpu)                 # on a card of its own: as before
+    assert hbp.compose_env(gpu, Path("/h"))["HBP_RENDER"] == "gpu"
+    gpu["world"]["render"] = "cpu"
+    assert "--rest-render" in hbp.world_args(gpu)
+    planned = _cfg("all")
+    planned["placement"] = {"brain": {"machine": "this", "mode": "resident", "card": "0"},
+                            "roles": {"world": {"machine": "this", "card": "cpu"}}}
+    assert "--rest-render" in hbp.world_args(planned)
+    assert hbp.compose_env(planned, Path("/h"))["HBP_RENDER"] == "cpu"
+    reference = _cfg("all", variant="cpu", world={"kind": "reference"})
+    assert "--rest-render" not in hbp.world_args(reference)          # the reference world draws nothing
+
+
 def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_network():
     cfg = _cfg("all")
     cfg["spark"]["anchors"] = ""
@@ -837,6 +857,69 @@ def test_a_checkout_git_will_not_read_is_said_plainly(tmp_path):
         os.environ["PATH"] = old
 
 
+def _git(repo, *words, check=True):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@localhost", *words],
+                          capture_output=True, text=True, check=check)
+
+
+def _image_code(bundle: Path, where: Path) -> Path:
+    """/opt/hbp/code as deploy/container/Dockerfile makes it from a bundle: branch main at its commit."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], check=True)
+    commit = _git(where, "bundle", "unbundle", str(bundle)).stdout.split()[0]
+    _git(where, "checkout", "-q", "-B", "main", commit)
+    return where
+
+
+def test_dirty_builds_follow_each_other_so_the_lifes_clone_takes_each_without_a_conflict(tmp_path):
+    """docs/local-test-report.md, issue 23: every --dirty build was a new commit on the same base, so the second
+    that changed the same lines conflicted with the first in the life's clone. Each now follows from the last."""
+    owner = tmp_path / "owner"
+    subprocess.run(["git", "init", "-q", "-b", "master", str(owner)], check=True)
+    (owner / "brain.py").write_text("one\n")
+    _git(owner, "add", "-A")
+    _git(owner, "commit", "-q", "-m", "first")
+    head = _git(owner, "rev-parse", "HEAD").stdout.strip()
+    (owner / "brain.py").write_text("two\n")
+    (tmp_path / "b1").mkdir()
+    hbp.bundle(owner, tmp_path / "b1" / "code.bundle", dirty=True)
+    first = _image_code(tmp_path / "b1" / "code.bundle", tmp_path / "image1")
+    life = tmp_path / "life"
+    subprocess.run(["git", "clone", "-q", str(first), str(life)], check=True)
+    (owner / "brain.py").write_text("three\n")
+    (tmp_path / "b2").mkdir()
+    hbp.bundle(owner, tmp_path / "b2" / "code.bundle", dirty=True)
+    second = _image_code(tmp_path / "b2" / "code.bundle", tmp_path / "image2")
+    pulled = _git(life, "pull", "--no-rebase", "--no-edit", str(second), "main", check=False)
+    assert pulled.returncode == 0, pulled.stdout + pulled.stderr
+    assert (life / "brain.py").read_text() == "three\n"
+    # The owner's checkout is as it was: their commit, their edits, their branches.
+    assert _git(owner, "rev-parse", "HEAD").stdout.strip() == head
+    assert (owner / "brain.py").read_text() == "three\n" and _git(owner, "status", "--porcelain").stdout.strip()
+    assert _git(owner, "branch", "--format=%(refname)").stdout.split() == ["refs/heads/master"]
+    # A clean build after a commit holding the change follows from that commit alone.
+    _git(owner, "commit", "-q", "-am", "three")
+    (tmp_path / "b3").mkdir()
+    assert hbp.bundle(owner, tmp_path / "b3" / "code.bundle", dirty=True) == _git(owner, "rev-parse",
+                                                                                   "HEAD").stdout.strip()
+
+
+def test_a_merge_that_fails_names_its_real_cause():
+    """The update's message names what stands in the way: the life's own change (by its id), your own earlier
+    --dirty build (which ./hbp update then overrides with your working tree), or no conflict at all."""
+    sep, field = "\x1e", "\x1f"
+    selfchange = f"{sep}abc123def4567{field}Self-change: tidy a loop{field}why\n\nSelf-Change-Id: sc-0042\n"
+    dirty = f"{sep}0011223344556677{field}" + hbp.DIRTY_SUBJECT.format(head="89abcdef0123") + f"{field}\n"
+    said = hbp.merge_words(["brain/agency/talk.py"], selfchange + dirty)
+    assert said["self_changes"] == ["sc-0042"] and said["dirty"] == ["001122334455"]
+    assert "the life's own change to brain/agency/talk.py (sc-0042)" in said["words"] and "undo" in said["words"]
+    only_mine = hbp.merge_words(["brain/agency/talk.py"], dirty)
+    assert not only_mine["self_changes"] and only_mine["dirty"]
+    assert "earlier ./hbp update --dirty of yours" in only_mine["words"] and "self-change" not in only_mine["words"]
+    none = hbp.merge_words([], "", "fatal: couldn't find remote ref main")
+    assert "not for a conflicting change" in none["words"] and "couldn't find remote ref main" in none["words"]
+    assert "undo" not in none["words"]
+
+
 class StatusDocker(hbp.Docker):
     """A running stack where the life starts again and again (a model not fetched), the ASR
     host is unhealthy and the rest is well."""
@@ -1317,8 +1400,11 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
                                for m in s.get("volumes") or [] if m.get("source") == volume}
     # The life's home with its clone of the code: the self-change gate's own process mounts it too (it
-    # alone may write the clone, as its own account); the life's code is not the life's to write.
-    assert mounting("life-home") == {"life", "selfchange", "fetch", "provision-spark"}
+    # alone may write the clone, as its own account); the life's code is not the life's to write. The page
+    # shown while it grows up reads its log, read-only, as the life's own account.
+    assert mounting("life-home") == {"life", "selfchange", "fetch", "provision-spark", "progress"}
+    progress = services["progress"]
+    assert progress["user"] == "10001:10001" and [m.get("read_only") for m in progress["volumes"]] == [True]
     assert services["selfchange"]["user"] == "10008:10008" and services["selfchange"]["network_mode"] == "none"
     assert mounting("selfchange-state") == {"selfchange", "provision-spark"}
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
@@ -1605,6 +1691,52 @@ def test_fetch_and_check_say_plainly_when_its_nights_have_no_books(tmp_path, mon
     assert _rows(report)["its nights' books"][0] == "ok"
 
 
+def test_fetch_books_small_gives_a_small_machines_nights_a_few_books(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 14: the only text corpus was all of Project Gutenberg (~15 GB), and the
+    documented no-GPU recipe skipped ./hbp fetch, so its nights stopped with "no ordinary text under corpora".
+    --books small fetches a few of its books, one file each from its own site (a stand-in answers here), into
+    corpora/text/small, where the nights find them; --only-books fetches nothing else."""
+    from io import BytesIO
+
+    fetch_corpora = _load("fetch_corpora_small", REPO / "scripts" / "fetch_corpora.py")
+    asked = []
+
+    def opener(url, offset=0):
+        asked.append(url)
+        body = (f"The Project Gutenberg eBook {url}\n" + "Once upon a time there was a house. " * 9000).encode()
+        return SimpleNamespace(status=200, headers={"Content-Length": str(len(body))}, read=BytesIO(body).read,
+                               close=lambda: None)
+
+    corpora = tmp_path / "corpora"
+    assert fetch_corpora.run_fetch(["small_text"], corpora, opener=opener, sleep=lambda s: None) == 0
+    assert asked == [fetch_corpora.GUTENBERG_BOOK.format(number=n) for n, _ in fetch_corpora.SMALL_BOOKS]
+    assert all(url.startswith("https://www.gutenberg.org/cache/epub/") for url in asked)     # its own site
+    found = fetch_corpora.books(corpora)
+    assert found["files"] == len(fetch_corpora.SMALL_BOOKS) and 1e6 < found["bytes"] < 2e7
+    assert (corpora / "text" / "small" / ".complete").exists() and not list((corpora / "_archives").glob("*.txt"))
+    assert fetch_corpora.main(["--root", str(corpora), "--books"]) == 0
+    assert "small_text" not in fetch_corpora.chosen(fetch_corpora.build_parser().parse_args(["--all"]))
+    # Without books, what to do says the small choice first.
+    assert "--small-text" in fetch_corpora.books_line({"root": str(tmp_path / "x" / "text"), "files": 0, "bytes": 0})
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--preset", "cpu")
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small")
+    said = [" ".join(w) for w in ran]
+    books = [line for line in said if "scripts/fetch_corpora.py" in line and "--books" not in line]
+    assert len(books) == 1 and books[0].endswith(f"--root {hbp.LIFE_REPO}/corpora --small-text")
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small", "--only-books")
+    said = [" ".join(w) for w in ran]
+    assert not any("fetch_models.py" in line or "world.voices" in line or "own_assets" in line for line in said)
+    assert sum(line.endswith("--small-text") for line in said) == 1 and any("--books --json" in line for line in said)
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small", "--corpora")
+    assert any(" ".join(w).endswith("--speech --small-text") for w in ran)
+    # The documented no-GPU recipe fetches the small books, so its nights have something to read.
+    setup = (REPO / "docs" / "setup.md").read_text()
+    recipe = setup[setup.index("**Without a GPU: the first day rehearsed on one machine.**"):]
+    recipe = recipe[:recipe.index("```", recipe.index("```bash") + 7)]
+    assert "./hbp fetch --books small --only-books" in recipe
+
+
 def test_fetch_with_the_cpu_preset_has_nothing_to_fetch_and_says_so(tmp_path, monkeypatch, capsys):
     """A Spark on the cpu preset needs no model (no teacher, no donor): fetch_models.py says
     there is nothing to fetch and succeeds, so ./hbp fetch succeeds too. It stopped with
@@ -1682,7 +1814,7 @@ def test_the_life_reaches_the_gateway_pc_through_the_relay_and_the_door_alone():
     assert f"listen {relay_gw}:47480; allow {nets['relay']}; deny all; proxy_pass gpupc:47480;" in conf
     assert f"listen {life_gw}:47480" not in conf                         # never from the life's network
     upstreams = set(re.findall(r"proxy_pass (?:http://)?([^;]+);", conf))
-    assert upstreams == {f"127.0.0.1:{hbp.PROGRESS_PORT}", f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
+    assert upstreams == {f"{hbp.progress_ip(cfg)}:{hbp.PROGRESS_PORT}", f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
                          "worldpc:8800", "nas.lan:2222", "gpupc:47480",  # the world PC, the anchors, the gateway PC
                          "gpupc:47481",                                  # and its code writer (docs/self-change.md)
                          "127.0.0.1:47470", "127.0.0.1:47478"}           # the owner's console and its agents, on loopback
@@ -1955,6 +2087,25 @@ def test_check_runs_with_the_gateway_rows_on_each_machine(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "[FAIL] web relay: not running" in out
     assert "[note] the Spark: the internet: the Spark can still reach the internet (1.1.1.1:443): you can close it now" in out
+
+
+def test_check_calls_a_service_that_keeps_restarting_red_as_status_does(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 9: "[ ok ] people: running" after 11 restarts. Its restart count and the
+    Restarting state are read, as ./hbp status reads them."""
+    monkeypatch.setattr(hbp, "internet_reached", lambda: [])
+    _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--no-build", "--cpu", "--owner-uid", "1000", "--asr", "",
+         "--people", "--library", str(tmp_path))
+    _Checked(monkeypatch, {"world": _running(RestartCount=0, State={"Running": True, "Health": {"Status": "healthy"}}),
+                           "people": _running(RestartCount=11),
+                           "library": {"State": {"Running": False, "Restarting": True}, "RestartCount": 3}}, {})
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "check", "--no-system-check")
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "[ ok ] world: running, healthy" in out
+    assert "[FAIL] people: running, started again 11 times: it keeps failing (./hbp logs people" in out
+    assert "[FAIL] library: restarting, started again 3 times" in out
+    assert hbp.service_health(_running(), "x") == (True, "running")
 
 
 def test_offline_closes_everything_but_the_house_and_the_gateways_own_way_out(tmp_path, monkeypatch, capsys):

@@ -7,7 +7,11 @@ the door has nothing behind that address and its bare "502 Bad Gateway" says not
 such a request here instead (``error_page 502``; the status stays 502 for whoever checks it). This
 reads only the life's log (``keep_log.py``), read-only, and shows the day, the step, the learning
 error of each day and when it should be done. It refreshes itself, so the life's own page takes its
-place once it is up. Listens on this machine only. Only the standard library.
+place once it is up. Only the standard library.
+
+It runs as the service ``progress`` (deploy/compose.yaml): the life's account, the life's home read-only,
+listening at an address of its own on the life's network (``--host 0.0.0.0`` there), which only the door
+reaches. By hand it listens on this machine only (the default ``--host``).
 """
 
 from __future__ import annotations
