@@ -620,7 +620,7 @@ def test_a_body_change_puts_no_thought_in_its_mouth(tmp_path):
     """The change is in its record as data; nothing first-person goes into its autobiography, and
     nothing ready-made into the journal its nights learn from (the journal is left untouched)."""
     from brain.embodiment import bodies
-    from brain.embodiment.change_body import recorded, remember
+    from brain.embodiment.change_body import change_line, remember
     from brain.selfhood.self_model import SelfModel
 
     old, new = bodies.load("human_adult"), bodies.load(ROBOT)
@@ -629,5 +629,5 @@ def test_a_body_change_puts_no_thought_in_its_mouth(tmp_path):
     remember(record, old, new, journal=journal)
     assert not journal.exists()
     text = record.autobiography[-1].text
-    assert text == recorded(old, new) and text.startswith("body change: ")
+    assert text == change_line(old, new) and text.startswith("body change: ")
     assert "I am the same" not in text and "learning how it moves" not in text and "I have" not in text

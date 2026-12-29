@@ -861,7 +861,8 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     batch = life.rollout()
     taken = batch["world"]["epistemic"]
     assert taken.shape == (3, cfg.sequence_length) and not (taken == ACTIONS.index("use_tool")).any()
-    # Reading brings a page, consulting advice; asking is said aloud; what it chose is carried.
+    # Reading brings a page, consulting advice; asking is in its own words only (none put in its
+    # mouth); what it chose is carried.
     tokenizer = tokenizer_for(cfg)
     chose = torch.tensor([ACTIONS.index("read"), ACTIONS.index("consult"), ACTIONS.index("report")])
     said = epistemic.words(chose, life.beings, None, __import__("random").Random(0))
@@ -869,7 +870,7 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     tokens = epistemic.rewrite(torch.zeros(3, cfg.text_tokens, dtype=torch.long), said, tokenizer)
     assert torch.equal(tokens[0], tokenizer.encode(said[0])[: cfg.text_tokens])
     asked = epistemic.ask([Action(), Action(say="hi")], torch.tensor([ACTIONS.index("ask")] * 2))
-    assert asked[0].say == epistemic.QUESTION and asked[1].say == "hi"
+    assert not asked[0].say and asked[1].say == "hi"
     carried = epistemic.carry({"anatomy.choice": torch.full((3, len(ACTIONS)), 1 / len(ACTIONS))}, chose)
     assert torch.equal(carried["anatomy.choice"].argmax(-1), chose) and float(carried["anatomy.choice"].sum()) == 3
     # The policy is credited with what it did, by the stretch's own reward.

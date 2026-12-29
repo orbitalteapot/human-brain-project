@@ -393,11 +393,11 @@ def change_body(payload: dict, old_spec=None, new_spec=None, *, log: Callable[[s
     if meanings:
         log("INTEROCEPTION by meaning: " + "; ".join(f"{k}: {v}" for k, v in meanings.items())
             + ".")
-    log(f"Its record: {recorded(old, new)}")
+    log(f"Its record: {change_line(old, new)}")
     return out
 
 
-def recorded(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
+def change_line(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
     """The change as data for its record (its autobiography's ``body`` episode, the owner's
     log): from which body to which. Not a thought: nothing first-person, nothing it is told."""
     return f"body change: {old.title} -> {new.title} ({new.describe()})"
@@ -405,11 +405,11 @@ def recorded(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
 
 def remember(self_model, old: bodies.BodyDescriptor, new: bodies.BodyDescriptor,
              journal: Optional[Path] = None, age_years: Optional[float] = None) -> None:
-    """Its autobiography keeps a ``body`` episode as data (``recorded``). ``journal`` is
+    """Its autobiography keeps a ``body`` episode as data (``change_line``). ``journal`` is
     accepted for older callers and left untouched: no ready-made thought about the change goes
     into the material its nights learn from."""
     if self_model is not None and callable(getattr(self_model, "remember_self", None)):
-        self_model.remember_self(kind="body", text=recorded(old, new), state=None,
+        self_model.remember_self(kind="body", text=change_line(old, new), state=None,
                                  age_years=float(age_years or 0.0), source="recorded", salience=1.0)
 
 
