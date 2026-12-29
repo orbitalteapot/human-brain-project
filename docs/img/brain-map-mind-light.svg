@@ -28,7 +28,7 @@
 <rect x="12.0" y="1615.0" width="1256.0" height="197.0" rx="10" fill="#eef1f4"/>
 <rect x="12.0" y="1842.0" width="1256.0" height="153.0" rx="10" fill="#eef1f4"/>
 <rect x="12.0" y="2029.0" width="1256.0" height="494.0" rx="10" fill="#eef1f4"/>
-<text x="28.0" y="2051.0" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Sources (last moment) × targets (an input this moment): 73 pathways it may form, at most 32; none at birth</text>
+<text x="28.0" y="2051.0" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Sources (last moment) × targets (an input this moment): 73 pathways it may form, no cap; none at birth</text>
 <g><path d="M1044.0,26.0 L1074.0,26.0" fill="none" stroke="#818b98" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m818b98)"/></g>
 <g><path d="M1044.0,44.0 L1074.0,44.0" fill="none" stroke="#257de0" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m257de0)"/></g>
 <g><path d="M1044.0,62.0 L1074.0,62.0" fill="none" stroke="#ee7fac" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#mee7fac)"/></g>

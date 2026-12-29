@@ -23,11 +23,16 @@ how its nights train, and where everything runs. Three parts, each a step of the
 * **Where each part runs** (``place``). The life and its core on the Spark, a second Spark as
   a core shard; without a Spark, on the card with the most memory that trains in bf16 (Ampere
   or newer), the other parts beside it on that card; on a training trip (a rented ``cloud``
-  machine), the whole life there. The borrowed models go to the GPU PCs by the plans of their
-  cards (``brain/machines.py``): the teacher on the largest card that runs the main image,
-  the world on the next, and the cards older than Turing (a GTX 1080) one helper role each,
-  inference only — the senses, then the speech recogniser, then the household's models. The
-  Spark holds only what is trained: a part no GPU PC takes is said, never put there. The
+  machine), the whole life there. Beside a Spark the borrowed models go to the GPU PCs by the
+  plans of their cards (``brain/machines.py``): the teacher on the largest card that runs the
+  main image, the world on the next, and the cards older than Turing (a GTX 1080) one helper
+  role each, inference only — the senses, then the speech recogniser, then the household's
+  models. Where a PC's card trains the brain (the card way, ``_place_cards``) every part goes
+  card by card across every machine's cards, never more than a card holds: the world on a card
+  that draws, the senses on the fastest, the rest where there is most room, each card's parts
+  named (``cards``) and its load counted (``loads``); the advisor in the RAM of the machine with
+  the most room (``advisor_anywhere``). The Spark holds only what is trained: a part no GPU PC
+  takes is said, never put there. The
   advisor (a large open model the being may consult: docs/advisor.md) runs on the CPU and in
   the RAM of the machine that holds the brain there (``advisor_place``), its threads limited so
   the brain's moments keep their share, its layers on a card only where one has room the brain
@@ -76,8 +81,10 @@ KINDS = ("spark", "gpu", "cpu", "cloud")
 #: Share of a machine's budget a recommended brain leaves unused, for the estimates' error
 #: (``owner.SPEND`` spends 85% of the room for the same reason).
 MARGIN = 0.10
-#: The most cards a rented machine is described with (``cloud:h100-80gb*8``).
-MAX_CLOUD_CARDS = 8
+#: The most cards one machine is described with (``cloud:h100-80gb*8``, ``gpu:5090*8``,
+#: ``cpu:256gb+5090*8``): what one machine's slots hold, not a limit on the brain.
+MAX_CARDS = 16
+MAX_CLOUD_CARDS = MAX_CARDS
 
 #: Cards the owner may name (``--with 1080``, ``gpu:5090``, ``cloud:h100-80gb``): what each
 #: is, its memory in GiB as its maker sells it (the driver reports a little less; a
@@ -98,6 +105,8 @@ CARDS: Dict[str, Tuple[str, float, Tuple[int, int]]] = {
     "l40s": ("L40S", 48.0, (8, 9)),
     "rtx6000-ada": ("RTX 6000 Ada", 48.0, (8, 9)),
     "b200": ("B200", 180.0, (10, 0)),
+    "p40": ("Tesla P40", 24.0, (6, 1)),
+    "p100": ("Tesla P100", 16.0, (6, 0)),
 }
 #: Other names for the same cards.
 CARD_ALIASES = {"h100": "h100-80gb", "a100": "a100-80gb", "rtx5090": "5090", "rtx5080": "5080",
@@ -110,11 +119,13 @@ SPECS = (("spark", "a DGX Spark: 128 GB shared by its CPU and GPU (GB10, Blackwe
          ("gpu:32gb[:8.9]", "a PC with one card of that memory (GiB), and its compute capability if known"),
          ("gpu:5090, 5080, 1080 ...", "a PC with a card named in the table (CARDS)"),
          ("cloud:h100-80gb", "a rented machine with that card: a training trip (./hbp trip)"),
-         ("cloud:h100-80gb*2", "one rented machine with two (or more) of that card: the brain has the first "
-                               "whole, the teacher and the senses the others"),
+         ("cloud:h100-80gb*2", "one rented machine with two (or more) of that card: the brain spans them all, "
+                               "the teacher and the senses beside its last stage"),
+         ("gpu:5090*8", "one PC with eight of that card (the brain spans a machine's cards)"),
          ("cpu:64gb", "a PC without a GPU"),
          ("cpu:128gb+1080+1070[:12x2.7avx2]", "a PC with that RAM and those cards (the brain in its RAM: "
                                               "brain/compute.py), and its CPU: cores x GHz and its widest vector"),
+         ("cpu:256gb+5090*8", "a PC with that RAM and eight of that card"),
          ("NAME=SPEC", "the same, named (a machine of that name is described anew)"))
 
 #: The parts ``place`` puts on machines, in words.
@@ -359,13 +370,13 @@ def parse_spec(text: str, taken: Sequence[str] = ()) -> Machine:
     else:
         if len(parts) < 2 or not parts[1]:
             raise ValueError(f"--with {text!r}: say its size or card, as {kind}:32gb or {kind}:5090")
-        if kind == "cloud" and "*" in parts[1]:
-            # One rented machine with several of the card (cloud:h100-80gb*2): its cards share the
-            # machine's own fast link, which several rented machines do not.
+        if kind in ("cloud", "gpu") and "*" in parts[1]:
+            # One machine with several of the card (cloud:h100-80gb*2, gpu:5090*8): its cards share the
+            # machine's own fast link, which several machines do not.
             parts[1], _, many = parts[1].partition("*")
-            if not many.isdigit() or not 1 <= int(many) <= MAX_CLOUD_CARDS:
-                raise ValueError(f"--with {text!r}: a rented machine's cards are counted as cloud:h100-80gb*2 "
-                                 f"(1 to {MAX_CLOUD_CARDS})")
+            if not many.isdigit() or not 1 <= int(many) <= MAX_CARDS:
+                raise ValueError(f"--with {text!r}: a machine's cards are counted as {kind}:h100-80gb*2 "
+                                 f"(1 to {MAX_CARDS})")
             count = int(many)
         size, known = _size(parts[1]), _known_card(parts[1])
         if kind == "cpu":
@@ -375,10 +386,13 @@ def parse_spec(text: str, taken: Sequence[str] = ()) -> Machine:
                 raise ValueError(f"--with {text!r}: a PC is cpu:<GB>gb, its cards after + (cpu:128gb+1080+1070)")
             cards = []
             for word in named:
+                word, _, many = word.partition("*")
+                if many and (not many.isdigit() or not 1 <= int(many) <= MAX_CARDS):
+                    raise ValueError(f"--with {text!r}: several of a card are 5090*8 (1 to {MAX_CARDS})")
                 card = _known_card(word)
                 if card is None:
                     raise ValueError(f"--with {text!r}: {word!r} is not a card here ({', '.join(sorted(CARDS))})")
-                cards.append(Card(card[0], card[1] * GIB, card[2]))
+                cards += [Card(card[0], card[1] * GIB, card[2]) for _ in range(int(many or 1))]
             machine = Machine(name="", kind="gpu" if cards else "cpu", memory=size * GIB, cards=cards,
                               cpu=_cpu_spec(parts[2]) if len(parts) > 2 else {})
         elif known is not None:
@@ -606,6 +620,10 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     out.shards = [m.name for m in shards]
     for m in shards:
         out.roles.setdefault(m.name, []).append("shard")
+    if core.kind == "gpu":
+        # A PC's card trains the brain: every other part placed card by card across every machine
+        # (``_place_cards``), as the offload way does, never by the GPU PCs' whole-machine plans.
+        return _place_cards(core, counted, out)
     pcs = [m for m in counted if m.kind == "gpu" and m is not core]
     main = sorted((m for m in pcs if not m.helper_only()), key=lambda m: -m.device)
     helpers = [m for m in pcs if m.helper_only()]
@@ -691,6 +709,153 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     return out
 
 
+#: Cards with no display out (data-centre cards): they compute, never draw the world.
+COMPUTE_ONLY = ("Tesla", "H100", "H200", "A100", "B200", "L40S")
+#: The parts the card way places card by card, in this order: the world (it draws the being's eyes),
+#: the teacher, the senses, the speech recogniser, the household's models.
+CARD_ORDER = ("world", "teacher", "senses", "asr", "people")
+
+
+def draws(card: Card) -> bool:
+    """Whether a card can draw the world (``COMPUTE_ONLY`` cards cannot: they have no display out)."""
+    return not any(word.lower() in card.name.lower() for word in COMPUTE_ONLY)
+
+
+def _sense_rate(card: Card) -> float:
+    """How fast a card runs the senses' encoders, for ranking: its published fp32 rate, twice that
+    where it runs them in fp16 (Turing and newer, ``brain.machines.inference_precision``)."""
+    from . import speed
+
+    rate = speed.published_tflops(card.name, card.capability) or card.memory / GB
+    fast = card.capability is not None and plans.inference_precision(card.capability) == "fp16"
+    return rate * (2.0 if fast else 1.0)
+
+
+def _place_cards(core: Machine, counted: Sequence[Machine], out: Placement) -> Placement:
+    """The card way (a PC's card trains the brain): its strongest card is the brain's; every other
+    part goes card by card across every machine's cards (``CARD_ORDER``), each where it fits beside
+    what that card holds already, never more than a card holds: the world on a card that draws (never
+    a compute-only one), the core's own first (its eyes feed the brain); the senses on the fastest card,
+    the core's first and never a machine measured too slow for a live moment; the teacher, the
+    recogniser and the household's models on the card with the most room. A part no other card holds
+    shares the brain's card (``on_core``, counted in its budget), as on a PC of one card; the teacher
+    then only where that PC is the only machine (else it is unplaced: the brain learns without
+    distillation at home); the household's models go to the phones. The advisor goes to
+    the RAM of the machine with the most room for it (``advisor_anywhere``). Every card's parts are in
+    ``cards`` and its load in ``loads``."""
+    brain_index = core.cards.index(core.card)
+    out.cards.setdefault(core.name, {})[str(brain_index)] = ["brain"]
+    taken: Dict[Tuple[str, int], float] = {(core.name, brain_index): float("inf")}
+    shards = set(out.shards)
+    slots = [(m, i, c) for m, i, c in _slots(counted, core)
+             if (m.name, i) != (core.name, brain_index) and m.name not in shards]
+
+    def slow(machine: Machine) -> bool:
+        return machine.live_ms is not None and machine.live_ms > LIVE_DEADLINE_MS
+
+    def rank(role: str, machine: Machine, card: Card, room: float):
+        mine = machine is core
+        if role == "world":
+            return (mine, room)
+        if role == "senses":
+            return (mine, not slow(machine), _sense_rate(card), room)
+        return (room,)
+
+    placed: Dict[str, str] = {}
+    for role in CARD_ORDER:
+        best = None
+        for machine, index, card in slots:
+            used = taken.get((machine.name, index), 0.0)
+            need, why = _card_need(role, card)
+            usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+            if why or used + need > usable or (role == "world" and not draws(card)):
+                continue
+            key = rank(role, machine, card, usable - used - need)
+            if best is None or key > best[0]:
+                best = (key, machine, index, need)
+        if best is not None:
+            _, machine, index, need = best
+            taken[(machine.name, index)] = taken.get((machine.name, index), 0.0) + need
+            out.cards.setdefault(machine.name, {}).setdefault(str(index), []).append(role)
+            out.roles.setdefault(machine.name, []).append(role)
+            placed[role] = machine.name
+            continue
+        if role == "people":
+            out.phones.append("people")
+        elif role == "teacher" and len(counted) > 1:
+            out.unplaced[role] = ("no card here holds it (~10 GB or more, Turing or newer) beside what the cards "
+                                  "hold: the brain learns without distillation at home, and with it on a training "
+                                  "trip (./hbp trip)")
+        else:
+            out.roles[core.name].append(role)
+            out.on_core.append(role)
+            placed[role] = core.name
+    others = [m for m in counted if m is not core and m.kind in ("gpu", "cpu") and m.name not in shards]
+    if others:
+        gateway = next((m for m in others if m.name == placed.get("teacher")), None) or \
+            max(others, key=lambda m: (m.kind == "cpu" or bool(out.roles.get(m.name)), m.memory))
+        out.roles.setdefault(gateway.name, []).append("gateway")
+    else:
+        out.roles[core.name].append("gateway")
+    advisor_anywhere(core, counted, out)
+    night_teacher_place(core, out, machines=counted)
+    for machine in counted:
+        if machine is not core and not out.roles.get(machine.name):
+            out.roles[machine.name] = []
+    for machine_name, by_card in out.cards.items():
+        machine = next(m for m in counted if m.name == machine_name)
+        for index, roles in by_card.items():
+            if "brain" in roles:
+                continue
+            card = machine.cards[int(index)]
+            need = taken.get((machine_name, int(index)), 0.0)
+            usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+            out.loads[f"{machine_name}:{index}"] = {"plan": plans.card_for(card.memory / GB, card.capability),
+                                                    "need_gb": round(need, 1), "usable_gb": round(usable, 1),
+                                                    "fits": need <= usable}
+    if out.on_core:
+        out.notes.append(f"beside the brain on {core.name}'s card, no other card holding them: "
+                         + ", ".join(ROLE_WORDS[r] for r in out.on_core))
+    spare = [m.name for m in counted if not out.roles.get(m.name)]
+    if spare:
+        out.notes.append(f"nothing left for {', '.join(spare)}: ./hbp add NAME --roles core makes a PC with an "
+                         f"Ampere or newer card a core shard, over a direct cable (docs/region-parallel.md)")
+    return out
+
+
+def advisor_anywhere(core: Machine, counted: Sequence[Machine], out: Placement) -> None:
+    """The advisor (``advisor_place``) on the card way: in the RAM of the machine with the most room
+    for it — the core's (beside the life's own, ``ADVISOR_SPARE_GB``) or another PC's (beside its
+    containers and the parts it runs, ``HOST_RAM_GB``) — its threads and speed that machine's CPU's;
+    unplaced, with why, where no machine's RAM holds it."""
+    from . import speed
+
+    ram = plans.advisor_gb()
+    best = None
+    for machine in counted:
+        if machine.kind not in ("gpu", "cpu") or not machine.memory or machine.name in out.shards:
+            continue
+        if machine is core:
+            room = machine.memory / GB - ADVISOR_SPARE_GB
+        else:
+            room = machine.memory / GB - HOST_RAM_GB["containers"] - sum(
+                HOST_RAM_GB.get(r, 0.0) for r in out.roles.get(machine.name, []))
+        if room >= ram and (best is None or room > best[0]):
+            best = (room, machine)
+    if best is None:
+        out.unplaced["advisor"] = (f"it needs {ram:.0f} GB of RAM beside what each machine here runs (the most any "
+                                   f"has is less)")
+        return
+    machine = best[1]
+    threads = plans.advisor_threads(int((machine.cpu or {}).get("cores") or 0) or 4)
+    cpu = machine.cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
+    out.advisor = {"machine": machine.name, "card": "cpu", "model": plans.ADVISOR, "quant": plans.ADVISOR_QUANT,
+                   "threads": threads, "ram_gb": round(ram, 1), "card_gb": 0.0,
+                   "speed": speed.advisor_speed(cpu, threads, plans.advisor_counts()["active"])}
+    out.cpu_roles.setdefault(machine.name, []).append("advisor")
+    out.roles.setdefault(machine.name, []).append("advisor")
+
+
 def _place_trip(core: Machine, counted: Sequence[Machine], out: Placement) -> Placement:
     """A training trip to the rented machine ``core``: the whole life there, the machines at home
     waiting. Its cards (``brain/trip.py`` ``trip_cards``): the first the brain's; with a second, the
@@ -708,16 +873,14 @@ def _place_trip(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
     if len(core.cards) == 1:
         out.notes.append(f"one card: the brain shares it with its teacher there (at most "
                          f"{trips.TEACHER_SHARE:.0%} of it) and the senses' encoders; a machine with two "
-                         f"(--with cloud:{_cloud_word(core)}*2) gives the brain its card whole")
+                         f"(--with cloud:{_cloud_word(core)}*2) gives the brain room on both")
     else:
-        out.notes.append(f"{len(core.cards)} cards in one machine: the brain has card 0 whole; "
-                         + "; ".join(f"card {i}: {', '.join(ROLE_WORDS[p] for p in parts)}"
-                                     for i, parts in sorted(cards.items()) if i) +
-                         ". The brain itself trains on one card: the others give it room (no teacher or "
-                         "senses beside it) and take their work off its card, not a share of its own")
-    if len(core.cards) > 2:
-        out.notes.append("a third card adds little: the senses' encoders on a card of their own, off the "
-                         "teacher's; the brain is not split across cards on a trip")
+        last = len(core.cards) - 1
+        out.notes.append(f"{len(core.cards)} cards in one machine: every card gives the brain itself room, a stage "
+                         f"of its workspace on each (brain/growth/cards.py), cut by each card's speed within what its "
+                         f"memory holds; its teacher (at most {trips.TEACHER_SHARE:.0%} of card {last}) and its "
+                         f"senses' encoders share card {last} with the brain's last stage. More cards buy room for "
+                         f"the brain itself; a moment is not faster across them, a night's windows can be (pipelined)")
     others = [m for m in counted if m is not core and m.kind == "cloud"]
     if others:
         out.notes.append(f"several rented machines do not train one brain together: a trip goes to one "
@@ -1189,8 +1352,76 @@ def _host_lines(machine_list: Sequence[Machine], placement: Placement) -> List[s
 
 
 # ------------------------------------------------------------------ the request
+def _card_word(card: Card) -> Dict[str, object]:
+    """A card as the span reads it (``cards.card``'s arguments): name, memory, capability as text."""
+    return {"name": card.name, "memory": card.memory,
+            "capability": f"{card.capability[0]}.{card.capability[1]}" if card.capability else ""}
+
+
+def brain_cards(machine_list: Sequence[Machine], placement: Placement) -> List[Dict[str, object]]:
+    """The core's own cards after its first that give the brain room (``brain/growth/cards.py``): on a
+    trip every one, its teacher and senses on the last (``trip.trip_cards``); on a PC whose card holds
+    the brain, its other cards that train it (Ampere or newer), each at what the parts placed there
+    leave (``placement.loads``). [] for a Spark, a brain held in RAM, or one card."""
+    from .. import trip as trips
+
+    if not placement.core or placement.path not in ("trip", "card"):
+        return []
+    core = {m.name: m for m in machine_list}[placement.core]
+    if len(core.cards) < 2:
+        return []
+    order = sorted(range(len(core.cards)), key=lambda i: -core.cards[i].memory)
+    head, out = order[0], []
+    for index in sorted(i for i in range(len(core.cards)) if i != head):
+        card = core.cards[index]
+        if card.capability is not None and not plans.has_bf16(card.capability):
+            continue
+        entry = dict(_card_word(card), index=index, helpers_gb={})
+        if placement.trip and index == len(core.cards) - 1:
+            entry["helpers_gb"] = {"teacher": round(trips.TEACHER_SHARE * card.memory / GB, 2),
+                                   "senses": trips.SENSES_GB}
+        else:
+            load = (placement.loads.get(f"{core.name}:{index}") or {}).get("need_gb")
+            if load:
+                entry["helpers_gb"] = {"the parts placed there": float(load)}
+        out.append(entry)
+    return out
+
+
+def span_cards(machine_list: Sequence[Machine], placement: Placement, link: str = "10gbe") -> List[Dict[str, object]]:
+    """Every card of the machines counted, in the order a cut takes them (``cards.order``): the core's
+    own first (its brain's card the head), then each other machine's together, joined by ``link`` (the
+    core link between machines); what parts placed there hold (``placement.loads``). What ``./hbp fit``
+    counts the brain across (``cards.span``)."""
+    from . import cards as spanning
+
+    if not placement.core:
+        return []
+    counted = [m for m in machine_list if m.counted and m.cards]
+    core = next((m for m in counted if m.name == placement.core), None)
+    if core is None:
+        return []
+    out: List[Dict[str, object]] = []
+    for machine in [core] + [m for m in counted if m is not core]:
+        order = sorted(range(len(machine.cards)), key=lambda i: -machine.cards[i].memory)
+        for position, index in enumerate(order):
+            card = machine.cards[index]
+            inside = "nvlink" if machine.kind == "cloud" and card.name in ("H100", "H200", "B200", "A100") \
+                else spanning.link_inside(card.capability)
+            joined = inside if position else (link if out else "")
+            load = (placement.loads.get(f"{machine.name}:{index}") or placement.loads.get(machine.name) or {}) \
+                if not (placement.trip and machine is core) else {}
+            helpers = {"the parts placed there": float(load["need_gb"])} if load.get("need_gb") else {}
+            if placement.trip and machine is core and index == len(core.cards) - 1 and len(core.cards) > 1:
+                from .. import trip as trips
+
+                helpers = {"teacher": trips.TEACHER_SHARE * card.memory / GB, "senses": trips.SENSES_GB}
+            out.append(dict(_card_word(card), machine=machine.name, index=index, link=joined, helpers_gb=helpers))
+    return out
+
+
 def request(machine_list: Sequence[Machine], placement: Placement, *, modalities: str = "",
-            optimizer: str = "8bit") -> Dict[str, object]:
+            optimizer: str = "8bit", link: str = "10gbe") -> Dict[str, object]:
     """What the size counting needs (``sizes``): the core's machine, the shards (each with what
     its card already holds), the parts on the core's own memory, the senses the life has, and
     the optimizer to plan with (``8bit``, as the images install it, or ``plain``)."""
@@ -1217,6 +1448,8 @@ def request(machine_list: Sequence[Machine], placement: Placement, *, modalities
         night_cards.append({"name": card.name, "memory": card.memory,
                             "capability": f"{card.capability[0]}.{card.capability[1]}" if card.capability else ""})
     out = {"core": by_name[placement.core].as_dict() if placement.core else None, "trip": placement.trip,
+           "brain_cards": brain_cards(machine_list, placement),
+           "span": span_cards(machine_list, placement, link), "link": link,
            "shards": shards, "on_core": list(placement.on_core), "modalities": modalities,
            "optimizer": optimizer, "path": placement.path, "brain_card": brain_card, "night_cards": night_cards,
            "host_roles": [r for r in placement.roles.get(placement.core or "", []) if r not in ("life", "brain")],
@@ -1224,7 +1457,7 @@ def request(machine_list: Sequence[Machine], placement: Placement, *, modalities
            "senses": senses_site(machine_list, placement)}
     for path, other in (placement.alternatives or {}).items():
         out.setdefault("alternatives", {})[path] = request(machine_list, Placement(**other), modalities=modalities,
-                                                           optimizer=optimizer)
+                                                           optimizer=optimizer, link=link)
     return out
 
 
@@ -1533,7 +1766,8 @@ def standby_cost_for(preset: Optional[str], cfg, senses: Optional[Dict[str, obje
 def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str, object]], roles: Sequence[str],
            optimizer: str, life_copy: bool, start: int = 0, where: str = "", path: str = "",
            card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = (),
-           language_start: int = 0, senses: Optional[Dict[str, object]] = None) -> Dict[str, object]:
+           language_start: int = 0, senses: Optional[Dict[str, object]] = None,
+           own_cards: Sequence[Dict[str, object]] = ()) -> Dict[str, object]:
     """One brain on these machines: its budget on the core as the night measures it, across
     the shards when there are any, how tonight trains (``plan_night``; at fewer rows a step where
     the night's four leave nothing room, as ``frozen.plan_tonight`` plans it), its day, whether it
@@ -1564,8 +1798,13 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     alone = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
                            teacher_gb=0.0 if host else _local_teacher_gb(preset, core), shape=shape)
     budget = alone
+    local = [] if host else _own_rooms(core, own_cards, alone, cfg)
+    if local and not shards:
+        budget = core_budget(alone, local, shape["layers"], shape["hidden"] or alone.hidden,
+                             shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
+        budget.head_speed = _head_speed(core)
     if shards:
-        rooms = []
+        rooms = list(local)
         for shard in shards:
             machine = Machine.from_dict(shard)
             device = {"total": machine.device, "gpu": machine.card is not None, "unified": machine.kind == "spark"}
@@ -1574,6 +1813,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             rooms.append(StageRoom.of(machine.name, device, alone.optimizer, cfg.param_dtype))
         budget = core_budget(alone, rooms, shape["layers"], shape["hidden"] or alone.hidden,
                              shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
+        budget.head_speed = _head_speed(core) if local else 0.0
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
     def fewer_rows_plan(memory, plan, alone, budget):
         # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
@@ -1585,7 +1825,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
                 return (dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
                                                             f"a step: {NIGHT_BATCH} do not fit)"), fewer, fewer)
         return plan, alone, budget
-    if not plan.trains and not shards:
+    if not plan.trains and not shards and not local:
         plan, alone, budget = fewer_rows_plan(memory, plan, alone, budget)
     yielded = {k: v for k, v in neighbours.items() if "advisor" in k}
     if host and yielded and not shards and plan.mode not in (WHOLE, ACROSS):
@@ -1637,6 +1877,67 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     row["_budget"] = budget
     row["_cfg"] = cfg
     return row
+
+
+def _head_speed(core: Machine) -> float:
+    """The training rate of the core's brain card (``cards.card_rate``), 0 when not known."""
+    from . import cards as spanning
+
+    card = core.card
+    return spanning.card_rate(card.name, card.capability)[0] if card is not None else 0.0
+
+
+def _own_rooms(core: Machine, own_cards: Sequence[Dict[str, object]], alone, cfg) -> list:
+    """The core's own other cards as stages beside its first (``request``'s ``brain_cards``): each a
+    ``budget.StageRoom`` at what its helpers leave, with its speed and its link."""
+    from . import cards as spanning
+
+    found = [spanning.card(core.name, int(c.get("index", i + 1)), str(c["name"]), float(c["memory"]),
+                           _capability(c.get("capability")),
+                           "nvlink" if core.kind == "cloud" and str(c["name"]) in ("H100", "H200", "B200", "A100")
+                           else spanning.link_inside(_capability(c.get("capability"))),
+                           {k: float(v) * GB for k, v in dict(c.get("helpers_gb") or {}).items()})
+             for i, c in enumerate(own_cards or ())]
+    found = [c for c in found if c.trains]
+    if not found or core.card is None:
+        return []
+    head = spanning.card(core.name, 0, core.card.name, core.card.memory, core.card.capability)
+    return spanning.rooms([head] + found, alone.optimizer, cfg.param_dtype)
+
+
+def _span(req: Dict[str, object], row: Dict[str, object]) -> Optional[Dict[str, object]]:
+    """``row``'s brain across every card of these machines (``cards.span``), from what ``request`` lists
+    (``span``), counted with the budget: the head as the life's card (the row's own budget where the
+    brain trains on that card, else measured on it: fp32 with plain AdamW on a card older than Ampere),
+    every other card a stage. None with fewer than two cards."""
+    import dataclasses as dc
+
+    from . import cards as spanning
+    from .budget import core_budget, measure_config, planned_memory
+
+    listed = list(req.get("span") or [])
+    if len(listed) < 2:
+        return None
+    found = [spanning.card(str(c["machine"]), int(c["index"]), str(c["name"]), float(c["memory"]),
+                           _capability(c.get("capability")), str(c.get("link") or "pcie"),
+                           {k: float(v) * GB for k, v in dict(c.get("helpers_gb") or {}).items()}) for c in listed]
+    budget, cfg = row["_budget"], row["_cfg"]
+    alone = getattr(budget, "spark", budget)
+    head = found[0]
+    if req.get("path") not in ("trip", "card") or head.precision != "bf16":
+        cfg = cfg if head.precision == "bf16" else dc.replace(cfg, param_dtype="fp32")
+        memory = planned_memory(head.label, head.memory, gpu=True, unified=False, neighbours=head.helpers)
+        alone = measure_config(cfg, memory=memory, life_copy=not req.get("trip"),
+                               optimizer="AdamW8bit (bitsandbytes)" if head.precision == "bf16" else "AdamW (fp32 state)")
+    layers, hidden = int(row["layers"]), int(row["hidden"] or alone.hidden)
+    across = core_budget(alone, spanning.rooms(found, alone.optimizer, cfg.param_dtype), layers, hidden,
+                         int(cfg.model_dim))
+    across.head_speed = head.tflops
+    speed = row.get("speed") or {}
+    same = req.get("path") in ("trip", "card") and head.precision == "bf16"
+    seconds = (speed.get("moment"), speed.get("night_window")) if same and speed else None
+    return spanning.span(cfg, found, across, trainable=int(alone.trainable), layers=layers, hidden=hidden,
+                         preset=str(row.get("preset") or ""), seconds=seconds)
 
 
 def _every(plan, language: bool = False) -> int:
@@ -1711,6 +2012,14 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     grown = _grown(row, filling) if row["night"]["mode"] in ("whole", "across") else None
     out["grow"] = grown
     out["asked"] = owner.status(path)
+    # What its nights said when nothing they needed fitted, and what would let it grow (need.py).
+    from . import need, regions
+
+    out["full"] = need.read_full(path)
+    out["grown_regions"] = regions.describe(cfg)
+    if grown is None:
+        budget = row["_budget"]
+        out["next"] = need.next_step(budget, float(getattr(budget, "layer_cost", 0.0) or 0.0))
     return out
 
 
@@ -1897,7 +2206,7 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     for name in presets(core.kind):
         cfg = new_life(name, str(req.get("modalities") or ""))
         row = _count(cfg, name, core, shards, where["roles"] if host else roles, optimizer, life_copy,
-                     **{k: v for k, v in where.items() if k != "roles"})
+                     own_cards=list(req.get("brain_cards") or []), **{k: v for k, v in where.items() if k != "roles"})
         rows.append(row)
     fitting = [r for r in rows if r["fits"]]
     largest = max(fitting, key=lambda r: r["trainable"], default=None)
@@ -1924,7 +2233,19 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     offered = recommended if recommended is not None and recommended["language"] else \
         (max(living_language, key=lambda r: r["trainable"], default=None) or recommended)
     layouts = senses_layouts(req, offered, core, where) if host and offered else None
+    # Across every card of these machines (brain/growth/cards.py): the brain recommended, the largest,
+    # and the Spark's own sizes, each where it could train whole spread over them.
+    wanted_spans = [r for r in rows if r["preset"] in {(recommended or {}).get("preset"), (largest or {}).get("preset"),
+                                                         "spark-max", "spark-donor"}]
+    spans = [entry for entry in (_span(req, r) for r in wanted_spans) if entry is not None]
+    nxt = None
+    if largest is not None and grown is None:
+        from .need import next_step
+
+        budget = largest["_budget"]
+        nxt = next_step(budget, float(getattr(budget, "layer_cost", 0.0) or 0.0))
     return {"rows": [_public(r) for r in rows], "largest": largest["preset"] if largest else None,
+            "spans": spans, "next": nxt, "link": req.get("link") or "",
             "path": path, "more_ram": more, "learning": learning, "senses_layouts": layouts,
             "recommended": recommended["preset"] if recommended else None,
             "recommended_roomy": bool(recommended and recommended["headroom"]),
@@ -2108,10 +2429,26 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
     grown = sized.get("grown")
     if grown:
         out.append(f"  {'grown':<12} {grown['trainable_b']:>5.2f}B  {grown['language_words']:<30} "
-                   f"{'':>5} {'':>6}  {'':<5} {grown['from']} grown by ./hbp grow after its birth: "
-                   f"{grown['layers']} layers x {grown['hidden']:,} units")
+                   f"{'':>5} {'':>6}  {'':<5} {grown['from']} grown on these machines (./hbp grow, and its "
+                   f"nights where it needs it): {grown['layers']} layers x {grown['hidden']:,} units")
+        out.append("  (no size cap: it grows while these machines hold it; next: another card, more memory or "
+                   "another machine raises it, and it resumes by itself)")
+    elif sized.get("next"):
+        out.append(f"  full on these machines: {sized['next']}")
     out.append("  fits: yes (by day and whole at night); day (it lives by day, its nights train part of it or rest);"
                " no")
+    spans = sized.get("spans") or []
+    if spans:
+        from . import cards as spanning
+
+        link = spanning.LINKS.get(str(sized.get("link") or ""), (0, 0, ""))[2]
+        out.append("  Across every card of these machines (brain/growth/cards.py; the stages cut the workspace's "
+                   "layers by each card's speed within its memory, a machine's own cards before the network"
+                   + (f"; between machines: {link}" if link else "") + "):")
+        for entry in spans:
+            out.extend(spanning.span_lines(entry))
+        out.append("  (more cards make the brain bigger, not a moment faster: a moment passes the stages in turn; at "
+                   "night rows in flight keep every card busy. Estimates: nothing here has run on several GPUs)")
     out.extend(path_lines(sized))
     return out
 
@@ -2332,7 +2669,14 @@ def brain_lines(brain: Optional[Dict[str, object]]) -> List[str]:
         out.append(f"  room to grow: to {grow['words']}, in {grow['steps']} steps (./hbp grow --plan shows it; "
                    f"./hbp grow asks for it)")
     else:
-        out.append("  room to grow: none (it is the largest these machines allow)")
+        out.append("  room to grow: none on these machines (no size caps it: their room does)")
+    if not grow and brain.get("next"):
+        out.append(f"  next: {brain['next']}; it resumes by itself when they are added")
+    for line in brain.get("grown_regions") or []:
+        out.append(f"  grown at night where it was needed: {line}")
+    from .need import full_lines
+
+    out.extend(f"  {line}" for line in full_lines(brain.get("full")))
     out.append(f"  the growth you asked for: {brain.get('asked') or 'none'}")
     out.append("  It is never cut down to fit: what it learned stays, and its nights train what fits.")
     return out

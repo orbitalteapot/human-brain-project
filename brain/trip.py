@@ -1271,16 +1271,17 @@ SENSES_GB = 4.0
 
 def trip_cards(count: int) -> Dict[int, List[str]]:
     """What each of a rented machine's ``count`` cards holds on a trip (one machine: its cards share
-    its own fast link). Card 0 is the brain's, ``cuda`` as the life names it; with one card the
-    teacher (``TEACHER_SHARE`` of it at most) and the senses' encoders (their standby in the life:
-    ``brain/regionparallel/launch.py``) share it; with two, both go to card 1 and the brain has card
-    0 whole; with three, the senses have card 2. A fourth and more hold nothing: the brain itself
-    trains on one card."""
-    if count <= 1:
+    its own fast link). **Every card gives the brain room**: it spans them all, a stage a card
+    (``brain/regionparallel/cards.py``), card 0 the life's (``cuda`` as it names it). The teacher
+    (``TEACHER_SHARE`` of a card at most) and the senses' encoders (their standby in the life:
+    ``brain/regionparallel/launch.py``) share the last card with the brain's last stage, which is
+    counted at what they leave free; on a machine of one card they share card 0. They take a card
+    of their own only where the brain's stage beside them would hold less than one layer (then it
+    is worth more to them: ``brain/growth/cards.py``, ``HELPER_MOVES``)."""
+    count = max(int(count), 1)
+    if count == 1:
         return {0: ["brain", "teacher", "senses"]}
-    if count == 2:
-        return {0: ["brain"], 1: ["teacher", "senses"]}
-    return {0: ["brain"], 1: ["teacher"], 2: ["senses"], **{i: [] for i in range(3, int(count))}}
+    return {**{i: ["brain"] for i in range(count - 1)}, count - 1: ["brain", "teacher", "senses"]}
 
 
 def card_sizes() -> List[float]:
@@ -1304,9 +1305,9 @@ def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
     (the largest of the family that fits its room: ``brain/teachers.py``, ``largest_teacher``; the
     family's chat models share the brain's vocabulary), ``home`` (none: its own setting), or a
     model of the family. Its room: on a machine of one card ``share`` of it (``gpu_gb``, else the
-    largest measured there); of several (``cards``, GB each, else measured there), card 1 whole
-    less ``CARD_HEADROOM`` and the senses where they share it (``trip_cards``), and it loads there
-    (``brain/core/backend.py`` ``OPEN_CORE_DEVICE``), leaving the brain card 0 whole."""
+    largest measured there); of several (``cards``, GB each, else measured there), ``share`` of the
+    last card, beside the brain's last stage and the senses (``trip_cards``), and it loads there
+    (``brain/core/backend.py`` ``OPEN_CORE_DEVICE``): every card gives the brain room."""
     from brain import teachers
     from brain.core.backend import OPEN_CORE_DEVICE
     from brain.training import TEACHER_HERE, TEACHER_HERE_GB
@@ -1316,9 +1317,10 @@ def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
     sizes = [float(c) for c in (cards if cards is not None else ([gpu_gb] if gpu_gb is not None else card_sizes()))]
     own = len(sizes) >= 2
     if own:
-        beside = SENSES_GB if "senses" in trip_cards(len(sizes))[1] else 0.0
-        room = max(sizes[1] * (1.0 - CARD_HEADROOM) - beside, 0.0)
-        where = f"card 1 of its own ({sizes[1]:.0f} GB{', the senses beside it' if beside else ''})"
+        # The last card, beside the brain's last stage there (``trip_cards``): ``share`` of it at most.
+        last = len(sizes) - 1
+        room = sizes[last] * share
+        where = f"card {last}, beside the brain's stage there ({sizes[last]:.0f} GB card, the senses beside it too)"
     else:
         room = max(sizes, default=0.0) * share
         where = f"at most {room:.1f} GB of its largest GPU"
@@ -1337,8 +1339,9 @@ def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
     if room > 0:
         env[TEACHER_HERE_GB] = f"{room:.1f}"
     if own:
-        env[OPEN_CORE_DEVICE] = "cuda:1"
-        return env, f"{name} in 4-bit on {where}, at most {room:.1f} GB: the brain has card 0 whole"
+        env[OPEN_CORE_DEVICE] = f"cuda:{len(sizes) - 1}"
+        return env, (f"{name} in 4-bit on {where}, at most {room:.1f} GB: every card gives the brain room, "
+                     f"this one what the teacher leaves")
     return env, f"{name} in 4-bit beside it, {where}"
 
 
@@ -1346,7 +1349,8 @@ def trip_senses(cards: Optional[Sequence[float]] = None) -> Tuple[Dict[str, str]
     """The environment that gives the life on the rented machine its senses there: its feature hosts
     are at home, out of reach, so the life encodes them itself (its standby,
     ``brain/regionparallel/launch.py`` ``STANDBY_ENV``), on the card ``trip_cards`` gives them (card 0,
-    the brain's, on a machine of one card), else its CPU; and what that is in words."""
+    the brain's, on a machine of one card; the last card, on several), else its CPU; and what that is in
+    words."""
     from brain.regionparallel.launch import STANDBY_ENV
 
     count = len(cards if cards is not None else card_sizes())
@@ -1354,7 +1358,8 @@ def trip_senses(cards: Optional[Sequence[float]] = None) -> Tuple[Dict[str, str]
         return {STANDBY_ENV: "cpu"}, "the senses' encoders on its CPU (no GPU here)"
     index = next(i for i, parts in trip_cards(count).items() if "senses" in parts)
     return ({STANDBY_ENV: f"cuda:{index}"},
-            f"the senses' encoders on card {index}" + (" beside the brain" if index == 0 else ", off the brain's card"))
+            f"the senses' encoders on card {index}" + (" beside the brain" if index == 0 else
+                                                       ", beside the teacher and the brain's last stage"))
 
 
 def said_cards(teacher: str = "auto", cards: Optional[Sequence[float]] = None,

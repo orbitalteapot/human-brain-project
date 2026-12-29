@@ -407,8 +407,10 @@ same rows moves only the new layer. If the round is not kept, or held-out moment
 no better with the layer than without it, the layer is taken out again.
 
 Growth is considered only when three tuning rounds in a row have learned less than
-0.01 nats. It never goes past 48 layers or the memory budget you set with
-`--memory-budget-gb`.
+0.01 nats. No count of layers limits it: only the memory budget, measured across every card,
+the RAM and the core shards (which `--memory-budget-gb` can only lower), and the continuity
+battery; and it grows the part whose measured need asks for it, a region's own layers or a pathway
+too ([night.md](night.md#growing-inside-the-budget)).
 
 ## On the record
 

@@ -210,7 +210,8 @@ def test_two_sparks_train_across_their_cable_and_grow_further(owners):
 
 def test_a_rented_h100_is_a_training_trip(owners):
     """One H100: its teacher (at most 30% of the card) and the senses' encoders share it with the brain,
-    counted. One machine with two: the brain has the first card whole, and spark-max trains whole there."""
+    counted. One machine with two: the brain spans both (its teacher and senses beside its last stage),
+    spark-max trains whole across them and grows further than on one."""
     machines, placement, sizes = answer(["cloud:h100-80gb"])
     assert placement.trip and placement.core == "cloud-h100-80gb"
     assert placement.roles["cloud-h100-80gb"] == ["trip"] and placement.roles["spark"] == []
@@ -219,10 +220,11 @@ def test_a_rented_h100_is_a_training_trip(owners):
     beside = table["spark-max"]["neighbours_gb"]
     assert any("the trip's teacher" in k for k in beside) and any("senses" in k for k in beside)
     _, two, both = answer(["cloud:h100-80gb*2"])
-    assert two.trip and two.cards["cloud-h100-80gb-x2"]["1"] == ["teacher", "senses"]
+    assert two.trip and two.cards["cloud-h100-80gb-x2"]["1"] == ["brain", "teacher", "senses"]
     whole = rows(both)
-    assert whole["spark-max"]["fits"] and whole["spark-max"]["night"]["mode"] == "whole"
+    assert whole["spark-max"]["fits"] and whole["spark-max"]["night"]["mode"] == "across"
     assert both["largest"] == "spark-max" and not whole["spark-max"]["neighbours_gb"]
+    assert both["grown"]["trainable"] > 1.5 * sizes["grown"]["trainable"]      # room on both cards
     assert whole["spark-max"]["spare_gb"] > table["spark-max"]["spare_gb"] + 20
 
 
@@ -457,9 +459,10 @@ def test_a_new_card_beside_old_ones_is_the_brains_and_the_old_cards_take_the_res
 
 
 def test_a_one_card_pc_still_shares_its_card_as_before():
+    """Its parts share the brain's card, as before; the card is named now (the card way fills ``cards``)."""
     pc = fit.parse_spec("pc=gpu:32gb:8.9")
     placed = fit.place([pc]).as_dict()
-    assert not placed["cards"].get("pc") and {"world", "senses"} <= set(placed["on_core"])
+    assert placed["cards"]["pc"] == {"0": ["brain"]} and {"world", "senses"} <= set(placed["on_core"])
 
 
 # ------------------------------------------------------------------ the senses, both ways, several cards
@@ -606,24 +609,66 @@ def test_what_fit_applies_measures_and_says_to_run_follows_the_way_it_recommends
     assert hbp.taken_cards(result, "offload") == {"1": ["world", "senses"]}          # the owner's --path
 
 
-def test_a_rented_machine_of_several_cards_gives_the_brain_its_first_card_whole():
-    """cloud:h100-80gb*2 is one machine with two H100s: the brain has the first whole, the teacher and
-    the senses the second (a third: the senses their own). On one card they share the brain's. Two
-    rented machines of one card each do not train one brain: said plainly."""
+def test_a_rented_machine_of_several_cards_gives_the_brain_room_on_every_card():
+    """cloud:h100-80gb*2 is one machine with two H100s: the brain spans both (a stage a card), the teacher
+    and the senses beside its last stage. On one card they share the brain's. Two rented machines of one
+    card each do not train one brain: said plainly. More cards buy room for the brain itself."""
     one, two, three = (fit.parse_spec(f"cloud:h100-80gb{'' if n == 1 else f'*{n}'}") for n in (1, 2, 3))
     assert [len(m.cards) for m in (one, two, three)] == [1, 2, 3] and two.name == "cloud-h100-80gb-x2"
     with pytest.raises(ValueError):
         fit.parse_spec("cloud:h100-80gb*0")
     placed = {n: fit.place([m]) for n, m in ((1, one), (2, two), (3, three))}
-    assert placed[2].cards["cloud-h100-80gb-x2"] == {"0": ["brain"], "1": ["teacher", "senses"]}
-    assert placed[3].cards["cloud-h100-80gb-x3"]["2"] == ["senses"]
-    assert any("card 0 whole" in note for note in placed[2].notes)
+    assert placed[2].cards["cloud-h100-80gb-x2"] == {"0": ["brain"], "1": ["brain", "teacher", "senses"]}
+    assert placed[3].cards["cloud-h100-80gb-x3"]["2"] == ["brain", "teacher", "senses"]
+    assert any("every card gives the brain itself room" in note for note in placed[3].notes)
     assert any("shares it with its teacher" in note for note in placed[1].notes)
-    assert any("a third card adds little" in note for note in placed[3].notes)
-    sites = {n: fit.senses_site([m], placed[n])["sites"]["vision"] for n, m in ((1, one), (2, two))}
-    assert sites == {1: "brain_card", 2: "card"}
+    assert not any("adds little" in note or "on one card" in note for note in placed[3].notes)
+    request = fit.request([three], placed[3])
+    assert [c["index"] for c in request["brain_cards"]] == [1, 2]
+    assert request["brain_cards"][-1]["helpers_gb"]["teacher"] > 0 and not request["brain_cards"][0]["helpers_gb"]
+    assert [c["link"] for c in request["span"]] == ["", "nvlink", "nvlink"]
     cfg = dataclasses.replace(fit.new_life("small-donor"))
     beside = fit._trip_neighbours(cfg, one)
     assert sum(beside.values()) > 0.3 * one.card.memory and not fit._trip_neighbours(cfg, two)
     apart = fit.place([fit.parse_spec("a=cloud:h100-80gb"), fit.parse_spec("b=cloud:h100-80gb")])
     assert any("no fast link joins two rented machines" in note for note in apart.notes)
+
+
+def test_the_card_way_places_every_part_card_by_card_across_the_machines():
+    """The owner's machines: a 5080 PC that trains the brain on its card, the Xeon with a 1080 and a
+    1070 and 128 GB, the laptop's 2060. The card way places each part on a card of its own across all
+    of them, by memory (never more than a card holds), names each card's parts, uses the 1070, and puts
+    the advisor in the RAM with the most room: the Xeon's."""
+    listed = [fit.parse_spec(s) for s in ("xeon=cpu:128gb+1080+1070:12x2.7avx", "laptop=2060",
+                                         "orbital=cpu:32gb+5080:12x3.7avx2")]
+    placement = fit.place(listed)
+    assert placement.core == "orbital" and placement.path == "card"
+    assert placement.cards["orbital"] == {"0": ["brain"]}
+    assert placement.cards["xeon"].keys() == {"0", "1"}                 # both of the Xeon's cards used
+    placed = {part: f"{m}:{i}" for m, by in placement.cards.items() for i, parts in by.items() for part in parts}
+    assert placed["world"].startswith("xeon:") and "senses" in placed and "asr" in placed
+    assert placement.loads and all(load["fits"] for load in placement.loads.values())
+    assert set(placement.loads) == {f"{m}:{i}" for m, by in placement.cards.items() for i in by if m != "orbital"}
+    assert "teacher" not in placement.roles.get("laptop", []) and "teacher" in placement.unplaced
+    assert placement.advisor["machine"] == "xeon" and placement.advisor["speed"]
+    assert "advisor" not in placement.unplaced
+    # Never a compute-only card for the world.
+    rented = fit.place([fit.parse_spec("pc=cpu:64gb+5090+p40")])
+    assert rented.cards["pc"].get("1", []) != ["world"] and "world" not in rented.cards["pc"].get("1", [])
+
+
+def test_a_living_brain_that_is_full_is_told_what_would_let_it_grow():
+    """No size caps it: when nothing more fits these machines fit says so, what would let it grow, what
+    its nights grew where they were needed, and what the last night said when it was full."""
+    brain = {"checkpoint": "life.pt", "trainable_b": 8.17, "layers": 16, "hidden": 9216, "language_words": "yes",
+             "lives": True, "day_gb": 41.0, "device_gb": 80.0,
+             "night": {"mode": "whole", "words": "trains the whole brain", "reason": "it fits"}, "grow": None,
+             "next": "about 3 GB more for its training state: add a card of 3 GB or more beside H100",
+             "grown_regions": ["cerebellum.passive_world_model: 96 to 128 units"],
+             "full": {"wanted": [{"part": "cerebellum", "asks": "deepen"}], "why": "it does not fit",
+                      "next": "about 3 GB more"}}
+    lines = fit.brain_lines(brain)
+    assert any("room to grow: none on these machines (no size caps it" in line for line in lines)
+    assert any(line.strip().startswith("next: about 3 GB") and "resumes by itself" in line for line in lines)
+    assert any("grown at night where it was needed: cerebellum" in line for line in lines)
+    assert any("full: the last night could not grow its cerebellum (deepen)" in line for line in lines)

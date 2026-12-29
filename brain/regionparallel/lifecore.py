@@ -142,6 +142,10 @@ def add_arguments(parser) -> None:
     group.add_argument("--core-wait", type=float, default=WAIT_SECONDS,
                        help="seconds a night waits at its start for its core shards")
     group.add_argument("--core-micro-batches", type=int, default=2)
+    group.add_argument("--brain-cards", choices=("auto", "off"), default="auto",
+                       help="auto: with no core shard named, the brain spans every card of this machine "
+                            "that trains it (one stage a card, its PCIe or NVLink: "
+                            "brain/regionparallel/cards.py); off: its first card only")
 
 
 def settings_from(args) -> Optional[CoreSettings]:
@@ -177,6 +181,8 @@ class NightCore:
     pipe: object = None
     cfg: object = None
     log: Callable[[str], None] = print
+    #: The stages on this machine's own cards, when the night spans them (``cards.LocalStages``).
+    local: object = None
 
     @property
     def across(self) -> bool:
@@ -267,6 +273,14 @@ class NightCore:
     def close(self) -> None:
         """Close the pipeline, if there is one (the shards go back to waiting at the door),
         and note in the status file when the night ended."""
+        if self.local is not None:
+            # This machine's own cards: their processes are this life's, stopped with the pipeline.
+            try:
+                self.local.close(self.pipe)
+            finally:
+                self.pipe, self.local = None, None
+                self.write_status(ended=time.time())
+            return
         if self.pipe is not None:
             try:
                 self.pipe.close()
@@ -387,9 +401,32 @@ def night_for(args, cfg, device, *, life_copy: bool = True, batch: int = 4,
     ``checkpoint``: where the rotation of partial nights stands (``open_night``)."""
     settings = settings_from(args)
     if settings is None:
-        return None
+        return cards_night(args, cfg, device, life_copy=life_copy, batch=batch, log=log, checkpoint=checkpoint)
     return open_night(settings, cfg, device, life_copy=life_copy, batch=batch,
                       cap_gb=getattr(args, "memory_budget_gb", None), log=log, checkpoint=checkpoint)
+
+
+def cards_night(args, cfg, device, *, life_copy: bool = True, batch: int = 4,
+                log: Callable[[str], None] = print, checkpoint: Optional[Path] = None,
+                found: Optional[Sequence[object]] = None) -> Optional[NightCore]:
+    """The night across this machine's own cards (``cards.open_cards_night``) when no core shard is
+    named, the life holds its brain on a card, and this machine has more than one card that trains
+    it (``found``: the cards, ``brain.growth.cards.local_cards`` by default); None otherwise (one card:
+    every night as before)."""
+    from . import cards
+
+    if not cards.wanted(args):
+        return None
+    if found is None:
+        from ..growth.cards import local_cards
+
+        here = __import__("torch").device(device)
+        found = local_cards(here.index or 0 if here.type == "cuda" else 0)
+    if len([c for c in found if getattr(c, "trains", False)]) < 2:
+        return None
+    return cards.open_cards_night(cfg, device, found, life_copy=life_copy, batch=batch,
+                                  cap_gb=getattr(args, "memory_budget_gb", None), log=log, checkpoint=checkpoint,
+                                  micro_batches=int(getattr(args, "core_micro_batches", 2) or 2))
 
 
 def night_plan(core: Optional[NightCore], args, cfg, device, *, life_copy: bool = True, batch: int = 4,
@@ -442,11 +479,24 @@ def link_cost(speed_gbps: float) -> Dict[str, float]:
     return {"seconds": seconds, "share": seconds / STEP_SECONDS}
 
 
+#: A moment's workspace at the Spark presets (76 tokens x width 2560, bf16): what a day's moment
+#: across stages sends over each boundary and back (``brain/growth/cards.py``).
+MOMENT_BYTES = 76 * 2560 * 2.0
+
+
+def moment_ms(speed_gbps: float, latency_ms: float = 0.0) -> float:
+    """Milliseconds a day's moment would spend crossing one stage boundary of this link and back:
+    the workspace's moment both ways at the measured speed, and the latency of each way."""
+    return 2.0 * (MOMENT_BYTES * 8.0 / max(float(speed_gbps), 1e-6) / 1e6 + float(latency_ms))
+
+
 def link_verdict(speed_gbps: float) -> str:
-    """The link's cost in words for ``./hbp check``, and whether it is too slow to pay."""
+    """The link's cost in words for ``./hbp check``, and whether it is too slow to pay: a night's
+    step per boundary, and a day's moment, should the living brain ever run across it."""
     cost = link_cost(speed_gbps)
     words = (f"a step at the Spark preset would spend ~{cost['seconds']:.2f} s on it per stage boundary "
-             f"({cost['share']:.0%} of a ~{STEP_SECONDS:.0f} s step)")
+             f"({cost['share']:.0%} of a ~{STEP_SECONDS:.0f} s step); a moment by day across it ~"
+             f"{moment_ms(speed_gbps):.1f} ms a boundary, its latency aside")
     if cost["share"] > TOO_SLOW:
         return f"too slow to pay: {words}; a direct 10 Gb/s or faster cable does (docs/region-parallel.md)"
     return words

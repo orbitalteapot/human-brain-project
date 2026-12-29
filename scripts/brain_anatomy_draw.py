@@ -1517,7 +1517,9 @@ def _margin(svg: Canvas, out: Layout, data: Dict[str, Any], y: float) -> float:
                 drawn = sum(len(v) for v in out.night.values())
                 elsewhere = len(out.night_elsewhere)
                 words = (f"{item.get('area', '')}. The pathways the night may grow: {len(con.get('candidates', []))} "
-                         f"candidates, at most {con.get('max_pathways')} formed, none at birth. They are the faint "
+                         f"candidates, " + (f"at most {con.get('max_pathways')} formed" if con.get("max_pathways") else
+                                              "as many formed as the evidence supports")
+                         + ", none at birth. They are the faint "
                          f"dotted lines, region to region ({drawn})"
                          + (f"; {elsewhere} more have an end in this box or in the other view" if elsewhere else "")
                          + ".")

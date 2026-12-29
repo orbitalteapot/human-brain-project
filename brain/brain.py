@@ -223,6 +223,12 @@ class Brain(nn.Module):
 
         born_norms(self, cfg)
         # <<< width
+        # >>> growth: the regions' own layers at the shape they grew to (brain/growth/regions.py),
+        # made without drawing from the random stream, so a grown brain's weights load into it
+        from .growth.regions import regrow
+
+        regrow(self, cfg)
+        # <<< growth
 
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:

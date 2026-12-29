@@ -223,10 +223,38 @@ The tune phase measures the room the core has to grow before it chooses
 memory raises it by itself. Its summary ends with the figure, e.g. `room to grow: 8.5 GB, about
 7 more workspace layers on NVIDIA GB10`.
 
+* **Where it is needed** ([brain/growth/need.py](../brain/growth/need.py)). Every growable part
+  has a need, measured each night from its own signals: the workspace, the self cortex, every
+  anatomical region with layers of its own, the episodic stores and the pathways between regions.
+  A part is **stalled** when its own objective's error stays high and has stopped falling (each
+  objective a step reports is a region's own: the world model's error the cerebellum's, recall the
+  hippocampus', speech the speech cortex's; a ledger beside the checkpoint, `<checkpoint>.need.json`,
+  keeps each one's first error and its last sixteen, fed by every step of the night: how much of
+  the first error remains, times how far its progress has fallen below 2%); **saturated** when its
+  activations on the night's held-out moments use nearly all of its width (their effective rank,
+  over half of the width counting, nine tenths full; measured only with twice as many rows as the
+  width); **full** when a store is 90% of its capacity or more; and a **pathway is due** when the
+  connectome's evidence that a region's error lines up with what another region carries reaches
+  its threshold. Saturated asks for more units, stalled for a layer of its own, full for more
+  memory. The whole brain's plateau (below) is the workspace's own stall, so when nothing else
+  needs more the workspace grows as it always did. The tune phase ranks the needs and grows the
+  neediest that fits the budget (one at least half; before practice stops paying, only one of
+  0.8 or more): **a region gains units or a layer of its own** ([brain/growth/regions.py](../brain/growth/regions.py):
+  a block appended to its stack, units in its hidden layer, a residual layer of its own at the end
+  of a feed-forward, all born silent), **two regions gain a pathway** (the connectome's, below), or
+  the workspace, the self cortex or the stores grow. A part the night's moments do not reach (the
+  senses: its eyes and ears are closed at night) cannot be trained or judged then, and waits, as
+  a pathway from a sense does. Its summary ends with the neediest parts (`need: its cerebellum
+  0.63 (deepen); its workspace 0.50 (deepen)`), its result carries each need, and a growth's
+  research row the need that chose it.
 * **What it may choose.** Once ordinary tuning has stopped paying (three rounds that
   learned under 0.01 nats), the growth plans that fit are offered first: `grow` (a layer
   deeper), `widen` (a quarter more feed-forward units in every workspace layer) and
-  `remember` (half again the episodic stores' capacity, only when they are nearly full).
+  `remember` (half again the episodic stores' capacity, only when they are nearly full); and
+  where a measured need asks, `grow_region`, `widen_region` and `connect`, each with the part it
+  grows. **No ceiling but the budget**: no count of layers, no widest width and no count of
+  pathways limits growth; the measured budget is the only limit on size, and the continuity
+  battery the only one on change.
   Untried ones first, then by the same credit as every plan. Each is function-preserving at
   the moment it happens (`brain/growth/ops.py`) and refuses past the budget it measures
   itself. The night's text steps never pass through the workspace, so after every text step
@@ -238,7 +266,16 @@ memory raises it by itself. Its summary ends with the figure, e.g. `room to grow
   the round is kept. A tuner without a measured budget does not grow (a conversation's
   `/tune` measures one at its start).
 * **What it must end with.** After the round, the night checks the brain against the
-  budget it measured and undoes any growth that does not fit, whatever code grew it.
+  budget it measured and undoes any growth that does not fit, whatever code grew it, and
+  across cards or machines cuts the stages again (each card's share by its speed, within what
+  its memory holds).
+* **When everything is full** it does not stop silently. When what a part needs fits nowhere —
+  the brain's cards, its RAM, its core shards — the night says so and what would let it grow
+  (`full: about 3 GB more for its training state: add a card of 3 GB or more beside NVIDIA H100,
+  or move it to a machine with 83 GB or more, or add a core shard over a direct cable`), beside
+  the checkpoint (`<checkpoint>.full.json`); `./hbp grow --plan` (the console's growth view) and
+  `./hbp fit` say the same. The budget is measured again every night, so when hardware is added
+  the next night finds room, grows, and clears it: growth resumes by itself.
 * **The owner's plan first.** When the owner asked (`./hbp grow`, `<checkpoint>.growth.json`),
   the phase takes the plan's next step before it chooses — one layer, a quarter more width
   or more memory, as the plan orders them — and the round (`steady`) trains what it added
@@ -254,6 +291,19 @@ memory raises it by itself. Its summary ends with the figure, e.g. `room to grow
   morning before the night's weights load into it (`ops.follow`).
 
 ## Across machines
+
+**A machine's own cards first.** A machine with more than one card that trains the brain
+(Ampere or newer) spans them all with no setting (`--brain-cards auto`, the default; `off`
+keeps it on its first card): each other card serves a stage of the workspace in a process of the
+life's own, joined over loopback (NCCL over the machine's PCIe or NVLink;
+[brain/regionparallel/cards.py](../brain/regionparallel/cards.py)), and everything below holds
+for them as for core shards, without a door: the budget counts every card (each at what its
+helpers leave free), the cut gives each card layers by its speed within what its memory holds,
+the stages are cut again after every growth step and at every night's start, and a card added
+or taken away is used or left by itself. Only the workspace's layers are cut: the rest of the
+brain (its language, its regions) trains on the first card. A spread brain is bigger, not
+faster a moment; at night its rows in flight keep the cards busy
+([hardware.md](hardware.md#a-machines-cards-one-brain)).
 
 Where the owner added core shards (`./hbp add NAME --roles core`; the life is started with
 `--core-shard NAME --core-link CIDR --core-address IP`, as `./hbp` writes them into its
@@ -416,7 +466,12 @@ pathway to any region the anatomy does not already connect it to:
 - **Pruning.** Once a pathway is mature, if its output is still a negligible fraction of
   its target's input, it is removed.
 - **Development.** Up to four new pathways a night in childhood, one in adulthood.
-  Pruning grows stricter through adolescence. The total stays within a budget.
+  Pruning grows stricter through adolescence. No count caps the total (it was 32): every
+  candidate the evidence supports may form, and the memory budget refuses what does not fit.
+- **Where a region needs one.** Besides the connect phase, the tune phase forms a pathway as
+  growth where a region's need asks for one (`connect`, `brain/growth/regions.py`'s `pathway`):
+  the most promising candidate into the neediest region, tried, lesioned and kept or taken out
+  like every growth, refused past the budget.
 
 ### In the brain
 

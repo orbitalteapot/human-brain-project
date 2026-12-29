@@ -308,9 +308,12 @@ def test_the_night_chooses_among_the_ways_to_grow_by_credit(deep):
     tuner = Tuner(seed=3)
     tuner.set_budget(measure(deep))
     _plateau(tuner)
-    # The self cortex grows as the workspace does (docs/brain-anatomy.md).
-    assert set(GROWTH_PLANS) == {"grow", "widen", "remember", "grow_self", "widen_self"}
+    # The self cortex grows as the workspace does (docs/brain-anatomy.md); a region's own layers and
+    # the pathways grow where a part's measured need asks (brain/growth/need.py), never by credit alone.
+    assert set(GROWTH_PLANS) == {"grow", "widen", "remember", "grow_self", "widen_self",
+                                 "grow_region", "widen_region", "connect"}
     options = tuner.growth_options(deep.model, deep.cfg, stores=[deep.episodic])
+    assert not any(options[name][0] for name in ("grow_region", "widen_region", "connect"))
     assert options["grow"][0] and options["widen"][0]
     assert options["grow_self"][0] and options["widen_self"][0]
     assert not options["remember"][0] and "not nearly full" in options["remember"][1]

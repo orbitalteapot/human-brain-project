@@ -33,9 +33,21 @@ moments are better with them than without them (a lesion); then the units are fo
 into the feed-forward. Otherwise the growth is taken out again. Growth is only
 considered once ordinary tuning has stopped helping — capacity is what it asks for when
 practice no longer pays — and the ways to grow are chosen among by the same credit as
-every plan: untried first, then by what each did for it. Never past ``max_layers``, the
-widest a feed-forward may be, or the memory budget; the operations measure that budget
-themselves, so a tuner cannot talk them past it.
+every plan: untried first, then by what each did for it.
+
+**Where it is needed** (``choose_by_need``, ``brain/growth/need.py``): each part — the
+workspace, the self cortex, every region with layers of its own, the stores, the pathways —
+has a need measured at night from its own signals (its objective's error stuck high, its
+activations saturating its width, a store nearly full, a pathway's evidence). The neediest
+that fits grows first: a region gains units or a layer of its own (``grow_region``,
+``widen_region``: ``brain/growth/regions.py``), two regions a pathway (``connect``), the
+workspace, the self cortex or the stores as before; the round's ``target`` names the part.
+The same rules hold for each: function-preserving, trained on moments, kept only by a
+lesion, judged by the continuity battery, undone past the budget.
+
+**No ceiling but the budget.** No count of layers, no widest width: the memory budget is the
+only limit on size (and the continuity battery the only one on change); the operations
+measure that budget themselves, so a tuner cannot talk them past it.
 
 **The memory budget is measured, never assumed** (``brain/growth/budget.py``): the core
 device's memory, less what stays resident beside the training state and a headroom,
@@ -79,11 +91,24 @@ PLANS: Dict[str, Plan] = {
     # The self cortex grows the same ways, and is kept only where it helped (docs/brain-anatomy.md).
     "grow_self": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="deepen_self"),
     "widen_self": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="widen_self"),
+    # A region's own layers, and a pathway between two regions, grow where a part's measured need
+    # asks (brain/growth/need.py): chosen by ``choose_by_need``, with the part as the round's target.
+    "grow_region": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="deepen_region"),
+    "widen_region": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="widen_region"),
+    "connect": Plan(lr_scale=1.0, journal_share=0.25, steps=200, grow="pathway"),
 }
+#: The plans a part's need asks for: by the part (a region, or one of these) and what it asks.
+NEED_PLANS = {("workspace", "deepen"): "grow", ("workspace", "widen"): "widen",
+              ("self_cortex", "deepen"): "grow_self", ("self_cortex", "widen"): "widen_self",
+              ("memory", "memory"): "remember", ("pathways", "pathway"): "connect",
+              ("region", "deepen"): "grow_region", ("region", "widen"): "widen_region"}
+#: Growth plans that need a target part (chosen by need only).
+TARGETED = ("grow_region", "widen_region", "connect")
 #: The plans that grow it, in the order an untried one is offered.
 GROWTH_PLANS = tuple(name for name, plan in PLANS.items() if plan.grow)
 GROWTH_LABEL = {"deepen": "+1 layer", "widen": "+units", "memory": "+memory",
-                "deepen_self": "+1 self", "widen_self": "+self units"}
+                "deepen_self": "+1 self", "widen_self": "+self units", "deepen_region": "+region layer",
+                "widen_region": "+region units", "pathway": "+pathway"}
 FORGETTING_PENALTY = 10.0      # nats of credit lost per unit of relative forgetting
 PLATEAU = 0.01                 # learned below this (nats) counts as practice not paying
 #: Weights + gradients + 8-bit Adam moments + the slow copy, in bf16: the presets' figure. A
@@ -112,7 +137,9 @@ class Tuner:
 
     records: Dict[str, PlanRecord] = field(default_factory=dict)
     history: List[Dict[str, object]] = field(default_factory=list)
-    max_layers: int = 48
+    #: Kept for what older tuners saved; not a ceiling: the measured budget is the only limit on
+    #: size (``can_grow``), and the continuity battery the only one on change.
+    max_layers: int = 0
     #: What the training state may reach: measured (``set_budget``), never carried from
     #: an earlier start. None — nobody measured one here — means it does not grow.
     memory_budget_bytes: Optional[float] = None
@@ -169,6 +196,8 @@ class Tuner:
         """Whether it may grow ``kind`` now (``brain/growth/ops.py``'s kinds), and why."""
         from ..growth import ops
 
+        if kind in ("deepen_region", "widen_region", "pathway"):
+            return False, "grown where a part's measured need asks for it (choose_by_need)"
         part = "self" if kind.endswith("_self") else "workspace"
         kind = kind[: -len("_self")] if part == "self" else kind
         region, attribute = ops.STACKS[part]
@@ -177,9 +206,6 @@ class Tuner:
         if not hasattr(stack, "layers") or not len(stack.layers):
             return False, f"{words} is not a stack it can extend"
         if kind == "deepen":
-            layers = ops.layer_count(model) if part == "workspace" else len(stack.layers)
-            if layers >= self.max_layers:
-                return False, f"{words} already has {layers} layers, the most allowed"
             per_layer = sum(p.numel() for p in stack.layers[-1].parameters())
             act = self.budget.layer_activation if self.budget is not None else 0.0
             able, why = self._fits(per_layer, act, what="a layer")
@@ -196,8 +222,6 @@ class Tuner:
                 return False, f"{words} has no gated feed-forward to widen"
             hidden, dim = down.weight.shape[1], down.weight.shape[0]
             units = ops.widen_step(hidden)
-            if hidden + units > ops.MAX_WIDTH_RATIO * ops.default_hidden(dim):
-                return False, f"{words}'s feed-forward is already {hidden} units, the widest allowed"
             count = 3 * dim * units * (ops.layer_count(model) if part == "workspace" else len(stack.layers))
             act = self.budget.unit_activation * units if self.budget is not None else 0.0
             able, why = self._fits(count, act, what=f"{units} more units a layer")
@@ -219,6 +243,47 @@ class Tuner:
     def growth_options(self, model, cfg, stores=()) -> Dict[str, Tuple[bool, str]]:
         """Every growth plan: whether it may be chosen now, and why."""
         return {name: self.can_grow(model, cfg, PLANS[name].grow, stores) for name in GROWTH_PLANS}
+
+    def plan_for(self, need) -> Optional[str]:
+        """The plan a part's need (``brain/growth/need.py``) asks for, or None."""
+        key = need.part if need.part in ("workspace", "self_cortex", "memory", "pathways") else "region"
+        return NEED_PLANS.get((key, need.asks))
+
+    def choose_by_need(self, model, cfg, found, stores=(), urgent: float = 0.8
+                       ) -> Optional[Tuple[str, str, object]]:
+        """Growth where it is needed: the neediest part (``found``: ``need.needs``, ranked) whose need
+        is at least ``need.NEED_FLOOR``, that the night can grow (its moments reach it) and whose
+        growth fits the measured budget, tried in turn. Only once practice has stopped paying, or
+        for a need of at least ``urgent``. Returns ``(plan, why, need)``, or None (the plans' own
+        choice then)."""
+        from ..growth import need as needs_
+
+        if self.memory_budget_bytes is None:
+            return None
+        plateaued = self.plateaued()
+        for found_need in found:
+            if found_need.score < needs_.NEED_FLOOR or found_need.waits:
+                continue
+            if not plateaued and found_need.score < urgent:
+                continue
+            plan = self.plan_for(found_need)
+            if plan is None:
+                continue
+            if plan not in TARGETED:
+                able, _ = self.can_grow_now(model, cfg, PLANS[plan].grow, stores)
+                if not able:
+                    continue
+            return plan, f"{needs_.WORDS.get(found_need.part, 'its ' + found_need.part)} needs it most " \
+                         f"(need {found_need.score:.2f}: {found_need.why})", found_need
+        return None
+
+    def can_grow_now(self, model, cfg, kind: str, stores=()) -> Tuple[bool, str]:
+        """``can_grow`` without the wait for practice to stop paying (a measured need asked)."""
+        history, self.history = self.history, [{"plan": "steady", "learned": 0.0}] * 3 + list(self.history)
+        try:
+            return self.can_grow(model, cfg, kind, stores)
+        finally:
+            self.history = history
 
     def choose(self, model=None, cfg=None, temperature: float = 1.0, stores=()) -> Tuple[str, str]:
         """A plan, and why. Growth first when practice has stopped paying and a way to
@@ -274,8 +339,8 @@ class Tuner:
                  f"  {self.room()}"]
         for name, plan in PLANS.items():
             r = self.records[name]
-            lines.append(f"  {name:8s} lr x{plan.lr_scale:<4g} new {plan.journal_share:.0%} "
-                         f"{plan.steps:4d} steps {GROWTH_LABEL.get(plan.grow, ''):9s} "
+            lines.append(f"  {name:12s} lr x{plan.lr_scale:<4g} new {plan.journal_share:.0%} "
+                         f"{plan.steps:4d} steps {GROWTH_LABEL.get(plan.grow, ''):14s} "
                          f"tried {r.tries:3d}, kept {r.kept:3d}, mean {r.mean:+.4f}")
         return "\n".join(lines)
 
@@ -293,7 +358,7 @@ class Tuner:
             if name in PLANS:
                 self.records[name] = PlanRecord(**row)
         self.history = list(state.get("history") or [])
-        self.max_layers = int(state.get("max_layers", self.max_layers))
+        self.max_layers = 0              # an older tuner's ceiling is not carried: the budget decides
         self.last_budget = dict(state.get("last_budget") or {})
 
 
@@ -348,7 +413,7 @@ def _held_out_moments(trainer, journal, corpus, options) -> List[torch.Tensor]:
 
 def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=None,
          run: Optional[Callable] = None, budget=None, stores=(), trained=(),
-         **options) -> Dict[str, object]:
+         target: str = "", measured=None, **options) -> Dict[str, object]:
     """One round of the plan: grow if it says so, train with sleep's guard, keep or undo.
 
     What grew is trained on the round's rows read as moments (the module docstring) and
@@ -356,7 +421,10 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
     is the held-out moment loss without it minus with it. ``budget``: the tuner's
     measured budget (the operation measures again, and the tighter holds); ``stores``: the
     episodic stores a ``remember`` round grows with the trainer's; ``trained``: growths
-    the owner asked for tonight, trained the same way but never judged or taken out."""
+    the owner asked for tonight, trained the same way but never judged or taken out.
+    ``target``: the part a targeted plan grows (a region's name or a site's path; a pathway's
+    name), and ``measured``: what the night's moments showed of each part (``need.Measured``:
+    which site of the region is most saturated, the rows it carries)."""
     from ..connectome_training import alongside, held_out_loss, moments_step, reading_gate
     from ..growth import ops
     from .sleep import sleep
@@ -369,9 +437,24 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
         try:
             # A layer through this module's ``grow`` (which measures for itself, with the
             # trainer's own measuring options); units and memory through the operations.
-            growth = (grow(trainer) if plan.grow == "deepen" else
-                      ops.grow(trainer, plan.grow, budget=budget, stores=[episodic, *stores],
-                               seed=trainer.steps, fold=False))
+            if plan.grow in ("deepen_region", "widen_region"):
+                from ..growth import regions
+
+                if not target:
+                    raise ops.Refused("no region was named for it to grow")
+                growth = regions.grow(trainer, plan.grow, target, budget=budget, seed=trainer.steps,
+                                      fold=False, saturation=getattr(measured, "saturation", None),
+                                      rows=getattr(measured, "rows", None))
+            elif plan.grow == "pathway":
+                from ..growth import regions
+
+                if not target:
+                    raise ops.Refused("no pathway was named for it to form")
+                growth = regions.pathway(trainer, target, budget=budget)
+            else:
+                growth = (grow(trainer) if plan.grow == "deepen" else
+                          ops.grow(trainer, plan.grow, budget=budget, stores=[episodic, *stores],
+                                   seed=trainer.steps, fold=False))
         except ops.Refused as refused:
             return {"plan": plan_name, "slept": False, "kept": False, "grew": False,
                     "reason": f"it did not grow: {refused}",

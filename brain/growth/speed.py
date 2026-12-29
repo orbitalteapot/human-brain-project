@@ -109,7 +109,9 @@ THREAD_EFFICIENCY = 0.8
 #: Cards' published fp32 throughput, TFLOPS (NVIDIA's specifications, as recalled where this was
 #: written), for the estimates: the old cards the offload was planned for, and the new ones a PC
 #: may hold the brain's heaviest layers on too (the offload path beside the card path: fit.py).
-CARD_TFLOPS = {(6, 1): {"GeForce GTX 1080": 8.9, "GeForce GTX 1070": 6.5, "GeForce GTX 1080 Ti": 11.3},
+CARD_TFLOPS = {(6, 1): {"GeForce GTX 1080 Ti": 11.3, "GeForce GTX 1080": 8.9, "GeForce GTX 1070": 6.5,
+                        "Tesla P40": 11.8},
+               (6, 0): {"Tesla P100": 9.3},
                (7, 5): {"GeForce RTX 2060": 6.5},
                (8, 6): {"GeForce RTX 3090": 35.6},
                (8, 9): {"GeForce RTX 4090": 82.6, "L40S": 91.6, "RTX 6000 Ada": 91.1},

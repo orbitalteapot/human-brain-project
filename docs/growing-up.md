@@ -13,6 +13,17 @@ senses are upgraded without forgetting faces. The open questions for the owner a
 
 ## In short
 
+- **It grows where it is needed, with no ceiling but its machines.** Every growable part — the
+  workspace, the self cortex, every anatomical region with layers of its own, the stores, the
+  pathways between regions — has a need measured each night from its own signals (its objective's
+  error stuck high while its progress has stopped, its activations saturating its width, a store
+  nearly full, a pathway's evidence: `brain/growth/need.py`). The night grows the neediest part
+  that fits: a region gains units or a layer of its own (`brain/growth/regions.py`), two regions a
+  pathway, the workspace, the self cortex or the stores as before ([night.md](night.md#growing-inside-the-budget)).
+  No count of layers, no widest width and no count of pathways limits it: only the measured budget
+  (across every card of its machine, its RAM, its core shards) and the continuity battery. When
+  everything is full the night says so and what would let it grow, and resumes by itself when
+  hardware is added.
 - **Growing is function-preserving, and now measured.** Every growth step (deeper, wider, more
   memory, sharper sight, the self cortex's own) keeps what the brain computes at the moment it
   grows. A **continuity battery** (`brain/eval/continuity_of_self.py`) now runs before and after
@@ -47,7 +58,7 @@ remembers, and what is missing. "Grows today" means a function-preserving operat
 |---|---|---|---|---|---|
 | **Residual width** `model_dim`, every region | 1,024 | 2,048 | 2,560 | `./hbp grow --width N` (`brain/growth/width.py`): every region, the self cortex, the lexicon and the stores, `Brain.moment` checked (below) | — |
 | Workspace depth | 12 | 16 | 16 | `deepen`: a copy of the last layer with its output projections at zero | — |
-| Workspace feed-forward width | 3,584 (the donor's) | 6,144 | 9,216 | `widen`: new units copy an existing unit's inputs, their outputs start at zero; Adam's moments carried | to 4x the block's default; the donor's own widths are reachable |
+| Workspace feed-forward width | 3,584 (the donor's) | 6,144 | 9,216 | `widen`: new units copy an existing unit's inputs, their outputs start at zero; Adam's moments carried | — (no widest width: the budget decides; it was 4x the block's default) |
 | Self cortex depth and width | 12 | 16 | 16 | `deepen_self`, `widen_self` (the rewiring) | — |
 | Attention heads (full attention) | 8, 2 KV | 8, 2 KV | 16, 4 KV | grown with the width at the same head size, key/value heads in proportion, each old query head on its old key/value head; the new heads' values start at zero | the donor's hybrid layers keep their heads (their head size is the donor's) |
 | Gated DeltaNet heads | 16 K, 16 V | 16 K, 16 V | 16 K, 32 V | `dimensions.grow_heads`: a value head added after each old one (every old head keeps its key head), its value and gate rows random, its convolution, beta and decay its neighbour's, its output columns zero; `Brain.moment` checked | — |

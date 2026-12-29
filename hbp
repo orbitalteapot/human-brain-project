@@ -4067,7 +4067,8 @@ def cmd_fit(args) -> int:
         raise SystemExit(str(error)) from None
     placement = fit.place(listed)
     request = fit.request(listed, placement, optimizer="plain" if args.plain_adamw else "8bit",
-                          modalities=(cfg or defaults())["spark"].get("modalities") or LIFE_MODALITIES)
+                          modalities=(cfg or defaults())["spark"].get("modalities") or LIFE_MODALITIES,
+                          link=getattr(args, "link", "") or "10gbe")
     sizes, why = fit_count(cfg, home, docker, request, args.checkpoint) if placement.core else (None, placement.why)
     result = fit_result(fit, listed, placement, sizes, why)
     rows = {r["preset"]: r for r in (sizes or {}).get("rows") or []}
@@ -9890,6 +9891,7 @@ its room to grow. A living brain is never made smaller: it trains less.
   ./hbp fit --with spark                       and a second Spark (a core shard)
   ./hbp fit --without all --with gpu:16gb      one 16 GB card alone
   ./hbp fit --with cloud:h100-80gb             a training trip to a rented H100 (./hbp trip)
+  ./hbp fit --without all --with gpu:5090*8    one PC with eight cards: the brain spans them all
   ./hbp fit --without gtx1080-b                one machine away
   ./hbp fit --apply                            set the recommended preset (says what first)
 
@@ -9917,6 +9919,11 @@ anew). --without NAME, this, or all."""))
     ft.add_argument("--json", action="store_true", help="the answer as JSON (schema hbp-fit/1), for scripts")
     ft.add_argument("--plain-adamw", action="store_true",
                     help="count as if the 8-bit optimizer did not load (plain AdamW: about a quarter more state)")
+    ft.add_argument("--link", default="10gbe",
+                    choices=("spark", "100gbe", "25gbe", "10gbe", "1gbe", "wifi", "internet"),
+                    help="the core link between machines the brain spans (brain/growth/cards.py): a direct cable "
+                         "(10gbe, 25gbe, 100gbe, the Sparks' 200 Gb/s ports), a home network (1gbe), or what the "
+                         "core never crosses (wifi, internet)")
     ft.add_argument("--checkpoint", default="",
                     help="a living brain's checkpoint on this machine, outside the containers "
                          "(docs/setup-without-containers.md): counted by this machine's own Python")
