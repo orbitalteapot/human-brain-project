@@ -132,8 +132,9 @@ class DefaultMode(nn.Module):
 
     def felt_token(self, state: torch.Tensor) -> torch.Tensor:
         """Its read of the felt state's channels ``state`` ``[B, channels]`` against how it usually
-        feels, ``[B, D]``: the token what it says of how it is is spoken from beside its write into
-        speech (``forward``'s ``report``, before the gain)."""
+        feels, ``[B, D]``: added to its write into speech (the state's way into what it says, through
+        the prefix) and, for the probe, a token of its own beside it (``forward``'s ``report``,
+        before the gain)."""
         usual = self.usual(state.float().reshape(-1, state.shape[-1])).reshape(state.shape)
         return self.felt_now(torch.tanh(0.5 * usual).to(self.felt_now.weight.dtype))
 
@@ -196,7 +197,12 @@ class DefaultMode(nn.Module):
         # not learn to hear it (docs/training.md, round six).
         report = speech.unsqueeze(1)
         if state is not None and getattr(self, "felt_now", None) is not None:
-            report = torch.stack([speech, self.felt_token(state).to(speech.dtype)], dim=1)
+            felt = self.felt_token(state).to(speech.dtype)
+            # Its read of how it feels joins the write into speech itself, so its state reaches its
+            # speech through the prefix (nothing trains fixed sentences about it: ``selfhood/report.py``
+            # is a probe); zero at first, as the read is.
+            speech = speech + felt
+            report = torch.stack([speech, felt], dim=1)
         return {
             "prediction": self.predict(known),
             # what it knows of itself now, kept until the moment its foresight is about comes

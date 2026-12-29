@@ -281,6 +281,12 @@ def test_bond_and_feeling_reach_a_loss_in_a_lived_life():
                 reached[name] = True
     assert all(reached.values()), reached
     assert feeling, "it learned to read Ada's feelings"
+    # A bond forms from time near a person: no word is said for it any more (the caregiver's hand
+    # once said "hello" for it, which drew Ada over), so it may take a few more moments to meet her.
+    for _ in range(12):
+        if all(len(b.friendship.bonds) for b in life.beings):
+            break
+        life.step()
     assert all(len(b.friendship.bonds) for b in life.beings)
 
 
