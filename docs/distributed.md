@@ -99,14 +99,21 @@ shards (`train.py --core-shard`); the body schema knows each device; and the cor
 into whatever memory the Spark has, measured every night (`./hbp grow`,
 [hardware.md](hardware.md#growing-the-main-brain)).
 
-**The brain across cards and machines, in order of nearness** ([brain/growth/cards.py](../brain/growth/cards.py)).
-A machine's own cards first: with more than one card that trains it, the brain spans them all,
-a stage of its workspace a card, over the machine's own PCIe or NVLink, with no setting
-([brain/regionparallel/cards.py](../brain/regionparallel/cards.py); `--brain-cards off` keeps
-one). Then its RAM (the offload path, [compute](hardware.md)). Then other machines as core
-shards, over a link that is the core's own. Each card's share is cut by its speed within what its
-memory holds, a machine's cards contiguous before the cut crosses a network; growth has no
-ceiling but what all of them hold, and when they are full the night says what would let it grow.
+**The brain across cards and machines, in order of nearness** ([brain/growth/stages.py](../brain/growth/stages.py)).
+One device map for the whole brain: every large stack (the donor's reading and speech, the self
+cortex, the workspace, the senses' encoders) cut into layers, every region placed whole on a card.
+A machine's own cards first: with more than one card that trains it, the whole brain spans them all
+in the life's own process, its modules on their cards and their tensors moved at the boundaries over
+the machine's PCIe or NVLink, with no setting
+([brain/regionparallel/devicemap.py](../brain/regionparallel/devicemap.py); `--brain-cards off` keeps
+one, `stages` the older workspace-only processes). Then its RAM (the offload path,
+[compute](hardware.md)). Then other machines as core shards, over a link that is the core's own:
+the workspace's stages as before, or, where the rest of the brain does not fit the Spark, other
+stacks' layers as parts of the brain on the shards ([brain/regionparallel/remote.py](../brain/regionparallel/remote.py)).
+Each card's share is cut by its speed within what its memory holds, a machine's cards contiguous
+before the cut crosses a network, the regions on the life's machine; growth has no ceiling but what
+all of them hold (and each region against the largest card), and when they are full the night says
+what would let it grow ([region-parallel.md](region-parallel.md#the-whole-brain-across-cards-and-machines)).
 
 **Eight gaming PCs on the home network** (one RTX 5090 each): each could be a core shard
 (`./hbp add pcN --roles core`), the brain's workspace cut over them, and `./hbp fit --link 1gbe`
@@ -122,10 +129,13 @@ ceiling but what all of them hold, and when they are full the night says what wo
   each window would spend ~32 ms crossing eight PCs (fit's estimate), a step at the Spark preset
   ~1.5 s a boundary (`lifecore.link_cost`): it works, slowly, and `./hbp check` says it is too slow
   to pay. Wi-Fi and the internet are refused.
-* **What they buy:** room, not speed. Only the workspace's layers are cut; the rest of the brain
-  (its language, its regions) trains on the first PC's card, so a brain whose rest does not fit
-  one 32 GB card (`spark-max`, `spark-donor`) does not train whole on them; `small-donor` does and
-  grows to ~6.6B there. Cutting the language's stacks too is the next step, not built.
+* **What they buy:** room, not speed. The whole brain is cut: the first PC keeps the regions (and
+  the stacks that grow, while they fit), and every other stack's layers — the donor's speech and
+  reading, the senses' encoders — go to the other PCs as parts of the brain, so nothing caps the brain
+  but the eight cards together and each region against one card. Those layers do not grow while they
+  are on another machine (the workspace's own stages do). By day the living brain stays on the first
+  PC while it fits there; a day across machines is counted (each boundary a round trip against the
+  0.2 s tick and the senses' 100 ms) and held equal in the tests, not yet run by the life.
   ([hardware.md](hardware.md#a-machines-cards-one-brain) has the numbers.)
 
 ## Pairing and transport

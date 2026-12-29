@@ -45,6 +45,11 @@ through the same stages (the workspace's moment, ``workspace_tokens x width x 2`
 each boundary there and back), one moment at a time, and is refused where it would miss its tick
 (``TICK_SECONDS``) or add more than the live senses' deadline (``SENSES_DEADLINE_MS``): Wi-Fi, the
 internet, or too many hops on a slow link.
+
+**The whole brain.** What is here cuts the workspace's layers (the life's ``--brain-cards stages``,
+and the workspace's own stages across machines). ``stages.py`` cuts every stack and places every
+region on these same cards, links and rules (``LINKS``, ``order``, ``balanced_bounds``' generalised,
+``rooms``), and ``./hbp fit`` counts it so (``span_lines`` reads both).
 """
 
 from __future__ import annotations
@@ -447,8 +452,50 @@ def _inference_bytes() -> float:
     return float(hardware.INFERENCE_GB) * GB
 
 
+def whole_lines(entry: Dict[str, object]) -> List[str]:
+    """The whole brain across the cards (``stages.span_whole``), in lines for ``./hbp fit``."""
+    name = entry.get("preset") or "the brain"
+    out = []
+    if entry.get("fits"):
+        out.append(f"  {name} ({entry['trainable_b']:.2f}B) trains whole across {entry['needed']} of the "
+                   f"{entry['cards']} cards, every stack cut in layers and every region whole on a card "
+                   f"({entry.get('map', '')})")
+    else:
+        out.append(f"  {name} ({entry['trainable_b']:.2f}B) does not train whole on these cards: {entry.get('why', '')}")
+    grown = entry.get("grown")
+    if grown:
+        out.append(f"    grown on these machines: {grown['b']:.2f}B ({grown['layers']} workspace layers x "
+                   f"{grown['hidden']:,} units; " + (grown.get("how") or "every part and layer cut across the cards")
+                   + ")")
+    bound = entry.get("bound") or {}
+    if bound:
+        out.append(f"    what still bounds it: the cards' sum ({bound.get('total_gb', 0):.0f} GB for the brain), and its "
+                   f"largest part ({bound.get('part', '')}, {bound.get('part_gb', 0):.1f} GB with its training state) "
+                   f"against the largest card of the life's machine ({bound.get('card_gb', 0):.1f} GB): a region is "
+                   f"never split")
+    day = entry.get("day") or {}
+    moment = entry.get("moment_s")
+    out.append(f"    by day: {day.get('words', '?')}" + (f"; a moment ~{moment:.2f} s on its first card's kind"
+                                                       if moment is not None else ""))
+    night = entry.get("night")
+    if night:
+        alone = entry.get("night_alone")
+        links = sorted(set(night.get("links") or []))
+        out.append(f"    a night: ~{night['windows']:,} windows (x{night['speedup']} of its first card's pace: "
+                   f"{night['cut_share']:.0%} of the work in stacks pipelined over their cards, bubble up to "
+                   f"x{night['bubble']}, the regions in turn; {night['crossing_s'] * 1000:.1f} ms of crossings a "
+                   f"window" + (f" over {', '.join(links)}" if links else "") + ")"
+                   + (f"; its first card alone ~{alone:,}, were it large enough" if alone else ""))
+    for link in entry.get("refused_links") or []:
+        out.append(f"    refused: the core never crosses {link}")
+    return out
+
+
 def span_lines(entry: Dict[str, object]) -> List[str]:
-    """One brain across the cards, in lines for ``./hbp fit``."""
+    """One brain across the cards, in lines for ``./hbp fit``: the whole brain cut (``whole_lines``), or
+    the workspace's stages alone where the life's card cannot train it."""
+    if entry.get("whole_brain"):
+        return whole_lines(entry)
     name = entry.get("preset") or "the brain"
     out = []
     if entry.get("fits"):

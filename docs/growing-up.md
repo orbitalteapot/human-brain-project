@@ -21,9 +21,14 @@ senses are upgraded without forgetting faces. The open questions for the owner a
   that fits: a region gains units or a layer of its own (`brain/growth/regions.py`), two regions a
   pathway, the workspace, the self cortex or the stores as before ([night.md](night.md#growing-inside-the-budget)).
   No count of layers, no widest width and no count of pathways limits it: only the measured budget
-  (across every card of its machine, its RAM, its core shards) and the continuity battery. When
-  everything is full the night says so and what would let it grow, and resumes by itself when
-  hardware is added.
+  (across every card of its machine, its RAM, its core shards) and the continuity battery. Nothing
+  stays pinned to the first card: the whole brain is cut across the cards by one device map
+  (`brain/growth/stages.py`: every stack in layers, every region whole on some card), a grown layer
+  or region takes its card where there is room, and the map is made again after each growth, whole
+  layers and regions moving with their slow copy and moments
+  ([region-parallel.md](region-parallel.md#the-whole-brain-across-cards-and-machines)). What bounds
+  it is the sum of its machines, and each region against the largest card. When everything is full
+  the night says so and what would let it grow, and resumes by itself when hardware is added.
 - **Growing is function-preserving, and now measured.** Every growth step (deeper, wider, more
   memory, sharper sight, the self cortex's own) keeps what the brain computes at the moment it
   grows. A **continuity battery** (`brain/eval/continuity_of_self.py`) now runs before and after

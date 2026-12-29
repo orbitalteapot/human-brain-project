@@ -10,7 +10,9 @@
   ``cpu:256gb+5090*8``), a Tesla P40, and counts a brain across every card, a machine's own first;
 * a machine's own card holds a stage of the brain in a process of its own (here a CPU and gloo): the
   workspace computes what it computed on one, and is cut again by the budget's balanced cut;
-* the night on a machine's own cards decides across them, as with core shards.
+* the night on a machine's own cards decides across them, as with core shards;
+* the whole brain is cut across the cards (``brain/growth/stages.py``): ``spark-max`` on eight 5090s,
+  which the workspace's stages alone could not train, trains and grows, and its day runs across two.
 """
 
 from __future__ import annotations
@@ -204,3 +206,47 @@ def test_the_core_link_check_counts_a_days_moment_too():
     assert lifecore.moment_ms(10.0) == pytest.approx(2 * 76 * 2560 * 2 * 8 / 10e9 * 1e3, rel=1e-9)
     assert lifecore.moment_ms(1.0) > 6.0 > lifecore.moment_ms(10.0) * 9
     assert "a moment by day across it ~6.2 ms" in lifecore.link_verdict(1.0)
+
+
+# ------------------------------------------------------------------ the whole brain across the cards
+def test_the_whole_brain_is_cut_across_the_cards_and_nothing_caps_it_on_the_first():
+    """``spark-max`` on eight RTX 5090s: its rest (the donor's language, its regions: 7.3B) never fit
+    the first 32 GB card, so with the workspace's stages alone it did not train. Cut whole
+    (``brain/growth/stages.py``) it trains across them, every region on a card of its own machine,
+    and grows past three times its size; the day runs across two cards a fraction of a millisecond
+    slower; only the sum of the cards and the largest region against one card bound it."""
+    from brain.growth import owner, stages
+    from brain.growth.budget import NIGHT_BATCH, core_budget, measure_config, planned_memory
+
+    cfg = fit.new_life("spark-max")
+    found = [cards.card("server", i, "GeForce RTX 5090", 32 * 2**30, (12, 0), "pcie" if i else "") for i in range(8)]
+    memory = planned_memory("card 0", 32 * 2**30, gpu=True, unified=False)
+    alone = measure_config(cfg, memory=memory, life_copy=True, optimizer="AdamW8bit (bitsandbytes)")
+    rooms = cards.rooms(found, alone.optimizer, cfg.param_dtype)
+    old = core_budget(alone, rooms, alone.layers, alone.hidden, cfg.model_dim)
+    able, why = old.fits(alone.layers, alone.hidden)
+    assert not able and "beside the rest of the brain" in why
+    units = stages.inventory_of(cfg)
+    assert stages.parameters(units) == alone.trainable
+    whole = stages.brain_budget(alone, rooms, units, cfg, layers=alone.layers, hidden=alone.hidden,
+                                dim=cfg.model_dim, windows=NIGHT_BATCH * cfg.sequence_length,
+                                head_speed=found[0].tflops, home_machine="server")
+    assert whole.fits(alone.layers, alone.hidden)[0]
+    plan = whole.plan_at()
+    assert len(plan.used) == 8
+    # Speech's 32 donor layers spread over the cards; the regions all on the machine's cards, whole.
+    speech = {plan.where[u.name] for u in units if u.stack == "language_production"}
+    assert len(speech) >= 3
+    assert all(h <= r.capacity for h, r in zip(plan.held, plan.rooms))
+    grown = owner.largest(cfg, whole, memory_filling=False)
+    assert grown.parameters > 2.0 * alone.trainable
+    entry = stages.span_whole(cfg, found, whole, preset="spark-max")
+    assert entry["fits"] and entry["whole_brain"] and entry["grown"]["b"] > 16.0
+    assert entry["bound"]["part_gb"] < entry["bound"]["card_gb"] < entry["bound"]["total_gb"]
+    assert entry["day"]["how"] in ("whole-8bit", "across")
+    lines = cards.span_lines(entry)
+    assert "every stack cut in layers and every region whole on a card" in lines[0]
+    assert any("what still bounds it" in line for line in lines)
+    # By day in bf16, across the machine's cards: two cards, well under a millisecond over PCIe.
+    day = stages.day_across(units, stages.day_rooms(found), cfg)
+    assert day["how"] == "across" and day["cards"] == 2 and 0 < day["added_ms"] < 1.0

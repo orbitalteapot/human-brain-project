@@ -1767,7 +1767,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
            optimizer: str, life_copy: bool, start: int = 0, where: str = "", path: str = "",
            card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = (),
            language_start: int = 0, senses: Optional[Dict[str, object]] = None,
-           own_cards: Sequence[Dict[str, object]] = ()) -> Dict[str, object]:
+           own_cards: Sequence[Dict[str, object]] = (), link: str = "") -> Dict[str, object]:
     """One brain on these machines: its budget on the core as the night measures it, across
     the shards when there are any, how tonight trains (``plan_night``; at fewer rows a step where
     the night's four leave nothing room, as ``frozen.plan_tonight`` plans it), its day, whether it
@@ -1779,6 +1779,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     from .budget import NIGHT_BATCH, StageRoom, core_budget, measure_config, planned_memory
     from .frozen import fewer_rows
     from .partial import ACROSS, WHOLE, plan_night, trained
+    from .stages import brain_budget, inventory_of
 
     host = path in ("offload", "cpu")
     if host:
@@ -1799,10 +1800,14 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
                            teacher_gb=0.0 if host else _local_teacher_gb(preset, core), shape=shape)
     budget = alone
     local = [] if host else _own_rooms(core, own_cards, alone, cfg)
+    layers, hidden = shape["layers"], shape["hidden"] or alone.hidden
+    dim = shape["dim"] or cfg.model_dim
+    windows = NIGHT_BATCH * int(cfg.sequence_length)
     if local and not shards:
-        budget = core_budget(alone, local, shape["layers"], shape["hidden"] or alone.hidden,
-                             shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
-        budget.head_speed = _head_speed(core)
+        # The whole brain cut across this machine's cards (brain/growth/stages.py): nothing has to fit
+        # its first card but what is placed there.
+        budget = brain_budget(alone, local, inventory_of(cfg), cfg, layers=layers, hidden=hidden, dim=dim,
+                              windows=windows, head_speed=_head_speed(core), home_machine=core.name)
     if shards:
         rooms = list(local)
         for shard in shards:
@@ -1810,10 +1815,19 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             device = {"total": machine.device, "gpu": machine.card is not None, "unified": machine.kind == "spark"}
             if machine.kind != "spark" and shard.get("busy_gb"):
                 device["free"] = machine.device - float(shard["busy_gb"]) * GB
-            rooms.append(StageRoom.of(machine.name, device, alone.optimizer, cfg.param_dtype))
-        budget = core_budget(alone, rooms, shape["layers"], shape["hidden"] or alone.hidden,
-                             shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
+            room = StageRoom.of(machine.name, device, alone.optimizer, cfg.param_dtype)
+            room.machine, room.link = machine.name, str(link or "")
+            rooms.append(room)
+        budget = core_budget(alone, rooms, layers, hidden, dim, cfg=cfg, memory=memory)
         budget.head_speed = _head_speed(core) if local else 0.0
+        if not host and not budget.fits(layers, hidden)[0]:
+            # The workspace's stages alone do not hold it (the rest of the brain must fit this machine):
+            # the whole brain cut across every machine's cards, its stacks' layers on the shards as parts
+            # (brain/regionparallel/remote.py), its regions on this machine.
+            whole = brain_budget(alone, rooms, inventory_of(cfg), cfg, layers=layers, hidden=hidden, dim=dim,
+                                 windows=windows, head_speed=budget.head_speed, home_machine=core.name)
+            if whole.fits(layers, hidden)[0]:
+                budget = whole
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
     def fewer_rows_plan(memory, plan, alone, budget):
         # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
@@ -1854,6 +1868,28 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     night = alone.headroom + sum(alone.neighbours.values()) + sum(alone.resident.values()) + alone.state
     room = core.memory if host else core.device
     lives = day <= room
+    across_day = None
+    if not lives and not host and local and core.card is not None:
+        # Its day does not fit its first card: the living brain across this machine's cards, a moment
+        # at a time, by the day's map (brain/regionparallel/devicemap.py ``living``).
+        from . import cards as spanning
+        from .stages import INFERENCE_BYTES, day_across, day_rooms, units_weights
+
+        here = [spanning.card(core.name, 0, core.card.name, core.card.memory, core.card.capability)] + [
+            spanning.card(core.name, int(c.get("index", i + 1)), str(c["name"]), float(c["memory"]),
+                          _capability(c.get("capability")), spanning.link_inside(_capability(c.get("capability"))),
+                          {k: float(v) * GB for k, v in dict(c.get("helpers_gb") or {}).items()})
+            for i, c in enumerate(own_cards or ())]
+        here = [c for c in here if c.trains]
+        weights = 2.0 if cfg.param_dtype == "bf16" else 4.0
+        units = inventory_of(cfg)
+        rooms = day_rooms(here)
+        if rooms:
+            # What its day needs on its first card beyond the weights (``day_need``: its day learner, ...).
+            beyond = day - units_weights(units, weights) - INFERENCE_BYTES
+            rooms[0].capacity = max(rooms[0].capacity - max(beyond, 0.0), 0.0)
+        across_day = day_across(units, rooms, cfg, weights=weights)
+        lives = across_day["how"] in ("whole", "across")
     fits = lives and plan.mode in (WHOLE, ACROSS)
     if plan.mode == ACROSS:
         roomy = budget.fits(budget.layers, budget.hidden, spend=1.0 - MARGIN)[0]
@@ -1874,6 +1910,10 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
                          words=plan.trains_words(), every=_every(plan), language_every=_every(plan, True)),
            "optimizer": alone.optimizer, "neighbours_gb": {k: _gb(v) for k, v in neighbours.items()},
            "day_counts": day_counts, "notes": list(alone.notes)}
+    if across_day is not None:
+        row["day_across"] = across_day
+    if getattr(budget, "units", None) and plan.mode == ACROSS:
+        row["map"] = budget.describe_cut()
     row["_budget"] = budget
     row["_cfg"] = cfg
     return row
@@ -1906,14 +1946,17 @@ def _own_rooms(core: Machine, own_cards: Sequence[Dict[str, object]], alone, cfg
 
 
 def _span(req: Dict[str, object], row: Dict[str, object]) -> Optional[Dict[str, object]]:
-    """``row``'s brain across every card of these machines (``cards.span``), from what ``request`` lists
-    (``span``), counted with the budget: the head as the life's card (the row's own budget where the
-    brain trains on that card, else measured on it: fp32 with plain AdamW on a card older than Ampere),
-    every other card a stage. None with fewer than two cards."""
+    """``row``'s brain across every card of these machines, from what ``request`` lists (``span``): the
+    whole brain cut across every card that trains it (``stages.span_whole``: every stack in layers,
+    every region whole on a card of the life's machine), counted with the budget: the head as the life's
+    card (the row's own budget where the brain trains on that card, else measured on it). A head older
+    than Ampere is counted as before (``cards.span``: fp32 with plain AdamW, said unsupported). None with
+    fewer than two cards."""
     import dataclasses as dc
 
     from . import cards as spanning
-    from .budget import core_budget, measure_config, planned_memory
+    from .budget import NIGHT_BATCH, core_budget, measure_config, planned_memory
+    from .stages import brain_budget, inventory_of, span_whole
 
     listed = list(req.get("span") or [])
     if len(listed) < 2:
@@ -1930,14 +1973,28 @@ def _span(req: Dict[str, object], row: Dict[str, object]) -> Optional[Dict[str, 
         alone = measure_config(cfg, memory=memory, life_copy=not req.get("trip"),
                                optimizer="AdamW8bit (bitsandbytes)" if head.precision == "bf16" else "AdamW (fp32 state)")
     layers, hidden = int(row["layers"]), int(row["hidden"] or alone.hidden)
-    across = core_budget(alone, spanning.rooms(found, alone.optimizer, cfg.param_dtype), layers, hidden,
-                         int(cfg.model_dim))
-    across.head_speed = head.tflops
     speed = row.get("speed") or {}
     same = req.get("path") in ("trip", "card") and head.precision == "bf16"
     seconds = (speed.get("moment"), speed.get("night_window")) if same and speed else None
-    return spanning.span(cfg, found, across, trainable=int(alone.trainable), layers=layers, hidden=hidden,
-                         preset=str(row.get("preset") or ""), seconds=seconds)
+    # The whole brain cut across every card that trains it (brain/growth/stages.py): a card older than
+    # Ampere (no bf16) stays a helper, and where the life's card is one, its brain is held in RAM (the
+    # offload path) and there is no span to count.
+    trains = [c for c in found if c.trains]
+    if head.precision != "bf16" or len(trains) < 2:
+        return None
+    rooms = spanning.rooms(trains, alone.optimizer, cfg.param_dtype)
+    whole = brain_budget(alone, rooms, inventory_of(cfg), cfg,
+                         layers=layers, hidden=hidden, dim=int(cfg.model_dim),
+                         windows=NIGHT_BATCH * int(cfg.sequence_length), head_speed=head.tflops,
+                         home_machine=head.machine)
+    stages_budget = None
+    if any(c.machine != head.machine for c in trains):
+        # Across machines the workspace's own stages grow where their layers are (the life's night takes
+        # them first where they hold the brain): counted beside the whole brain's map.
+        stages_budget = core_budget(alone, rooms, layers, hidden, int(cfg.model_dim))
+        stages_budget.head_speed = head.tflops
+    return span_whole(cfg, trains, whole, preset=str(row.get("preset") or ""), seconds=seconds,
+                      stages_budget=stages_budget)
 
 
 def _every(plan, language: bool = False) -> int:
@@ -2206,7 +2263,8 @@ def _sizes_on(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     for name in presets(core.kind):
         cfg = new_life(name, str(req.get("modalities") or ""))
         row = _count(cfg, name, core, shards, where["roles"] if host else roles, optimizer, life_copy,
-                     own_cards=list(req.get("brain_cards") or []), **{k: v for k, v in where.items() if k != "roles"})
+                     own_cards=list(req.get("brain_cards") or []), link=str(req.get("link") or ""),
+                     **{k: v for k, v in where.items() if k != "roles"})
         rows.append(row)
     fitting = [r for r in rows if r["fits"]]
     largest = max(fitting, key=lambda r: r["trainable"], default=None)
@@ -2442,8 +2500,9 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
         from . import cards as spanning
 
         link = spanning.LINKS.get(str(sized.get("link") or ""), (0, 0, ""))[2]
-        out.append("  Across every card of these machines (brain/growth/cards.py; the stages cut the workspace's "
-                   "layers by each card's speed within its memory, a machine's own cards before the network"
+        out.append("  Across every card of these machines (brain/growth/stages.py; the whole brain cut: every stack "
+                   "in layers by each card's speed within its memory, every region whole on a card (those the life "
+                   "reaches directly on its own machine), a machine's own cards before the network"
                    + (f"; between machines: {link}" if link else "") + "):")
         for entry in spans:
             out.extend(spanning.span_lines(entry))
