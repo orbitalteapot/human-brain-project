@@ -970,12 +970,16 @@ class SessionSnapshot:
 @contextlib.contextmanager
 def quiet(session):
     """Practice is a game, not an episode of its life: nothing it hears while practising
-    is written to episodic memory (or the source family would learn its own quizzes)."""
+    is written to episodic memory (or the source family would learn its own quizzes), and no
+    fast connection forms from it (``brain/plasticity.py``: its traces still act)."""
     episodic = session.episodic
     original = episodic.__dict__.get("write")
     episodic.write = lambda *args, **kwargs: None
+    fast = getattr(session, "fast", None)                              # fast connections
+    held = fast.held() if fast is not None else contextlib.nullcontext()
     try:
-        yield
+        with held:
+            yield
     finally:
         if original is None:
             del episodic.write

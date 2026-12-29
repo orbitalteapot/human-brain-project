@@ -228,8 +228,7 @@ class Trace:
     def bytes(self) -> int:
         """What it holds: its factors in float32 and its held-out moments in bf16."""
         rows = len(self.held.rows) if self.held is not None else 0
-        width = self.U.shape[0] + self.V.shape[0]
-        return 4 * (self.U.numel() + self.S.numel() + self.V.numel()) + 2 * rows * (width + self.V.shape[0])
+        return 4 * (self.U.numel() + self.S.numel() + self.V.numel()) + 2 * rows * (self.U.shape[0] + self.V.shape[0])
 
 
 class Evidence:
@@ -354,11 +353,15 @@ class FastConnections:
         self.seen: Dict[str, int] = {}
         self.scales: Dict[str, float] = {}               # running mean of |v|^2 for each target
         self.events: List[Dict[str, object]] = []        # tentative pathways opened today
+        #: Pathways a night formed from a trace that no checkpoint has saved yet (a night that saved
+        #: nothing): their weights, kept beside the checkpoint so a restart forms them again.
+        self.unsaved: Dict[str, Dict[str, torch.Tensor]] = {}
         self.begin_day()
 
     # ------------------------------------------------------------------ what it is
     @property
     def device(self) -> torch.device:
+        """Where the brain's weights are: its traces live there too."""
         weight = next(iter(self.model.parameters()), None)
         return weight.device if weight is not None else torch.device("cpu")
 
@@ -405,6 +408,8 @@ class FastConnections:
         self.reasons.pop(reason, None)
 
     class _Held:
+        """``held()``'s context: no moment writes while any is open."""
+
         def __init__(self, owner):
             self.owner = owner
 
@@ -432,6 +437,8 @@ class FastConnections:
         self.began = self.clock()
 
     def _new(self, name: str, tentative: bool, evidence: float = 0.0) -> Trace:
+        """An empty trace for the pathway ``name`` (nothing written: it reads nothing), on the brain's
+        device, with the gate of a main or a tentative one."""
         from .regions.connectome import unkey
 
         source, target = unkey(name)
@@ -747,6 +754,14 @@ class FastConnections:
         self.begin_day()
         return {"summary": summary, "kept": bool(kept), "report": report}
 
+    def morning(self, saved: bool) -> None:
+        """After the night: what it consolidated is in the checkpoint the night ``saved`` (else it stays
+        kept beside it, ``unsaved``); a new day, writing again."""
+        if saved:
+            self.unsaved = {}
+        self.thaw("night")
+        self.begin_day()
+
     @torch.no_grad()
     def consolidate(self, trace: Trace, step: int = 0, age: float = 0.0) -> Dict[str, object]:
         """A kept trace into the slow weights. Where the connectome has no pathway for its pair, one
@@ -771,6 +786,7 @@ class FastConnections:
             pathway.down.weight[:r].copy_(down.to(pathway.down.weight.dtype))
             pathway.up.weight.zero_()
             pathway.up.weight[:, :r].copy_(up.to(pathway.up.weight.dtype))
+            self.unsaved[trace.name] = {k: v.detach().cpu().clone() for k, v in pathway.state_dict().items()}
             return {"how": "a new pathway reproducing it exactly", "kind": "exact", "pathway": trace.name}
         pathway = connectome.pathways[trace.name]
         rows = trace.held.stacked(trace.V.device) if trace.held is not None else None
@@ -796,6 +812,7 @@ class FastConnections:
         connectome = self.connectome
         if how.get("kind") == "exact" and name in connectome.pathways:
             connectome.remove(name, int(step), float(age), kind="undone")
+            self.unsaved.pop(name, None)
         elif how.get("kind") == "distilled" and name in connectome.pathways and torch.is_tensor(how.get("before")):
             connectome.pathways[name].up.weight.copy_(how["before"])
 
@@ -813,13 +830,14 @@ class FastConnections:
         return {"format": "fast-connections", "version": VERSION, "traces": traces,
                 "means": {k: v.cpu() for k, v in self.means.items()}, "seen": dict(self.seen),
                 "scales": dict(self.scales), "moments": self.moments, "began": self.began,
+                "unsaved": {k: dict(v) for k, v in self.unsaved.items()},
                 "frame": {"sources": dict(self.connectome.sources), "targets": dict(self.connectome.targets)}}
 
     def save(self, path) -> Optional[Path]:
         """``state()`` written atomically to ``path`` (``sidecar(checkpoint)``); nothing written (and an
         old file let go) when nothing was written today."""
         path = Path(path)
-        if not any(t.writes for t in self.traces.values()):
+        if not any(t.writes for t in self.traces.values()) and not self.unsaved:
             if path.exists():
                 path.unlink()
             return None
@@ -849,6 +867,7 @@ class FastConnections:
                 or dict(frame.get("targets") or {}) != dict(self.connectome.targets)):
             return "made for another brain or version; the day starts anew"
         device = self.device
+        formed = self._form_unsaved(state.get("unsaved") or {})
         self.means = {k: v.to(device) for k, v in (state.get("means") or {}).items()}
         self.seen = {k: int(v) for k, v in (state.get("seen") or {}).items()}
         self.scales = {k: float(v) for k, v in (state.get("scales") or {}).items()}
@@ -868,7 +887,33 @@ class FastConnections:
             trace.held.seen = max(int(kept.get("held_seen") or 0), len(trace.held.rows))
             self.traces[name] = trace
             restored += 1
-        return f"{restored} trace(s) of today taken back"
+        return f"{restored} trace(s) of today taken back" + (
+            f"; {', '.join(formed)} formed again (an earlier night kept them, and no checkpoint holds them)"
+            if formed else "")
+
+    @torch.no_grad()
+    def _form_unsaved(self, unsaved: Dict[str, Dict[str, torch.Tensor]]) -> List[str]:
+        """Pathways an earlier night formed and no checkpoint saved, formed again with their weights
+        (where the brain has no such pathway now); the names formed."""
+        from .regions.connectome import brain_dtype
+
+        formed = []
+        for name, weights in unsaved.items():
+            if name not in self.connectome._candidate_index:
+                continue
+            self.unsaved[name] = dict(weights)
+            if name in self.connectome.pathways:
+                continue                          # the checkpoint holds it (a night saved it since)
+            self.connectome.add(name, 0, 0.0, dtype=brain_dtype(self.model))
+            pathway = self.connectome.pathways[name]
+            mine = pathway.state_dict()
+            if all(k in weights and tuple(weights[k].shape) == tuple(v.shape) for k, v in mine.items()):
+                pathway.load_state_dict({k: weights[k].to(v.device, v.dtype) for k, v in mine.items()})
+                formed.append(name)
+            else:
+                self.connectome.remove(name, 0, 0.0, kind="undone")
+                self.unsaved.pop(name, None)
+        return formed
 
 
 # ---------------------------------------------------------------------- the algebra
@@ -930,3 +975,93 @@ def mode_of(args) -> str:
     """The owner's ``--fast-connections`` from parsed arguments (``on`` when it has none)."""
     mode = str(getattr(args, "fast_connections", "on") or "on")
     return mode if mode in MODES else "on"
+
+
+# ---------------------------------------------------------------------- what it costs, measured
+def planned_bytes(cfg, settings: Optional[FastSettings] = None) -> int:
+    """What its fast connections hold at their fullest on the brain ``cfg`` describes, counted from its
+    widths: every main pathway and every tentative one a day may open (each as wide as the widest),
+    with its held-out moments full, the day's evidence over every candidate, and the running means.
+    None of it is in a checkpoint or an optimizer; by night it is let go once judged."""
+    from .regions.connectome import anatomy, source_dims, target_dims
+
+    settings = settings or FastSettings()
+    sources, targets = source_dims(cfg), target_dims(cfg)
+    pairs = [(s, t) for s in sources for t in targets if s != t and (s, t) not in anatomy()]
+    main = [(s, t) for s, t in PATHWAYS if (s, t) in pairs]
+    widest = max((sources[s] + targets[t] for s, t in pairs), default=0)
+    each = lambda width: 4 * settings.rank * (width + 1) + 2 * settings.held * width  # noqa: E731
+    traces = sum(each(sources[s] + targets[t]) for s, t in main) + settings.tentative * each(widest)
+    evidence_sources = [s for s in sources if s in EVIDENCE_SOURCES]
+    evidence = 4 * (2 * len(pairs) * settings.sketch ** 2 + len(pairs)
+                    + settings.sketch * (sum(sources.values()) + sum(targets.values()))
+                    + settings.lag * settings.sketch * len(evidence_sources))
+    means = 4 * (sum(sources.values()) + sum(targets.values()))
+    return int(traces + evidence + means)
+
+
+def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
+    """Its cost on the brain ``cfg`` describes, measured here without building the brain: a
+    connectome of that brain's frame (its sources' and targets' widths), its traces written by
+    ``moments`` moments of random activity (an association in each, so every trace writes), timed
+    as a living moment runs it (``afferent`` then ``moment``), on this machine's CPU. Returns the
+    seconds a moment took (median and longest), the bytes it holds, the traces and the widths."""
+    from types import SimpleNamespace
+
+    from .regions.connectome import for_brain
+
+    connectome = for_brain(cfg)
+    if connectome is None:
+        return {"enabled": False}
+    stand_in = SimpleNamespace(connectome=connectome, parameters=lambda: iter([torch.zeros(1)]))
+    fast = FastConnections(stand_in, log=lambda line: None, seed=seed)
+    generator = torch.Generator().manual_seed(seed)
+    sources = {s: torch.randn(1, d, generator=generator) for s, d in connectome.sources.items()}
+    mixes = {t: torch.randn(d, 32, generator=generator) / 6.0 for t, d in connectome.targets.items()}
+    seconds: List[float] = []
+    previous = None
+    for _ in range(int(moments)):
+        current = {s: v + 0.5 * torch.randn(v.shape, generator=generator) for s, v in sources.items()}
+        inputs = {t: torch.randn(1, d, generator=generator) + (current["workspace"][:, :32] @ mixes[t].T)
+                  for t, d in connectome.targets.items()}
+        started = time.perf_counter()
+        fast.afferent(previous)
+        fast.moment(previous, inputs, {})
+        seconds.append(time.perf_counter() - started)
+        previous = current
+    seconds = sorted(seconds[1:])
+    return {"enabled": True, "moment_s": {"median": seconds[len(seconds) // 2], "longest": seconds[-1]},
+            "bytes": fast.cost()["bytes"], "traces": sorted(fast.traces), "moments": int(moments),
+            "model_dim": int(cfg.model_dim), "memory_dim": int(cfg.memory_dim),
+            "threads": torch.get_num_threads()}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m brain.plasticity cost --preset small-donor [--modalities text,scene] [--moments N]``:
+    what its fast connections cost a moment and in memory on a preset's brain, measured here."""
+    import argparse
+    import dataclasses
+
+    from .config import Config, apply_preset, parse_modalities
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("what", choices=("cost",))
+    parser.add_argument("--preset", action="append", default=None)
+    parser.add_argument("--modalities", default="text,hearing,vision,scene")
+    parser.add_argument("--moments", type=int, default=64)
+    parser.add_argument("--threads", type=int, default=1)
+    args = parser.parse_args(argv)
+    torch.set_num_threads(max(int(args.threads), 1))
+    for preset in args.preset or ["cpu", "6gb", "small-donor"]:
+        cfg = dataclasses.replace(apply_preset(Config(), preset), modalities=parse_modalities(args.modalities))
+        found = measure(cfg, moments=args.moments)
+        print(f"{preset:12s} model {found['model_dim']:5d} memory {found['memory_dim']:5d}  "
+              f"{len(found['traces'])} traces  {found['bytes'] / 2**20:5.2f} MiB now, "
+              f"{planned_bytes(cfg) / 2**20:5.2f} MiB at most  a moment "
+              f"{1000 * found['moment_s']['median']:6.2f} ms (longest {1000 * found['moment_s']['longest']:6.2f}) "
+              f"on {found['threads']} thread(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

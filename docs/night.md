@@ -61,6 +61,34 @@ setting) means nothing learns by day; `frozen` keeps what was learned today for 
 check and learns nothing new. An accelerated day of its infancy is checked the same way at its
 end, before its compressed night (`run_life.py`, `growing.py`).
 
+## Then, what the day connected
+
+By day, connections also form at once between its regions: fast traces on its main pathways,
+written every moment, added to the night's weights and never changing them, and tentative pathways
+that open where co-activity says so ([brain-anatomy.md](brain-anatomy.md#fast-connections-by-day-kept-by-sleep),
+`brain/plasticity.py`). **Sleep decides what stays**, right after day learning's check
+(`live_in_world.py`'s `_fast_at_night`, before the night's trainer takes the living brain's weights):
+
+* each trace is decayed to the night's hour and scored on **held-out moments of the day** (one in
+  eight, at random, never written; up to 128 a trace from across the day): the target's input
+  against what the trace reads from the moment before, against nothing added, and against the trace
+  read from an unrelated held-out moment (chance);
+* where it **lowered** that error by at least 2% and beat chance, on at least 16 moments, it is
+  **consolidated** into the connectome: a new pathway reproducing it exactly, or, where a pathway
+  formed before, distilled into that pathway's output weights on the day's held-out moments; the
+  night then trains it with everything else, and the connectome's pruning removes it later if it
+  never comes to matter;
+* the consolidation is taken under the continuity-of-self battery (`kind: consolidation`), undone
+  past its thresholds (unjudged, and said so, until the battery has thresholds);
+* everything else is **let go** (downscaled to nothing: the synaptic homeostasis hypothesis's
+  renormalisation in sleep); a tentative pathway becomes permanent or closes;
+* a `night` row says so (`phase: "fast"`: per trace its three errors, its norm, writes, tag,
+  whether it was kept and how; what opened by day; what it cost), and the log a line
+  (`[night] fast: the day's fast connections (... moments): 2 kept, 7 let go; ...`).
+
+Then the day's traces are gone; the morning begins with none. A night that does not run leaves them
+decaying. `--fast-connections off` (the owner's setting) means none form by day.
+
 ## Ending on time, whatever the brain's size
 
 Every phase looks at its own deadline between the items of its work, never after a

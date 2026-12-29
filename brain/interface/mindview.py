@@ -256,6 +256,7 @@ class _LevelTap:
         module.level = tapped
 
     def remove(self) -> None:
+        """The region's own ``level`` back: nothing listens to it any more."""
         self._module.__dict__.pop("level", None)
 
 

@@ -32,8 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brain.brain import Brain  # noqa: E402
 from brain.config import Config  # noqa: E402
 from brain.interface import InteractionSession  # noqa: E402
+from brain.config import apply_preset  # noqa: E402
 from brain.plasticity import (  # noqa: E402
-    PATHWAYS, FastConnections, FastSettings, _rank_one, key_of, sidecar,
+    PATHWAYS, FastConnections, FastSettings, _rank_one, key_of, measure, planned_bytes, sidecar,
 )
 
 TINY = dict(
@@ -320,7 +321,11 @@ def test_it_is_small_and_says_what_it_costs(tiny):
         session.perceive(line)
     cost = fast.cost()
     assert set(cost["traces"]) == set(fast.traces)
-    assert 0 < cost["bytes"] < 2_000_000 and cost["moment_s"]["median"] > 0
+    assert 0 < cost["bytes"] <= planned_bytes(tiny) < 2_000_000 and cost["moment_s"]["median"] > 0
+    small = dataclasses.replace(apply_preset(Config(), "small-donor"), modalities=("text", "hearing", "vision", "scene"))
+    assert planned_bytes(small) < 16 * 2**20                       # a few MiB on a small PC's brain
+    found = measure(dataclasses.replace(small, model_dim=128, memory_dim=160), moments=12)
+    assert found["enabled"] and len(found["traces"]) == len(PATHWAYS) and found["bytes"] > 0
 
 
 # ------------------------------------------------------------------ in a life
@@ -357,3 +362,57 @@ def test_a_life_makes_connections_by_day_and_its_night_decides_what_stays(tmp_pa
         assert not sidecar(off.args.checkpoint).exists()
     finally:
         off.close()
+
+
+def test_what_a_night_kept_joins_the_nights_training_and_survives_a_restart(tmp_path):
+    from brain.curriculum import Curriculum
+    from brain.training import LifespanTrainer
+    from test_day_learning import _living
+
+    living = _living(tmp_path, "--day-learning", "off", "--no-mind")
+    try:
+        fast = living.fast
+        _taught(fast, "reading->hippocampus", related=True)
+        decision = fast.night(step=3, age=0.1)
+        assert decision["kept"] and "reading->hippocampus" in living.model.connectome.pathways
+        assert "reading->hippocampus" in fast.unsaved
+        weights = {k: v.clone() for k, v in living.model.connectome.pathways["reading->hippocampus"]
+                   .state_dict().items()}
+        trainer = LifespanTrainer(type(living.model)(living.cfg), living.cfg, torch.device("cpu"),
+                                  total_steps=10, curriculum=Curriculum(living.cfg))
+        trainer.load(living.args.checkpoint)
+        trainer.model.load_state_dict(living.model.state_dict(), strict=False)
+        assert "reading->hippocampus" not in trainer.model.connectome.pathways   # strict=False drops it
+        living._fast_into(trainer)
+        pathway = trainer.model.connectome.pathways["reading->hippocampus"]
+        for name, value in pathway.state_dict().items():
+            assert torch.equal(value, weights[name]), name
+        optimised = {id(p) for group in trainer.optimizer.param_groups for p in group["params"]}
+        assert all(id(p) in optimised for p in pathway.parameters())      # the night trains it
+        living.save()                                       # the night saved nothing: kept beside it
+        assert sidecar(living.args.checkpoint).exists()
+    finally:
+        living.close()
+    again = _living(tmp_path, "--day-learning", "off", "--no-mind")
+    try:
+        assert "reading->hippocampus" in again.model.connectome.pathways
+        for name, value in again.model.connectome.pathways["reading->hippocampus"].state_dict().items():
+            assert torch.equal(value, weights[name]), name
+        again.fast.morning(saved=True)                      # a night saved it: nothing kept beside
+        assert not again.fast.unsaved
+    finally:
+        again.close()
+
+
+def test_a_game_or_a_battery_on_the_living_session_forms_no_connection(tiny):
+    from brain.agency.practice import quiet
+
+    session = _session(tiny)
+    session.fast = FastConnections(session.model)
+    session.perceive("hello")
+    session.perceive("there")                               # the first moment has none before it
+    with quiet(session):
+        session.perceive("a quiz line")
+        session.perceive("another quiz line")
+        assert not session.fast.learning
+    assert session.fast.moments == 1 and session.fast.learning

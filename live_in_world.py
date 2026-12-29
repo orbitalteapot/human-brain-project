@@ -1004,6 +1004,7 @@ class Living:
                 # (By day it learns its policy, never its workspace: the shards' layers are
                 # the checkpoint's.)
                 trainer.model.load_state_dict(self.model.state_dict(), strict=False)
+                self._fast_into(trainer)        # fast connections: what the night kept, trained tonight
             phases = {"relive": relive_phase(trainer, self.recorder, rows=rows)}
         # <<< core
         self.trainer = trainer
@@ -1449,6 +1450,26 @@ class Living:
                                              keep=self._kept_under_continuity)
         print(f"[night] fast: {self._fast_decision['summary']}")
 
+    def _fast_into(self, trainer) -> None:
+        """(Under the life's lock, as the night's trainer takes the living brain's weights.) The
+        pathways the living brain has and the trainer's does not (what the night's check consolidated,
+        or an earlier night's no checkpoint saved yet) form in the trainer and join its optimizer
+        (``connectome_training.form``), with the living brain's weights, so the night trains them and
+        its checkpoint keeps them."""
+        from brain.connectome_training import connectome_of, form
+
+        living, training = getattr(self.model, "connectome", None), connectome_of(trainer)
+        if living is None or training is None:
+            return
+        missing = [name for name in living.pathways if name not in training.pathways
+                   and name in training._candidate_index]
+        if not missing:
+            return
+        form(trainer, missing)
+        for name in missing:
+            training.pathways[name].load_state_dict(living.pathways[name].state_dict())
+        print(f"[night] fast: {', '.join(missing)} join the night's training")
+
     def _kept_under_continuity(self, step, undo):
         """A consolidation taken under the continuity-of-self battery (``guarded``): undone past its
         thresholds. Before the battery has thresholds (its first ordinary nights) it is taken and said
@@ -1595,8 +1616,7 @@ class Living:
         fast = getattr(self, "fast", None)                              # fast connections
         if fast is not None:
             with self.lock:
-                fast.thaw("night")
-                fast.begin_day()
+                fast.morning(saved)
         day = getattr(self, "day", None)
         if day is None:
             return

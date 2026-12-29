@@ -115,6 +115,32 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
 * **In the donor's format.** A thinking donor's convention is used: with Qwen3.5's
   tokens the question is a user turn and the thought fills `<think> … </think>` in the
   answer. A brain without them thinks in plain text.
+* **In a talk, in the talk's own words.** Inherited speech is given the moment as text
+  (`talk.py`: where it is, how it feels, the talk so far, what was said). It thinks there too:
+  the same talk, then a line of its own, `(Nova thinks: …)`, which a line break ends
+  (`talk.thinking`; `Thought.format` is `talk`). Its answer then continues from **both**: the
+  talk, its thought's line, then its turn (`talk.frame(thought=…)`). Before, inherited speech
+  answered from the talk alone and the thought it had just had was dropped (the owner's
+  deployment, issue 17), so thinking changed nothing it said. A borrowed voice, where there is
+  one, is given the thought as the self's own content too.
+* **Across ticks on a slow machine.** A turn is a generator of steps (`Mind.turn_steps`): each
+  token its speech writes, thinking or answering, and each moment it perceives is one step. The
+  life (`live_in_world.py`) takes the steps that fit what a tick has to spare and goes on the next
+  tick, so the house never waits for it: answering someone it stops to think (it stands, says
+  nothing of its own), its mind wandering it goes on doing what it does. A line said to it while it
+  is answering waits for that turn. Measured on the tiny life with a token made to take 80 ms
+  (24 tokens of thought, 24 of answer): all at once the turn held one tick for 4.1 s; across ticks
+  it took 17 ticks, none longer than 0.28 s (a tick is 0.2 s; at least one token a tick, so it
+  moves on however slow the machine). `Living.thinking_cost()` says what turns cost lately.
+* **Its mind wanders.** With nothing asked of it, an opening comes now and then (`Wander`: at most
+  every 30 s, never within 10 s of anyone speaking or of its own words, at most 20 an hour), and
+  its policy chooses between `think` and nothing (`Mind.wander_steps`). A thought had this way is
+  never said aloud (the owner once heard 235 lines in 13 minutes; `talk.Pace` still spaces out what
+  it says), is re-perceived and so forms connections like any moment (`brain/plasticity.py`), and
+  is learned from as every choice is: the decision is logged with what the thought did to its
+  confidence and `improve` trains on it, so how often its mind wanders is learned. This is the
+  default mode network's thought, the region the brain already has (`regions/default_mode.py`,
+  which reads when it is thinking). `--mind-wandering off` turns it off.
 * **Its own act.** It is licensed by its own choice and logged as inner speech
   (`<checkpoint>.thoughts.jsonl`), never as an instrument call: `who_decides` finds a
   turn in which `think` was chosen and no knowledge entered.
@@ -130,7 +156,9 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
   teacher this is skipped and said.
 * **Where.** Conversation (`talk.py` prints `[thought] …` in the trace), practice, and
   the world: `thinking.think(session, question, where="world")` is the whole act. The
-  current thought is on `/mind`.
+  current thought is on `/mind`; a thought its mind wandered to is a `said` row of kind
+  `thought` in the research record, and every thought is a row of `<checkpoint>.thoughts.jsonl`
+  (`where`: conversation, practice, world or idle).
 
 ## What only real weights can show
 
