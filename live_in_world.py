@@ -528,6 +528,12 @@ class Living:
                     if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
+        from brain import memory_budget                 # small PCs: its ring as its memory allows
+
+        self.sizes = memory_budget.sizes_of(args)
+        ring = getattr(self.session, "episodic", None)
+        if self.sizes is not None and ring is not None and ring.capacity > self.sizes.ring:
+            ring.shrink_capacity(self.sizes.ring)        # the oldest to its archive, still recalled
         # >>> clips: whose voice clips and face crops may be kept as they are: the owner's own, and
         # others' by their consent as the research record's writer reads it (brain/memory/clips.py)
         if self.session.life is not None and self.research is not None:
@@ -649,7 +655,8 @@ class Living:
         own = getattr(args, "day_frames", None)
         spill, kept = (own["spill"], own["archive"]) if own else (day_frames_folder(), LIFE_ARCHIVE)
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called,
-                                 spill=spill if "vision" in cfg.modalities else None, archive=kept)
+                                 spill=spill if "vision" in cfg.modalities else None, archive=kept,
+                                 limit=self.sizes.day_ticks if self.sizes is not None else None)
         self.night = self._night()
         self.events: list = []
         self.running = True
@@ -897,10 +904,34 @@ class Living:
         # tonight's ran before this start; the research record confirms it.
         from brain.agency.night import NightLedger
 
-        return Night(Window.parse(self.args.window), self._phases, after=self._woke, order=order,
+        return Night(Window.parse(self.args.window), self._phases, after=self._morning, order=order,
                      compress_to=float(getattr(self.args, "night_minutes", 0) or 0),  # life
                      ledger=NightLedger.beside(self.args.checkpoint), confirm=self._record_says_slept,
                      trained=self._trained)
+
+    def _morning(self, report) -> None:
+        """The night's end (``_woke``), then the night's trainer let go of: the continuity battery's
+        hold on it (``_continuity``) dropped, and what it held given back to the system once the
+        night's thread has ended (``_release_when_free``, at a tick). Kept, it held the night's
+        weights, gradients and optimizer moments all day beside the living brain."""
+        try:
+            self._woke(report)
+        finally:
+            self._continuity = None
+            self._release_after = True
+
+    def _release_when_free(self) -> None:
+        """Once the night's thread has ended, what the night let go of given back to the system
+        (``brain.memory_budget.release``): the C heap keeps it otherwise."""
+        if not getattr(self, "_release_after", False):
+            return
+        thread = getattr(self.night, "thread", None)
+        if thread is not None and thread.is_alive():
+            return
+        self._release_after = False
+        from brain import memory_budget
+
+        memory_budget.release("after its night")
 
     def _trained(self) -> str:
         """What of the brain tonight trains when not all of it (``partial.NightPlan.line``),
@@ -1011,6 +1042,8 @@ class Living:
             phases = {"relive": relive_phase(trainer, self.recorder, rows=rows)}
         # <<< core
         self.trainer = trainer
+        if trainer is not None and getattr(self, "sizes", None) is not None:
+            trainer.feature_depth = min(int(trainer.feature_depth), self.sizes.feature_depth)  # small PCs
         if trainer is not None:
             self._offload_to(trainer.model)               # the night's layers on the card first
             from brain.night_teacher import attach        # the advisor's model on what is free, governed
@@ -1056,7 +1089,8 @@ class Living:
             from brain.agency.build import load_tuner
 
             journal = args.journal
-            common = dict(batch_size=4, max_forgetting=0.02)
+            sizes = getattr(self, "sizes", None)                    # small PCs: brain/memory_budget.py
+            common = dict(batch_size=sizes.text_batch if sizes is not None else 4, max_forgetting=0.02)
             began = tonight(journal)
             # >>> life: what it learned about training itself carries from night to night
             self.tuner = Tuner()
@@ -1647,6 +1681,7 @@ class Living:
         from world.api import MEDIA_SPEAKERS
 
         self._replace_when_free()               # after a night that left a phase behind
+        self._release_when_free()               # after a night: its trainer's memory given back
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
         began = time.perf_counter()                                     # life: latency
@@ -2769,6 +2804,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cfg = embodied_config(args)
     choice, _ = choose_device(args.device, args.checkpoint.parent)
     device = resolve_device(choice)
+    from brain import memory_budget                  # its sizes from this machine's memory, said
+
+    memory_budget.for_life(args, cfg, device)
     if args.accelerated:
         return accelerated(args, cfg, device)
 
