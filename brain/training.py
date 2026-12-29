@@ -3088,6 +3088,23 @@ class LifespanTrainer:
         return model_state, target_state, assemble.merge_optimizer_states(
             parts, assemble.layout(self.cfg))
 
+    def _rates_from_schedule(self) -> None:
+        """Each optimizer group's learning rate as this trainer's schedule gives it at the step
+        the schedule has reached. A checkpoint keeps the rates its own schedule had set, and the
+        schedule sets them again only after the next step: a life whose warm-up was planned
+        anew (``run_life.planned_warmup``) would take its first step at the old rate (1% of the
+        full one, 20 steps into a warm-up of 2,000). Nothing for a schedule that is not a
+        ``LambdaLR``'s."""
+        scheduler = self.scheduler
+        lambdas = getattr(scheduler, "lr_lambdas", None)
+        if not lambdas or len(lambdas) != len(self.optimizer.param_groups):
+            return
+        step = int(getattr(scheduler, "last_epoch", 0))
+        rates = [float(base) * float(rule(step)) for base, rule in zip(scheduler.base_lrs, lambdas)]
+        for group, rate in zip(self.optimizer.param_groups, rates):
+            group["lr"] = rate
+        scheduler._last_lr = list(rates)
+
     def load(self, path: Path) -> None:
         """Resume the life saved at ``path`` (or the newest generation of it that loads, then the
         newest of its history; a fresh life only when there is no save of it at all: where there are
@@ -3207,6 +3224,7 @@ class LifespanTrainer:
                     if dropped:
                         print(f"Restarted optimizer statistics for {dropped} reshaped "
                               f"parameter(s); every other parameter keeps its own.")
+        self._rates_from_schedule()
 
         self.curriculum.load_state(checkpoint.get("curriculum", {}))
         self.steps = int(checkpoint.get("steps", 0))
