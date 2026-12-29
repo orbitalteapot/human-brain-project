@@ -1421,6 +1421,31 @@ class Living:
         self.session.fast = fast
         return fast
 
+    def _release_fast(self) -> None:
+        """A closed life lets go of its fast connections: every layer's hook taken off the brain
+        (``LayerTraces.remove``), and the traces, the speech guard and the connections no longer
+        holding the brain (a process that lives several lives kept each one's brain otherwise)."""
+        fast = getattr(self, "fast", None)
+        if fast is None:
+            return
+        layers = getattr(fast, "layers", None)
+        if layers is not None:
+            try:
+                layers.remove()
+            except Exception as error:  # noqa: BLE001 — closing never stops the stop
+                print(f"[fast] its layers' hooks did not come off cleanly: {type(error).__name__}: {error}")
+            for name in ("guard", "model", "owner", "groups"):
+                if name in vars(layers):
+                    setattr(layers, name, None)
+            fast.layers = None
+        for name in ("model",):
+            if name in vars(fast):
+                setattr(fast, name, None)
+        self.fast = None
+        session = getattr(self, "session", None)
+        if session is not None and getattr(session, "fast", None) is fast:
+            session.fast = None
+
     def _fast_at_night(self) -> None:
         """The start of the night (after the day learning's check, before the night's trainer takes the
         living brain's weights): each fast trace judged on the day's held-out moments, with it and
@@ -2418,6 +2443,7 @@ class Living:
                     life.close()
                 except Exception as error:  # noqa: BLE001 — closing never stops the stop
                     print(f"[life] its memory did not close cleanly: {type(error).__name__}: {error}")
+            self._release_fast()                             # the day's fast traces let go of the brain
             computer = getattr(self, "computer", None)      # computer: a look-up under way keeps its row
             if computer is not None:
                 computer.close()

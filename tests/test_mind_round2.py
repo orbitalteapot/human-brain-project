@@ -172,9 +172,9 @@ def test_a_consultation_made_while_wording_the_reply_would_be_caught(tiny):
     script(mind, ["report"])
     original = mind._reply
 
-    def leaky(learned, found=(), draft=None):
+    def leaky(draft=None):
         mind.instruments.consult(mind._heard)    # knowledge, not chosen
-        return original(learned, found, draft=draft)
+        return original(draft=draft)
 
     mind._reply = leaky
     mind.turn("what is the capital of france?")

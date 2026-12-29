@@ -404,10 +404,9 @@ def change_line(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
 
 
 def remember(self_model, old: bodies.BodyDescriptor, new: bodies.BodyDescriptor,
-             journal: Optional[Path] = None, age_years: Optional[float] = None) -> None:
-    """Its autobiography keeps a ``body`` episode as data (``change_line``). ``journal`` is
-    accepted for older callers and left untouched: no ready-made thought about the change goes
-    into the material its nights learn from."""
+             age_years: Optional[float] = None) -> None:
+    """Its autobiography keeps a ``body`` episode as data (``change_line``). No ready-made thought
+    about the change goes into the material its nights learn from."""
     if self_model is not None and callable(getattr(self_model, "remember_self", None)):
         self_model.remember_self(kind="body", text=change_line(old, new), state=None,
                                  age_years=float(age_years or 0.0), source="recorded", salience=1.0)
@@ -423,13 +422,12 @@ def _siblings(source: Path, target: Path) -> None:
             shutil.copy2(found, target.with_name(target.name + suffix))
 
 
-def save_changed(changed: dict, target, source=None, journal: Optional[Path] = None) -> dict:
+def save_changed(changed: dict, target, source=None) -> dict:
     """Write a changed checkpoint and what lives beside it: the config it loads with
     (``config_after``), its name and episodes (from ``source``, when written elsewhere),
     and the body episode in its autobiography's own file (``<checkpoint>.self.json``,
-    which the trainer reads before the checkpoint's copy). ``journal`` is accepted and left
-    untouched (nothing ready-made goes into what its nights learn from). Returns
-    ``safe_save``'s result."""
+    which the trainer reads before the checkpoint's copy). Nothing ready-made goes into what its
+    nights learn from. Returns ``safe_save``'s result."""
     from ..checkpoint import safe_save
     from ..config import write_config_sidecar
     from ..selfhood.self_model import SelfEpisode, SelfModel
@@ -531,7 +529,7 @@ def run(args) -> int:
         changed["body_history"][-1]["adapted_steps"] = int(args.adapt)
 
     target = Path(args.out) if args.out else source
-    result = save_changed(changed, target, source=source, journal=args.journal)
+    result = save_changed(changed, target, source=source)       # --journal: left untouched
     if not result.get("saved"):
         print(f"Not written: {result.get('reason')}")
         return 1

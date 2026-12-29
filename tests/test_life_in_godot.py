@@ -134,9 +134,12 @@ def test_a_life_in_the_godot_world(tmp_path):
         assert "Nova" in [a["name"] for a in world.snapshot()["agents"]]
         kept = json.loads((tmp_path / "brain.pt.identity.json").read_text())
         assert kept["name"] == "Nova" and kept["history"][-1]["given_by"] == "Owner"
-        assert any(e.kind == "name" and "Nova" in e.text
-                   for e in living.mind.self_model.autobiography)
-        assert "My name is Nova." in (tmp_path / "corpora/text/learned/journal.txt").read_text()
+        # The household's record and the world's, never its brain's: no autobiography line and no
+        # journal text says its name for it (it learns it by being called it).
+        assert not any(e.kind == "name" or "Nova" in e.text
+                       for e in living.mind.self_model.autobiography)
+        journal = tmp_path / "corpora/text/learned/journal.txt"
+        assert "My name is" not in (journal.read_text() if journal.exists() else "")
         owner.close()
 
         # ---- night: 01:00 by its clock, a dark house; to bed, asleep, the night, awake

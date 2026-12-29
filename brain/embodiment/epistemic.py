@@ -112,12 +112,10 @@ def carry(previous: Optional[Dict[str, torch.Tensor]], choice: torch.Tensor) -> 
     return {**previous, "anatomy.choice": chosen}
 
 
-def ask(actions: List, choice: torch.Tensor) -> List:
+def ask(actions: List) -> List:
     """Each being's action as it chose it: where it chose to ask, its question is whatever its own
     speech says this moment (``action.say``), and nothing when it says nothing. No ready-made
-    question ("what is that?") is put in its mouth; ``choice`` is read only to keep the call's
-    shape (the choice itself is paid by ``paid``)."""
-    del choice
+    question ("what is that?") is put in its mouth."""
     return actions
 
 

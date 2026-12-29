@@ -626,7 +626,7 @@ def test_a_body_change_puts_no_thought_in_its_mouth(tmp_path):
     old, new = bodies.load("human_adult"), bodies.load(ROBOT)
     journal = tmp_path / "journal.txt"
     record = SelfModel()
-    remember(record, old, new, journal=journal)
+    remember(record, old, new)
     assert not journal.exists()
     text = record.autobiography[-1].text
     assert text == change_line(old, new) and text.startswith("body change: ")

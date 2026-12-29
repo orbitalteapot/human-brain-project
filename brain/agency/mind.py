@@ -1031,7 +1031,7 @@ class Mind:
             draft = spoken() if spoken is not None else (yield from self._own_voice_steps())
             if draft.strip():
                 self.own_words = (self.own_words + [draft.strip()])[-200:]
-            reply = self._reply(learned, found, draft=draft)
+            reply = self._reply(draft=draft)
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
         on_said(self.session, reply)                                       # life memory
@@ -1171,7 +1171,7 @@ class Mind:
                 return result
 
             if action == "ask":
-                return self._question_for_you(heard)
+                return self._question_for_you()
 
             if action == "replay":
                 recalled = self.session.recall(heard or "recent", top_k=3)
@@ -1403,13 +1403,12 @@ class Mind:
         self._record("using_tools", float(result.ok))
         return result.render()
 
-    def _question_for_you(self, heard: str) -> str:
+    def _question_for_you(self) -> str:
         """What it would ask you: its own speech's words (inherited speech), or, with the optional
         borrowed voice, its own draft rendered as a question by that voice. The voice only renders:
         it is given its draft, its thought and its measured state, never what was said to it, and
         is never asked to compose a question of its own. No ready-made question: with no words of
         its own it asks nothing (``""``), and the choice to ask is still logged."""
-        del heard                       # what it heard reaches it by perception, never the voice
         if self.instruments.voice is None:
             if getattr(self.brain.language_production, "converses", False):
                 return self._own_voice().strip()            # its own words, or nothing
@@ -1424,7 +1423,7 @@ class Mind:
             + "It has decided to ask something. Put its own words below into one short "
               "question, in the first person, as it. Ask only what its own words ask; add no "
               "facts, guesses, suggested answers or words of your own.\n\n"
-            + self._self_content(draft, learned=(), found=())
+            + self._self_content(draft)
             + "\nIts question:"
         )
         text = self.instruments.word(prompt, max_new_tokens=48, purpose="question")
@@ -1436,13 +1435,12 @@ class Mind:
         state = self.state()
         return state.describe() if state else ""
 
-    def _self_content(self, draft: str, learned: Sequence[str] = (), found: Sequence[str] = ()) -> str:
+    def _self_content(self, draft: str) -> str:
         """Everything the voice may render: only the brain's own content, labelled — its draft (its
         inherited speech's words), its thought this turn, its measured state and confidence, and the
-        goal it pursues. Not what an advisor or a tool brought in (``learned``, ``found``: they reach
-        the brain by perception, and its draft carries what it made of them), not its memories'
-        words, and never what was said to it: the voice renders, it does not answer."""
-        del learned, found
+        goal it pursues. Not what an advisor or a tool brought in (that reaches the brain by
+        perception, and its draft carries what it made of them), not its memories' words, and never
+        what was said to it: the voice renders, it does not answer."""
         state = self.state()
         goal = self.pursuing
         thought = _thinking().current(self)                 # think: its own, so the voice may use it
@@ -1456,7 +1454,7 @@ class Mind:
                if goal else "")
         )
 
-    def _reply_prompt(self, learned: Sequence[str], found: Sequence[str], draft: str) -> str:
+    def _reply_prompt(self, draft: str) -> str:
         """The voice's whole input for a reply: the self's content and the instruction.
 
         Not the conversation, and not what was said to it: the draft is the self's
@@ -1470,12 +1468,11 @@ class Mind:
               "state say. Add no facts, names, numbers, examples or opinions that are not "
               "below, and do not answer anything on your own account. Never state more "
               "confidence than its measured confidence.\n\n"
-            + self._self_content(draft, learned, found)
+            + self._self_content(draft)
             + "\nIts reply, saying only the above:"
         )
 
-    def _reply(self, learned: Sequence[str], found: Sequence[str] = (),
-               draft: Optional[str] = None) -> str:
+    def _reply(self, draft: Optional[str] = None) -> str:
         """What it says: its own draft, or, with the optional borrowed voice, that voice's rendering
         of its own content (``_reply_prompt``: never what was said to it). The brain decides whether
         to speak: with no draft of its own the voice is not asked and it says nothing. A rendering
@@ -1487,7 +1484,7 @@ class Mind:
         if self.voice_bridge is not None:
             rendered = self._bridged(draft, "reply")
         else:
-            text = self.instruments.word(self._reply_prompt(learned, found, draft),
+            text = self.instruments.word(self._reply_prompt(draft),
                                          purpose="reply")
             rendered = _first_turn(text).strip()
         if rendered and rendered != draft.strip():

@@ -519,7 +519,10 @@ def test_a_session_that_asks_not_to_be_learned_from_is_kept_out_of_the_night(tmp
     told = journal.read_text()
     aside = held_journal(journal).read_text()
     assert "orchard" in told and "zebra" not in told and "Nova" not in told
-    assert "zebra" in aside and "My name is Nova." in aside
+    assert "zebra" in aside
+    # The naming is the household's record, never journal text: neither the night's journal nor
+    # the quiet session's aside says its name for it.
+    assert "My name is" not in told and "My name is" not in aside
     assert held_journal(journal) not in find_text(tmp_path / "corpora")
 
     # Practice and improve draw their questions from a state without the quiet turns.

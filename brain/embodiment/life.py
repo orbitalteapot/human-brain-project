@@ -1018,7 +1018,7 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
-            actions = epistemic.ask(actions, chose)            # epistemic: its own words, if any
+            actions = epistemic.ask(actions)                   # epistemic: its own words, if any
             # The frames are kept only when the step needs them: with the features it
             # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
             # of frames were 1.2 GB for 4 beings, twice over once collated.

@@ -790,7 +790,7 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     assert said[0] in epistemic.PAGES and said[1].startswith("you are") and 2 not in said
     tokens = epistemic.rewrite(torch.zeros(3, cfg.text_tokens, dtype=torch.long), said, tokenizer)
     assert torch.equal(tokens[0], tokenizer.encode(said[0])[: cfg.text_tokens])
-    asked = epistemic.ask([Action(), Action(say="hi")], torch.tensor([ACTIONS.index("ask")] * 2))
+    asked = epistemic.ask([Action(), Action(say="hi")])
     assert not asked[0].say and asked[1].say == "hi"
     carried = epistemic.carry({"anatomy.choice": torch.full((3, len(ACTIONS)), 1 / len(ACTIONS))}, chose)
     assert torch.equal(carried["anatomy.choice"].argmax(-1), chose) and float(carried["anatomy.choice"].sum()) == 3
