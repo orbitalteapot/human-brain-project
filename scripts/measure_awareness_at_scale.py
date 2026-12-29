@@ -510,7 +510,8 @@ def record(paths: Sequence[Path], root: Path, pause: float = 0.002) -> dict:
 
 # ------------------------------------------------------------------ the settings study
 #: The conditions of ``studies/introspection-settings/plan.toml``: each one's flags for ``train``,
-#: and the ``--set`` line that gives a life its settings (``./hbp setup ... --life-args``).
+#: and the ``--set`` line that gives a life its settings (``./hbp setup ... --life-args``), whatever it
+#: was born with (B's names its dropout-free share, 0, so a life born with C takes B's whole).
 CONDITIONS: Dict[str, dict] = {
     "A": {"flags": ["--kinds", "noise,amplify", "--rate", "0.15", "--strength-min", "0.25",
                     "--strength-max", "1.5", "--dropout", "0.1"],
@@ -518,7 +519,8 @@ CONDITIONS: Dict[str, dict] = {
     "B": {"flags": ["--kinds", "noise", "--rate", "0.3", "--strength-min", "1", "--strength-max", "3",
                     "--dropout", "0.1"],
           "life": "--set introspection_kinds=noise --set introspection_rate=0.3 "
-                  "--set introspection_strength_min=1 --set introspection_strength_max=3"},
+                  "--set introspection_strength_min=1 --set introspection_strength_max=3 "
+                  "--set introspection_dropout_free=0"},
     "C": {"flags": ["--kinds", "noise", "--rate", "0.3", "--strength-min", "1", "--strength-max", "3",
                     "--dropout", "0"],
           "life": "--set introspection_kinds=noise --set introspection_rate=0.3 "

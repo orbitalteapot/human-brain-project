@@ -515,8 +515,23 @@ without it, as the 40M brains trained. The pilots' C has dropout 0 on its text s
 study's exact setting; its media steps are the life's.
 
 **The settings are training settings.** `--set` may change them after birth, as it may any
-training setting; the tokenizer and the brain's shapes it may not. A life already born that should
-take the pilots' choice is given its `--set` line (below, once decided).
+training setting; the tokenizer and the brain's shapes it may not. A life already born takes
+another condition's setting with its line, in `./hbp setup spark --life-args "..."` (then `./hbp
+up`). These are the lines of `CONDITIONS` in `scripts/measure_awareness_at_scale.py`:
+
+```bash
+# C, a new life's setting now (for a life born before it, with the defaults):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=1
+# B, if the pilots choose it (dropout 0.1 on every step):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=0
+# D, if the pilots choose it (a quarter of media steps without dropout):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=0.25
+```
+
+A life born with C needs only the last setting of B's or D's line. If the pilots choose B or D, a
+new life's default follows. Set `BORN_WITH` in `hbp` to that condition's settings, and
+`tests/test_hbp.py` checks that it matches `CONDITIONS[BORN_WITH]` in the script once `BORN_WITH`
+there names it too. Record the change here, beside the result.
 
 ### A fairer held-out test
 
@@ -623,8 +638,38 @@ moment-level hypotheses are supported by `prereg check`.
 
 ### Results
 
-Not yet. The six runs start after this section and the plan are committed. Every number will be
-reported here, with its control and p, whatever it shows.
+**Not finished when the project closed.** The owner closed the project on 29 December 2026, with
+two of the six runs done (B and D, seed 0) and four left: C seed 0 (resumed from step 200), then C,
+B and D seed 1. They were left running unattended, under the same rule as before: a run starts
+only while fewer than two training processes run, every agent's counted, and at least 4 GB of
+memory is free.
+
+A script then writes the plan's results to `summary.md` and `summary.json` in the study's run
+folder (`.../scratchpad/introspection-pilots/`, outside the repository). It runs `record` into
+the registered research record, then `prereg check` and `decide`, and tabulates every figure the
+plan lists. No battery result was read before closing: the runs' logs were read for their step
+lines only. Until the summary is read and copied here, nothing is decided, and a new life is born
+with C.
+
+**What happened so far, deviations included.**
+
+* **The cap amendment.** The cap on a run's training time was raised from 5.5 h to 10 h after the
+  first two runs (C and B, seed 0) had trained 100-200 steps, before any battery ran. It was
+  committed (`8b387bd`) and registered with `--amend`. On the shared machine a step took 6.3-8.9
+  s, against the awareness study's 3.2 s, and at 5.5 h the conditions would have stopped at
+  different steps. Both runs were stopped at their step-200 checkpoint; B resumed from it, and C
+  will.
+* **More than two training processes ran at once.** This broke the brief's limit. Each of these
+  runs started only while the count was 0 or 1 (02:32 and 02:33 UTC, then 03:22:53 twice).
+  Round 9's queue counted only its own processes, so it started its pair beside them: from
+  02:42:52 to 02:59 (its pilots beside C and B), and from 03:24 to 07:52 nearly throughout (its
+  pilots, then its lesion studies from 05:26:53 and 05:39:56, beside B and D). Four heavy
+  processes then shared 4 cores, and the kernel killed another agent's test run for memory once.
+  The gate was then tightened to a 4 GB floor; it already counted every agent's processes.
+* **Run order.** B and D, seed 0, trained first: B from 03:22 to 07:37 (resumed at step 200), D
+  from 03:22 to 07:52. C seed 0 resumed at 08:12.
+* **The untrained brain.** Seed 0's step-0 brains are identical in B, C and D (all 542 tensors),
+  as the plan says; its battery runs once, with C.
 
 ## Does its self-state drive its choices?
 
