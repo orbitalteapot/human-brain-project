@@ -24,6 +24,9 @@ while it grows. ``docs/hardware.md`` ("Growing the main brain") is the long vers
             owner's "keep it whole, train less".
 ``frozen``  such a night on the trainer: the layers that rest tonight frozen, their
             optimizer moments kept on disk and given back by name in the morning.
+``stages``  the whole brain cut across every card and machine by one device map: every
+            stack in layers, every region whole on a card, the living and slow copies
+            with what they copy (``BrainBudget``, ``DeviceMap``).
 
 **Who may grow it.** The night (``brain/agency/night.py``'s tune phase, choosing among
 the ways to grow with the credit it uses for every other plan) and the owner. The being
