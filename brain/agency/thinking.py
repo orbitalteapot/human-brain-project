@@ -168,6 +168,10 @@ def continue_speech(speech, state: torch.Tensor, context: Optional[torch.Tensor]
     stops = set(int(s) for s in stop)
     for _ in range(max(int(budget), 0)):
         step = logits[:, -1].float()
+        if hasattr(speech, "_speakable"):
+            step = speech._speakable(step)
+        if out and getattr(speech, "repeat_guard", False):       # as its speech region's own ``generate``
+            step = speech._without_repeats(step, torch.tensor([out], dtype=torch.long, device=step.device))
         if greedy:
             chosen = step.argmax(dim=-1)
         else:

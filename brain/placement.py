@@ -348,8 +348,11 @@ def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
     out = {}
     for part, entry in placed_here(plan, names).items():
         service = PLACED.get(part)
-        if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
+        if not service or service == "gateway":
             continue
+        if part == "brain" and entry.get("mode") != "offload" and not (
+                entry.get("mode") == "resident" and str(entry.get("card", "")).isdigit()):
+            continue                          # resident on a card: pinned too, as this file replaces the life's GPU file
         if part in ("advisor", "people") and str(entry.get("card", "cpu")) == "cpu":
             continue                          # on the CPU: the service's own (llama.cpp's CPU image), nothing to pin
         out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
@@ -392,6 +395,8 @@ def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
         if service == "life":
             # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
             entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+            if pins.get("features") == card:      # the senses' encoders on its card: its nights leave them room
+                entry["environment"]["HBP_NEIGHBOURS_GB"] = "3.9"
         services[service] = entry
     return {"services": services}
 

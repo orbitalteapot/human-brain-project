@@ -38,6 +38,7 @@ import torch
 from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
 
 from . import activities, caregiver, epistemic
+from .reflex import Withdrawal
 from .senses import (LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change, drive,
                      efference, frame_of, stack)
 
@@ -158,10 +159,23 @@ def raw_of(action: Action) -> List[float]:
 
 
 @torch.no_grad()
-def words(model, outputs, tokenizer, max_len: int = 24) -> str:
-    """What it says, in its own words (Broca's area), from this moment's state."""
-    ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
-                      greedy=False, context=outputs["workspace_tokens"])
+def words(model, outputs, tokenizer, max_len: int = 24, moment: Optional[Moment] = None) -> str:
+    """What it says, in its own words (Broca's area), from this moment's state (and, with inherited
+    language, from what it perceives of ``moment`` in words: ``brain/agency/talk.py``)."""
+    from ..agency import talk
+
+    text = ""
+    if moment is not None:
+        obs = moment.observation
+        name = str(obs.agent or "")
+        name = name[:1].upper() + name[1:] if name.isalpha() and name != "newborn" else None
+        heard = next((h for h in obs.heard if h.text and not h.own), None)
+        text = talk.frame(talk.situation(obs, name), name, heard.text if heard else "",
+                          (heard.speaker or "") if heard else "")
+    with talk.opened(model.language_production, tokenizer, text) as talking:
+        ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
+                          greedy=False, temperature=0.7 if talking else 1.0,
+                          context=outputs["workspace_tokens"])
     text = tokenizer.decode(ids[0].tolist())
     # Said aloud: words, not bytes — a young brain's speech can decode to any character.
     text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
@@ -182,7 +196,7 @@ def decide(model, outputs: Dict[str, torch.Tensor], moments: Sequence[Moment], t
             single = {k: (v[row:row + 1] if torch.is_tensor(v) and v.dim() > 0 and
                           v.shape[0] == len(moments) else v) for k, v in outputs.items()
                       if k in ("production_state", "memory_latent", "workspace_tokens")}
-            say = words(model, single, tokenizer, say_max)
+            say = words(model, single, tokenizer, say_max, moment)
         option = int(choice.target[row])
         actions.append(action_of(choice.raw[row], int(choice.verb[row]),
                                  moment.target_of(option), say))
@@ -869,6 +883,7 @@ class Life:
 
                 being.ear = Ear(self.cfg)
         self.guidance = guidance
+        self.reflexes: Dict[str, Withdrawal] = {}      # each being's, by name (reflex.py)
         self.rng = random.Random(seed)
         self.say_max = say_max
         self.night = night
@@ -1047,7 +1062,11 @@ class Life:
                 led = caregiver.guide(being.observation, night=self.night(being.observation),
                                       rng=self.rng)
             use_guide = led is not None and self.rng.random() < guidance
-            plans.append((led, use_guide, led if use_guide else mine))
+            sent, reflex = self.reflexes.setdefault(being.name, Withdrawal())(
+                being.observation, led if use_guide else mine)
+            if reflex:                                  # not its own choice; the step back is shown to it
+                led, use_guide = (sent if reflex == "back" else led), True
+            plans.append((led, use_guide, sent))
         feel = sent_and_felt(self.trainer.model, outputs, moments, [p[2] for p in plans])
         records = [live_tick(being, moment, sent, {k: v[row] for k, v in chosen.items()},
                              led=led, guided=use_guide)

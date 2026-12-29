@@ -402,15 +402,21 @@ class InteractionSession:
             on_heard(self, speaker, heard)                                 # life memory
 
         outputs = self.perceive(heard)
-        reply_ids = self.model.speak(
-            outputs.get("production_state", outputs["memory_latent"]),     # connectome
-            max_len=int(self.settings["reply_max_bytes"]),
-            greedy=not self.settings["sample_replies"],
-            # Attends the live workspace — the objects on camera and the words just
-            # heard — rather than only a single summary of them.
-            context=outputs["workspace_tokens"],
-        )
-        reply = self.tokenizer.decode(reply_ids[0].tolist()).strip()
+        from ..agency import talk
+
+        def speak(talking: bool) -> str:
+            reply_ids = self.model.speak(
+                outputs.get("production_state", outputs["memory_latent"]),     # connectome
+                max_len=int(self.settings["reply_max_bytes"]),
+                greedy=not self.settings["sample_replies"],
+                temperature=0.7 if talking else 1.0,
+                # Attends the live workspace — the objects on camera and the words just
+                # heard — rather than only a single summary of them.
+                context=outputs["workspace_tokens"],
+            )
+            return self.tokenizer.decode(reply_ids[0].tolist()).strip()
+
+        reply = talk.answer(self, self.model.language_production, heard, speaker, speak)
         self.state.remember_turn("being", reply, time.time(), self.state.age_years)
         on_said(self, reply)                                               # life memory
 

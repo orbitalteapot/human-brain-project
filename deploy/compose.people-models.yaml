@@ -48,6 +48,9 @@ services:
       - "--reasoning"
       - "off"
       - "--no-webui"
+      # llama.cpp keeps old prompts in RAM, up to 8 GiB unless told: four short conversations need little.
+      - "--cache-ram"
+      - "${HBP_PEOPLE_CACHE_MIB:-512}"
     environment:
       HOME: /tmp
     volumes:

@@ -1009,7 +1009,7 @@ def tls_lines() -> str:
     ``DOOR_TLS_MOUNT``), and a plain HTTP request to its port sent to the same address over TLS."""
     return (f"    ssl_certificate {DOOR_TLS_MOUNT}/cert.pem;\n    ssl_certificate_key {DOOR_TLS_MOUNT}/key.pem;\n"
             f"    # A plain HTTP request to this port: sent to the same address over TLS.\n"
-            f"    error_page 497 =307 https://$host:$server_port$request_uri;")
+            f"    error_page 497 =307 https://$http_host$request_uri;")
 
 
 #: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).

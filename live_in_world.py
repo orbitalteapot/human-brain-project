@@ -641,6 +641,9 @@ class Living:
         self.events: list = []
         self.running = True
         self.guidance = float(getattr(args, "live_guidance", 0.0) or 0.0)
+        from brain.embodiment.reflex import Withdrawal
+
+        self.reflex = Withdrawal()        # draws back from what it bumps into (brain/embodiment/reflex.py)
         import random as _random
 
         self.rng = _random.Random(getattr(args, "seed", 0))
@@ -1540,11 +1543,14 @@ class Living:
             if self.computer is not None:                               # computer: at its desk?
                 self.computer.observe(obs)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
+            from brain.agency.talk import situation
             from brain.selfhood import empathy                              # friendship
             world.update({k: v.to(self.device) for k, v in
                           empathy.stack([moment], [being], session.tokenizer, cfg).items()})
             session.world = world
             session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
+            session.called = self.identity.name                     # what it speaks from, in words
+            session.situation = situation(obs, self.identity.name)
             self.body.feel({"posture": obs.body.posture, "holding": obs.body.holding,
                             "asleep": obs.body.asleep, **session.world_body})
             if "vision" in cfg.modalities and being.views:
@@ -1618,6 +1624,9 @@ class Living:
                 errand.say = sent.say
                 led, guided, sent = errand, True, errand
             # <<< friendship
+            sent, reflex = self.reflex(obs, sent)
+            if reflex:                                  # not its own choice; the step back is shown to it
+                led, guided = (sent if reflex == "back" else led), True
             if self.computer is not None:               # computer: what its look-up brought, on its screen
                 sent.page = self.computer.take_page()
             feel = sent_and_felt(self.model, outputs, [moment], [sent])

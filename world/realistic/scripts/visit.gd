@@ -690,12 +690,16 @@ func _plan_point(id: String):
 
 # ---------------------------------------------------------------------- doing --
 ## What the crosshair is on: of the things, bodies, furniture, doors and mirrors within 3 m,
-## the one nearest the line of sight, if it is within 12 degrees of it; "" for nothing.
+## the one nearest the line of sight, if it is within 12 degrees of it; "" for nothing. A
+## door counts wherever on it the crosshair is, not only at its middle: from close enough to
+## reach it, its middle is far below the eyes. A shut door also hides what is behind it.
 func _aimed() -> String:
 	var eye := cam.global_position
 	var fwd := -cam.global_transform.basis.z
 	var best := ""
 	var best_angle := deg_to_rad(12.0)
+	var door := _door_ahead()
+	var shut: bool = not door.is_empty() and not bool(state.get("doors", {}).get(door["id"], {}).get("open", false))
 	var ids := []
 	for t in state.get("things", []):
 		if not bool(t.get("hidden", false)) and t.get("held_by", null) != my_id:
@@ -714,11 +718,37 @@ func _aimed() -> String:
 		var to := g - eye
 		if to.length() > 3.0 or to.length() < 0.05:
 			continue
+		if shut and to.dot(fwd) > float(door["distance"]):
+			continue
 		var angle := fwd.angle_to(to)
 		if angle < best_angle:
 			best_angle = angle
 			best = id
-	return best
+	return str(door["id"]) if best == "" and not door.is_empty() else best
+
+
+## The nearest doorway the crosshair is on, within 3 m: {id, distance}, or {} for none.
+func _door_ahead() -> Dictionary:
+	var eye := C.g2p(cam.global_position)
+	var look := C.g2p(cam.global_position - cam.global_transform.basis.z) - eye
+	var found := {}
+	var nearest := 3.0
+	for id in layout.doors:
+		var a: Vector2 = layout.doors[id]["a"]
+		var along: Vector2 = layout.doors[id]["b"] - a
+		var flat := Vector2(look.x, look.y)
+		var cross := flat.cross(along)
+		if absf(cross) < 1e-6:                     # looking along it
+			continue
+		var from := a - Vector2(eye.x, eye.y)
+		var distance := from.cross(along) / cross
+		var part := from.cross(flat) / cross
+		var height := eye.z + look.z * distance
+		if distance > 0.0 and distance < nearest and part >= 0.0 and part <= 1.0 \
+				and height >= 0.0 and height <= layout.door_height:
+			nearest = distance
+			found = {"id": str(id), "distance": distance}
+	return found
 
 
 ## How the hint names what is aimed at: a body's name, "the cup", "the sofa", "the door".
