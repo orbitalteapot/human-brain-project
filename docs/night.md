@@ -104,9 +104,20 @@ that open where co-activity says so ([brain-anatomy.md](brain-anatomy.md#fast-co
   past its thresholds (unjudged, and said so, until the battery has thresholds);
 * everything else is **let go** (downscaled to nothing: the synaptic homeostasis hypothesis's
   renormalisation in sleep); a tentative pathway becomes permanent or closes;
-* a `night` row says so (`phase: "fast"`: per trace its three errors, its norm, writes, tag,
-  whether it was kept and how; what opened by day; what it cost), and the log a line
-  (`[night] fast: the day's fast connections (... moments): 2 kept, 7 let go; ...`).
+* **every layer's** trace (`brain/plasticity_layers.py`: one on every weight matrix of every part by
+  day, [brain-anatomy.md](brain-anatomy.md#every-layer-by-day)) is judged the same way on its own
+  held-out moments, importance-weighted, beyond what a trace of its rank gives any moment: what
+  helped is **made permanent** in the layer's own weight (`W + lambda F`), what did not is
+  **removed**; a language layer's that raised the speech's held-out loss past 5% is taken back;
+* then the night **turns down** what grew: every consolidation, a pathway's and a layer's, is a tenth
+  weaker than the day made it, and no layer's weight grows by more than 5% of its norm in a night, so
+  nothing saturates;
+* a `night` row says so (`phase: "fast"`: per trace its three errors, its norm, writes, tag, its
+  good and bad writing, whether it was kept and how; what opened and closed by day; under `layers`,
+  every written layer's numbers, what was made permanent and how much it was turned down, the speech
+  measured before and after, the guard's measurements by day, the plan and what it cost), and the log
+  a line (`[night] fast: the day's fast connections (... moments): 2 kept, 7 let go; ...; every
+  layer: 159 traced, 94 written, 12 made permanent (turned down by 10%), 82 removed`).
 
 Then the day's traces are gone; the morning begins with none. A night that does not run leaves them
 decaying. `--fast-connections off` (the owner's setting) means none form by day.

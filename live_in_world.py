@@ -1453,7 +1453,7 @@ class Living:
         given to the session's moments; what it made today before it stopped taken back from beside
         the checkpoint. None when the owner turned them off (a day's kept beside the checkpoint let go)
         or the brain has no connectome."""
-        from brain.plasticity import FastConnections, mode_of, sidecar
+        from brain.plasticity import FastConnections, mode_of, settings_of, sidecar
 
         kept = sidecar(self.args.checkpoint)
         if mode_of(self.args) == "off" or getattr(self.model, "connectome", None) is None:
@@ -1462,7 +1462,8 @@ class Living:
             return None
         research = self.research
         record = (lambda row: research.write("fast", row, who="entity")) if research is not None else None
-        fast = FastConnections(self.model, record=record, seed=int(getattr(self.args, "seed", 0) or 0))
+        fast = FastConnections(self.model, settings_of(self.args), record=record,
+                               seed=int(getattr(self.args, "seed", 0) or 0))
         said = fast.restore(kept)
         if said != "nothing kept":
             print(f"[fast] the connections it made the day it stopped: {said}")
@@ -2771,6 +2772,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "(brain/plasticity.py: fast traces added to the night's weights, never changing "
                              "them; what helped is kept by the night, the rest let go): on; off (by day the "
                              "brain computes exactly with the night's weights)")
+    parser.add_argument("--fast-layers", choices=("all", "parts", "none"), default="all",
+                        help="which of its layers adjust by day as well (brain/plasticity_layers.py: a low-rank "
+                             "trace on every weight matrix, written by what mattered, kept by the night where it "
+                             "helped): all (every part, the inherited language layers included, under the speech "
+                             "guard); parts (every part but the language layers); none (only the pathways between "
+                             "regions)")
+    parser.add_argument("--fast-rank", type=int, default=8,
+                        help="each layer trace's rank (lowered, and said, where the machine's memory holds less)")
+    parser.add_argument("--fast-tentative", type=int, default=8,
+                        help="tentative pathways that may be open at once by day (each closes when it stops "
+                             "mattering, leaving room for another; below zero: no limit)")
     parser.add_argument("--mind-wandering", choices=("on", "off"), default="on",
                         help="whether, with nothing asked of it, its policy may choose to think (the default "
                              "mode's thought, brain/agency/thinking.py ``Wander``: never said aloud, at most "

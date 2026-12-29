@@ -127,6 +127,16 @@ class VentralTegmental(Float32Scales, nn.Module):
         the shape it was asked in: the caller shapes it back."""
         return (outcome.detach().float() - expected.detach().float()).reshape(-1)
 
+    @torch.no_grad()
+    def plasticity(self, error: torch.Tensor) -> torch.Tensor:
+        """Dopamine's say in what the day's fast traces write (``brain/plasticity_layers.importance``):
+        the phasic reward prediction error (``phasic``, or the moment's ``level``), in [-1, 1], float32,
+        no gradient. Its size is how much the moment matters for reward; its sign which way the
+        connections it made are written: better than expected potentiates what was active together,
+        worse depresses it (the third factor's sign, Reynolds, Hyland & Wickens 2001; Frémaux &
+        Gerstner 2016)."""
+        return error.detach().float().nan_to_num(0.0).clamp(-1.0, 1.0)
+
     def invigorate(self, dopamine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """Dopamine's gain on the striatum's input, ``[B, memory_dim]``: ``1 + vigor x dopamine``
         per feature (the identity at first); None without dopamine."""
@@ -293,6 +303,14 @@ class BasalForebrain(Float32Scales, nn.Module):
             return None
         return {name: self.readout_mix[index].to(dtype) * acetylcholine.to(dtype)
                 for index, name in enumerate(self.SENSES)}
+
+    @torch.no_grad()
+    def plasticity(self, acetylcholine: torch.Tensor) -> torch.Tensor:
+        """Acetylcholine's say in what the day's fast traces write (``brain/plasticity_layers.importance``):
+        attention, ``(1 + ACh) / 2`` in [0, 1], float32, no gradient. High acetylcholine (unsure, attending
+        to what arrives) is the encoding mode, in which what happens is written strongly; low is the
+        retrieval mode, in which it is written less (Hasselmo 2006; Hasselmo & McGaughy 2004)."""
+        return ((1.0 + acetylcholine.detach().float().nan_to_num(0.0).clamp(-1.0, 1.0)) / 2.0)
 
     def precision(self, acetylcholine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """``[B, len(relayed)]``: each relayed stream's gain ``1 + gain x ACh``; None without ACh."""

@@ -1323,7 +1323,12 @@ def connectome_map(brain, cfg) -> Dict[str, Any]:
                       for name in main},
             "how": "a low-rank delta-rule trace, written every moment by day and added to the night's "
                    "weights (never changing them); kept at night as a pathway where it helped on the "
-                   "day's held-out moments, let go where it did not (brain/plasticity.py)"}
+                   "day's held-out moments, let go where it did not (brain/plasticity.py)",
+            "layers": {"scope": settings.layers, "rank": settings.layer_rank,
+                       "how": "every weight matrix of every part, the language layers included, carries a "
+                              "low-rank Hebbian trace by day, gated by the neuromodulators' importance and "
+                              "signed by the reward error; made permanent at night where it helped, removed "
+                              "where it did not, then turned down (brain/plasticity_layers.py)"}}
     # <<< fast connections
     return {"enabled": True, "rank": graph.rank, "max_pathways": graph.max_pathways,
             "sources": sources, "targets": targets, "anatomy": anatomy,
