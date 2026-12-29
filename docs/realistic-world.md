@@ -29,6 +29,9 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/household_days.gd   their days in Norway: where they live, the day in their greeting and their
                             answers, the days that change what they do, the season's talk
                             (world/household_days.py's; tests/people_days.json checks both)
+  scripts/household_life.gd   their life with the being: dinner's plan and what happened in a room (one
+                            person's to know), things told by name and "who was it?" a day later, Tobias
+                            at the hall mirror (never a mark): world/household_life.py's, the same lines
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
   scripts/stages.gd         where the scenarios stand bodies and put things, in any house
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
@@ -53,6 +56,8 @@ tests/test_realistic_world.py, tests/test_people_host.py
 tests/godot_people_checks.gd  the people, the house and the scenarios called directly in a headless Godot
                             (tests/test_conversation.py, test_houses.py, test_world_people.py run it)
 tests/godot_look_checks.gd  the being's look in a headless Godot (tests/test_being_look.py compares it)
+tests/godot_household_life_checks.gd  the household's life with the being, and the needs' effects, in a
+                            headless Godot (tests/test_household_life.py holds it to the reference world)
 ```
 
 ## The world PC
@@ -604,6 +609,13 @@ capsules that slide along what they hit.
   its glass glowing when lit, and a switch plate on the wall; the owner's visit client and the
   replays show them lit as the world says (`lights` in the snapshot). Nothing of a lamp
   collides.
+* **The household's life with it** is the reference world's (`docs/people.md`, "A life that
+  asks of it"): the same household file's `life` section, the same lines, events and counts
+  (`household_life.gd`, `tests/test_household_life.py`). Here Tobias's pulled face at the
+  mirror is also drawn: his head tilts side to side and his eyes squint (`humanoid.gd`); his
+  hands stay where they are.
+* **The needs' effects** are the reference world's (`docs/world.md`, "Moving"): hungry slower,
+  exhausted half speed, tired stumbling more (`model.gd`'s `Needs.pace` and `stumbling`).
 * **Who saw it done.** Someone who sees a person put, take, drop or give a thing, or throw the
   ball (it lands where they may not see it), knows where it went and that the person knows it,
   in both worlds; and the person who did it, seeing

@@ -28,6 +28,7 @@ extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Days = preload("res://scripts/household_days.gd")
+const Life = preload("res://scripts/household_life.gd")
 const Address = preload("res://scripts/address.gd")
 
 # Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not sure",
@@ -448,6 +449,9 @@ func grounded(person, _asker, question: String) -> String:
 	var told: String = Days.answer(world, question)   # where it lives, the day, the season
 	if told != "":
 		return told
+	var known: String = Life.answer(person, question)  # dinner, what happened: theirs to know
+	if known != "":
+		return known
 	var thing = _find_thing(world, w)
 	if w.has("where") and thing != "":
 		var kind: String = world.things[thing].kind if world.things.has(thing) else thing

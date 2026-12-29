@@ -65,7 +65,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 
-from . import household_days
+from . import household_days, household_life
 from .api import TICK_SECONDS, Action, Body, Observation
 from .conversation import TURN_SECONDS, Conversations
 from .geometry import wrap as _wrap
@@ -716,10 +716,13 @@ class Person:
             for text in world.mind.poll(self):
                 self._queue(text, soon=True, reply=True, to=self._thinking.popleft() if self._thinking else "")
         for speaker, text, _level in self.inbox:       # only lines loud enough to understand reach it
+            if household_life.listen(self, speaker, text):  # its answer to "who was it?"
+                continue
             if self.character.talks and self._addressed(speaker, text) and self._may_answer(speaker):
                 self._take_turn(speaker, text)
         self.inbox = []
         self._answer_awaiting()
+        household_life.tick(self)                    # told by name, "who was it?", the mirror
         if self.mode == "elsewhere" and me.present and not self.scripted:
             self._keep_out()
         elif self.mode == "away" and me.present and not self.scripted \
@@ -746,6 +749,7 @@ class Person:
         if self.hosted and not self.scripted:            # their model's grace, and a little more
             grace = max(grace, float(world.host_settings.get("reply_grace_seconds", 12.0)) + 3.0)
         turn = self.conversations.turn(world.tick, speaker.id, text, named=named, grace_seconds=grace)
+        household_life.asked(self, speaker, text, turn is not None)    # its questions, logged
         if turn is None:
             return
         if turn == "close":
@@ -845,6 +849,7 @@ class Person:
             elif thing is not None:
                 self._put_tries.pop(thing_id, None)
                 self.beliefs[thing_id] = replace(self._truth(thing), source="did")
+                household_life.put(self, thing_id, target)        # put where it could not see
                 if target in world.things and world.things[target].lid:
                     kinds = self.inside.setdefault(target, [])
                     if thing.kind not in kinds:
@@ -1288,8 +1293,9 @@ class Person:
 
     def perception(self) -> Dict[str, object]:
         """One message for the runner: the observation, and this person's own state —
-        their routine, goal, what was said to them, and their beliefs (what they saw,
-        did or were told; never the world's truth)."""
+        their routine, goal, what was said to them, their beliefs (what they saw, did or
+        were told; never the world's truth), and what they know today of the household's
+        life (``household_life.known``: dinner, what happened)."""
         from .minds import TemplateMind
 
         world, me = self.world, self.agent
@@ -1315,6 +1321,7 @@ class Person:
             "inside": {k: list(v) for k, v in self.inside.items()},
             "household": {"mode": self.mode, "room": self.mode_room},
             "today": household_days.today(world),       # the date, the day, where they live
+            "known": household_life.known(self),        # dinner, what happened: theirs to know
         }
         self.goal_events, self.addressed = [], []
         return {"observation": self.observation().to_dict(), "person": person}
@@ -1346,7 +1353,8 @@ class Person:
         """One step of a plan, ``(kind, *arguments)``: whether it is done, and the action it
         takes this tick, if any. The kinds: say, wait, verb, fidget, screen, drop, stand,
         arrive, leave, goto, face, sit, fetch, put, open, close, give, rest, look, put_away,
-        fire, lock, unlock, shut, restock and tidy; an unknown step is skipped."""
+        fire, lock, unlock, shut, restock, tidy and life (the mirror play's own,
+        ``world/household_life.py``); an unknown step is skipped."""
         kind = step[0]
         world, me = self.world, self.agent
         if kind == "say":
@@ -1442,6 +1450,8 @@ class Person:
             for thing_id in world.restock():
                 self.beliefs[thing_id] = replace(self._truth(world.things[thing_id]), source="did")
             return True, None
+        if kind == "life":                           # the mirror play (world/household_life.py)
+            return household_life.step(self, step)
         if kind == "tidy":
             for thing_id in sorted(self.beliefs):
                 belief = self.beliefs[thing_id]

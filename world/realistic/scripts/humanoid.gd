@@ -423,7 +423,8 @@ func advance(seconds: float) -> void:
 
 ## Poses the mannequin for its posture: standing (breathing, and walking with a stride that
 ## swings arms and legs at its speed), sitting, lying or fallen; turns its head and neck
-## toward its gaze; closes its eyes asleep; and moves its right arm by two-bone IK to
+## toward its gaze (tilting it side to side, eyes squinting, while it pulls a face); closes
+## its eyes asleep; and moves its right arm by two-bone IK to
 ## whatever its hand is doing (``_right_hand_target``), its left to a wave. Poses blend
 ## toward their targets frame by frame (at once under ``by_ticks``).
 func _animate(delta: float) -> void:
@@ -482,10 +483,15 @@ func _animate(delta: float) -> void:
 	var neck: Node3D = j["neck"]
 	var gy = clampf(gaze.x, -1.2, 1.2)
 	var gp = clampf(gaze.y, -0.9, 0.9)
+	# A pulled face (gesture "face", the household's mirror play): the head tilts side to side and
+	# the eyes squint; the hands stay where they are, never at the face.
+	var pulling: bool = gesture == "face"
+	var tilt: float = 0.3 * sin(_time * 7.0) if pulling else 0.0
 	neck.rotation = Vector3(lerp_angle(neck.rotation.x, gp * 0.3, t), lerp_angle(neck.rotation.y, gy * 0.3, t), 0)
-	head.rotation = Vector3(lerp_angle(head.rotation.x, gp * 0.7, t), lerp_angle(head.rotation.y, gy * 0.7, t), 0)
+	head.rotation = Vector3(lerp_angle(head.rotation.x, gp * 0.7, t), lerp_angle(head.rotation.y, gy * 0.7, t),
+		lerp_angle(head.rotation.z, tilt, t))
 	for eye in _eyes:
-		eye.scale = eye.scale.lerp(Vector3(1.0, 0.12 if asleep else 1.0, 1.0), t)
+		eye.scale = eye.scale.lerp(Vector3(1.0, 0.12 if asleep else (0.5 if pulling else 1.0), 1.0), t)
 	# Arms: IK towards what a hand is doing, blended in and out.
 	var target = _right_hand_target()
 	_ik_weight = move_toward(_ik_weight, 1.0 if target != null else 0.0, 1.0 if by_ticks else delta * 5.0)

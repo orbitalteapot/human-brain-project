@@ -187,6 +187,17 @@ their name.
 Ingrid tidying the ball away while Tobias is at school is a false-belief situation the world
 makes by itself, every day.
 
+**A life that asks of it** ([`docs/people.md`](people.md), `world/household_life.py`): some
+things are one person's to know, so asking the right one pays. Only Nora, who cooks, knows
+what is for dinner and when (the others say "Nora is cooking tonight. Ask Nora."); each of
+them sees one small thing a day in a room of theirs and only they can tell it; where something
+was put while it was elsewhere is in the beliefs of whoever put it. Once a day each of them,
+near it and free, tells it something of their own life by name, and on a later day someone
+else asks who told it and says who it was. On every second day Tobias plays with it at the
+hall mirror (waving, pointing, making faces), never marking or touching it. Each is a household
+event (`household_control.status(world)["life"]`: the counts and the last 50), never during a
+scenario or a household mode.
+
 ## Scenarios
 
 `world.scenarios.run(name, policy=None, **options)` builds a world in a known state,
@@ -547,13 +558,15 @@ connection dropped, whose body stays) does not keep them for ever. The realistic
 the same bound (`consts.gd`).
 
 **Moving.** Walking 1.4 m/s at `forward` 1, backwards 0.7, sideways 0.8, turning 2
-rad/s at `turn` ±1 (inputs clamped to ±1); half speed when rest < 0.1 or energy < 0.05,
-× 0.6 in pain > 0.6. A body is a 0.25 m circle; it collides with walls, closed doors,
+rad/s at `turn` ±1 (inputs clamped to ±1); hungry (energy < 0.3) slower, the hungrier the
+slower, down to half speed at energy 0.05 and below; half speed when rest < 0.1;
+× 0.6 in pain > 0.6 (`world/body.py`'s `pace`). A body is a 0.25 m circle; it collides with walls, closed doors,
 windows, the fence, furniture taller than 0.3 m and other standing bodies, and slides
 along what it hits. Being stopped while trying to go faster than 0.2 m/s is one bump
 (`"you bumped into the wall"` / `the door` / `the table` / a name / `someone`), pain
 0.05 + 0.15 × speed / 1.4, once per contact; at ≥ 1.2 m/s a being falls one time in
-four (seeded): posture `fallen`, pain +0.35, it drops what it held. Only a standing
+four (seeded): posture `fallen`, pain +0.35, it drops what it held. Tired (rest < 0.2) it
+stumbles more: at ≥ 0.8 m/s, one time in two (`world/body.py`'s `stumbling`). Only a standing
 body walks; a sitting one may turn on the floor, not on furniture.
 
 **Verbs.** Reach: within 1.1 m of the body's centre (minus a thing's radius; to a
@@ -588,7 +601,11 @@ night, 0.18 in the garden at night — in a world with a date the garden's air, 
 22)/40, + 0.05 × sun, − 0.1 in rain or snow — +0.35 next to the fire, +0.12 in bed) with a
 15-minute time constant; pain decays with a 90 s time constant; health falls when
 starving, cold or hot, or in strong pain and recovers when all is well; at rest 0 it
-falls asleep, at health < 0.1 it faints. Nothing dies.
+falls asleep, at health < 0.1 it faints. Nothing dies. What they do to the body (both worlds,
+`world/body.py`'s `pace` and `stumbling`): hungry (energy < 0.3) it walks slower, down to half
+speed at 0.05; exhausted (rest < 0.1) half speed; tired (rest < 0.2) it stumbles more (above,
+"Moving"). A meal relieves hunger: eating gives its energy (an apple 0.2, bread 0.3, Nora's
+cooked meal more), and what was eaten is brought back each morning.
 
 **People's beliefs.** A person believes a thing is where they last saw it (looking once
 a second, 180° wide), put it, saw someone put it, or were told it is. Looking at where
@@ -604,7 +621,7 @@ from these beliefs.
 cold, snow, weather and flag · `world/activities.py` the
 activities · `world/library.py` the owner's library · `world/place.py` the
 house as data · `world/geometry.py` sight and collision · `world/body.py` marks and
-needs · `world/household.json` the people, defined once · `world/household_days.py` their days in Norway · `world/people.py` people, routines,
+needs · `world/household.json` the people, defined once · `world/household_days.py` their days in Norway · `world/household_life.py` their life with it · `world/people.py` people, routines,
 beliefs · `world/minds.py` how they talk · `world/nature.py` what they say about what they are ·
 `world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
 nothing leaves the house ·
@@ -616,4 +633,5 @@ owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
 `tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`,
 `tests/test_locale.py`, `tests/test_seasons.py`, `tests/test_lamps.py` (with `tests/lamps.json`),
-`tests/test_faces.py` (with `tests/looks.json`: how people are drawn).
+`tests/test_faces.py` (with `tests/looks.json`: how people are drawn), `tests/test_household_life.py`
+(the household's life with it, the needs' effects, both worlds).

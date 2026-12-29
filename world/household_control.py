@@ -40,7 +40,8 @@ realistic one, ``net_server.gd``), on any connection, with the world's admin tok
     <- {"type": "error", "id": 7, "error": "..."}                # no token, a bad request
 
 ``household`` is the status: ``{"mode": "quiet" | ... | "mixed", "people": {name: {mode,
-room, since, present, zone, scripted}}, "events": [the last 50], "modes": [...]}``. The
+room, since, present, zone, scripted}}, "events": [the last 50], "modes": [...], "life": {"counts",
+"events": the household's life with it, world/household_life.py}}``. The
 realistic world's admin ``hello`` and ``household`` replies carry it too, as
 ``household_modes``, and so does the reference world's ``/api/state``.
 
@@ -180,8 +181,11 @@ def status(world) -> Dict[str, Any]:
     world = _base(world)
     people = {p.agent.name: p.mode_state() for p in world.people.values()}
     modes = {state["mode"] for state in people.values()}
+    from .household_life import summary
+
     return {"mode": modes.pop() if len(modes) == 1 else ("normal" if not modes else "mixed"),
-            "people": people, "events": list(events(world))[-50:], "modes": list(MODES)}
+            "people": people, "events": list(events(world))[-50:], "modes": list(MODES),
+            "life": summary(world)}
 
 
 def handle(world, message: Dict[str, Any]) -> Dict[str, Any]:

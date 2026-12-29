@@ -441,8 +441,8 @@ class HostedPerson:
     def prompt(self, perception: Dict[str, object], said: List[Dict[str, object]]) -> List[Dict[str, str]]:
         """The chat messages for the model. The system message: their role card, the honesty
         rule, how to answer (one JSON object), the goals and the places. Then what they
-        perceive now (where they are, the day, their routine and goal, the household's mode,
-        what they see and what is playing), what they remember, the talk and events of late,
+        perceive now (where they are, the day, what they know of it, their routine and goal,
+        the household's mode, what they see and what is playing), what they remember, the talk and events of late,
         their notes, and the lines said to them that wait for an answer."""
         hello = self.hello
         card = hello.get("card", {})
@@ -491,6 +491,8 @@ class HostedPerson:
             f"{person.get('room', 'house')}, {body.get('posture', 'standing')}"
             + (f", holding the {body.get('holding')}" if body.get("holding") else "") + ".",
             *([str(person["today"]["words"])] if (person.get("today") or {}).get("words") else []),
+            *(["What you know of today: " + " ".join(str(k) for k in person["known"])]   # household_life.known
+              if person.get("known") else []),
             f"Your routine now: {hello.get('doings', {}).get(person.get('routine')) or person.get('routine')}."
             + (f" Your goal: {json.dumps(person['goal'])}." if person.get("goal") else ""),
             "You see: " + ("; ".join(seen) if seen else "nothing in particular") + ".",

@@ -215,11 +215,20 @@ record of its own or without (`targets.ForkLife`).
   row it answers), `deliberation` (`[{action, p, confidence: [before, after]}]`, what it
   did before answering), `confidence`, `policy` (the self's policy over its actions when
   it chose to answer: `{attend, recall, consult, think, ask, report, ...: p}`),
-  `aloud_chars` (when the words said aloud were the reply cut to 200 characters), `via`;
+  `aloud_chars` (when the words said aloud were the reply cut to 200 characters), `via`,
+  `question` (whether the reply was a question, by its form);
 * `kind: "thought"` — each thought it had while deciding (its inner speech);
 * **+** `kind: "draft"` — its own words, when a borrowed voice then worded the reply
   differently (what it would have said itself);
-* `kind: "speech"` — words its motor cortex chose to say that were not a reply.
+* `kind: "speech"` — words its motor cortex chose to say that were not a reply **+**
+  `question` (whether they were a question, by their form) and `confidence` (how sure it
+  was when it said them: its metacognition's, as the `state` rows hold it).
+
+`question` and `confidence` are what **asking by confidence** reads
+(`brain/research/asking.py`, `python -m brain.research.asking`): how often it asks when it is
+unsure (confidence below 0.5) against when it is sure, per hundred `state` rows of each. It is a
+measure of its life with the household (`docs/research/household.md`), read by people; nothing
+trains on it.
 
 **`action`** — every tick it decided: `verb`, `target`, `move` (`[forward, strafe]`),
 `turn`, `guided` **+** `look` (`[yaw, pitch]`), `own` (`{verb}`: the verb it chose itself,

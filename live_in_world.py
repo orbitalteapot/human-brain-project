@@ -1604,7 +1604,10 @@ class Living:
     def _record_tick(self, obs, said, result, heard_rows, sent, own, guided, chosen, needs,
                      sample) -> None:
         """What it said (the Mind's thoughts and reply, with the line it answers; or its
-        own speech), what it did, and — on a sampled tick — its inside."""
+        own speech, with how sure it was), each marked whether it was a question (asking by
+        confidence, ``brain/research/asking.py``), what it did, and — on a sampled tick —
+        its inside."""
+        from brain.research.asking import is_question
         from brain.research.capture import inner_state, mind_policy
         from world.api import VERBS
 
@@ -1616,6 +1619,8 @@ class Living:
                      if sent.say and sent.say != result.get("reply") else {})
             if self.mind is not None:
                 extra["policy"] = mind_policy(self.mind)
+            # asking by confidence (brain/research/asking.py): whether it asked
+            extra["question"] = is_question(result.get("reply"))
             research.turn(result, to=said.speaker or "someone", tick=tick,
                           answers=heard_rows.get(id(said)), **extra)
             chosen_about = result.get("request")                     # friendship
@@ -1632,7 +1637,10 @@ class Living:
                     "reply": chosen_about.get("said"),
                     "answers": heard_rows.get(id(said))}, who=said.speaker or "", tick=tick)
         elif sent.say:
-            research.said(sent.say, kind="speech", tick=tick)
+            # asking by confidence (brain/research/asking.py): a question or not, and how
+            # sure it was when it said it (its metacognition's, as the state rows hold it)
+            research.said(sent.say, kind="speech", tick=tick, question=is_question(sent.say),
+                          confidence=inner_state(self.session).get("confidence"))
         research.action(sent, guided=guided, tick=tick, own=own,
                         **({"by": "errand"} if getattr(self, "_errand_now", False) else {}))
         if not sample:

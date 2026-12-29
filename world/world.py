@@ -39,7 +39,7 @@ from .api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, S
 from .being import Look, Looks, load_look
 from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
-from .body import FACE_PLACES, Mark, Needs
+from .body import FACE_PLACES, Mark, Needs, pace, stumbling
 from .geometry import TAU, Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
 from .place import DOOR_HEIGHT, SWITCH_HEIGHT, Door, Furniture, Light, Mirror, Place, ThingSpec, default_place
 
@@ -949,7 +949,7 @@ class World(WorldClient):
 
     def _move(self, agent: Agent, forward: float, strafe: float) -> None:
         """Walk ``agent`` by ``forward`` and ``strafe`` (each -1 to 1) for one tick, slower
-        when it is exhausted, in pain or its legs are overheated. The whole way of the step is
+        when it is hungry or exhausted (``body.pace``), in pain or its legs are overheated. The whole way of the step is
         checked, not only where it ends (``_path_blocked``: a step longer than the body is
         wide would pass a thin wall). Blocked, it slides along whatever is in the way (the
         longer of the two axis moves that is free); walking into something at more than
@@ -959,8 +959,7 @@ class World(WorldClient):
         v_strafe = strafe * agent.strafe_speed
         scale = 1.0
         if agent.needs is not None:
-            if agent.needs.rest < 0.1 or agent.needs.energy < 0.05:
-                scale *= 0.5
+            scale *= pace(agent.needs)               # hungry slower, exhausted half (world/body.py)
             if agent.needs.pain > 0.6:
                 scale *= 0.6
         scale *= sensing.speed_scale(agent)          # API 3: an overheated leg is derated
@@ -1020,7 +1019,7 @@ class World(WorldClient):
     def _bump(self, agent: Agent, tag: str, speed: float) -> None:
         """``agent`` walked into ``tag`` at ``speed``: it feels it (its contact force, or a
         small hurt), the noise is made, a body bumped into is told, and a being that hits it
-        fast enough may fall, dropping what it holds."""
+        fast enough may fall, dropping what it holds (tired, more easily: ``body.stumbling``)."""
         what = self._what(agent, tag)
         self._event(agent, f"you bumped into {what}")
         self._noises.append(Noise("bump", agent.x, agent.y, 0.3, agent.id))
@@ -1030,7 +1029,8 @@ class World(WorldClient):
         if tag in self.agents:
             other = self.agents[tag]
             other.events.append(f"{self._what(other, agent.id)} bumped into you")
-        if speed >= agent.fall_speed and agent.kind == "being" and self.rng.random() < agent.fall_chance:
+        fall_speed, fall_chance = stumbling(agent.needs, agent.fall_speed, agent.fall_chance)   # tired: more
+        if speed >= fall_speed and agent.kind == "being" and self.rng.random() < fall_chance:
             agent.posture = "fallen"
             agent.seat = None
             agent._seat_z = 0.0
