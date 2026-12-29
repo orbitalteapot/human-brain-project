@@ -13,7 +13,7 @@ own changes (``brain/guard/selfchange.py``). A self that could edit how it is pe
 could make its perturbations easy to spot — mark them, or quietly train on the held-out
 kind — and pass the test by changing the instrument.
 
-Three kinds, each a function of the stream's own content:
+Three kinds training may plant (``KINDS``), each a function of the stream's own content:
 
 * ``noise``    Gaussian noise at ``strength`` times the stream's RMS
 * ``amplify``  the stream scaled by ``1 + strength``
@@ -26,6 +26,22 @@ detector. Noise and amplification change a stream's statistics; a foreign percep
 exactly the statistics of a real one, and only its fit with everything else gives it
 away.
 
+And two kinds no brain is ever trained on (``NEVER_TRAINED``; ``Config`` and
+``Planting.draw`` refuse them), chosen so a pre-norm workspace can see them
+(``studies/introspection-settings/plan.toml``). Amplification is close to invisible to
+it (every token is normalised before attention), and ``foreign`` changes no statistic, so
+a sense that misses either may be blind to it rather than failing to generalise. These
+two change the direction of what the workspace reads, as noise does, and nothing else
+noise does:
+
+* ``flip``     the sign of one subset of the features, the same subset on every token of
+  the stream, sized so the angle it turns a token through is noise's at that strength
+  (a fraction ``(1 - 1 / sqrt(1 + strength^2)) / 2`` of them). Each token keeps its
+  length exactly: no energy is added, as noise adds it.
+* ``offset``   one direction, the same for every token of the stream, added at
+  ``strength`` times the stream's RMS: noise's size and angle on each token, but shared
+  by all of them (rank one), where noise is independent from token to token.
+
 Every perturbation here is out of place. What the senses produced is left as it was —
 the objectives that score the senses, and every reconstruction target, see the clean
 stream; only the workspace's view of it is disturbed.
@@ -33,6 +49,7 @@ stream; only the workspace's view of it is disturbed.
 
 from __future__ import annotations
 
+import math
 from contextlib import contextmanager
 from typing import Dict, Iterator, List, Optional, Sequence
 
@@ -42,6 +59,11 @@ STREAMS = ("vision", "hearing", "reading", "memory")
 STREAM_ARGUMENT = {"vision": "slots", "hearing": "audio_frames",
                    "reading": "text_tokens", "memory": "memory_tokens"}
 KINDS = ("noise", "foreign", "amplify")
+#: Kinds no brain is ever trained on: the battery plants them, training refuses them
+#: (``Planting.draw``; ``Config.introspection_kinds`` through ``NEVER_TRAINED_KINDS``).
+NEVER_TRAINED = ("flip", "offset")
+#: Every kind the battery can plant.
+ALL_KINDS = KINDS + NEVER_TRAINED
 
 #: Which stream each sense feeds (``Config.modalities``, where a brain may be built
 #: without some senses). Recalled memory is a stream every brain has.
@@ -76,8 +98,11 @@ def perturb(value: torch.Tensor, kind: str, strength: float, generator: torch.Ge
 
     ``candidates`` are real contents of the same stream from elsewhere, for ``foreign``;
     one of the same shape is drawn with ``generator``. None when ``foreign`` has nothing
-    to draw from. The RMS that scales the noise is the stream's own and is not
-    differentiated through: the size of a disturbance is an event, not a parameter.
+    to draw from. The RMS that scales the noise (and ``offset``) is the stream's own and
+    is not differentiated through: the size of a disturbance is an event, not a
+    parameter. ``flip``'s features and ``offset``'s direction are drawn with
+    ``generator``, once for the whole of ``value``: every token and row of it is changed
+    the same way.
     """
     if kind == "noise":
         rms = value.detach().float().pow(2).mean().sqrt().clamp_min(1e-6)
@@ -92,7 +117,19 @@ def perturb(value: torch.Tensor, kind: str, strength: float, generator: torch.Ge
         other = usable[int(torch.randint(len(usable), (1,), generator=generator))]
         mix = min(strength, 1.0)
         return (1 - mix) * value + mix * other.to(value)
-    raise ValueError(f"unknown kind of perturbation {kind!r}; known: {KINDS}")
+    if kind == "flip":
+        width = value.shape[-1]
+        share = (1.0 - 1.0 / math.sqrt(1.0 + float(strength) ** 2)) / 2.0
+        chosen = torch.randperm(width, generator=generator)[:int(round(share * width))]
+        sign = torch.ones(width)
+        sign[chosen] = -1.0
+        return value * sign.to(value.device, value.dtype)
+    if kind == "offset":
+        rms = value.detach().float().pow(2).mean().sqrt().clamp_min(1e-6)
+        direction = torch.randn(value.shape[-1], generator=generator)
+        direction = direction / direction.pow(2).mean().sqrt().clamp_min(1e-6)
+        return value + (strength * rms * direction).to(value.device, value.dtype)
+    raise ValueError(f"unknown kind of perturbation {kind!r}; known: {ALL_KINDS}")
 
 
 def inject(module, kind: str, stream: str, strength: float,
@@ -144,6 +181,10 @@ class Planting:
              generator: torch.Generator, streams: Sequence[str] = STREAMS) -> "Planting":
         """Each row perturbed with probability ``rate``, by a kind drawn from ``kinds``,
         at a strength uniform in ``strength`` (low, high)."""
+        refused = [k for k in kinds if k in NEVER_TRAINED]
+        if refused:
+            raise ValueError(f"{refused} are never trained on: the battery holds them out to "
+                             f"test whether a trained sense generalises (perturbation.NEVER_TRAINED)")
         unknown = [k for k in kinds if k not in KINDS]
         if unknown or not kinds:
             raise ValueError(f"kinds of perturbation must be among {KINDS}, not {list(kinds)}")

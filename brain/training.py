@@ -70,6 +70,7 @@ from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .selfhood.affect import salience_weight
+from .selfhood.introspection import dropout_free, dropout_free_step
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
@@ -764,10 +765,15 @@ class LifespanTrainer:
         if not _all_training(self.model):
             self.model.train()
         began, self._taught = time.monotonic(), False
-        if source == "media" and self.media_rows is not None:
-            metrics = self._in_parts(handler, batch)
-        else:
-            metrics = self._attempt(handler, batch)
+        # A share of media steps with every dropout off, so the introspective head learns
+        # partly from passes like a conversation's (``Config.introspection_dropout_free``).
+        quiet = (dropout_free(self.model) if handler == self.media_step
+                 and dropout_free_step(self.cfg, self.steps) else nullcontext())
+        with quiet:
+            if source == "media" and self.media_rows is not None:
+                metrics = self._in_parts(handler, batch)
+            else:
+                metrics = self._attempt(handler, batch)
         observe = getattr(getattr(self.teacher, "core", None), "observe_step", None)
         if observe is not None:        # the night teacher's governor (brain/night_teacher.py): this step's time
             observe(source, time.monotonic() - began, self._taught)

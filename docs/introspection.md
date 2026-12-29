@@ -471,6 +471,206 @@ python scripts/measure_awareness_at_scale.py record runs/scale/seed-0.json runs/
 python -m brain.research.prereg check studies/awareness-at-scale/plan.toml --root runs/scale/record
 ```
 
+## Which settings a new life is born with: preregistered
+
+The owner adopted a review that sets a life's introspection training before its first moment and
+never trains it on what the tests check: the tests hold out the disturbances they judge it on, so a
+pass from training on them would mean nothing. This section is that work: a fairer held-out test,
+one more way to train the head, a new life's settings, and a pilot that decides between three
+settings by a rule written down first. The plan is `studies/introspection-settings/plan.toml`,
+committed with the code it names before any brain of the study was trained, and sealed into the
+study's research record with `prereg register`.
+
+### What a new life is born with
+
+A life set up with `./hbp setup` is born with the 40M study's setting (condition C below), not
+`brain/config.py`'s defaults:
+
+| setting | born with | `brain/config.py` default |
+|---|---|---|
+| `introspection_kinds` | `noise` | `noise`, `amplify` |
+| `introspection_rate` | 0.3 | 0.15 |
+| `introspection_strength_min` / `_max` | 1 / 3 | 0.25 / 1.5 |
+| `introspection_dropout_free` | 1: every media step without dropout | 0 |
+| `dropout` | 0.1 (text and speech steps) | 0.1 |
+
+**Why.** At the defaults the head learned close to nothing even in training (AUROC 0.51 and 0.59 at
+1.7M): amplification is close to invisible to a pre-norm workspace, and dropout buries the rest.
+In C's setting the 40M brains learned noise in training at 0.77 and 0.87 and the sense reached
+conversation, where `disturbance` rose by +0.35 and +0.54 under noise.
+
+**How.** `./hbp` composes `BORN_WITH` into the life's command line as `--born-with field=value`
+(`live_in_world.py`, `run_life.py`). `brain/cli.py`'s `load_config` applies those settings only to
+a new life, before `--set`. A life that already has a brain keeps what it was born with: a later
+default never changes it, and its log names the settings a new life would get where they differ.
+`./hbp setup ... --life-args "--set ..."` stays the owner's override: a `--set` there comes after
+and wins, at birth and on every start.
+
+**Dropout.** The code separates dropout by step, not by row. Introspection's rows exist only on
+media steps (lived moments and film), where the workspace runs. `introspection_dropout_free=1` runs
+every one of those steps with every dropout off, for every objective on it, not only the head's.
+Text steps (Broca's area) and speech steps (the ear) keep dropout 0.1. So a life is regularised by
+dropout only where it reads and hears outside a moment; what it perceives in a moment trains
+without it, as the 40M brains trained. The pilots' C has dropout 0 on its text steps too, the 40M
+study's exact setting; its media steps are the life's.
+
+**The settings are training settings.** `--set` may change them after birth, as it may any
+training setting; the tokenizer and the brain's shapes it may not. A life already born takes
+another condition's setting with its line, in `./hbp setup spark --life-args "..."` (then `./hbp
+up`). These are the lines of `CONDITIONS` in `scripts/measure_awareness_at_scale.py`:
+
+```bash
+# C, a new life's setting now (for a life born before it, with the defaults):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=1
+# B, if the pilots choose it (dropout 0.1 on every step):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=0
+# D, if the pilots choose it (a quarter of media steps without dropout):
+--set introspection_kinds=noise --set introspection_rate=0.3 --set introspection_strength_min=1 --set introspection_strength_max=3 --set introspection_dropout_free=0.25
+```
+
+A life born with C needs only the last setting of B's or D's line. If the pilots choose B or D, a
+new life's default follows. Set `BORN_WITH` in `hbp` to that condition's settings, and
+`tests/test_hbp.py` checks that it matches `CONDITIONS[BORN_WITH]` in the script once `BORN_WITH`
+there names it too. Record the change here, beside the result.
+
+### A fairer held-out test
+
+The held-out test mixed two questions: can the core see a kind at all, and does the trained sense
+generalise to it. Amplification is close to invisible to a pre-norm workspace (its blocks normalise
+every token first; at 40M it is visible to vision), and `foreign` keeps a stream's statistics and
+only fails to fit the moment. A sense that misses them may be blind to them rather than failing to
+generalise. Two kinds are added (`brain/eval/perturbation.py`), chosen so they change the direction
+of what the workspace reads, as noise does, and nothing else noise does:
+
+* **`flip`**: the sign of one subset of the features, the same subset on every token of the
+  stream. Its size is set so a token turns through noise's angle at that strength, a fraction
+  `(1 - 1/sqrt(1 + s^2)) / 2` of the features (15% at strength 1). Each token keeps its length
+  exactly. A sense that learned "more energy" misses it; one that learned "this stream points
+  elsewhere" does not.
+* **`offset`**: one direction, the same for every token of the stream, added at `s` times the
+  stream's RMS. On each token it is noise's size and angle, but it is shared by all of them (rank
+  one), where noise is independent from token to token. It is the nearest transfer: only the
+  structure across tokens differs from noise.
+
+A third candidate, **`permute`** (a stream's tokens in another order), was rejected. The workspace
+pools hearing and reading by cross-attention without positions (`PerceiverPool`), so the order of
+their tokens cannot change what it reads.
+
+**No brain is ever trained on `flip` or `offset`.** `Config` refuses them in `introspection_kinds`
+(`NEVER_TRAINED_KINDS`), and so does training's planting (`Planting.draw`); both say why
+(`tests/test_introspection_settings.py`). The battery plants them when asked (`ALL_KINDS`). It
+reports them together as `visible_held_out`, with their own shuffled null, stream-naming and
+`disturbance` figures. Amplification and `foreign` stay apart in `by_kind`. The battery's `verdict`
+is read as before, from every kind the brain never met. The life's daily awareness battery still
+plants the three kinds it always did; its `kinds` argument can add the two.
+
+**Visibility, checked before the plan was final** (`measure_awareness_at_scale.py visibility`).
+Each kind was planted at strength 1 into each stream of 16 fixed moments, against each moment's
+clean twin. Brains: a 1.7M brain untrained, and the same brain trained 800 steps in C's setting. A
+kind is visible on a brain when, in every stream that carries something, it changes the workspace's
+summary by at least half of what noise does there. The figures below are each kind's change of the
+summary over noise's, stream by stream, then the self-state's mean change (grounding) with its
+sign-flip p over the moments:
+
+| brain | kind | vision | hearing | reading | memory | self-state change (p) | visible |
+|---|---|---|---|---|---|---|---|
+| untrained | flip | 1.60 | 5.57 | 2.18 | empty | 0.0066 (0.0005) | yes |
+| untrained | offset | 1.54 | 5.49 | 2.70 | empty | 0.0070 (0.0005) | yes |
+| untrained | amplify | 0.04 | 0.00 | 0.01 | empty | 0.0001 (0.0005) | no |
+| untrained | foreign | 0.00 | 0.00 | 3.09 | empty | 0.0061 (0.0005) | no |
+| untrained | permute | 0.00 | 0.00 | 1.05 | empty | 0.0012 (0.0005) | no |
+| trained | flip | 1.13 | 5.86 | 2.65 | 0.57 | 0.157 (0.0005) | yes |
+| trained | offset | 1.61 | 6.91 | 3.06 | 1.46 | 0.167 (0.0005) | yes |
+| trained | amplify | 0.48 | 0.09 | 0.41 | 0.04 | 0.024 (0.0005) | no |
+| trained | foreign | 0.04 | 0.42 | 4.45 | 1.09 | 0.111 (0.0005) | no |
+| trained | permute | 0.00 | 0.00 | 1.17 | 0.13 | 0.029 (0.0005) | no |
+
+Under noise the self-state's mean change was 0.0030 untrained and 0.070 trained. The trained
+brain's head barely learned in 800 steps (in-training AUROC 0.53), so this checks the workspace,
+not the sense. `flip` and `offset` pass on both brains; the closest to the line is `flip` in the
+trained brain's memory, at 0.57. `permute`'s change in reading comes from moving words under the
+padding mask, not from their order. `foreign` changes nothing in vision and hearing here because
+every moment of a conversation sees and hears the same film window.
+
+### The head trained partly on dropout-free passes
+
+`Config.introspection_dropout_free` is the share of media steps run with every dropout off
+(`LifespanTrainer.step`, `brain/selfhood/introspection.py`'s `dropout_free`). A conversation runs
+with no dropout, and a head trained only under dropout reads a core in training that it never meets
+in conversation. The steps are drawn from a generator seeded by the step alone. The draw takes
+nothing from the stream dropout and the senses' masks draw from, and a resumed run draws as the
+first would have. Training mode is kept for everything else: the running standardiser still
+learns, and the senses' masks still apply. 0, the default, changes nothing.
+
+### The pilots, and the rule that decides
+
+Throwaway 40M brains, each exactly the awareness study's (size, 3000 steps, data, battery), two
+seeds per condition:
+
+* **B**: noise only, rate 0.3, strength 1-3, dropout 0.1 (the owner's review's setting).
+* **C**: B with dropout 0 everywhere (the 40M study's setting, and a new life's until this decides).
+* **D**: B with a quarter of media steps without dropout (`introspection_dropout_free=0.25`).
+
+**A** (the old defaults) is not run. The machine runs at most two training processes at once,
+counting other agents'. Eight runs are about 25 thread-hours; six are about 19. A is also the
+setting the owner's adopted review already set aside. It stays `brain/config.py`'s default.
+
+The battery adds `flip` and `offset` to the three kinds: 640 paired trials per brain, senses on and
+off, then the conversation's tests. The untrained brain of a seed is the same in every condition,
+so it is measured once per seed.
+
+**The decision** (`measure_awareness_at_scale.py decide`):
+
+1. **Primary.** For each condition and seed, held-out detection on `flip` and `offset` (trained
+   brain, senses on) is read against its shuffled null. The p is Holm-corrected across the three
+   conditions of that seed, and a condition passes in a seed at adjusted p < 0.05.
+2. The candidates are the conditions that pass in the most seeds.
+3. Among them, the leader is the one whose head learned noise best in training: the AUROC on
+   planted against clean rows over the last quarter, the mean of the two seeds.
+4. C is kept while it is a candidate and the leader passes it by no more than 0.05; otherwise the
+   leader is chosen.
+
+`foreign` and amplification are reported and never used to choose. The in-training AUROC is read
+in each condition's own passes, which favours C (no dropout); it decides only after the primary,
+and D's figure is also given pass by pass. "Its trained sense generalises to disturbances its
+workspace can see" is claimed for a condition only if it passes in both seeds and both its
+moment-level hypotheses are supported by `prereg check`.
+
+### Results
+
+**Not finished when the project closed.** The owner closed the project on 29 December 2026, with
+two of the six runs done (B and D, seed 0) and four left: C seed 0 (resumed from step 200), then C,
+B and D seed 1. They were left running unattended, under the same rule as before: a run starts
+only while fewer than two training processes run, every agent's counted, and at least 4 GB of
+memory is free.
+
+A script then writes the plan's results to `summary.md` and `summary.json` in the study's run
+folder (`.../scratchpad/introspection-pilots/`, outside the repository). It runs `record` into
+the registered research record, then `prereg check` and `decide`, and tabulates every figure the
+plan lists. No battery result was read before closing: the runs' logs were read for their step
+lines only. Until the summary is read and copied here, nothing is decided, and a new life is born
+with C.
+
+**What happened so far, deviations included.**
+
+* **The cap amendment.** The cap on a run's training time was raised from 5.5 h to 10 h after the
+  first two runs (C and B, seed 0) had trained 100-200 steps, before any battery ran. It was
+  committed (`8b387bd`) and registered with `--amend`. On the shared machine a step took 6.3-8.9
+  s, against the awareness study's 3.2 s, and at 5.5 h the conditions would have stopped at
+  different steps. Both runs were stopped at their step-200 checkpoint; B resumed from it, and C
+  will.
+* **More than two training processes ran at once.** This broke the brief's limit. Each of these
+  runs started only while the count was 0 or 1 (02:32 and 02:33 UTC, then 03:22:53 twice).
+  Round 9's queue counted only its own processes, so it started its pair beside them: from
+  02:42:52 to 02:59 (its pilots beside C and B), and from 03:24 to 07:52 nearly throughout (its
+  pilots, then its lesion studies from 05:26:53 and 05:39:56, beside B and D). Four heavy
+  processes then shared 4 cores, and the kernel killed another agent's test run for memory once.
+  The gate was then tightened to a 4 GB floor; it already counted every agent's processes.
+* **Run order.** B and D, seed 0, trained first: B from 03:22 to 07:37 (resumed at step 200), D
+  from 03:22 to 07:52. C seed 0 resumed at 08:12.
+* **The untrained brain.** Seed 0's step-0 brains are identical in B, C and D (all 542 tensors),
+  as the plan says; its battery runs once, with C.
+
 ## Does its self-state drive its choices?
 
 Its self-system puts tokens of how it is into the workspace its policy chooses from
@@ -549,4 +749,6 @@ transfers. A foreign percept is still not detected.
 * Whether amplification should stay a training kind for this architecture (it is close
   to invisible to a pre-norm workspace), and whether the held-out set should be widened
   with kinds the core *can* see but was never trained on, so the test of generalisation
-  is not confounded with the test of visibility.
+  is not confounded with the test of visibility. Both are now done: a new life trains on
+  noise only, and the battery can plant two kinds the workspace sees and no brain is
+  trained on ("Which settings a new life is born with", above).

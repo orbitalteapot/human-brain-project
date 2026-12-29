@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import threading
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -42,12 +42,17 @@ def load_config(
     preset: Optional[str] = None,
     teacher: Optional[str] = None,
     vocabulary: Optional[Path] = None,
+    born_with=None,
 ) -> Config:
     """Rebuild the architecture a checkpoint was trained with, then apply preset and --set.
 
     A stored sidecar always wins over a preset: resizing a model mid-run would make every
     saved tensor the wrong shape. Explicit --set wins over both — except the tokenizer,
     which is fixed for the brain's life (see below).
+
+    ``born_with`` (``--born-with field=value``) are settings a NEW life is born with, applied
+    before ``--set`` (which wins over them): a life that has a brain keeps what it was born
+    with, and only says where they differ (``--set`` changes a setting of a living brain).
 
     ``teacher`` (``auto`` | ``none`` | a model name) applies to a NEW run only: ``auto``
     takes the per-machine recommendation in ``brain/teachers.py`` when a preset names the
@@ -75,6 +80,14 @@ def load_config(
             # brain/checkpoint.py:migrate_action_space.
             stored = replace(stored, action_dim=len(ACTIONS))
         cfg = apply_overrides(stored, overrides)
+        if born_with:
+            proposed = apply_overrides(cfg, [o for o in born_with if _override_keys([o]) - keys])
+            differs = [f.name for f in fields(Config) if getattr(proposed, f.name) != getattr(cfg, f.name)]
+            if differs:
+                print("  (a new life would be born with " + ", ".join(
+                    f"{name}={getattr(proposed, name)!r}" for name in differs) + "; this one keeps "
+                    + ", ".join(f"{name}={getattr(cfg, name)!r}" for name in differs)
+                    + ": --set changes a setting of a living brain)")
         if cfg.workspace_order != stored.workspace_order:
             print(f"Workspace order: {stored.workspace_order} → {cfg.workspace_order}. Every "
                   f"weight is kept; the workspace reads its streams in the new order and "
@@ -131,7 +144,10 @@ def load_config(
     if preset:
         cfg = apply_preset(cfg, preset)
         print(f"Preset {preset}: {PRESETS[preset]['note']}")
-    cfg = apply_overrides(cfg, overrides)
+    if born_with:
+        print("Born with: " + " ".join(str(o) for o in born_with)
+              + (" (--set after them wins)" if overrides else ""))
+    cfg = apply_overrides(cfg, list(born_with or []) + list(overrides or []))
 
     if teacher is not None and "teacher" not in keys:
         from .teachers import choose_teacher, describe

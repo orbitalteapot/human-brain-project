@@ -299,6 +299,18 @@ feature host is up (`./hbp enrol` starts it here, and waits up to two minutes fo
 
 ## 6. Its first moment
 
+**What it is born with.** Its settings are saved at birth. Besides its preset, `./hbp` gives a new
+life its introspection settings (`BORN_WITH` in `hbp`, passed as `--born-with`). It trains its
+sense that something is off on noise only, on 30% of the moments it lives, at strength 1-3, and
+every lived moment trains without dropout; reading and hearing outside a moment keep dropout 0.1.
+That is the setting in which the 40M brains learned the sense and felt it in conversation. The
+defaults of `brain/config.py` taught it close to nothing
+([introspection.md](introspection.md#which-settings-a-new-life-is-born-with-preregistered)). It
+is never trained on the disturbances its tests hold out, nor on the mirror mark. A pilot
+preregistered in `studies/introspection-settings/plan.toml` decides whether a new life keeps this
+setting. Your own `./hbp setup all --life-args "--set ..."` comes after and wins, before the first
+`./hbp up` or after it. A life already born keeps what it was born with until a `--set` changes it.
+
 ```bash
 ./hbp up
 ./hbp status
