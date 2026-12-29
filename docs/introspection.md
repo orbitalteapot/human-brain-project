@@ -471,6 +471,124 @@ python scripts/measure_awareness_at_scale.py record runs/scale/seed-0.json runs/
 python -m brain.research.prereg check studies/awareness-at-scale/plan.toml --root runs/scale/record
 ```
 
+## Which settings a new life is born with: preregistered
+
+The owner adopted a review that sets a life's introspection training before its first moment and
+never trains it on what the tests check: the tests hold out the disturbances they judge it on, so a
+pass from training on them would mean nothing. This section is that work: a fairer held-out test,
+one more way to train the head, a new life's settings, and a pilot that decides between three
+settings by a rule written down first. The plan is `studies/introspection-settings/plan.toml`,
+committed with the code it names before any brain of the study was trained, and sealed into the
+study's research record with `prereg register`.
+
+### A fairer held-out test
+
+The held-out test mixed two questions: can the core see a kind at all, and does the trained sense
+generalise to it. Amplification is close to invisible to a pre-norm workspace (its blocks normalise
+every token first; at 40M it is visible to vision), and `foreign` keeps a stream's statistics and
+only fails to fit the moment. A sense that misses them may be blind to them rather than failing to
+generalise. Two kinds are added (`brain/eval/perturbation.py`), chosen so they change the direction
+of what the workspace reads, as noise does, and nothing else noise does:
+
+* **`flip`**: the sign of one subset of the features, the same subset on every token of the
+  stream. Its size is set so a token turns through noise's angle at that strength, a fraction
+  `(1 - 1/sqrt(1 + s^2)) / 2` of the features (15% at strength 1). Each token keeps its length
+  exactly. A sense that learned "more energy" misses it; one that learned "this stream points
+  elsewhere" does not.
+* **`offset`**: one direction, the same for every token of the stream, added at `s` times the
+  stream's RMS. On each token it is noise's size and angle, but it is shared by all of them (rank
+  one), where noise is independent from token to token. It is the nearest transfer: only the
+  structure across tokens differs from noise.
+
+A third candidate, **`permute`** (a stream's tokens in another order), was rejected. The workspace
+pools hearing and reading by cross-attention without positions (`PerceiverPool`), so the order of
+their tokens cannot change what it reads.
+
+**No brain is ever trained on `flip` or `offset`.** `Config` refuses them in `introspection_kinds`
+(`NEVER_TRAINED_KINDS`), and so does training's planting (`Planting.draw`); both say why
+(`tests/test_introspection_settings.py`). The battery plants them when asked (`ALL_KINDS`). It
+reports them together as `visible_held_out`, with their own shuffled null, stream-naming and
+`disturbance` figures. Amplification and `foreign` stay apart in `by_kind`. The battery's `verdict`
+is read as before, from every kind the brain never met. The life's daily awareness battery still
+plants the three kinds it always did; its `kinds` argument can add the two.
+
+**Visibility, checked before the plan was final** (`measure_awareness_at_scale.py visibility`).
+Each kind was planted at strength 1 into each stream of 16 fixed moments, against each moment's
+clean twin. Brains: a 1.7M brain untrained, and the same brain trained 800 steps in C's setting. A
+kind is visible on a brain when, in every stream that carries something, it changes the workspace's
+summary by at least half of what noise does there. The figures below are each kind's change of the
+summary over noise's, stream by stream, then the self-state's mean change (grounding) with its
+sign-flip p over the moments:
+
+| brain | kind | vision | hearing | reading | memory | self-state change (p) | visible |
+|---|---|---|---|---|---|---|---|
+| untrained | flip | 1.60 | 5.57 | 2.18 | empty | 0.0066 (0.0005) | yes |
+| untrained | offset | 1.54 | 5.49 | 2.70 | empty | 0.0070 (0.0005) | yes |
+| untrained | amplify | 0.04 | 0.00 | 0.01 | empty | 0.0001 (0.0005) | no |
+| untrained | foreign | 0.00 | 0.00 | 3.09 | empty | 0.0061 (0.0005) | no |
+| untrained | permute | 0.00 | 0.00 | 1.05 | empty | 0.0012 (0.0005) | no |
+| trained | flip | 1.13 | 5.86 | 2.65 | 0.57 | 0.157 (0.0005) | yes |
+| trained | offset | 1.61 | 6.91 | 3.06 | 1.46 | 0.167 (0.0005) | yes |
+| trained | amplify | 0.48 | 0.09 | 0.41 | 0.04 | 0.024 (0.0005) | no |
+| trained | foreign | 0.04 | 0.42 | 4.45 | 1.09 | 0.111 (0.0005) | no |
+| trained | permute | 0.00 | 0.00 | 1.17 | 0.13 | 0.029 (0.0005) | no |
+
+Under noise the self-state's mean change was 0.0030 untrained and 0.070 trained. The trained
+brain's head barely learned in 800 steps (in-training AUROC 0.53), so this checks the workspace,
+not the sense. `flip` and `offset` pass on both brains; the closest to the line is `flip` in the
+trained brain's memory, at 0.57. `permute`'s change in reading comes from moving words under the
+padding mask, not from their order. `foreign` changes nothing in vision and hearing here because
+every moment of a conversation sees and hears the same film window.
+
+### The head trained partly on dropout-free passes
+
+`Config.introspection_dropout_free` is the share of media steps run with every dropout off
+(`LifespanTrainer.step`, `brain/selfhood/introspection.py`'s `dropout_free`). A conversation runs
+with no dropout, and a head trained only under dropout reads a core in training that it never meets
+in conversation. The steps are drawn from a generator seeded by the step alone. The draw takes
+nothing from the stream dropout and the senses' masks draw from, and a resumed run draws as the
+first would have. Training mode is kept for everything else: the running standardiser still
+learns, and the senses' masks still apply. 0, the default, changes nothing.
+
+### The pilots, and the rule that decides
+
+Throwaway 40M brains, each exactly the awareness study's (size, 3000 steps, data, battery), two
+seeds per condition:
+
+* **B**: noise only, rate 0.3, strength 1-3, dropout 0.1 (the owner's review's setting).
+* **C**: B with dropout 0 everywhere (the 40M study's setting, and a new life's until this decides).
+* **D**: B with a quarter of media steps without dropout (`introspection_dropout_free=0.25`).
+
+**A** (the old defaults) is not run. The machine runs at most two training processes at once,
+counting other agents'. Eight runs are about 25 thread-hours; six are about 19. A is also the
+setting the owner's adopted review already set aside. It stays `brain/config.py`'s default.
+
+The battery adds `flip` and `offset` to the three kinds: 640 paired trials per brain, senses on and
+off, then the conversation's tests. The untrained brain of a seed is the same in every condition,
+so it is measured once per seed.
+
+**The decision** (`measure_awareness_at_scale.py decide`):
+
+1. **Primary.** For each condition and seed, held-out detection on `flip` and `offset` (trained
+   brain, senses on) is read against its shuffled null. The p is Holm-corrected across the three
+   conditions of that seed, and a condition passes in a seed at adjusted p < 0.05.
+2. The candidates are the conditions that pass in the most seeds.
+3. Among them, the leader is the one whose head learned noise best in training: the AUROC on
+   planted against clean rows over the last quarter, the mean of the two seeds.
+4. C is kept while it is a candidate and the leader passes it by no more than 0.05; otherwise the
+   leader is chosen.
+
+`foreign` and amplification are reported and never used to choose. The in-training AUROC is read
+in each condition's own passes, which favours C (no dropout); it decides only after the primary,
+and D's figure is also given pass by pass. "Its trained sense generalises to disturbances its
+workspace can see" is claimed for a condition only if it passes in both seeds and both its
+moment-level hypotheses are supported by `prereg check`.
+
+### Results
+
+Not yet. The six runs start after this section and the plan are committed. Every number will be
+reported here, with its control and p, whatever it shows.
+
 ## Does its self-state drive its choices?
 
 Its self-system puts tokens of how it is into the workspace its policy chooses from
@@ -549,4 +667,6 @@ transfers. A foreign percept is still not detected.
 * Whether amplification should stay a training kind for this architecture (it is close
   to invisible to a pre-norm workspace), and whether the held-out set should be widened
   with kinds the core *can* see but was never trained on, so the test of generalisation
-  is not confounded with the test of visibility.
+  is not confounded with the test of visibility. Both are now done: a new life trains on
+  noise only, and the battery can plant two kinds the workspace sees and no brain is
+  trained on ("Which settings a new life is born with", above).

@@ -46,6 +46,10 @@ KNOWN_MODALITIES = MODALITIES + EMBODIED
 # The kinds of perturbation ``brain/eval/perturbation.py`` defines (its ``KINDS``), named
 # here to keep this module free of brain.eval; a test asserts the two are equal.
 PERTURBATION_KINDS = ("noise", "foreign", "amplify")
+# The kinds no brain is ever trained on (its ``NEVER_TRAINED``): the battery holds them out
+# to ask whether a trained sense generalises to a disturbance the workspace can see
+# (``studies/introspection-settings/plan.toml``). ``introspection_kinds`` refuses them.
+NEVER_TRAINED_KINDS = ("flip", "offset")
 
 #: The workspace's token sequence, stream by stream, in the order the streams enter it
 #: (``PrefrontalCortex``). With an inherited language the stack is causal (Gated DeltaNet
@@ -412,6 +416,11 @@ class Config:
     introspection_strength_min: float = 0.25
     introspection_strength_max: float = 1.5
     introspection_weight: float = 0.10
+    # The share of media steps run with every dropout off (``LifespanTrainer.step``), so
+    # the introspective head learns partly from passes like a conversation's, which has
+    # none. Introspection's rows are only on media steps; every objective of such a step
+    # shares its pass, and text and speech steps keep their dropout. 0: as before.
+    introspection_dropout_free: float = 0.0
 
     # Slot dynamics predicts this many windows ahead. One step is nearly the identity
     # once slot identity is carried across frames, so the objective needs a horizon.
@@ -526,12 +535,18 @@ class Config:
             raise ValueError("introspection_rate must be between 0 and 1")
         if self.introspection_rate > 0 and not self.introspection_kinds:
             raise ValueError("introspection_kinds must name at least one kind when the rate is above 0")
+        never = sorted(set(self.introspection_kinds) & set(NEVER_TRAINED_KINDS))
+        if never:
+            raise ValueError(f"introspection_kinds may not name {never}: no brain is ever trained "
+                             f"on them, so the battery can ask whether its sense generalises")
         unknown = set(self.introspection_kinds) - set(PERTURBATION_KINDS)
         if unknown:
             raise ValueError(f"introspection_kinds must be among {PERTURBATION_KINDS}, "
                              f"not {sorted(unknown)}")
         if not 0.0 <= self.introspection_strength_min <= self.introspection_strength_max:
             raise ValueError("introspection strengths must satisfy 0 <= min <= max")
+        if not 0.0 <= self.introspection_dropout_free <= 1.0:
+            raise ValueError("introspection_dropout_free must be between 0 and 1")
         if self.workspace_order != "auto" and self.workspace_order not in WORKSPACE_ORDERS:
             raise ValueError(f"workspace_order must be auto or one of {sorted(WORKSPACE_ORDERS)}, "
                              f"not {self.workspace_order!r}")

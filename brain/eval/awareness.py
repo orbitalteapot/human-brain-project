@@ -55,7 +55,7 @@ import torch.nn.functional as F
 from ..memory.state import copy_state
 from ..selfhood.interoception import CHANNELS
 from ..selfhood.metacognition import confidence_auroc
-from .perturbation import KINDS, STREAM_ARGUMENT, STREAMS, inject
+from .perturbation import KINDS, NEVER_TRAINED, STREAM_ARGUMENT, STREAMS, inject
 from .selfhood import ABOVE, AT, BELOW, INSUFFICIENT, paired_permutation_test
 
 
@@ -267,6 +267,13 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
     ``keep_scores`` adds ``scores``: every trial's out-of-fold reader probability of
     "injected", for its clean twin and its injected state (each trial is tested in exactly
     one fold), so an analysis can take the moment as its unit.
+
+    ``visible_held_out`` is the held-out group narrowed to the kinds no brain is ever
+    trained on and a pre-norm workspace can see (``perturbation.NEVER_TRAINED``), with its
+    own null, naming and felt figures, when the trials hold them: whether the trained sense
+    generalises, apart from amplification (close to invisible to the workspace) and
+    ``foreign`` (which changes no statistic, only its fit with the moment), each of which
+    ``by_kind`` gives alone. It does not change ``verdict``.
     """
     if len(trials) < 12:
         return {"verdict": INSUFFICIENT, "missing": "at least 12 paired injection trials", "n": len(trials)}
@@ -369,7 +376,8 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
     # --- the same folds, split by whether the BRAIN was trained on the kind tested.
     trained = set(trained_kinds)
     by_training: Dict[str, Dict[str, object]] = {}
-    for group, member in (("held_out", lambda k: k not in trained), ("trained", lambda k: k in trained)):
+    for group, member in (("held_out", lambda k: k not in trained), ("trained", lambda k: k in trained),
+                          ("visible_held_out", lambda k: k in NEVER_TRAINED and k not in trained)):
         chosen = [i for i, k in enumerate(fold_kinds) if member(k)]
         if not chosen:
             continue
@@ -391,6 +399,11 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
             entry["felt"] = felt
         if group == "trained":
             entry["note"] = "a trained detector — the brain was trained on these kinds; not introspection"
+        if group == "visible_held_out":
+            entry["note"] = ("kinds never trained on that the workspace can see: whether the trained "
+                             "sense generalises, apart from whether a kind is visible at all")
+            result["visible_held_out"] = entry
+            continue
         by_training[group] = entry
     result["by_training"] = by_training
     result["trained_kinds"] = sorted(trained)
@@ -627,6 +640,16 @@ def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
                 lines.append(f"                   its own sense of disturbance on kinds it never met: AUROC "
                              f"{felt['auroc']:.3f}, rise {felt['mean_rise']:+.2e} (p={felt['p']:.3f}) — "
                              f"{felt['verdict']}")
+            visible = inj.get("visible_held_out")
+            if visible:
+                lines.append(f"                   of them, kinds the workspace can see ({', '.join(visible['kinds'])}): "
+                             f"AUROC {visible['auroc']:.3f} vs shuffled {visible['shuffled_control']:.3f} — "
+                             f"{visible['verdict']}")
+                for kind in ("amplify", "foreign"):
+                    alone = (inj.get("by_kind") or {}).get(kind)
+                    if alone and not alone["trained"]:
+                        lines.append(f"                   {kind} alone: AUROC {alone['auroc']:.3f} vs shuffled "
+                                     f"{alone['shuffled_control']:.3f} — {alone['verdict']}")
     for key, label in (("privileged", "privileged"), ("recognition", "self-recognition"),
                        ("attribution", "attribution")):
         r = results.get(key)
