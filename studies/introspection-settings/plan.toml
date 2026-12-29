@@ -76,8 +76,16 @@ THE PILOTS. Throwaway brains, each the awareness study's: width 384 (memory 512,
 text step, batch 4, AdamW 3e-4, 100 warm-up steps, cosine; every curriculum gate open; data
 generated offline by the test suite's generators (the bar film at 70 s, the library's 9 s
 three-shot film, the books); fp32; one torch thread; nice 10; a checkpoint every 100 steps, a
-killed run resumed from it (each resume listed); a cap of 5.5 h of training per run (a capped run
-is evaluated at its last checkpoint, a deviation). Conditions, two seeds each (0 and 1):
+killed run resumed from it (each resume listed); a cap of 10 h of training per run (a capped run
+is evaluated at its last checkpoint, a deviation).
+
+AMENDED (registered with --amend) after the first two runs (C and B, seed 0) had trained 100
+steps and before any battery ran: the cap was 5.5 h. On this machine, now shared with a full test
+suite and other agents' work (load 10 on 4 cores), a step took 6.3 s (C) and 8.9 s (B), against
+3.2 s in the awareness study: at 5.5 h the conditions would stop at different steps (about 2600
+and 2200), and the comparison would be between brains trained for different lengths. Both runs
+were stopped at their step-200 checkpoint and resumed from it with the new cap (listed as
+resumes); nothing else changes. Conditions, two seeds each (0 and 1):
 - B: noise only, rate 0.3, strength 1-3, dropout 0.1 (the owner's review's setting).
 - C: B with dropout 0 everywhere (the 40M study's setting; the life's birth setting until this
   study decides).
