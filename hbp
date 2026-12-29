@@ -2863,7 +2863,12 @@ def cmd_setup(args) -> int:
     if before and set(every) <= set(before):            # set up again: a setting changed
         print("\nNext: ./hbp up   # applies it: what it touches starts again")
         return 0
-    print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
+    spark_here = any(g.get("unified") for g in _nvidia_gpus())
+    print("\nNext:"
+          + ("\n  ./hbp fit --apply  # which brain fits this machine, and where each part runs (the presets' default, "
+             "spark-donor, is made for a DGX Spark; on a small PC fit leaves out what does not fit)"
+             if "spark" in every and not spark_here and not args.preset else "")
+          + "\n  ./hbp fetch        # once, with the internet: models"
           + ("\n  ./hbp enrol --voice me.wav   # you, before its first moment: 10-30 s of you speaking "
              "(docs/setup.md, step 7)" if "spark" in every else "")
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)"
@@ -3798,6 +3803,8 @@ def cmd_grow(args) -> int:
 #: How long the sizes may take to count on this machine's own Python, in seconds (the first count of
 #: each preset measures its forward FLOPs: about half a minute for all of them).
 FIT_SECONDS = 600
+#: The threads the count computes with (brain/growth/fit.py ``COUNT_THREADS``), set before PyTorch starts too.
+FIT_THREADS = 1
 
 
 def fit_module():
@@ -3905,13 +3912,17 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
     (None, why it was not counted)."""
     # The request goes as one argument (a few kilobytes of JSON, nothing secret in it): no stdin through Docker.
     words = ["python", "-m", "brain.growth", "fit", "--request", json.dumps(request, separators=(",", ":"))]
+    # On one thread (brain/growth/fit.py COUNT_THREADS): thousands of tiny operations wait for every thread
+    # otherwise, and a machine of many cores stalls (docs/local-test-report.md, issue 10).
+    threads = {name: str(FIT_THREADS) for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")}
+    limited = ["env", *(f"{k}={v}" for k, v in threads.items()), *words]
     command: Optional[List[str]] = None
     if cfg is not None and docker is not None and not checkpoint and not missing_images(cfg, docker):
         if "spark" in roles_of(cfg):
-            command = as_life_command(cfg, home, docker, [*words, "--checkpoint", LIFE_CHECKPOINT],
+            command = as_life_command(cfg, home, docker, [*limited, "--checkpoint", LIFE_CHECKPOINT],
                                       cwd="/opt/hbp/code", interactive=False)
         else:
-            command = owner_command(cfg, home, words, interactive=False, workdir="/opt/hbp/code")
+            command = owner_command(cfg, home, limited, interactive=False, workdir="/opt/hbp/code")
     if command is None:
         import importlib.util
 
@@ -3921,7 +3932,8 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
         print("Counting the sizes (about half a minute)...", file=sys.stderr, flush=True)
         try:
             done = subprocess.run([sys.executable, *words[1:], *(["--checkpoint", checkpoint] if checkpoint else [])],
-                                  text=True, capture_output=True, cwd=REPO, timeout=FIT_SECONDS)
+                                  text=True, capture_output=True, cwd=REPO, timeout=FIT_SECONDS,
+                                  env=dict(os.environ, **threads))
         except subprocess.TimeoutExpired:
             return None, f"not counted: it took more than {FIT_SECONDS} s"
     elif docker.dry:
@@ -4118,7 +4130,7 @@ def fit_way(result: dict, mode: str = "") -> dict:
     wanted = mode or str((result.get("sizes") or {}).get("chosen_path") or "")
     others = placement.get("alternatives") or {}
     if wanted in ("cpu", "offload") and placement.get("path") not in ("cpu", "offload"):
-        chosen = others.get(wanted) or others.get("offload")
+        chosen = others.get(wanted) or others.get("offload") or others.get("cpu")
         if isinstance(chosen, dict):
             return chosen
     return placement
@@ -4603,12 +4615,34 @@ def machine_resources() -> dict:
             memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
         except (ValueError, OSError, AttributeError):
             memory = 0.0
+    # What Docker may use is what counts (Docker Desktop on Windows or a Mac keeps its containers in a VM of its
+    # own, with a limit of its own: 31 of the owner's 64 GB, docs/local-test-report.md), where it says less.
+    limit = docker_memory_gib()
+    machine = memory
+    if limit and (not memory or limit < memory - 0.5):
+        memory = limit
     gpus = _nvidia_gpus()
     for gpu in gpus:
         if gpu["unified"]:
             gpu["memory_gib"] = memory
-    return {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
-            "gpus": gpus, "docker": shutil.which("docker") is not None, "cpu": compute_module().cpu_info()}
+    out = {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
+           "gpus": gpus, "docker": shutil.which("docker") is not None, "cpu": compute_module().cpu_info()}
+    if memory != machine:
+        out["machine_memory_gib"] = round(machine, 1)
+    return out
+
+
+def docker_memory_gib() -> float:
+    """The memory Docker's engine may use, in GiB (``docker info``'s MemTotal: the machine's on Linux, Docker
+    Desktop's own VM's limit on Windows and macOS); 0 where it does not say (no Docker, no daemon)."""
+    if not shutil.which("docker"):
+        return 0.0
+    try:
+        done = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
+                              timeout=15)
+        return float(done.stdout.strip()) / 2**30 if done.returncode == 0 and done.stdout.strip().isdigit() else 0.0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
 
 
 def compute_module():
