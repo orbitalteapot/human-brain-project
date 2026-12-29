@@ -38,6 +38,7 @@ ports and networks could not clash with other stacks.
 | 27 | A life talks all the time and answers with stock sentences | Nobody can answer it, and "I'm not sure I understand" is common | in the code, not yet heard live |
 | 28 | The designed house is bare, and its bedroom and kitchen have no windows | Looks unreal | furnished; windows open |
 | 29 | The life's page answers "502 Bad Gateway" for hours while it grows up | Looks broken | tested |
+| 30 | The night after an accelerated day teaches almost nothing | About 5 minutes a day spent for little | open |
 
 ## GPU and memory
 
@@ -251,6 +252,13 @@ ports and networks could not clash with other stacks.
 - **Cause:** with `--grow-when now` the life opens its page only after the last accelerated day, and the door has nothing else to show.
 - **Fix tested:** `deploy/container/progress.py` reads the life's log and shows the day, the step, the learning error and the expected finish. The door shows it in place of its own error page (`error_page 502`); the status stays 502, so checks see what they saw before.
 - **Open:** it was started by hand (`docker run`, host network, the log folder mounted read-only). It should be a service in `deploy/compose.yaml`.
+
+### 30. The night after an accelerated day teaches almost nothing
+
+- **Seen:** one night, after day 1 of 22, with `--accelerated-night-minutes 5`. Consolidate, practice and tune each reported "nothing new in the journal since the last sleep"; connect reported that it cannot read yet; improve was cut short by its time and undone.
+- **Likely cause, not checked in the code:** an accelerated day writes nothing to the journal that the night learns from.
+- **Also seen:** the learning error at step 20 was 11.80 on day 1 and 11.84 on day 2. One day is too little to judge by.
+- **Open:** later nights, and whether 22 such days are enough for a life that can manage in the house.
 
 ## Tests
 
