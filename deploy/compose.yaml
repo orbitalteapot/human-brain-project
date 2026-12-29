@@ -599,7 +599,8 @@ services:
     <<: *service
     profiles: [people]
     user: "10012:10012"
-    command: ["people", "--memory", "/srv/hbp/people/.people"]
+    # With no one to host (no mind in the household file) it waits quietly, never a restart loop.
+    command: ["people", "--memory", "/srv/hbp/people/.people", "--wait", "300"]
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/people

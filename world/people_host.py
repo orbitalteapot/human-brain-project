@@ -759,7 +759,10 @@ def models_for(household: Dict[str, object], default_url: Optional[str], default
 def main(argv: Optional[List[str]] = None) -> int:
     """The command line: host every person with a model (their own ``mind``, or ``--mind``) in
     the world at ``--world`` until stopped. Returns the exit status: 2 for an address off the
-    home network, 1 when there is no one to host."""
+    home network, 1 when there is no one to host. With ``--wait``, no one to host is said once
+    and waited out quietly, the household file read again every ``--wait`` seconds (the
+    person-runner's container: it starts again when ./hbp gives the people minds), never a
+    restart loop (docs/local-test-report.md, issue 8)."""
     parser = argparse.ArgumentParser(description="Play the people of the house with small models on the home network.")
     parser.add_argument("--world", default="ws://127.0.0.1:8800/ws", help="the world's socket (either world)")
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
@@ -773,21 +776,40 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="where each person's memory is kept ('' for none)")
     parser.add_argument("--every", type=int, default=None, help="ticks between perceptions")
     parser.add_argument("--seconds", type=float, default=None, help="stop after this long (default: run on)")
+    parser.add_argument("--wait", type=float, default=0.0,
+                        help="with no one to host, wait quietly, reading the household file again every this "
+                             "many seconds, instead of stopping (0: stop)")
     args = parser.parse_args(argv)
     from .people import load_household
 
-    household = load_household(args.household)
     only = [n.strip() for n in args.only.split(",")] if args.only else None
+    key = os.environ.get(args.key_env) if args.key_env else None
+    said = False
+    while True:
+        try:
+            models = models_for(load_household(args.household), args.mind, args.model, only, key)
+        except IsolationError as error:
+            print(f"Refused: {error}", file=sys.stderr)
+            return 2
+        if models:
+            break
+        if args.wait <= 0:
+            print("No one to host: give people a 'mind' in the household file, or a default --mind.",
+                  file=sys.stderr)
+            return 1
+        if not said:
+            print(f"No one to host yet: no one in the household has a 'mind' (./hbp places the household's "
+                  f"models where a machine holds them; a phone's goes in the household file). The people live "
+                  f"by their routines and templates meanwhile; waiting quietly, the household file read again "
+                  f"every {args.wait:g} s.", flush=True)
+            said = True
+        time.sleep(args.wait)
+    household = load_household(args.household)
     try:
-        models = models_for(household, args.mind, args.model, only,
-                            os.environ.get(args.key_env) if args.key_env else None)
         link = SocketLink(args.world, token_from(args.token))
     except IsolationError as error:
         print(f"Refused: {error}", file=sys.stderr)
         return 2
-    if not models:
-        print("No one to host: give people a 'mind' in the household file, or a default --mind.", file=sys.stderr)
-        return 1
     host = PeopleHost(link, models, household, memory_dir=args.memory or None, every=args.every,
                       log=lambda line: print(time.strftime("%H:%M:%S"), line, flush=True))
     host.start()

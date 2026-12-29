@@ -203,6 +203,26 @@ def test_the_door_lets_in_the_home_network_but_never_dockers_ranges(tmp_path):
     assert f"listen {record_gw}:47422; allow {cfg['nets']['record']}; deny all; proxy_pass nas.lan:2222;" in conf
 
 
+def test_a_world_drawn_on_the_cpu_rests_while_no_being_watches():
+    """docs/local-test-report.md, issue 25: the realistic world drawn in software used five cores for an empty
+    house; --rest-render was passed only for a world on a card the brain takes by night. Now for a world on the
+    CPU too: the CPU images, --render cpu, or the plan putting it on this machine's CPU (then it draws there)."""
+    cpu = _cfg("all", variant="cpu")
+    assert "--rest-render" in hbp.world_args(cpu)
+    gpu = _cfg("all")
+    assert "--rest-render" not in hbp.world_args(gpu)                 # on a card of its own: as before
+    assert hbp.compose_env(gpu, Path("/h"))["HBP_RENDER"] == "gpu"
+    gpu["world"]["render"] = "cpu"
+    assert "--rest-render" in hbp.world_args(gpu)
+    planned = _cfg("all")
+    planned["placement"] = {"brain": {"machine": "this", "mode": "resident", "card": "0"},
+                            "roles": {"world": {"machine": "this", "card": "cpu"}}}
+    assert "--rest-render" in hbp.world_args(planned)
+    assert hbp.compose_env(planned, Path("/h"))["HBP_RENDER"] == "cpu"
+    reference = _cfg("all", variant="cpu", world={"kind": "reference"})
+    assert "--rest-render" not in hbp.world_args(reference)          # the reference world draws nothing
+
+
 def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_network():
     cfg = _cfg("all")
     cfg["spark"]["anchors"] = ""
@@ -1955,6 +1975,25 @@ def test_check_runs_with_the_gateway_rows_on_each_machine(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "[FAIL] web relay: not running" in out
     assert "[note] the Spark: the internet: the Spark can still reach the internet (1.1.1.1:443): you can close it now" in out
+
+
+def test_check_calls_a_service_that_keeps_restarting_red_as_status_does(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 9: "[ ok ] people: running" after 11 restarts. Its restart count and the
+    Restarting state are read, as ./hbp status reads them."""
+    monkeypatch.setattr(hbp, "internet_reached", lambda: [])
+    _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--no-build", "--cpu", "--owner-uid", "1000", "--asr", "",
+         "--people", "--library", str(tmp_path))
+    _Checked(monkeypatch, {"world": _running(RestartCount=0, State={"Running": True, "Health": {"Status": "healthy"}}),
+                           "people": _running(RestartCount=11),
+                           "library": {"State": {"Running": False, "Restarting": True}, "RestartCount": 3}}, {})
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "check", "--no-system-check")
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "[ ok ] world: running, healthy" in out
+    assert "[FAIL] people: running, started again 11 times: it keeps failing (./hbp logs people" in out
+    assert "[FAIL] library: restarting, started again 3 times" in out
+    assert hbp.service_health(_running(), "x") == (True, "running")
 
 
 def test_offline_closes_everything_but_the_house_and_the_gateways_own_way_out(tmp_path, monkeypatch, capsys):

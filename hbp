@@ -604,6 +604,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
     world = cfg["world"]
     gpu = cfg["gpu"]
     render = world.get("render") or ("gpu" if var == "gpu" else "cpu")
+    if render == "gpu" and world_renders_on_cpu(cfg):
+        render = "cpu"                          # the plan puts the world on this machine's CPU: no card to draw on
     return {
         "HBP_PROJECT": cfg["project"],
         "HBP_CONFIG": str(home),
@@ -745,15 +747,31 @@ def world_args(cfg: dict) -> str:
         # The brain thinks a moment slower than a tick (placement.json): the world waits for it.
         words += ["--pace", "lockstep"]
     entry = (plan.get("roles") or {}).get("world") or {}
+    rest = False
     if entry.get("card") not in (None, "cpu") and placed_here(cfg).get("world"):
         words += ["--quality", "medium"]        # what a card of 8 GB holds (brain/machines.py WORLD_GB)
         brain = plan.get("brain") or {}
         card = str(entry["card"])
         if brain.get("machine") == entry.get("machine") and card in brain_cards(brain) and card != str(brain.get("card")):
-            words += ["--rest-render"]          # its card is the brain's while every being sleeps
+            rest = True                         # its card is the brain's while every being sleeps
+    if world.get("kind") != "reference" and world_renders_on_cpu(cfg):
+        # In software (Mesa's llvmpipe) a frame costs the CPU's cores: none is drawn while no being is
+        # connected or every one sleeps (docs/local-test-report.md, issue 25: five cores for an empty house).
+        rest = True
+    if rest:
+        words += ["--rest-render"]
     if world.get("args"):
         words += shlex.split(world["args"])
     return " ".join(words)
+
+
+def world_renders_on_cpu(cfg: dict) -> bool:
+    """Whether the world here draws in software, on the CPU: its rendering ``cpu`` (``./hbp setup world --render
+    cpu``, or the CPU images), or the placement plan puts the world on this machine's CPU."""
+    world = cfg["world"]
+    render = world.get("render") or ("gpu" if variant(cfg) == "gpu" else "cpu")
+    entry = placed_here(cfg).get("world") or {}
+    return render == "cpu" or (bool(entry) and str(entry.get("card", "")) == "cpu")
 
 
 #: The life's senses when the settings name none (hbp.json's spark.modalities).
@@ -5351,11 +5369,10 @@ def check_people_models(cfg: dict, home: Path, docker: "Docker", report: "Report
     report.add("household's models: the model", bool(known.get("verified")),
                f"{known.get('file')}, made from its maker's own files and checked" if known.get("verified") else
                "; ".join(known.get("problems") or ["not read"]) + " (./hbp fetch makes it)")
-    info = inspect(docker, cfg, home, placement_module().PEOPLE_SERVICE)
-    state = (info or {}).get("State", {})
-    health = state.get("Health", {}).get("Status")
-    report.add("household's models: the server", bool(state.get("Running")) and health in (None, "healthy", "starting"),
-               f"{'running' if state.get('Running') else 'not running (./hbp up)'}{', ' + health if health else ''}; "
+    well, words = service_health(inspect(docker, cfg, home, placement_module().PEOPLE_SERVICE),
+                                 placement_module().PEOPLE_SERVICE)
+    report.add("household's models: the server", well,
+               f"{words.replace('not running', 'not running (./hbp up)', 1)}; "
                f"each person's mind: {people_url(cfg) or 'none'}")
 
 
@@ -9027,6 +9044,25 @@ def check_kept(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
             report.add(name, "WARNING" not in detail, detail)
 
 
+def service_health(info: Optional[dict], service: str = "") -> Tuple[bool, str]:
+    """A service's container as ./hbp check judges it, as ./hbp status does (``troubles``): well when it
+    runs, is not unhealthy, and its restart policy has not started it again. A service in a crash loop
+    shows "Up 10 seconds" between two failed starts: its restart count and the Restarting state say so.
+    Returns (well, the words for it)."""
+    state = (info or {}).get("State") or {}
+    health = (state.get("Health") or {}).get("Status") if state.get("Running") else None
+    restarts = int((info or {}).get("RestartCount") or 0)
+    words = "restarting" if state.get("Restarting") else ("running" if state.get("Running") else "not running")
+    if restarts:
+        words += (f", started again {restarts} time{'s' if restarts != 1 else ''}: it keeps failing "
+                  f"(./hbp logs {service or 'SERVICE'} --tail 100; ./hbp status shows its last words)")
+    if health:
+        words += f", {health}"
+    well = bool(state.get("Running")) and not state.get("Restarting") and not restarts \
+        and health in (None, "healthy", "starting")
+    return well, words
+
+
 def cmd_check(args) -> int:
     """./hbp check: whether this machine's part is as it should be, one row each. Its images; on
     the Spark the life and its boundaries (``check_spark``); its card's plan; the core link; its
@@ -9068,11 +9104,7 @@ def cmd_check(args) -> int:
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
         if service == "life":
             continue
-        info = inspect(docker, cfg, home, service)
-        state = (info or {}).get("State", {})
-        health = state.get("Health", {}).get("Status")
-        report.add(f"{service}", bool(state.get("Running")) and health in (None, "healthy", "starting"),
-                   f"{'running' if state.get('Running') else 'not running'}{', ' + health if health else ''}")
+        report.add(service, *service_health(inspect(docker, cfg, home, service), service))
     growing = life_growing(cfg, home, docker) if "spark" in roles else ""
     if growing:
         report.add("life's page", None, f"not yet: it is {growing}; its page opens when it moves into real "
