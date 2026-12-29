@@ -204,6 +204,15 @@ where the pages are:
 - `https://spark:8090`: the research page, with the research token.
 - `https://spark:8070`: the owner's console, with the console token (below, "The owner's console").
 
+**The pages' ports.** These are the defaults. Where another program on the machine has one of them,
+choose others: `./hbp setup spark --console-port 18070 --life-port 18080 --research-port 18090`
+(any of the three; kept in `hbp.json` as `ports`), then `./hbp up`. The door listens there, its
+plain-HTTP answer sends a browser to the https address on the port it came to, and every link
+follows: the console's (to the life's and the research page), `./hbp console url`, what `./hbp up`
+says, `./hbp check`, a researcher's handover line, and `./hbp visit --research NAME`, which takes the
+life's page's port from these settings. While the life grows up (its accelerated days), the door
+shows a progress page in place of its "502 Bad Gateway" (the service `progress`).
+
 All three are served over TLS with a certificate `./hbp up` makes on this machine (yours, in
 `~/.config/hbp/door-tls`, never sent anywhere): the browser warns on the first visit, and you
 accept it only once it shows the SHA-256 fingerprint `./hbp up` printed (`./hbp console url` says
