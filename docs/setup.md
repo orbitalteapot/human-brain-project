@@ -713,15 +713,19 @@ the tiny brain and stand-ins for what needs a GPU or the models. As a fresh owne
 ```bash
 ./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in \
     --life-args "--accelerated-days 2 --day-steps 2 --beings 1 --accelerated-night-minutes 0.2 --self-change propose"
-./hbp enrol --voice me.wav      # no ./hbp fetch: the tiny brain needs no model
+./hbp fetch --books small --only-books   # a few public-domain books (~4 MB): what its nights read
+./hbp enrol --voice me.wav
 ./hbp up
 ```
 
 What differs from the real machines: CPU images (chosen where Docker has no NVIDIA runtime)
 take PyTorch from PyTorch's CPU index (`--torch-index pypi` where that cannot be reached: a
 larger image); the tiny brain (`--preset cpu`, 17M: the plumbing, not learning) needs no
-donor and no teacher, so `./hbp fetch` is skipped (on `all` it would download the GPU PC's
-models, about 20 GB, that nothing here uses); the ASR host is a stand-in (typed words reach
+donor and no teacher, so `./hbp fetch` takes the books alone (`--only-books`: on `all` it
+would otherwise download the GPU PC's models that nothing here uses), and few of them
+(`--books small`: nine of Project Gutenberg's, one file each from its own site, in place of
+its whole collection's ~15 GB). Its nights need them: consolidation, practice and tuning
+replay ordinary text and stop without any ("no ordinary text under corpora"); the ASR host is a stand-in (typed words reach
 the life, spoken ones are not understood); an accelerated day is two steps of one being,
 not 200 of four; the self-change gate proposes rather than testing a change itself (its
 whole test suite in the sandbox would hold the CPU for long). Everything else, the record,

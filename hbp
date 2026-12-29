@@ -6016,8 +6016,9 @@ def cmd_visit(args) -> int:
 def cmd_fetch(args) -> int:
     """./hbp fetch, once, with the internet: what this machine's roles need that the images do not
     hold, fetched by the images' own scripts. On the Spark the models of its preset and the books its
-    nights read (--corpora adds the speech, --no-corpora fetches neither); on the GPU PC its hosts'
-    models; on the world PC the owner's own assets, copied into the world's volume; the door's and
+    nights read (--books all: Project Gutenberg's whole collection, ~15 GB; --books small: a few of its books,
+    ~4 MB, for a small machine; --corpora adds the speech, --no-corpora fetches neither; --only-books
+    nothing else); on the GPU PC its hosts' models; on the world PC the owner's own assets, copied into the world's volume; the door's and
     SearXNG's images pulled, so ./hbp up needs no internet afterwards. On the Spark it ends by saying
     whether its nights have books. Returns nonzero when anything was not fetched."""
     cfg, home, docker = prepared(args)
@@ -6031,21 +6032,29 @@ def cmd_fetch(args) -> int:
     if getattr(args, "missing", False):
         return fetch_missing(cfg, roles, docker, base, home)
     code = 0
+    books = getattr(args, "books", "all") or "all"
+    only = bool(getattr(args, "only_books", False))
+    if only and "spark" not in roles:
+        raise SystemExit("--only-books: the books are the life's (the Spark's, or one machine's ./hbp setup all)")
     if "spark" in roles:
-        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
-                            "--preset", cfg["spark"].get("preset") or "spark-donor"], check=False).returncode
+        if not only:
+            code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
+                                "--preset", cfg["spark"].get("preset") or "spark-donor"], check=False).returncode
         # The books its nights need: consolidation replays what it knew and measures whether it
         # forgot on ordinary text, and stops without any (brain/agency/sleep.py); the daily
-        # battery reads it too. --corpora adds the speech; --no-corpora fetches neither.
-        corpora = ["--all"] if args.corpora else [] if args.no_corpora else ["--text"]
+        # battery reads it too. --books small: a few of Project Gutenberg's (~4 MB), for a small machine.
+        # --corpora adds the speech; --no-corpora (or --books none) fetches neither.
+        text = {"all": ["--text"], "small": ["--small-text"], "none": []}[books]
+        corpora = [] if args.no_corpora else (
+            (["--all"] if books == "all" else ["--speech", *text]) if args.corpora else text)
         if corpora:
             code |= docker.run([*base, "--user", f"{LIFE_UID}:{LIFE_UID}", "fetch", "run", "python",
                                 "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", *corpora],
                                check=False).returncode
-    if "gpu" in roles:
+    if "gpu" in roles and not only:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *gpu_fetch_words(cfg, roles)],
                            check=False).returncode
-    if "world" in roles and cfg["world"].get("kind") != "reference":
+    if "world" in roles and cfg["world"].get("kind") != "reference" and not only:
         # Nothing is downloaded for the world: the house is drawn as the project draws it. The
         # owner's own files in world/realistic/assets/ (textures, models, figures) are copied
         # into the world's assets volume, in place of what was there, and registered.
@@ -6054,22 +6063,22 @@ def cmd_fetch(args) -> int:
                             "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
                             "--dir", "/srv/hbp/world-assets"], check=False).returncode
         print("The world loads its assets when it next starts (./hbp compose restart world).")
-    if "world" in roles:
+    if "world" in roles and not only:
         # The household's voices (world/voices.py, docs/voices.md): Piper from its makers' release and
         # their voices from rhasspy/piper-voices, every file checked against its SHA-256.
         code |= docker.run([*base, "fetch", "run", "python", "-m", "world.voices", "fetch", "--root",
                             "/srv/hbp/models/voices"], check=False).returncode
-    if advisor_here(cfg):
+    if advisor_here(cfg) and not only:
         # The advisor's model, made once from its maker's own files with llama.cpp's own tools.
         code |= fetch_advisor(cfg, home, docker, base)
-    if people_models_here(cfg):
+    if people_models_here(cfg) and not only:
         # The household's model, where the plan runs it here: made the same way, every file checked.
         code |= fetch_people(cfg, home, docker, base)
     # The images that come from a registry (the door's nginx; the gateway's SearXNG; the advisor's
     # llama.cpp server), so that ./hbp up needs no internet afterwards and the machine can be cut off.
     pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if gateway_here(cfg) else []),
              *([placement_module().PEOPLE_SERVICE] if people_models_here(cfg) else []),
-             *(["advisor"] if advisor_here(cfg) else [])]
+             *(["advisor"] if advisor_here(cfg) else [])] if not only else ["door"]
     if pulls:
         code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
     if "spark" in roles:
@@ -6215,8 +6224,8 @@ def advisor_maker():
 
 
 #: The fix for a Spark whose nights have no books, in ./hbp's words.
-BOOKS_FIX = ("Fix: ./hbp fetch again once Project Gutenberg answers (the books, ~15 GB; behind a proxy, "
-             "--ca-file FILE), or give it books of your own, plain UTF-8 text, a few MB or more: ./hbp as-life "
+BOOKS_FIX = ("Fix: ./hbp fetch again once Project Gutenberg answers (the books, ~15 GB; --books small: a few of "
+             "them, ~4 MB, with --only-books nothing else; behind a proxy, --ca-file FILE), or give it books of your own, plain UTF-8 text, a few MB or more: ./hbp as-life "
              "sh -c 'mkdir -p corpora/text/own && cat > corpora/text/own/BOOK.txt' < BOOK.txt")
 
 
@@ -9895,6 +9904,11 @@ def parser() -> argparse.ArgumentParser:
                                                           "(fetch_corpora.py --all)")
     f.add_argument("--no-corpora", action="store_true", help="spark: not even the books (its nights then cannot "
                                                              "consolidate: put a text corpus in its corpora/ yourself)")
+    f.add_argument("--books", choices=("all", "small", "none"), default="all",
+                   help="spark: the books its nights read: all of Project Gutenberg (~15 GB), a few of its books "
+                        "(small: ~4 MB, enough for a small machine), or none")
+    f.add_argument("--only-books", action="store_true", help="spark: the books alone, no model (the no-GPU "
+                                                             "rehearsal, whose tiny brain needs none)")
     f.add_argument("--missing", action="store_true", help="only the models it serves that are not here yet, nothing "
                                                            "else (no network when none is missing)")
     f.add_argument("--ca-file", default=None)

@@ -1691,6 +1691,52 @@ def test_fetch_and_check_say_plainly_when_its_nights_have_no_books(tmp_path, mon
     assert _rows(report)["its nights' books"][0] == "ok"
 
 
+def test_fetch_books_small_gives_a_small_machines_nights_a_few_books(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 14: the only text corpus was all of Project Gutenberg (~15 GB), and the
+    documented no-GPU recipe skipped ./hbp fetch, so its nights stopped with "no ordinary text under corpora".
+    --books small fetches a few of its books, one file each from its own site (a stand-in answers here), into
+    corpora/text/small, where the nights find them; --only-books fetches nothing else."""
+    from io import BytesIO
+
+    fetch_corpora = _load("fetch_corpora_small", REPO / "scripts" / "fetch_corpora.py")
+    asked = []
+
+    def opener(url, offset=0):
+        asked.append(url)
+        body = (f"The Project Gutenberg eBook {url}\n" + "Once upon a time there was a house. " * 9000).encode()
+        return SimpleNamespace(status=200, headers={"Content-Length": str(len(body))}, read=BytesIO(body).read,
+                               close=lambda: None)
+
+    corpora = tmp_path / "corpora"
+    assert fetch_corpora.run_fetch(["small_text"], corpora, opener=opener, sleep=lambda s: None) == 0
+    assert asked == [fetch_corpora.GUTENBERG_BOOK.format(number=n) for n, _ in fetch_corpora.SMALL_BOOKS]
+    assert all(url.startswith("https://www.gutenberg.org/cache/epub/") for url in asked)     # its own site
+    found = fetch_corpora.books(corpora)
+    assert found["files"] == len(fetch_corpora.SMALL_BOOKS) and 1e6 < found["bytes"] < 2e7
+    assert (corpora / "text" / "small" / ".complete").exists() and not list((corpora / "_archives").glob("*.txt"))
+    assert fetch_corpora.main(["--root", str(corpora), "--books"]) == 0
+    assert "small_text" not in fetch_corpora.chosen(fetch_corpora.build_parser().parse_args(["--all"]))
+    # Without books, what to do says the small choice first.
+    assert "--small-text" in fetch_corpora.books_line({"root": str(tmp_path / "x" / "text"), "files": 0, "bytes": 0})
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--preset", "cpu")
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small")
+    said = [" ".join(w) for w in ran]
+    books = [line for line in said if "scripts/fetch_corpora.py" in line and "--books" not in line]
+    assert len(books) == 1 and books[0].endswith(f"--root {hbp.LIFE_REPO}/corpora --small-text")
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small", "--only-books")
+    said = [" ".join(w) for w in ran]
+    assert not any("fetch_models.py" in line or "world.voices" in line or "own_assets" in line for line in said)
+    assert sum(line.endswith("--small-text") for line in said) == 1 and any("--books --json" in line for line in said)
+    _, ran = _run(tmp_path, monkeypatch, "fetch", "--books", "small", "--corpora")
+    assert any(" ".join(w).endswith("--speech --small-text") for w in ran)
+    # The documented no-GPU recipe fetches the small books, so its nights have something to read.
+    setup = (REPO / "docs" / "setup.md").read_text()
+    recipe = setup[setup.index("**Without a GPU: the first day rehearsed on one machine.**"):]
+    recipe = recipe[:recipe.index("```", recipe.index("```bash") + 7)]
+    assert "./hbp fetch --books small --only-books" in recipe
+
+
 def test_fetch_with_the_cpu_preset_has_nothing_to_fetch_and_says_so(tmp_path, monkeypatch, capsys):
     """A Spark on the cpu preset needs no model (no teacher, no donor): fetch_models.py says
     there is nothing to fetch and succeeds, so ./hbp fetch succeeds too. It stopped with

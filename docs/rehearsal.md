@@ -162,7 +162,9 @@ What a fresh owner saw at each step, and what changed (the commits on this branc
 
 **The way through, on a machine without a GPU, as it stands now** (setup.md, "Without a GPU"):
 `./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in --life-args "..."`
-(three questions), `./hbp enrol --voice me.wav`, `./hbp up`, `./hbp check`, `./hbp visit`.
+(three questions), `./hbp fetch --books small --only-books` (a few books for its nights: without them
+they stop with "no ordinary text under corpora"), `./hbp enrol --voice me.wav`, `./hbp up`, `./hbp check`,
+`./hbp visit`.
 The owner's account needs nothing but the `docker` group; `./hbp` refuses to run the owner's
 tools as root, and says how not to.
 
