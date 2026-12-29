@@ -881,8 +881,9 @@ class Mind:
         return [able[a] for a in ACTIONS]
 
     @torch.no_grad()
-    def decide(self) -> Dict[str, object]:
-        """The self's policy, over what it can do, at the temperature its affect sets."""
+    def decide(self, only: Optional[Sequence[str]] = None) -> Dict[str, object]:
+        """The self's policy, over what it can do (``only``: these at most), at the temperature its
+        affect sets."""
         outputs = self.session.last_outputs
         memory = outputs.get("choice_input", outputs["memory"])          # connectome
         observation = self.session.self_observation
@@ -895,7 +896,10 @@ class Mind:
         logits, value = (self.brain.basal_ganglia(memory) if heard is None
                          else self.brain.basal_ganglia(memory, heard))
         logits = logits.float() / temperature
-        mask = torch.tensor(self._feasible(), device=logits.device)
+        able = self._feasible()
+        if only is not None:            # think: with nothing asked of it, only these (wander_steps)
+            able = [can and action in only for can, action in zip(able, ACTIONS)]
+        mask = torch.tensor(able, device=logits.device)
         logits = logits.masked_fill(~mask, float("-inf"))
         probabilities = logits.softmax(dim=-1)[0]
         if self.explore:
@@ -934,6 +938,13 @@ class Mind:
     # ------------------------------------------------------------ the turn
     def turn(self, heard: str, speaker: str = "you") -> Dict[str, object]:
         """Hear something, decide what to do about it, and answer."""
+        return _thinking().drive(self.turn_steps(heard, speaker))
+
+    def turn_steps(self, heard: str, speaker: str = "you"):
+        """``turn`` one step at a time: a generator that yields after each moment it perceives and
+        each token its speech writes (thinking, then answering), and returns the turn's result. A
+        tick short of time takes a few steps and lets the world go on (``live_in_world.py``: a slow
+        machine thinks across ticks); driven to its end it is ``turn``."""
         self._account_for_calls_outside_turns()
         self.embody()
         self.take_advice()                     # what an advisor answered since, heard before this
@@ -945,6 +956,7 @@ class Mind:
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
             on_heard(self.session, speaker, heard)                         # life memory
         self._perceive(heard)
+        yield 0
         self.choose_goal()
         # >>> friendship: a request is weighed as a choice; who is asking, and how they
         # seem to feel now (its reading of them, when it perceives them)
@@ -970,7 +982,10 @@ class Mind:
                 trace.append({"action": "report", "p": round(choice["probability"], 3)})
                 break
 
-            detail = self._act(choice["action"], heard, learned, found)
+            if choice["action"] == "think":     # think: its own inner speech, a token at a time
+                detail = yield from self._think_steps(heard)
+            else:
+                detail = self._act(choice["action"], heard, learned, found)
             if choice["action"] == "ask":
                 question_for_you = detail
             # Re-perceive what the action produced, so the change in confidence is
@@ -978,6 +993,7 @@ class Mind:
             # already re-perceived as its own (thinking.think), and is not scored as heard.
             if detail and choice["action"] != "think":
                 self._perceive(detail)
+                yield 0
             after = self.confidence()
 
             reward = after - before
@@ -1006,7 +1022,8 @@ class Mind:
         if question_for_you:
             reply = question_for_you
         else:
-            draft = self._own_voice()
+            spoken = vars(self).get("_own_voice")       # a stand-in's own voice, all at once
+            draft = spoken() if spoken is not None else (yield from self._own_voice_steps())
             if draft.strip():
                 self.own_words = (self.own_words + [draft.strip()])[-200:]
             reply = self._reply(learned, found, draft=draft)
@@ -1030,6 +1047,31 @@ class Mind:
             "learned": learned,
             **({"request": request_choice.as_dict()} if request_choice is not None else {}),
         }
+
+    # ------------------------------------------------- think: its mind wandering
+    def wander_steps(self, topic: str = ""):
+        """Its mind wandering, with nothing asked of it (the default mode network's thought): its
+        policy chooses between ``think`` and ``report`` (staying with the world, nothing to say),
+        and a thought is had a token at a time and re-perceived as any thought is: it forms
+        connections as any moment does (``brain/plasticity.py``). Whether thinking now helps is
+        learned as every choice is: the decision is logged with what the thought did to its
+        confidence (and its goal), and ``improve`` trains on it, so the rate at which its mind
+        wanders is the policy's. Never said aloud. A generator (``turn_steps``); returns the
+        thought, or None when it chose not to think."""
+        self.thought = None
+        self._heard, self._speaker_now, self._step = topic, "", 0
+        choice = self.decide(only=("think", "report"))
+        before = self.confidence()
+        if choice["action"] != "think":
+            self._log_report(choice, before)
+            return None
+        text = yield from self._think_steps(topic, where="idle")
+        after = self.confidence()
+        reward = after - before
+        if self.want:
+            reward += 0.5 * self.progress_on_goal()
+        self._log(choice, before, after, text, reward)
+        return _thinking().current(self)
 
     # ------------------------------------------------------------- friendship
     def _asker(self, speaker: str) -> tuple:
@@ -1128,8 +1170,7 @@ class Mind:
         try:
             if action == "think":
                 # >>> think: its own inner speech, not an instrument (brain/agency/thinking.py)
-                topic = heard.strip() or (self.goal.domain if self.pursuing else "what I am looking at")
-                return _thinking().think_now(self, topic, where="conversation")
+                return _thinking().drive(self._think_steps(heard))
                 # <<< think
             if action == "change":
                 return self._change_own_code(heard)
@@ -1184,6 +1225,19 @@ class Mind:
                 return " ".join(r.get("text", "") for r in recalled if r.get("text"))
 
             return ""                                  # attend: just look again
+        finally:
+            self.instruments.acting = previous
+
+    def _think_steps(self, heard: str, where: str = "conversation"):
+        """A chosen ``think`` carried out a token at a time (``thinking.think_now_steps``), with
+        what it is acting on set as for every action: returns the thought's words. Its mind
+        wandering (``where="idle"``) thinks about ``heard`` as it is (nothing: the moment)."""
+        previous = self.instruments.acting
+        self.instruments.acting = "think"
+        try:
+            topic = heard.strip() if where == "idle" else (
+                heard.strip() or (self.goal.domain if self.pursuing else "what I am looking at"))
+            return (yield from _thinking().think_now_steps(self, topic, where=where))
         finally:
             self.instruments.acting = previous
 
@@ -1425,9 +1479,12 @@ class Mind:
         """Everything the voice may use: only what the self supplies, labelled."""
         state = self.state()
         goal = self.pursuing
+        thought = _thinking().current(self)                 # think: its own, so the voice may use it
         return (
             f"Its own words (its draft, from its own language cortex): "
             f"{draft.strip() or '(it produced no words)'}\n"
+            + (f"What it thought this turn (its own inner speech): {thought.text.strip()[:600]}\n"
+               if thought is not None else "")
             + (f"What it learned this turn by consulting: {' '.join(learned)[:600]}\n"
                if learned else "")
             + (f"What its tools returned this turn: {' '.join(found)[:600]}\n"
@@ -1474,7 +1531,6 @@ class Mind:
                                      purpose="reply")
         return _first_turn(text).strip() or draft
 
-    @torch.no_grad()
     def _own_voice(self) -> str:
         """Its own language cortex, unassisted. Weak, and honestly its own. It speaks from
         what the session last perceived (what was heard is in it: the turn perceives it first).
@@ -1482,28 +1538,41 @@ class Mind:
         Honours the session's ``reply_max_bytes`` and ``sample_replies`` settings, the
         same ones ``InteractionSession.respond`` uses.
         """
-        # >>> think: having thought this turn, its words continue from its own thought
+        return _thinking().drive(self._own_voice_steps())
+
+    @torch.no_grad()
+    def _own_voice_steps(self):
+        """``_own_voice`` a token at a time (its speech's ``generate_steps``): returns the words."""
+        # >>> think: having thought this turn, its words continue from its own thought: in a talk
+        # (inherited speech) a line of its thought before its turn, the talk and the thought both
+        # (talk.frame); grown speech continues the thought in its thinking format
         from . import talk
 
         speech = self.brain.language_production
         thought = _thinking().current(self)
         if thought is not None and not getattr(speech, "converses", False):
-            return _thinking().reply_after(self, thought)
+            return (yield from _thinking().reply_after_steps(self, thought))
         # <<< think
         outputs = self.session.last_outputs
         settings = getattr(self.session, "settings", None) or {}
 
-        def speak(talking: bool) -> str:
-            ids = self.brain.speak(
-                outputs.get("production_state", outputs["memory_latent"]),     # connectome
-                max_len=int(settings.get("reply_max_bytes", 120)),
-                greedy=not bool(settings.get("sample_replies", True)),
-                temperature=0.7 if talking else 1.0,
-                context=outputs["workspace_tokens"],
-            )
+        def speak(talking: bool):
+            options = dict(max_len=int(settings.get("reply_max_bytes", 120)),
+                           greedy=not bool(settings.get("sample_replies", True)),
+                           temperature=0.7 if talking else 1.0,
+                           context=outputs["workspace_tokens"])
+            state = outputs.get("production_state", outputs["memory_latent"])     # connectome
+            stepping = getattr(speech, "generate_steps", None)
+            if callable(stepping) and getattr(type(self.brain), "speak", None) is _brain_speak() \
+                    and "speak" not in vars(self.brain):
+                ids = yield from stepping(state, **options)
+            else:                              # a stand-in brain: its own ``speak``, all at once
+                ids = self.brain.speak(state, **options)
             return self.session.tokenizer.decode(ids[0].tolist()).strip()
 
-        return talk.answer(self.session, speech, self._heard, getattr(self, "_speaker_now", ""), speak)
+        return (yield from talk.answer_steps(self.session, speech, self._heard,
+                                             getattr(self, "_speaker_now", ""), speak,
+                                             thought=thought.text if thought is not None else ""))
 
     # --------------------------------------------------------------- learning
     def _advice_domain(self) -> str:
@@ -1873,6 +1942,13 @@ def decisions_path(mind_file) -> Path:
     mind_file = Path(mind_file)
     stem = mind_file.name[:-3] if mind_file.name.endswith(".pt") else mind_file.name
     return mind_file.with_name(stem + ".decisions.log")
+
+
+def _brain_speak():
+    """``Brain.speak``'s function: a brain that speaks as the Brain does speaks a token at a time."""
+    from ..brain import Brain
+
+    return Brain.speak
 
 
 def _thinking():

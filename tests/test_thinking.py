@@ -373,3 +373,219 @@ def test_the_dashboard_shows_the_current_thought(tiny):
         view.close()
     assert thinking["current"]["text"] == mind.thought.text
     assert thinking["thought_count"] == 1 and thinking["budget"] == 12
+
+
+# ------------------------------------------------- inherited speech: thinking in the talk
+from test_language_donor import grafted, world  # noqa: E402,F401  (its module's donor fixture)
+
+
+def _grafted_mind(world, budget: int = 8):
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+
+    brain, cfg = grafted(world)
+    session = InteractionSession(brain, cfg, torch.device("cpu"), ear_backend="learned")
+    session.situation = "Nova is a small child who is still learning about the world. Nova sees a cup."
+    session.called = "Nova"
+    session.settings["sample_replies"] = False
+    mind = Mind(session)
+    mind.think_config = T.ThinkConfig(budget=budget, greedy=True)
+    return mind
+
+
+def _openings(mind):
+    """The text inherited speech is given to continue each time it speaks (``talk.opened``)."""
+    seen, speech = [], mind.brain.language_production
+    real = speech.generate_steps
+
+    def spy(*args, **kwargs):
+        seen.append(mind.session.tokenizer.decode(list(speech._opening or [])))
+        return (yield from real(*args, **kwargs))
+
+    speech.generate_steps = spy
+    return seen
+
+
+def test_inherited_speech_thinks_in_the_talk_and_answers_from_the_talk_and_its_thought(world):
+    mind = _grafted_mind(world)
+    assert mind.brain.language_production.converses
+    openings = _openings(mind)
+    script(mind, ["think", "report"])
+    result = mind.turn("where is the cup?", "Ada")
+    thought = mind.thought
+    assert thought is not None and thought.format == "talk" and thought.text
+    assert 0 < thought.tokens <= 8 and "\n" not in thought.text
+    assert thought.change > 0.0                                   # re-perceived before it answers
+    said = openings[-1]
+    assert "Ada: where is the cup?" in said and "Nova sees a cup." in said
+    assert said.rstrip().endswith(f"(Nova thinks: {' '.join(thought.text.split())})\nNova:")
+    assert result["reply"] == result["draft"]
+    # And the thought is the thought's own line in the same talk: its opening was the talk itself.
+    assert T._ids(mind.session.tokenizer, "(Nova thinks:")
+
+
+def test_a_thought_changes_the_answer(world):
+    from brain.agency import talk
+
+    mind = _grafted_mind(world)
+    session, speech = mind.session, mind.brain.language_production
+    session.perceive("where is the cup?")
+    outputs = session.last_outputs
+    state = outputs.get("production_state", outputs["memory_latent"])
+    prefix = speech._prefix(state, outputs["workspace_tokens"])
+
+    @torch.no_grad()
+    def first_word(thought: str) -> torch.Tensor:
+        text = talk.frame(session.situation, "Nova", "where is the cup?", "Ada", thought=thought)
+        ids = torch.tensor([T._ids(session.tokenizer, text)])
+        logits, _ = speech._run(torch.cat([prefix, speech.embedding(ids)], dim=1))
+        return logits[0, -1].float().softmax(-1)
+
+    plain, thought = first_word(""), first_word("it is on the table by the window")
+    assert float((plain - thought).abs().sum()) > 1e-3             # what it would say first moved
+    # In a turn, the thought it had is what its answer is given (not dropped, as before).
+    openings = _openings(mind)
+    script(mind, ["think", "report"])
+    mind.turn("where is the cup?", "Ada")
+    assert f"(Nova thinks: {' '.join(mind.thought.text.split())})" in openings[-1]
+    script(mind, ["report"])
+    mind.turn("where is the cup?", "Ada")
+    assert "thinks:" not in openings[-1]
+
+
+def test_a_borrowed_voice_is_given_its_thought_as_its_own(tiny):
+    voice = Voice("fine")
+    mind = thinker(tiny, instruments=Instruments(voice=voice))
+    script(mind, ["think", "report"])
+    mind.turn("what is two and two?")
+    assert f"What it thought this turn (its own inner speech): {mind.thought.text.strip()[:600]}" \
+        in voice.prompts[-1]
+
+
+# ----------------------------------------------------------------- across ticks
+def test_a_turn_and_a_thought_advance_a_step_at_a_time_and_end_as_at_once(tiny):
+    once, stepped = thinker(tiny, budget=6), thinker(tiny, budget=6)
+    for mind in (once, stepped):
+        mind.session.settings.update(sample_replies=False, reply_max_bytes=12)
+        mind.think_config = T.ThinkConfig(budget=6, greedy=True)
+        script(mind, ["think", "report"])
+    whole = once.turn("where did the ball go?")
+    turn = T.Unfinished(stepped.turn_steps("where did the ball go?"))
+    ticks = 0
+    while not turn.advance(0.0):                                  # one step a tick
+        ticks += 1
+    assert ticks >= 6 + 1 and turn.ticks == ticks + 1 and turn.taken >= 6
+    assert turn.value["reply"] == whole["reply"] and stepped.thought.text == once.thought.text
+
+
+def _said_once(living, text: str, speaker: str = "Owner"):
+    from world.api import Heard
+
+    line = Heard(speaker=speaker, text=text)
+    choose = living.addressee.choose
+    calls = {"n": 0}
+
+    def once(obs, lines=None, **kwargs):
+        calls["n"] += 1
+        choose(obs, [], **kwargs)
+        return line if calls["n"] == 1 else None
+
+    living.addressee.choose = once
+    return line
+
+
+def test_thinking_spans_ticks_without_blocking_the_world(tmp_path, monkeypatch):
+    import time as clock
+
+    from test_day_learning import _living
+    from world.api import TICK_SECONDS
+
+    living = _living(tmp_path, "--day-learning", "off", "--fast-connections", "off")
+    try:
+        living.args.fast = False                                  # paced: a tick has TICK_SECONDS
+        mind, speech = living.mind, living.model.language_production
+        mind.think_config = T.ThinkConfig(budget=10)
+        living.session.settings.update(reply_max_bytes=10)
+        script(mind, ["think", "report"])
+        real = speech._run
+        step = 0.06
+
+        def slow(*args, **kwargs):                                # a slow machine: a token takes 60 ms
+            clock.sleep(step)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(speech, "_run", slow)
+        line = _said_once(living, "where did the ball go?")
+        durations, absorbed, said = [], 0, None
+        for _ in range(80):
+            began = clock.perf_counter()
+            world_tick = living.being.observation.tick
+            living.tick()
+            durations.append(clock.perf_counter() - began)
+            assert living.being.observation.tick > world_tick     # the world went on
+            if living._turn is not None and living._turn.kind == "turn":
+                absorbed += 1
+                sent = living.session.embodied["action"]
+                assert sent["forward"] == 0.0 and sent["verb"] == "none" and not sent["say"]
+            if living.replies:
+                said = living.replies[-1]
+                break
+        assert said is not None and said[1] == line.text and mind.thought is not None
+        cost = living.thinking_cost()
+        assert cost["count"] == 1 and cost["ticks"][0] >= 4 and absorbed >= 3
+        whole = sum(durations)
+        assert whole > 20 * step                                  # it took the time it takes ...
+        longest = max(durations)
+        assert longest < whole / 3                                # ... spread over the ticks
+        assert cost["longest_tick_s"] <= TICK_SECONDS + 3 * step
+    finally:
+        living.close()
+
+
+def test_its_mind_wanders_at_a_bounded_rate_and_never_aloud(tmp_path):
+    from test_day_learning import _living
+
+    living = _living(tmp_path, "--day-learning", "off", "--fast-connections", "off")
+    try:
+        assert living.wander is not None
+        living.wander = T.Wander(gap=1.0, quiet=0.4, hourly=2)   # an opening every five ticks
+        mind = living.mind
+        mind.think_config = T.ThinkConfig(budget=6)
+        queue, original = ["think", "report", "think", "think", "think"], mind.decide
+
+        def decide(**kwargs):                                      # its choices, scripted
+            choice = original(**kwargs)
+            if queue:
+                action = queue.pop(0)
+                choice.update(action=action, index=ACTIONS.index(action),
+                              probability=choice["probabilities"][action])
+            return choice
+
+        mind.decide = decide
+        living.addressee.choose = lambda obs, lines=None, **kwargs: None
+        for _ in range(40):
+            living.tick()
+            assert not living.session.embodied["action"]["say"] or living._turn is None
+        thoughts = [t for t in mind.thoughts if t.where == "idle"]
+        assert len(thoughts) == 2                                  # two an hour at most
+        assert living.wander.openings >= 3                         # it was offered more, chose
+        idle = [d for d in mind.decisions if d.action == "think"]
+        assert len(idle) == 2 and all(d.detail for d in idle)      # learned from, as any choice
+        assert len(mind._pending_rewards) >= 2
+        assert all(not r[3] or r[3] not in [t.text for t in thoughts] for r in living.replies)
+    finally:
+        living.close()
+
+
+def test_wander_counts_openings_by_the_worlds_ticks():
+    wander = T.Wander(tick_seconds=0.2, gap=2.0, quiet=1.0, hourly=1)
+    assert not wander.due(0)                                       # counted from the first tick
+    assert wander.due(10)
+    wander.opened(10)
+    assert not wander.due(15) and wander.due(20)
+    wander.heard(20)
+    assert not wander.due(24) and wander.due(25)
+    wander.thought(25)
+    wander.opened(25)
+    assert not wander.due(60)                                      # one an hour
+    assert wander.due(25 + 18000)

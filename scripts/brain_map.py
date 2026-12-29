@@ -1309,13 +1309,30 @@ def connectome_map(brain, cfg) -> Dict[str, Any]:
         rank = graph.rank_for(source, target)
         s, t = graph.sources[source], graph.targets[target]
         sizes[name] = 2 * s + rank * s + t * rank
+    # >>> fast connections (brain/plasticity.py): the pathways the day writes fast traces on, and
+    # what one costs (no parameter: plain tensors beside the brain, kept at night as a pathway)
+    from brain.plasticity import PATHWAYS, FastSettings
+
+    settings = FastSettings()
+    main = [wiring.key(s, t) for s, t in PATHWAYS if wiring.key(s, t) in graph._candidate_index]
+    fast = {"pathways": main, "rank": settings.rank, "gate": settings.gate,
+            "tentative": settings.tentative, "tentative_gate": settings.tentative_gate,
+            "half_life_hours": settings.half_life / 3600.0,
+            "bytes": {name: 4 * settings.rank * (graph.sources[wiring.unkey(name)[0]]
+                                                 + graph.targets[wiring.unkey(name)[1]] + 1)
+                      for name in main},
+            "how": "a low-rank delta-rule trace, written every moment by day and added to the night's "
+                   "weights (never changing them); kept at night as a pathway where it helped on the "
+                   "day's held-out moments, let go where it did not (brain/plasticity.py)"}
+    # <<< fast connections
     return {"enabled": True, "rank": graph.rank, "max_pathways": graph.max_pathways,
             "sources": sources, "targets": targets, "anatomy": anatomy,
             "candidates": list(graph.candidates), "pathway_parameters": sizes,
             "largest_pathway": max(sizes.values()) if sizes else 0,
-            "formed_at_birth": len(graph.pathways), "pathway": pathway,
+            "formed_at_birth": len(graph.pathways), "pathway": pathway, "fast": fast,
             "when": "at night (01:00-05:00), where the day's gradient evidence is several times "
-                    "above chance; pruned when it never comes to matter (brain/connectome_training.py)"}
+                    "above chance, or where a fast connection of the day helped; pruned when it never "
+                    "comes to matter (brain/connectome_training.py, brain/plasticity.py)"}
 
 
 # ------------------------------------------------------------------------------- the block

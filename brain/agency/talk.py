@@ -50,12 +50,19 @@ def _line(text: str, most: int = 300) -> str:
 
 
 def frame(where: Optional[str], name: Optional[str] = None, heard: str = "", speaker: str = "",
-          before: Iterable[Tuple[str, str, str]] = ()) -> str:
-    """The text its words continue: the moment, the talk so far, what was said, its turn."""
+          before: Iterable[Tuple[str, str, str]] = (), thought: str = "", thinking: bool = False) -> str:
+    """The text its words continue: the moment, the talk so far, what was said, its turn.
+
+    ``thought``: what it thought this turn (``thinking.py``), a line of its own before its turn, so
+    that what it says continues from the talk and from its own thought. ``thinking``: the text a
+    thought continues instead, the same talk ending in the opening of that line."""
     name = name or NAMELESS
     where = where or f"{name} is a small child who is still learning about the world."
     if not heard.strip():                     # nobody spoke: it says what it notices
-        return f"{where} {name} says one short thing about what {name} sees or feels now.\n{name}:"
+        if thinking:
+            return f"{where}\n({name} thinks:"
+        mind = f" ({name} thinks: {_line(thought)})" if thought.strip() else ""
+        return f"{where}{mind} {name} says one short thing about what {name} sees or feels now.\n{name}:"
     lines = [where, f"{name} listens and answers in short, simple English sentences.", "",
              "Visitor: Good morning!", f"{name}: Good morning! It is nice to see you.",
              "Visitor: This is a spoon. We eat soup with it.", f"{name}: A spoon! It is for eating soup."]
@@ -63,7 +70,25 @@ def frame(where: Optional[str], name: Optional[str] = None, heard: str = "", spe
         lines += [f"{who}: {_line(what)}", f"{name}: {_line(answer)}"]
     who = speaker if speaker and speaker not in ("you", "someone") else "Visitor"
     lines.append(f"{who}: {_line(heard)}")
+    if thinking:
+        return "\n".join(lines) + f"\n({name} thinks:"
+    if thought.strip():
+        lines.append(f"({name} thinks: {_line(thought)})")
     return "\n".join(lines) + f"\n{name}:"
+
+
+def _recent(session) -> list:
+    """The exchanges still part of the talk: ``(who, heard, said)``, oldest first."""
+    recent = session.__dict__.setdefault("_talk", deque(maxlen=TURNS))
+    now = time.monotonic()
+    return [t[1:] for t in recent if now - t[0] < RECENT]
+
+
+def thinking(session, heard: str, speaker: str = "") -> str:
+    """The text a thought of inherited speech continues: the moment, the talk so far and what was
+    said, then the opening of a line of its own thought (``frame(thinking=True)``)."""
+    return frame(session.__dict__.get("situation"), session.__dict__.get("called"), heard, speaker,
+                 _recent(session), thinking=True)
 
 
 @contextmanager
@@ -117,23 +142,37 @@ class Pace:
         self.lines.append(" ".join(line.lower().split()))
 
 
-def answer(session, speech, heard: str, speaker: str, speak: Callable[[bool], str]) -> str:
+def answer(session, speech, heard: str, speaker: str, speak: Callable[[bool], str],
+           thought: str = "") -> str:
     """What it says to ``heard``: ``speak(talking)`` run with the moment and the recent talk as its
-    opening. An answer it gave to something else just before is no answer: it is asked again without
-    the talk so far, which is what it was copying. The exchange is kept as part of the talk."""
+    opening, and its own ``thought`` of this turn before its line when it had one. An answer it gave
+    to something else just before is no answer: it is asked again without the talk so far, which is
+    what it was copying. The exchange is kept as part of the talk."""
+    def once(talking: bool):
+        yield from ()                          # a generator of no steps: ``speak`` all at once
+        return speak(talking)
+
+    from .thinking import drive
+
+    return drive(answer_steps(session, speech, heard, speaker, once, thought=thought))
+
+
+def answer_steps(session, speech, heard: str, speaker: str, speak, thought: str = ""):
+    """``answer`` with ``speak(talking)`` a generator of steps (``generate_steps``): yields as it
+    does, returns the words."""
     if not getattr(speech, "converses", False):
-        return speak(False)
+        return (yield from speak(False))
     who = speaker if speaker and speaker not in ("you", "someone") else "Visitor"
     recent = session.__dict__.setdefault("_talk", deque(maxlen=TURNS))
     now = time.monotonic()
-    before = [t[1:] for t in recent if now - t[0] < RECENT]
+    before = _recent(session)
     where, name = session.__dict__.get("situation"), session.__dict__.get("called")
-    with opened(speech, session.tokenizer, frame(where, name, heard, speaker, before)):
-        said = speak(True)
+    with opened(speech, session.tokenizer, frame(where, name, heard, speaker, before, thought=thought)):
+        said = yield from speak(True)
     if said.strip().lower() in {b[2].strip().lower() for b in before}:
         recent.clear()
-        with opened(speech, session.tokenizer, frame(where, name, heard, speaker)):
-            said = speak(True)
+        with opened(speech, session.tokenizer, frame(where, name, heard, speaker, thought=thought)):
+            said = yield from speak(True)
     if heard.strip() and said.strip():
         recent.append((now, who, heard, said))
     return said

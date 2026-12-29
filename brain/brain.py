@@ -637,6 +637,7 @@ class Brain(nn.Module):
         previous: Optional[Dict[str, torch.Tensor]] = None,
         world: Optional[Dict[str, torch.Tensor]] = None,                # embodiment
         remembered: Optional[torch.Tensor] = None,                      # life memory
+        fast: Optional[object] = None,                                  # fast connections
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
 
@@ -662,9 +663,14 @@ class Brain(nn.Module):
         ``brain/embodiment/senses.py`` stacks it — the scene's tokens join the
         workspace, and its body is felt. None, or a brain without a body: nothing
         changes.
+
+        ``fast`` (a living session's, ``brain/plasticity.py``): the day's fast connections,
+        added to the inputs of the regions they reach and learning from this moment. None
+        (every trainer and evaluator): nothing changes.
         """
-        # >>> connectome
-        wiring = Wiring.begin(self, previous)
+        # >>> connectome (and the day's fast connections, brain/plasticity.py: given by the living
+        # session only; None everywhere else, and the moment is computed as it was)
+        wiring = Wiring.begin(self, previous, fast)
         # <<< connectome
         reference = video if video is not None else telemetry
         batch = reference.shape[0]
