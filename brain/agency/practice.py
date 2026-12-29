@@ -1279,10 +1279,18 @@ def pack(texts: Sequence[str], cfg, sequence_length: int = 1) -> str:
     rest of the window is newlines); an item longer than a window keeps its end — the
     question, options and answer. Under a subword vocabulary a window holds about four
     times the text and items are simply concatenated.
+
+    **It ends with a blank line**, as every whole passage of a journal does (``sleep.passage_end``):
+    the file it is written to is new, so sleep cannot tell it from a journal still being written
+    and reads only up to its last blank line. Without one, a subword vocabulary's material (the
+    donor's: items one line after another) read as nothing at all, and every practice and improve
+    night of an inherited language said "nothing new in the journal since the last sleep"
+    (docs/local-test-report.md, issue 30).
     """
     width = sequence_length * int(cfg.text_tokens)
     if not isinstance(tokenizer_for(cfg), ByteTokenizer):
-        return "".join(t if t.endswith("\n") else t + "\n" for t in texts)
+        joined = "".join(t if t.endswith("\n") else t + "\n" for t in texts)
+        return joined + "\n" if joined else joined
     out: List[str] = []
     fill = 0
     for text in texts:
@@ -1300,7 +1308,8 @@ def pack(texts: Sequence[str], cfg, sequence_length: int = 1) -> str:
         fill += len(data)
     if fill:
         out.append("\n" * (width - fill))
-    return "".join(out)
+    packed = "".join(out)
+    return packed if not packed or packed.endswith("\n\n") else packed + "\n"
 
 
 #: Bytes of the ordinary corpus copied (``corpus_without``) where neither a symbolic nor a

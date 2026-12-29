@@ -416,8 +416,11 @@ def accelerated(args, cfg, device) -> int:
     from brain.curriculum import Curriculum
     from brain.embodiment.life import Life, fading
     from brain.training import LifespanTrainer
+    from brain.schedule import planned
 
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    # Its warm-up early in these steps, not a long training run's 2,000 (brain/schedule.py).
+    cfg = planned(cfg, args.accelerated, getattr(args, "set", None), what=f"these {args.accelerated}")
     trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
                               curriculum=Curriculum(cfg), features=feature_source(args, cfg, device))
     if args.checkpoint.exists():
@@ -1089,7 +1092,8 @@ class Living:
                     trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
                                                                 **body_option(args)),
                     schedule.fading(getattr(args, "guidance", 0.8)),
-                    day=day_learner(trainer, args, research=self.research), research=self.research)
+                    day=day_learner(trainer, args, research=self.research), research=self.research,
+                    journal=self._journal_now(args.journal))   # its days' words, for this night's phases
             else:
                 # Its accelerated days train the whole brain, as run_life.py lives them: on a
                 # night that trains only some workspace layers they wait, and say so.

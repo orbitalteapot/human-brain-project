@@ -627,6 +627,10 @@ class LifespanTrainer:
             return self._optimize_split(loss)
         if getattr(self, "core_pipeline", None) is not None:
             return self._optimize_pipelined(loss)
+        if not loss.requires_grad and getattr(self, "frozen", None) is not None:
+            # Only the smallest useful part trains tonight (brain/growth/frozen.py) and nothing of it
+            # is in this step: nothing to learn here, and nothing counted (the night says so).
+            return 0.0
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -658,7 +662,10 @@ class LifespanTrainer:
         if cerebellum is None or not float(getattr(cerebellum, "DECAY", 0.0)):
             return
         rate = min(float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY), 1.0)
+        resting = getattr(self, "frozen", None) is not None     # a partial night: frozen ones stay as they are
         for parameter in cerebellum.correction_parameters():
+            if resting and not parameter.requires_grad:
+                continue
             parameter.mul_(1.0 - rate)
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
@@ -3088,6 +3095,23 @@ class LifespanTrainer:
         return model_state, target_state, assemble.merge_optimizer_states(
             parts, assemble.layout(self.cfg))
 
+    def _rates_from_schedule(self) -> None:
+        """Each optimizer group's learning rate as this trainer's schedule gives it at the step
+        the schedule has reached. A checkpoint keeps the rates its own schedule had set, and the
+        schedule sets them again only after the next step: a life whose warm-up was planned
+        anew (``run_life.planned_warmup``) would take its first step at the old rate (1% of the
+        full one, 20 steps into a warm-up of 2,000). Nothing for a schedule that is not a
+        ``LambdaLR``'s."""
+        scheduler = self.scheduler
+        lambdas = getattr(scheduler, "lr_lambdas", None)
+        if not lambdas or len(lambdas) != len(self.optimizer.param_groups):
+            return
+        step = int(getattr(scheduler, "last_epoch", 0))
+        rates = [float(base) * float(rule(step)) for base, rule in zip(scheduler.base_lrs, lambdas)]
+        for group, rate in zip(self.optimizer.param_groups, rates):
+            group["lr"] = rate
+        scheduler._last_lr = list(rates)
+
     def load(self, path: Path) -> None:
         """Resume the life saved at ``path`` (or the newest generation of it that loads, then the
         newest of its history; a fresh life only when there is no save of it at all: where there are
@@ -3207,6 +3231,7 @@ class LifespanTrainer:
                     if dropped:
                         print(f"Restarted optimizer statistics for {dropped} reshaped "
                               f"parameter(s); every other parameter keeps its own.")
+        self._rates_from_schedule()
 
         self.curriculum.load_state(checkpoint.get("curriculum", {}))
         self.steps = int(checkpoint.get("steps", 0))

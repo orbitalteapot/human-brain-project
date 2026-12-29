@@ -891,6 +891,9 @@ class Life:
         self.night = night
         self.lived = 0
         self.day = day                                    # day learning (brain/day_learning.py)
+        #: Given each moment's perceptions as they are lived (``growing.DayWords``: what was said
+        #: to it, for its night's journal), or None.
+        self.heard: Optional[Callable[[Sequence[Moment]], None]] = None
 
     # ------------------------------------------------------------------ acting
     def guidance_now(self) -> float:
@@ -974,6 +977,8 @@ class Life:
         # <<< epistemic
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
+            if self.heard is not None:                  # what was said to it, for its night
+                self.heard(moments)
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
             # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now;
             # and the situation this moment brings, if any, as it hears it

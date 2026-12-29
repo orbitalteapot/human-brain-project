@@ -308,7 +308,9 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
     here = placed_here(plan, names)
     brain = here.get("brain") or {}
     if brain.get("mode") not in ("offload", "cpu"):
-        return {}
+        # Resident on a card: what every other part placed on that card takes there (``card_neighbours``).
+        beside = card_neighbours(plan, names)
+        return {"HBP_NEIGHBOURS_GB": f"{sum(beside.values()) / 1e9:.1f}"} if beside else {}
     from .growth.fit import _host_neighbours
 
     others = [part for part, entry in here.items() if part != "brain" and entry is not None]
@@ -331,6 +333,59 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
             held[inside] = held.get(inside, 0.0) + needs[part]
     if held:
         out["HBP_CARD_RESERVE_GB"] = ",".join(f"{name}={gb:g}" for name, gb in sorted(held.items()))
+    return out
+
+
+def card_neighbours(plan: dict, names: Set[str]) -> Dict[str, float]:
+    """What the other parts placed on the card a resident brain trains on take there by night, in
+    bytes by part, from ``./hbp fit``'s own figures (``fit._neighbours_on_core``, ``fit._card_need``:
+    ``brain/machines.py``'s estimates, in fp16 with each process's CUDA context): the world at medium
+    quality, the senses' frozen encoders, the speech recogniser, the household's models, the teacher
+    host (one by night in the place of the senses, which rest for it: the larger of the two), and the
+    advisor's and its night teacher's layers. The night's budget subtracts their sum
+    (``HBP_NEIGHBOURS_GB``, ``brain/growth/budget.py``), in place of a fixed 3.9 GB for the senses
+    alone (docs/local-test-report.md, issues 3 and 4). Empty for a brain not resident on a card here,
+    or alone on its card."""
+    here = placed_here(plan, names)
+    brain = here.get("brain") or {}
+    card = str(brain.get("card", ""))
+    if brain.get("mode") != "resident" or not card.isdigit():
+        return {}
+    plans = _plans()
+    on_card = {part: entry for part, entry in here.items()
+               if part != "brain" and entry is not None and str(entry.get("card", "")) == card}
+
+    def hosted(host: str) -> float:
+        return sum(gb for _, gb, _ in plans.card_plan("12gb", [host], world=False)) * 1e9
+
+    out: Dict[str, float] = {}
+    if "world" in on_card:
+        out["the world (Godot, medium quality)"] = plans.WORLD_GB["medium"] * 1e9
+    senses = hosted("features") if "senses" in on_card else 0.0
+    if "teacher" in on_card:
+        night = night_host(plan) or {}
+        model = night.get("model") or ""
+        if not model:
+            choice = plans._teachers().RECOMMENDED.get(str(plan.get("preset") or ""))
+            name = choice.name if choice is not None else ""
+            model = name.split(":")[-1] if name.startswith("remote:") else plans.card_teacher("12gb") or \
+                plans.GPU_PCS["12gb"]["teacher"]
+        teacher = (plans.teacher_gb(model) + plans.CUDA_CONTEXT_GB) * 1e9
+        if (on_card["teacher"] or {}).get("night_only"):
+            senses = max(senses, teacher)          # by night in the senses' place: they rest for it
+        else:
+            out["the teacher's host"] = teacher
+    if senses:
+        out["the senses' frozen encoders (or, by night, the teacher in their place)"] = senses
+    for part, host, words in (("asr", "asr", "the speech recogniser"), ("people", "people", "the household's models")):
+        if part in on_card:
+            out[words] = hosted(host)
+    advisor = plans.advisor_card_gb() * 1e9
+    if "advisor" in on_card:
+        out["the advisor's layers"] = advisor
+    night_teacher = night_teacher_here(plan, names)
+    if night_teacher is not None and str(night_teacher.get("card", "")) == card:
+        out["the night teacher's layers (the advisor's model)"] = advisor
     return out
 
 
@@ -395,8 +450,7 @@ def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
         if service == "life":
             # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
             entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
-            if pins.get("features") == card:      # the senses' encoders on its card: its nights leave them room
-                entry["environment"]["HBP_NEIGHBOURS_GB"] = "3.9"
+            # (What the parts beside it on its card take is in its life.env: ``life_memory_env``.)
         services[service] = entry
     return {"services": services}
 

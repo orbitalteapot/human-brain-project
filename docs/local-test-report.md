@@ -11,8 +11,8 @@ ports and networks could not clash with other stacks.
 |---|---|---|---|
 | 1 | Pinning any part to the CPU takes the GPU from the brain | Brain runs on the CPU, no error | tested |
 | 2 | A brain with inherited language cannot be born on a GPU | Crash loop | tested |
-| 3 | On a PC, the night's budget reserves memory as on a DGX Spark | Nights would never train | in the patch, not yet seen in a real night |
-| 4 | The night's budget does not count the senses on the same card | Risk of running out of GPU memory | in the patch (fixed number) |
+| 3 | On a PC, the night's budget reserves memory as on a DGX Spark | Nights would never train | in the patch, checked; fix tested |
+| 4 | The night's budget does not count the senses on the same card | Risk of running out of GPU memory | fix tested: every part on the card counted |
 | 5 | `fit` counts parts on the card that could run elsewhere | Says no talking brain fits, though one runs | suggestion |
 | 6 | The household's model server can use 8 GB more RAM than planned | RAM runs out | tested |
 | 7 | The person-runner crash-loops: `No module named 'world'` | No household members | tested |
@@ -26,11 +26,11 @@ ports and networks could not clash with other stacks.
 | 15 | The placement plan can put the advisor where it does not fit | RAM overcommitted | suggestion |
 | 16 | The brain map never shows dopamine or acetylcholine | Shown as not measured | tested |
 | 17 | A young life with inherited language answers in gibberish: its speech never gets the words said to it | It cannot talk | tested, cause found |
-| 18 | Growing up leaves its memory on the card | 16.0 of 16.3 GB used until a restart | restart tested |
+| 18 | Growing up leaves its memory on the card | 16.0 of 16.3 GB used until a restart | fix tested (on the CPU; not yet on a card) |
 | 19 | A visitor cannot open the front door from close enough to reach it | The owner cannot get into the house | tested |
 | 20 | Nothing keeps a young body from walking into the same wall again | Pain at 0.6 or more for 28% of its time, four welfare alerts | tested in the reference world |
 | 21 | The caregiver's hand walks blindly into walls and never opens a door | A guided body is in pain almost all the time, and stays in one room | tested |
-| 22 | A short infancy teaches almost nothing: the learning rate is still warming up | Random movement and speech | open |
+| 22 | A short infancy teaches almost nothing: the learning rate is still warming up | Random movement and speech | fix tested |
 | 23 | `./hbp update --dirty` conflicts with its own earlier dirty builds | An update is refused and a self-change is blamed | worked around |
 | 24 | Inherited speech mixes scripts | Chinese, Korean and Cyrillic letters in an English house | tested |
 | 25 | The world draws at full speed with nobody in it | Five processor cores used by an empty house | tested |
@@ -38,7 +38,7 @@ ports and networks could not clash with other stacks.
 | 27 | A life talks all the time and answers with stock sentences | Nobody can answer it, and "I'm not sure I understand" is common | in the code, not yet heard live |
 | 28 | The designed house is bare, and its bedroom and kitchen have no windows | Looks unreal | furnished; windows open |
 | 29 | The life's page answers "502 Bad Gateway" for hours while it grows up | Looks broken | tested |
-| 30 | The night after an accelerated day teaches almost nothing | About 5 minutes a day spent for little | open |
+| 30 | The night after an accelerated day teaches almost nothing | About 5 minutes a day spent for little | cause found, fix tested |
 
 ## GPU and memory
 
@@ -62,11 +62,13 @@ ports and networks could not clash with other stacks.
 - **Cause:** `on_the_spark()` in `brain/growth/budget.py` returns true whenever `/etc/hbp/life.env` is mounted, which it is in every life's container. The exception covers only brains held in RAM. A brain resident on a PC's card then has the Spark's 21 GB (system, containers, runtime, page cache) subtracted from the card's 17 GB.
 - **Effect:** nothing is left for training, so every real-time night would rest. Found by reading the code, not from a log.
 - **Fix in the patch:** return false for a GPU with memory of its own (`gpu` and not `unified`). The budget's tests pass with it.
+- **Checked:** right. The Spark's headroom is for its one pool of memory (its system, containers, runtime and page cache); a card with memory of its own holds none of it, and is budgeted with its own reserve. A Spark's GB10 reports itself integrated, so it is still the Spark. Tested with the life's settings mounted (`tests/test_growth_budget.py`).
 
 ### 4. The night's budget does not count the senses on the same card
 
 - **Cause:** `HBP_NEIGHBOURS_GB` exists for this, but `./hbp` never sets it. The night plans as if the brain had the card to itself.
 - **Fix in the patch:** `cards_overlay()` sets 3.9 GB (`fit`'s own figure) when the senses share the brain's card. A general fix should add up every part on that card.
+- **Fix tested:** `brain/placement.py`'s `card_neighbours` adds up every part the plan puts on the brain's card, by `fit`'s own figures: the world 6.0, the senses 3.9, the speech recogniser 2.7, the household's models 4.0, a teacher host (11.2 for small-donor's; by night in the senses' place, the larger of the two), the advisor's and its night teacher's layers. `./hbp` writes the sum into the life's `life.env` (`HBP_NEIGHBOURS_GB`, through `life_memory_env`, which it already called); the fixed 3.9 GB is gone from the cards file, where it would have won over it.
 
 ### 5. `fit` counts parts on the card that could run elsewhere
 
@@ -75,6 +77,7 @@ ports and networks could not clash with other stacks.
 - **What worked:** `small-donor` resident on the card with the senses beside it, no teacher, and the world, speech recogniser and household models on the CPU.
 - **Suggested fix:** before rejecting a size, move the other parts to the CPU or leave out the optional teacher, and say what was moved.
 - **Related:** in `plan_night()`, a card with *more* room can train *less*. With nothing beside the brain, the plan was 1 of 12 workspace layers. With 1.5 GB taken, it was 4 of 12 and 5 of 28 language layers, because language layers only take turns when no workspace layer fits otherwise.
+- **Night half fixed and tested:** the night takes, of every split between workspace and language layers that fits, the one under which every layer has trained within the fewest nights (`partial.Costs.best`). The same card now trains 7 of 12 and 17 of 28 with nothing beside the brain, and 3 of 12 and 7 of 28 with 1.5 GB taken; across 0 to 4 GB taken it never trains less for more room. Where nothing fits beside the rest of the brain training, even at one row a step, only the smallest useful part trains (the rest frozen too), in turns, and says so: a night on a PC with little memory no longer rests for ever.
 
 ### 6. The household's model server can use 8 GB more RAM than planned
 
@@ -169,6 +172,7 @@ ports and networks could not clash with other stacks.
 - **Symptom:** after the accelerated days the card stayed at 16.0 of 16.3 GB while living. After `docker restart hbp-life-1` it used 13.2 GB.
 - **Likely cause:** the trainer's memory stays with PyTorch's allocator in the same process.
 - **Suggested fix:** free the trainer and call `torch.cuda.empty_cache()` before real time starts, or start living in a new process.
+- **Fix tested:** `run_life.release_infancy`, between the last accelerated day and real time: what growing up made is collected and the card's cached blocks are given back to the driver; the log says what the card holds before and after. On the CPU, the infancy's trainer and its optimizer are gone when real time starts (`tests/test_growing_up.py`). Not yet measured on a card.
 
 ## The visit window
 
@@ -208,6 +212,7 @@ ports and networks could not clash with other stacks.
 - **Finding:** `warmup_steps` is 2,000 in `brain/config.py`. The default infancy is 2 days of 200 steps, so it ends at a fifth of the full learning rate. This test's infancy of 20 steps ended at 1%.
 - **In use in this test:** `--set warmup_steps=200` for an infancy of 400 more steps. Its effect is not known yet.
 - **Suggested fix:** choose the warm-up from the number of steps the infancy has, and warn when `--day-steps` is so low that little can be learned.
+- **Fix tested:** the life plans its warm-up from its infancy's steps, a tenth of them (`brain/schedule.py`, `run_life.planned_warmup`): 40 steps for 2 days of 200, 2 for 20 steps. `Config`'s 2,000 is unchanged (the lesion study reads it); the life's own config carries the plan, so its later nights go on at the same rate. The owner's `--set warmup_steps=` is kept. A checkpoint loaded under a new warm-up takes the new rate from its first step. `--day-steps` under 50 is said to teach little. `live_in_world.py --accelerated STEPS` plans its warm-up the same way.
 
 ### 23. `./hbp update --dirty` conflicts with its own earlier dirty builds
 
@@ -259,6 +264,9 @@ ports and networks could not clash with other stacks.
 - **Likely cause, not checked in the code:** an accelerated day writes nothing to the journal that the night learns from.
 - **Also seen:** the learning error at step 20 was 11.80 on day 1 and 11.84 on day 2. One day is too little to judge by.
 - **Open:** later nights, and whether 22 such days are enough for a life that can manage in the house.
+- **Cause found:** the guess was right. The night's consolidate, practice and tune read the journal that a Mind writes when it is told something, and an accelerated day has no Mind. A second cause: practice and improve train through sleep on a file of their own, which sleep reads only to its last blank line, and under an inherited language's vocabulary that file had none.
+- **Fix tested:** what the people of the house said to it each accelerated day goes to the journal at the day's end, before its night (`growing.DayWords`; a `grow` phase in a real night does the same), and practice's and improve's material ends with a blank line. With a talking house, a night after one accelerated day consolidates exactly that day's lines and tunes on them (`tests/test_growing_up.py`, `tests/test_practice.py`). Connect still says it cannot read yet: its round waits for the curriculum's reading gate, which opens at one year of age, by design.
+- **Also checked:** the learning error of 11.80 and 11.84 is the warm-up (issue 22): at step 20 of a 2,000-step warm-up the rate was 1%. Nothing else was found keeping it from learning: every trainable parameter is in its optimizer, four accelerated steps of the test brain move 21 of its 23 regions (the basal forebrain and the social region learn from what so short a day did not bring), and the day's lines now reach the night.
 
 ## Tests
 
