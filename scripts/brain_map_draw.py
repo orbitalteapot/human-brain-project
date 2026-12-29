@@ -1252,7 +1252,8 @@ def connectome_panel(svg: Svg, m: Map, y: float):
     cell, x0 = 30, 150
     top = y + 34
     height = 34 + 70 + cell * len(sources) + 30
-    svg.band(y, height, "At night: the pathways it may form (connectome)")
+    fast = set((data.get("fast") or {}).get("pathways") or [])
+    svg.band(y, height, "By day fast, kept at night: the pathways it may form (connectome)")
     svg.layers["boxes"].append('<g data-node="connectome">')
     svg.text(28, y + 22, "Sources (last moment) × targets (an input this moment): "
              f"{len(candidates)} pathways it may form, "
@@ -1283,6 +1284,9 @@ def connectome_panel(svg: Svg, m: Map, y: float):
             if key in candidates:
                 svg.rect(cx + 3, sy + 3, cell - 6, cell - 6, r=4, fill=svg.hue("blue"), opacity=0.18,
                          stroke=svg.hue("blue"), sw=1)
+                if key in fast:                         # a fast connection every day
+                    svg.rect(cx + 9, sy + 9, cell - 18, cell - 18, r=3, fill=svg.hue("green"), opacity=0.7,
+                             stroke=svg.hue("green"), sw=1)
             elif (s, t) in anatomy:
                 region = data["sources"][s]["region"]
                 same = region in data["targets"][t]["regions"]
@@ -1297,6 +1301,10 @@ def connectome_panel(svg: Svg, m: Map, y: float):
     svg.text(kx + 24, ky + 26, "wired already (the anatomy): never a candidate", size=12)
     svg.rect(kx, ky + 37, 16, 16, r=4, fill=svg["panel"], stroke=svg["line"])
     svg.text(kx + 24, ky + 50, "within one region: never a candidate", size=12)
+    if fast:
+        svg.rect(kx + 4, ky + 65, 8, 8, r=2, fill=svg.hue("green"), opacity=0.7, stroke=svg.hue("green"))
+        svg.text(kx + 24, ky + 74, "a fast connection by day: kept at night where it helped", size=12)
+        ky += 24
     pathway = data.get("pathway") or {}
     lines = [f"One pathway, e.g. {pathway.get('example', '').replace('->', ' → ')}:"]
     for mat in pathway.get("matrices", []):
@@ -1306,7 +1314,9 @@ def connectome_panel(svg: Svg, m: Map, y: float):
               "up starts at zero: born silent, it changes nothing until it learns a use.",
               "It carries the source's last moment into the target's input now.",
               "Formed at night (01:00-05:00) where the gradient evidence is several times",
-              "above chance; pruned when it never comes to matter (brain/connectome_training.py)."]
+              "above chance; pruned when it never comes to matter (brain/connectome_training.py).",
+              "By day the same frame carries fast connections: low-rank traces written every",
+              "moment, decaying in hours, kept at night where they helped (brain/plasticity.py)."]
     for i, line in enumerate(lines):
         svg.text(kx, ky + 86 + i * 18, line, size=12, weight=700 if i == 0 else 400,
                  fill=svg["ink"] if i < 1 + len(pathway.get("matrices", [])) + 1 else svg["ink2"])
