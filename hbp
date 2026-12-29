@@ -615,6 +615,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_OWNER_UID": cfg["owner"]["uid"],
         "HBP_OWNER_GID": cfg["owner"]["gid"],
         "HBP_NET_LIFE": nets["life"], "HBP_LIFE_GW": life_gw, "HBP_LIFE_IP": life_ip,
+        # The page shown while the life grows up (service progress), at its own address on the life's network.
+        "HBP_PROGRESS_IP": progress_ip(cfg), "HBP_PROGRESS_PORT": PROGRESS_PORT,
         "HBP_NET_PAGE": nets["page"], "HBP_PAGE_GW": page_gw, "HBP_PAGE_IP": page_ip,
         "HBP_NET_RECORD": nets["record"], "HBP_RECORD_GW": record_gw,
         "HBP_NET_WEB": nets["web"], "HBP_NET_WORLD": nets["world"],
@@ -1032,8 +1034,15 @@ def tls_lines() -> str:
 
 #: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).
 LIFE_PAGE_PORT = 8080
-#: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py).
+#: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py; the
+#: service progress, deploy/compose.yaml): its port, at its own address on the life's network (``progress_ip``).
 PROGRESS_PORT = 8071
+PROGRESS_HOST = 11
+
+
+def progress_ip(cfg: dict) -> str:
+    """The progress page's address on the life's network (.11: the life's own is .10)."""
+    return str(ipaddress.ip_network(cfg["nets"]["life"]).network_address + PROGRESS_HOST)
 
 
 def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, timeout: float = 3.0) -> Dict[str, object]:
@@ -1193,7 +1202,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     growing = f"""
     error_page 502 @growing;
     location @growing {{
-      proxy_pass http://127.0.0.1:{PROGRESS_PORT};
+      proxy_pass http://{progress_ip(cfg)}:{PROGRESS_PORT};
       proxy_connect_timeout 2s;
     }}"""
 
@@ -9369,7 +9378,7 @@ def check_card(cfg: dict, report: "Report") -> None:
 
 
 SERVICES_BY_PROFILE = {
-    "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
+    "spark": ("life", "writer", "page", "progress", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "code-writer": ("code-writer",), "code-relay": ("code-relay",),
     "world": ("world", "voices"), "people": ("people",), "library": ("library",), "gpu": ("asr",),

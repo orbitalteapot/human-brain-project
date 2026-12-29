@@ -1400,8 +1400,11 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
                                for m in s.get("volumes") or [] if m.get("source") == volume}
     # The life's home with its clone of the code: the self-change gate's own process mounts it too (it
-    # alone may write the clone, as its own account); the life's code is not the life's to write.
-    assert mounting("life-home") == {"life", "selfchange", "fetch", "provision-spark"}
+    # alone may write the clone, as its own account); the life's code is not the life's to write. The page
+    # shown while it grows up reads its log, read-only, as the life's own account.
+    assert mounting("life-home") == {"life", "selfchange", "fetch", "provision-spark", "progress"}
+    progress = services["progress"]
+    assert progress["user"] == "10001:10001" and [m.get("read_only") for m in progress["volumes"]] == [True]
     assert services["selfchange"]["user"] == "10008:10008" and services["selfchange"]["network_mode"] == "none"
     assert mounting("selfchange-state") == {"selfchange", "provision-spark"}
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
@@ -1765,7 +1768,7 @@ def test_the_life_reaches_the_gateway_pc_through_the_relay_and_the_door_alone():
     assert f"listen {relay_gw}:47480; allow {nets['relay']}; deny all; proxy_pass gpupc:47480;" in conf
     assert f"listen {life_gw}:47480" not in conf                         # never from the life's network
     upstreams = set(re.findall(r"proxy_pass (?:http://)?([^;]+);", conf))
-    assert upstreams == {f"127.0.0.1:{hbp.PROGRESS_PORT}", f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
+    assert upstreams == {f"{hbp.progress_ip(cfg)}:{hbp.PROGRESS_PORT}", f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
                          "worldpc:8800", "nas.lan:2222", "gpupc:47480",  # the world PC, the anchors, the gateway PC
                          "gpupc:47481",                                  # and its code writer (docs/self-change.md)
                          "127.0.0.1:47470", "127.0.0.1:47478"}           # the owner's console and its agents, on loopback

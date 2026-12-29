@@ -256,6 +256,29 @@ services:
       timeout: 10s
       start_period: 60s
 
+  progress:
+    # While the life grows up (its accelerated days take hours) its page is not up yet: the door shows
+    # this page in place of its own "502 Bad Gateway" (the status stays 502). It reads the life's log
+    # alone (deploy/container/progress.py: the day, the step, the learning error, the expected finish),
+    # as the life's account, whose 0700 log folder it is; the life's home read-only, as the backup reads
+    # it; on the life's network at an address of its own, which only the door reaches.
+    <<: *service
+    profiles: [spark]
+    user: "10001:10001"
+    command: ["run", "python", "/opt/hbp/code/deploy/container/progress.py", "--logs", "/srv/hbp/life/logs/life",
+              "--host", "0.0.0.0", "--port", "${HBP_PROGRESS_PORT:-8071}"]
+    environment:
+      TZ: Europe/Oslo
+    volumes:
+      - life-home:/srv/hbp/life:ro
+    networks:
+      life:
+        ipv4_address: ${HBP_PROGRESS_IP:-10.231.1.11}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:${HBP_PROGRESS_PORT:-8071}"]
+      interval: 60s
+      timeout: 10s
+
   door:
     # The way in from the home network (the life's page and research API, the research page,
     # the device links) and the life's one way out (its world): nginx on the host's network,

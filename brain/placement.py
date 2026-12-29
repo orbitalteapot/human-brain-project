@@ -70,7 +70,8 @@ PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr",
           "people": PEOPLE_SERVICE, "gateway": "gateway", "advisor": "advisor"}
 #: Every container a part runs as (deploy/compose.yaml's services): what stops and starts with it.
 SERVICES = {
-    "brain": ("life", "writer", "selfchange", "gate", "page", "door", "web-relay", "code-relay", "record-jobs"),
+    "brain": ("life", "writer", "selfchange", "gate", "page", "progress", "door", "web-relay", "code-relay",
+              "record-jobs"),
     "teacher": ("teacher",), "senses": ("features",), "world": ("world", "people", "library"), "asr": ("asr",),
     "people": (PEOPLE_SERVICE,), "gateway": ("web-net", "gateway", "searxng", "code-writer"), "advisor": ("advisor",),
 }
