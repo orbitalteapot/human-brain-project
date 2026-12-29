@@ -231,7 +231,7 @@ def test_the_door_serves_every_page_with_a_token_over_tls_and_sends_plain_http_t
         server = conf[conf.index(f"listen 0.0.0.0:{port} ssl;"):]
         server = server[:server.index("location")]
         assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server and "ssl_certificate_key /etc/hbp/tls/key.pem;" in server
-        assert "error_page 497 =307 https://$host:$server_port$request_uri;" in server
+        assert "error_page 497 =307 https://$http_host$request_uri;" in server
     assert "listen 0.0.0.0:8080;" not in conf and f"listen 0.0.0.0:{M.PORT};" not in conf
     assert conf.count("proxy_set_header X-Forwarded-Proto https;") == 3
     # The agents' link and the device links are TLS with their own keys end to end: as they were.

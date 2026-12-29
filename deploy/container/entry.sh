@@ -217,6 +217,7 @@ people)
     # The person-runner hosts the people with the world's admin token (its own copy, read into
     # its environment, never onto its command line) and the owner's household file.
     cd /srv/hbp/people
+    export PYTHONPATH=/opt/hbp/code   # local test: python -m finds the image's code from this folder
     WORLD_ADMIN_TOKEN="$(cat /srv/hbp/people/admin-token)"
     export WORLD_ADMIN_TOKEN
     if [ -s /srv/hbp/people/household.json ]; then set -- --household /srv/hbp/people/household.json "$@"; fi

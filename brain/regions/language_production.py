@@ -293,6 +293,40 @@ class LanguageProductionCortex(nn.Module):
         logits, _ = self._run(self.embedding(tokens))
         return logits
 
+    #: Whether ``generate`` keeps itself from looping: on where whole words are the tokens (inherited
+    #: language layers); off for bytes, whose short runs repeat in any ordinary sentence.
+    repeat_guard = False
+
+    def _begin(self, prefix: torch.Tensor) -> torch.Tensor:
+        """What an utterance starts from: the prefix, and the words it continues if it has any."""
+        return prefix
+
+    def _ending(self, token: torch.Tensor) -> torch.Tensor:
+        """``token``, or the end of the utterance where it ends one."""
+        return token
+
+    def _speakable(self, step: torch.Tensor) -> torch.Tensor:
+        """``step``'s logits with the tokens it may not say ruled out (here none; inherited
+        language layers know many scripts, ``donor.GraftedSpeech``)."""
+        return step
+
+    def _without_repeats(self, step: torch.Tensor, said: torch.Tensor, penalty: float = 1.3,
+                         run: int = 3) -> torch.Tensor:
+        """``step``'s logits with the tokens already ``said`` made less likely, and none that would
+        complete a run of ``run`` tokens said before (the end of the utterance is never touched)."""
+        step = step.clone()
+        end = step[:, self.pad_id].clone()
+        seen = step.gather(1, said)
+        step.scatter_(1, said, torch.where(seen > 0, seen / penalty, seen * penalty))
+        if said.shape[1] >= run:
+            for row, words in enumerate(said.tolist()):
+                last = words[len(words) - run + 1:]
+                again = [words[i + run - 1] for i in range(len(words) - run + 1) if words[i:i + run - 1] == last]
+                if again:
+                    step[row, again] = float("-inf")
+        step[:, self.pad_id] = end
+        return step
+
     @torch.no_grad()
     def generate(
         self,
@@ -308,7 +342,7 @@ class LanguageProductionCortex(nn.Module):
         finished = torch.zeros(batch, dtype=torch.bool, device=device)
         emitted: List[torch.Tensor] = []
 
-        hidden = self._prefix(state, context)
+        hidden = self._begin(self._prefix(state, context))
         caches: Optional[List[Optional[torch.Tensor]]] = None
         offset = 0
 
@@ -316,7 +350,9 @@ class LanguageProductionCortex(nn.Module):
             logits, caches = self._run(hidden, offset=offset, caches=caches)
             offset += hidden.shape[1]
 
-            step = logits[:, -1].float()
+            step = self._speakable(logits[:, -1].float())
+            if self.repeat_guard and emitted:
+                step = self._without_repeats(step, torch.stack(emitted, dim=1))
             if greedy:
                 nxt = step.argmax(dim=-1)
             else:
@@ -324,7 +360,7 @@ class LanguageProductionCortex(nn.Module):
                     logits=step / max(temperature, 1e-6)
                 ).sample()
 
-            nxt = torch.where(finished, torch.full_like(nxt, self.pad_id), nxt)
+            nxt = torch.where(finished, torch.full_like(nxt, self.pad_id), self._ending(nxt))
             emitted.append(nxt)
             finished |= nxt.eq(self.pad_id)
             if bool(finished.all()):

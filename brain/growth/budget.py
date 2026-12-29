@@ -169,6 +169,8 @@ def on_the_spark(memory: Dict[str, object], sign: Optional[Path] = None) -> bool
     if memory.get("planned"):
         return bool(memory.get("gpu") and memory.get("unified"))
     sign = CONTAINER_SIGN if sign is None else sign
+    if memory.get("gpu") and not memory.get("unified"):
+        return False                          # a card with memory of its own: a PC, whatever is mounted here
     return bool(memory.get("gpu") and memory.get("unified")) or (sign.exists() and not _brain_in_ram(sign))
 
 

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Optional
+from typing import Dict, Optional
 
-from world.api import Action, Observation, Seen
+from world.api import TICK_SECONDS, Action, Observation, Seen
 
 from .senses import MAX_LOOK, needs
 
@@ -116,3 +116,116 @@ def _guide(obs: Observation, night: bool = False, rng: Optional[random.Random] =
     return Action(forward=0.6 if rng.random() < 0.7 else 0.0,
                   turn=rng.uniform(-0.6, 0.6),
                   look=(rng.uniform(-MAX_LOOK, MAX_LOOK) * 0.5, 0.0))
+
+
+class Hand:
+    """The caregiver's hand on one body, over time. ``guide`` answers one moment and forgets it: it
+    wanders at random and walks on into what it has just hit, and the being learns to walk like that.
+    A hand that stays with one body goes somewhere instead: to something it can see, stops to look at
+    it, then to something else; it opens the doors indoors and goes through. After a knock it turns aside and goes round, and it slows down and
+    steers clear beside furniture. Needs, sleep and greetings are ``guide``'s, unchanged. It uses only
+    what the body perceives."""
+
+    LOOK = int(3.0 / TICK_SECONDS)        # how long it looks at what it came to
+    TRY = int(20.0 / TICK_SECONDS)        # how long it tries to reach one thing
+    TIRED_OF = int(90.0 / TICK_SECONDS)   # how long it leaves alone what it has been to, or could not reach
+    TURN, ROUND = 4, 8                    # ticks: turning aside after a knock, then walking round
+    AROUND = 16                           # ticks: once round, looking for something new
+    OUTSIDE = ("front_door", "back_door") # it stays indoors
+
+    def __init__(self) -> None:
+        self.goal: Optional[str] = None
+        self.since = 0
+        self.looking = 0
+        self.turned = 0
+        self.through = 0
+        self.lately: Dict[str, int] = {}
+        self.aside = 0
+        self.side = 1.0
+        self.knocked = -10_000
+
+    def __call__(self, obs: Observation, night: bool = False,
+                 rng: Optional[random.Random] = None) -> Action:
+        rng = rng or random
+        body = obs.body
+        if any(e.startswith("you bumped into") for e in obs.events) and body.posture == "standing":
+            if obs.tick - self.knocked > int(10.0 / TICK_SECONDS):   # knocked again soon: keep to one side
+                self.side = rng.choice((-1.0, 1.0))
+            self.knocked, self.aside = obs.tick, self.TURN + self.ROUND
+            self._leave(obs.tick)
+            self.through = 0
+        action = guide(obs, night, rng)
+        if body.asleep or body.posture != "standing" or body.busy or action.verb not in ("none", "wave"):
+            return action
+        if self.aside > 0:
+            self.aside -= 1
+            turning = self.aside >= self.ROUND
+            return self._clear(obs, Action(forward=0.0 if turning else 0.45, turn=self.side if turning else 0.0,
+                                           look=ahead(obs)), None)
+        if action.target or action.say or action.verb != "none":
+            return self._clear(obs, action, action.target)
+        need = needs(body)
+        if night or need["fatigue"] > 0.7 or need["hunger"] > 0.4 or need["cold"] > 0.3:
+            return self._clear(obs, action, None)            # looking for what it needs
+        return self._clear(obs, self._wander(obs, rng), self.goal)
+
+    def _leave(self, tick: int) -> None:
+        if self.goal is not None:
+            self.lately[self.goal] = tick
+        self.goal, self.looking = None, 0
+
+    def _wander(self, obs: Observation, rng) -> Action:
+        tick = obs.tick
+        if self.through > 0:                                 # in a doorway: on, into the next room
+            self.through -= 1
+            return Action(forward=0.6, look=ahead(obs))
+        self.lately = {k: t for k, t in self.lately.items() if 0 <= tick - t < self.TIRED_OF}
+        seen = next((s for s in obs.seen if s.id == self.goal and not s.reflection), None)
+        if self.goal is not None and (seen is None or tick - self.since > self.TRY):
+            self._leave(tick)
+            seen = None
+        if seen is None:
+            choices = [s for s in obs.seen if not s.reflection and s.id not in self.lately and across(s) > 0.3
+                       and not (s.kind == "door" and s.id.startswith(self.OUTSIDE))]
+            if not choices:                                  # nothing new here: look round, then at it all again
+                self.turned += 1
+                if self.turned > self.AROUND:
+                    self.turned, self.lately = 0, {}
+                return Action(turn=0.5 * self.side, look=ahead(obs))
+            # A door leads somewhere new, so it is chosen more often than a thing.
+            seen = rng.choices(choices, [4.0 if s.kind == "door" else 1.0 for s in choices])[0]
+            self.goal, self.since, self.looking, self.turned = seen.id, tick, 0, 0
+        door = seen.kind == "door"
+        shut = door and seen.state.get("open") is False
+        near = REACH if shut else (0.5 if door else max(1.0, 0.5 * float(seen.size) + 0.6))
+        if across(seen) <= near and (not door or abs(seen.bearing) < 0.5):
+            if shut:
+                self.looking += 1
+                if self.looking > 5:                         # it does not open: locked, or held
+                    self._leave(tick)
+                return Action(verb="open", target=seen.id, look=ahead(obs))
+            if door:
+                self._leave(tick)
+                self.through = 6
+                return Action(forward=0.6, target=seen.id, look=ahead(obs))
+            self.looking += 1
+            if self.looking > self.LOOK:
+                self._leave(tick)
+            return Action(turn=max(min(seen.bearing, 0.5), -0.5), target=seen.id, look=ahead(obs))
+        action = approach(seen, near)
+        action.forward *= 0.7
+        action.look = ahead(obs)
+        return action
+
+    @staticmethod
+    def _clear(obs: Observation, action: Action, target: Optional[str]) -> Action:
+        """``action``, slower and steering away where something else stands close ahead."""
+        if action.forward <= 0.0:
+            return action
+        way = [s for s in obs.seen if s.id != target and not s.reflection and s.size >= 0.4
+               and across(s) - 0.5 * min(float(s.size), 1.6) < 0.7 and abs(s.bearing) < 0.7]
+        if way:
+            closest = min(way, key=across)
+            action.forward = min(action.forward, 0.35)
+            action.turn = max(min(action.turn - math.copysign(0.4, closest.bearing), 1.0), -1.0)
+        return action

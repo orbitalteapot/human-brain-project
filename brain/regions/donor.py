@@ -347,6 +347,10 @@ def _speech_base():
     return LanguageProductionCortex
 
 
+#: How loud its own state enters inherited speech at birth, against a word's 1. Learned from there.
+PREFIX_GAIN = 0.05
+
+
 class GraftedSpeech(_speech_base()):
     """Language production over the donor's decoder (``brain/nn.py`` HybridStack).
 
@@ -356,6 +360,52 @@ class GraftedSpeech(_speech_base()):
     added sinusoids. With no prefix (``language_model``) it computes exactly the
     donor's next-token distribution until training moves it.
     """
+
+    repeat_guard = True                   # its tokens are words: keep replies from looping
+    #: Speak in English letters only: the donor knows many scripts, and a young brain's speech
+    #: wanders between them. What it hears, reads and learns from is not limited.
+    english_only = True
+
+    #: It continues a text when it is given one (``brain/agency/talk.py``): one line of a talk.
+    converses = True
+
+    def _begin(self, prefix: torch.Tensor) -> torch.Tensor:
+        opening = self.__dict__.get("_opening")
+        if not opening:
+            return prefix
+        self.__dict__["_first"] = True
+        ids = torch.tensor([list(opening)], dtype=torch.long, device=prefix.device).expand(prefix.shape[0], -1)
+        return torch.cat([prefix, self.embedding(ids).to(prefix.dtype)], dim=1)
+
+    def _new_lines(self, device) -> torch.Tensor:
+        """Which tokens hold a line break: in a talk, the end of its turn."""
+        breaks = self.__dict__.get("_breaks")
+        if breaks is None or breaks.device != device:
+            breaks = torch.tensor([t is not None and "\u010a" in t for t in _token_strings(self.cfg)[0]],
+                                  dtype=torch.bool, device=device)
+            self.__dict__["_breaks"] = breaks
+        return breaks
+
+    def _ending(self, token: torch.Tensor) -> torch.Tensor:
+        if not self.__dict__.get("_opening"):
+            return token
+        self.__dict__["_first"] = False
+        return torch.where(self._new_lines(token.device)[token], torch.full_like(token, self.pad_id), token)
+
+    def _speakable(self, step: torch.Tensor) -> torch.Tensor:
+        """``step`` with every token of another script (or part of one of its letters) ruled out,
+        and in a talk no empty turn."""
+        if self.__dict__.get("_opening") and self.__dict__.get("_first"):
+            step = step.masked_fill(self._new_lines(step.device), float("-inf"))
+            step[:, self.pad_id] = float("-inf")
+        if not self.english_only:
+            return step
+        barred = self.__dict__.get("_barred")
+        if barred is None or barred.device != step.device:
+            barred = torch.tensor([not in_english_letters(t) for t in _token_strings(self.cfg)[0]],
+                                  dtype=torch.bool, device=step.device)
+            self.__dict__["_barred"] = barred
+        return step.masked_fill(barred, float("-inf"))
 
     def __init__(self, cfg, layout: Plan):
         nn.Module.__init__(self)
@@ -497,6 +547,12 @@ def copy_layer(block: nn.Module, weights: DonorWeights, index: int) -> int:
 
 
 # ---------------------------------------------------------------- vocabulary
+def in_english_letters(token: Optional[str]) -> bool:
+    """Whether a token string (byte-level: a space is ``Ġ``, a new line ``Ċ``) is plain ASCII, as
+    English is written. Tokens the brain added (``None``) and markers such as ``<|im_end|>`` are."""
+    return token is None or all(" " <= c <= "~" or c in "\u0120\u010a\u0109\u010d" for c in token)
+
+
 def _token_strings(cfg) -> Tuple[List[Optional[str]], str]:
     """The brain's ids as token strings, and what kind of vocabulary it is."""
     from ..data.subvocab import _Vocabulary
@@ -576,14 +632,14 @@ def graft(model, cfg, log: Callable[[str], None] = print) -> Dict[str, object]:
     rows, how = vocabulary_rows(cfg, folder, embedding.shape[0])
     chosen = rows >= 0
     table = speaking.embedding.weight
-    table[chosen] = embedding[rows[chosen]].to(table.dtype)
+    table[chosen] = embedding[rows[chosen]].to(table)
     inherited = {"lexicon_rows": int(chosen.sum()), "vocabulary": how}
     if not speaking.tied:
         if weights.has("lm_head.weight", text=False):
             head = weights.get("lm_head.weight", text=False)
         else:
             head = embedding
-        speaking.head.weight[chosen] = head[rows[chosen]].to(speaking.head.weight.dtype)
+        speaking.head.weight[chosen] = head[rows[chosen]].to(speaking.head.weight)
 
     count = 0
     for index, block in enumerate(speaking.blocks.layers):
@@ -608,7 +664,8 @@ def graft(model, cfg, log: Callable[[str], None] = print) -> Dict[str, object]:
 
     # What the brain's own inputs to these stacks are scaled to: the donor's embeddings.
     scale = _rms(embedding)
-    speaking.prefix_norm.weight.fill_(scale)
+    # Its state's way into speech is untrained: at full strength it drowns the words.
+    speaking.prefix_norm.weight.fill_(scale * PREFIX_GAIN)
     for stack in (workspace, selfish):
         if getattr(stack, "entry", None) is not None:
             stack.entry.weight.fill_(scale)

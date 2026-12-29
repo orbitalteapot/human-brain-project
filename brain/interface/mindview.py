@@ -210,6 +210,11 @@ class RegionProbe:
             for index, part in enumerate([module, *module.children()]):
                 self._parts.setdefault(name, []).append((name, index))
                 self._handles.append(part.register_forward_hook(self._hook((name, index))))
+            if callable(getattr(module, "level", None)):
+                # A neuromodulator (dopamine, noradrenaline, acetylcholine) is asked for its level by
+                # name, never called as a module, so no forward hook sees it.
+                self._parts.setdefault(name, []).append((name, "level"))
+                self._handles.append(_LevelTap(module, self._hook((name, "level"))))
 
     def _hook(self, key: tuple):
         def hook(_module, _inputs, output) -> None:
@@ -235,6 +240,23 @@ class RegionProbe:
         for handle in self._handles:
             handle.remove()
         self._handles.clear()
+
+
+class _LevelTap:
+    """``module.level`` with each answer also given to ``hook``; ``remove`` takes it off again."""
+
+    def __init__(self, module, hook):
+        self._module, level = module, module.level
+
+        def tapped(*args, **kwargs):
+            out = level(*args, **kwargs)
+            if out is not None:
+                hook(module, args, out)
+            return out
+        module.level = tapped
+
+    def remove(self) -> None:
+        self._module.__dict__.pop("level", None)
 
 
 class MindView:

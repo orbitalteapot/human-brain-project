@@ -396,7 +396,7 @@ static func _vedovn(root: Node3D, w: float, d: float, top: float, assets) -> voi
 		box(Vector3(0.05, 0.012, 0.03), mark, Vector3(cx - 0.05 + 0.04 * (i % 2), y + 0.042, z), root)
 
 
-## A bookshelf: two sides, four shelves, and rows of book spines in four colours, with a gap
+## A bookshelf: two sides, four shelves, and rows of books of many sizes, with a gap
 ## on the top row where the book that is a thing stands.
 static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void:
 	var wood = assets.material("wood")
@@ -412,18 +412,30 @@ static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void
 		var y = 0.05 + i * (top - 0.05) / 3.0
 		var size2 = Vector3(length, thin, depth) if long_x else Vector3(depth, thin, length)
 		box(size2, wood, Vector3(0, y, 0), root)
-	var colors = [Color(0.5, 0.15, 0.12), Color(0.15, 0.3, 0.45), Color(0.6, 0.55, 0.3), Color(0.2, 0.35, 0.2)]
+	# Books side by side, of every width and height, some leaning; the same ones each time.
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 23
+	var colors = [Color(0.42, 0.14, 0.12), Color(0.16, 0.27, 0.4), Color(0.58, 0.52, 0.34), Color(0.2, 0.32, 0.22),
+		Color(0.72, 0.68, 0.6), Color(0.14, 0.13, 0.14), Color(0.5, 0.3, 0.16)]
 	for row in 3:
 		var y0 = 0.05 + row * (top - 0.05) / 3.0 + thin * 0.5
-		var n = 8
-		for k in n:
-			if row == 2 and k >= 3 and k <= 5:
-				continue                      # space for the book that is a thing
-			var h = 0.2 + 0.05 * ((k * 7 + row * 3) % 3)
-			var along = -length * 0.4 + k * length * 0.8 / n
-			var pos2 = Vector3(0, y0 + h * 0.5, along) if not long_x else Vector3(along, y0 + h * 0.5, 0)
-			var size3 = Vector3(depth * 0.7, h, 0.035) if not long_x else Vector3(0.035, h, depth * 0.7)
-			box(size3, assets.plain(colors[(k + row) % colors.size()], 0.8), pos2, root)
+		var tallest = minf((top - 0.05) / 3.0 - thin - 0.04, 0.33)
+		var along = -length * 0.5 + thin + 0.02
+		while along < length * 0.5 - thin - 0.06:
+			if row == 2 and absf(along) < length * 0.17:
+				along = length * 0.17             # space for the book that is a thing
+			if rng.randf() < 0.05:
+				along += rng.randf_range(0.08, 0.2)   # a gap, where one was taken out
+				continue
+			var thick = rng.randf_range(0.016, 0.05)
+			var h = rng.randf_range(0.6, 1.0) * tallest
+			var deep = depth * rng.randf_range(0.55, 0.75)
+			var c = colors[rng.randi_range(0, colors.size() - 1)].lightened(rng.randf_range(0.0, 0.12))
+			var at = along + thick * 0.5
+			var pos2 = Vector3(at, y0 + h * 0.5, 0) if long_x else Vector3(0, y0 + h * 0.5, at)
+			var size3 = Vector3(thick, h, deep) if long_x else Vector3(deep, h, thick)
+			box(size3, assets.plain(c, 0.8), pos2, root)
+			along += thick + 0.0015
 
 
 # ---------------------------------------------------------------------------- things --

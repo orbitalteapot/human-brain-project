@@ -940,7 +940,7 @@ class Mind:
         calls_at_start = self.instruments.calls
         now = time.time()
         self.thought = None         # >>> think: no thought yet this turn <<<
-        self._heard = heard
+        self._heard, self._speaker_now = heard, speaker
         if heard.strip():
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
             on_heard(self.session, speaker, heard)                         # life memory
@@ -1399,6 +1399,8 @@ class Mind:
         """What it would ask you. Worded by the voice, from what the self supplies."""
         fallback = f"I'm not sure I understand '{heard[:80]}'. Can you say more?"
         if self.instruments.voice is None:
+            if getattr(self.brain.language_production, "converses", False):
+                return self._own_voice() or fallback        # it has words of its own to answer with
             return fallback
         draft = self._own_voice()
         prompt = (
@@ -1481,19 +1483,27 @@ class Mind:
         same ones ``InteractionSession.respond`` uses.
         """
         # >>> think: having thought this turn, its words continue from its own thought
+        from . import talk
+
+        speech = self.brain.language_production
         thought = _thinking().current(self)
-        if thought is not None:
+        if thought is not None and not getattr(speech, "converses", False):
             return _thinking().reply_after(self, thought)
         # <<< think
         outputs = self.session.last_outputs
         settings = getattr(self.session, "settings", None) or {}
-        ids = self.brain.speak(
-            outputs.get("production_state", outputs["memory_latent"]),     # connectome
-            max_len=int(settings.get("reply_max_bytes", 120)),
-            greedy=not bool(settings.get("sample_replies", True)),
-            context=outputs["workspace_tokens"],
-        )
-        return self.session.tokenizer.decode(ids[0].tolist()).strip()
+
+        def speak(talking: bool) -> str:
+            ids = self.brain.speak(
+                outputs.get("production_state", outputs["memory_latent"]),     # connectome
+                max_len=int(settings.get("reply_max_bytes", 120)),
+                greedy=not bool(settings.get("sample_replies", True)),
+                temperature=0.7 if talking else 1.0,
+                context=outputs["workspace_tokens"],
+            )
+            return self.session.tokenizer.decode(ids[0].tolist()).strip()
+
+        return talk.answer(self.session, speech, self._heard, getattr(self, "_speaker_now", ""), speak)
 
     # --------------------------------------------------------------- learning
     def _advice_domain(self) -> str:

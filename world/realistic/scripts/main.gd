@@ -33,7 +33,8 @@
 #   --timing N (every N ticks, print what a tick cost: the step, the observations, the wait)
 #   --lockstep-patience SECONDS (30; 0: forever): how long lockstep waits for a connected being
 #   that does not act while the others have; then it goes on without it until it acts again
-#   --rest-render: no frames drawn while every connected being sleeps (its card free for the brain)
+#   --rest-render: no frames drawn while every connected being sleeps, or none is connected (its
+#   card, or its processor, free for the brain)
 # Visit options: --name NAME --join-token-file PATH (the visitor's join token)
 extends Node3D
 
@@ -140,7 +141,7 @@ func _ready() -> void:
 		"being_token_file": str(args.get("being_token_file", "")), "visitors_file": str(args.get("visitors_file", "")),
 		"allow_guests": args.has("allow_guests"), "max_sessions": int(args.get("max_sessions", 32)),
 		"timing": int(args.get("timing", 0)), "lockstep_patience": float(args.get("lockstep_patience", 30.0)),
-		"rest_render": args.has("rest_render")})
+		"rest_render": args.has("rest_render"), "own_view": args.has("local") or args.has("spectate")})
 	if not ok:
 		get_tree().quit(2)
 		return
