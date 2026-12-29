@@ -409,11 +409,12 @@ def test_a_planned_machine_is_budgeted_as_the_night_measures_it(monkeypatch, tmp
     planned = B.measure_config(cfg, memory=B.planned_memory("a card", card["total"], gpu=True, unified=False),
                                life_copy=True, optimizer="AdamW8bit")
     assert planned.for_state == pytest.approx(measured.for_state) and planned.state == pytest.approx(measured.state)
-    # A planned card is a card even where this process runs among the Spark's containers.
+    # A planned card is a card even where this process runs among the Spark's containers; and so is a
+    # card this process finds there with memory of its own (a PC's: docs/local-test-report.md, issue 3).
     sign = tmp_path / "life.env"
     sign.write_text("")
     monkeypatch.setattr(B, "CONTAINER_SIGN", sign)
-    assert B.on_the_spark({"gpu": True, "unified": False})
+    assert not B.on_the_spark({"gpu": True, "unified": False}) and B.on_the_spark({"gpu": False})
     planned_card = B.planned_memory("a card", 32 * 2**30, gpu=True, unified=False, neighbours={"the world": 6e9})
     assert not B.on_the_spark(planned_card)
     assert B.neighbours(planned_card) == {"the world": 6e9}

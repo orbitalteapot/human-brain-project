@@ -1829,18 +1829,24 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             if whole.fits(layers, hidden)[0]:
                 budget = whole
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
-    def fewer_rows_plan(memory, plan, alone, budget):
-        # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
-        for rows in fewer_rows(NIGHT_BATCH)[1:]:
+    def fewer_rows_plan(memory, plan, alone, budget, smallest=False):
+        # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest; and only then
+        # the smallest useful part (``smallest``: partial.plan_night), at as many rows as fit.
+        for rows in fewer_rows(NIGHT_BATCH)[0 if smallest else 1:]:
             fewer = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
                                    teacher_gb=0.0 if host else _local_teacher_gb(preset, core), batch=rows)
-            tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start)
+            tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start,
+                               smallest=smallest)
+            if tried.trains and rows == NIGHT_BATCH:
+                return tried, fewer, fewer
             if tried.trains:
                 return (dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
                                                             f"a step: {NIGHT_BATCH} do not fit)"), fewer, fewer)
         return plan, alone, budget
     if not plan.trains and not shards and not local:
         plan, alone, budget = fewer_rows_plan(memory, plan, alone, budget)
+    if not plan.trains and not shards and not local:      # little memory: the smallest useful part
+        plan, alone, budget = fewer_rows_plan(memory, plan, alone, budget, smallest=True)
     yielded = {k: v for k, v in neighbours.items() if "advisor" in k}
     if host and yielded and not shards and plan.mode not in (WHOLE, ACROSS):
         # The advisor yields its memory for the night where that trains more (brain/night_teacher.py):

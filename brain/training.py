@@ -627,6 +627,10 @@ class LifespanTrainer:
             return self._optimize_split(loss)
         if getattr(self, "core_pipeline", None) is not None:
             return self._optimize_pipelined(loss)
+        if not loss.requires_grad and getattr(self, "frozen", None) is not None:
+            # Only the smallest useful part trains tonight (brain/growth/frozen.py) and nothing of it
+            # is in this step: nothing to learn here, and nothing counted (the night says so).
+            return 0.0
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -658,7 +662,10 @@ class LifespanTrainer:
         if cerebellum is None or not float(getattr(cerebellum, "DECAY", 0.0)):
             return
         rate = min(float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY), 1.0)
+        resting = getattr(self, "frozen", None) is not None     # a partial night: frozen ones stay as they are
         for parameter in cerebellum.correction_parameters():
+            if resting and not parameter.requires_grad:
+                continue
             parameter.mul_(1.0 - rate)
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
