@@ -97,7 +97,7 @@ from .devices import Device, Registry
 from .discovery import BeaconBroadcaster
 from .limits import Limits
 from .transport import (
-    DEFAULT_MAX_BODY, MAX_HEADER, Connection, ProtocolError, accept, require_psk,
+    DEFAULT_MAX_BODY, MAX_HEADER, REPAIR, Connection, ProtocolError, UnknownDevice, accept, require_psk,
 )
 
 
@@ -291,6 +291,9 @@ class Coordinator:
         self.stats: Dict[str, Dict[str, Any]] = {}
         self.disagreements: List[dict] = []
         self.refused = 0
+        #: Devices refused at their handshake because this life does not know them (``transport.UnknownDevice``:
+        #: paired with another life, a new or a restored one), by identity, with when last: what to do is said.
+        self.not_paired: Dict[str, float] = {}
         self.errors: List[str] = []
         self._deferred: List[tuple] = []
         self._cancels: List[Tuple[str, List[str]]] = []      # sent after a scheduling pass
@@ -462,9 +465,13 @@ class Coordinator:
                 connection, identity = accept(raw, self.registry.key_for,
                                               timeout=self.hello_timeout,
                                               max_body=self.max_body)
-            except (OSError, ssl.SSLError):
+            except (OSError, ssl.SSLError) as error:
                 with self._lock:
                     self.refused += 1
+                    if isinstance(error, UnknownDevice):
+                        if error.identity not in self.not_paired:
+                            self._event("not paired", error.identity, "", REPAIR)
+                        self.not_paired[error.identity] = time.time()
                 return
             try:
                 header, _ = connection.recv(timeout=self.hello_timeout)
@@ -1124,6 +1131,7 @@ class Coordinator:
                     "queued": sum(1 for j in self.jobs.values() if not j.leases),
                     "running": sum(len(j.leases) for j in self.jobs.values()),
                     "refused_handshakes": self.refused,
+                    "not_paired": {k: round(v, 3) for k, v in self.not_paired.items()},
                     "disagreements": list(self.disagreements[-20:]),
                     "events": list(self.events)[-50:],
                     "devices": self.status()}

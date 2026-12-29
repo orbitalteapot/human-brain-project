@@ -4411,6 +4411,8 @@ def cmd_pair(args) -> int:
     cfg, home, docker = prepared(args)
     if args.name == "gateway":
         return pair_gateway(cfg, home, args)
+    if args.name == "hosts":
+        return pair_hosts(cfg, home, docker, args)
     address = device_address(cfg, args.name, args.address, docker)
     done = docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
@@ -4418,6 +4420,89 @@ def cmd_pair(args) -> int:
     if not done and getattr(args, "card", ""):
         propose_preset(cfg, home, args.card, getattr(args, "yes", False))
     return done
+
+
+#: What a device's join code is when it is not the life's (``brain/distributed/transport.py`` REPAIR, said by the
+#: host that the life refused): what ./hbp check looks for in the hosts' last words.
+NOT_PAIRED_WORDS = "does not know this device's join code"
+
+
+def pair_hosts(cfg: dict, home: Path, docker: Docker, args) -> int:
+    """./hbp pair hosts: the feature and teacher hosts that run beside the life on this machine (one machine:
+    ``./hbp setup all``) paired with the life anew, their old device revoked if this life has it, the new join
+    code kept as theirs (hbp.json gpu.features_join, teacher_join); then ./hbp up starts them with it. A new
+    life (or one restored from a backup) keeps its own devices' keys, so hosts holding the old code are refused
+    at their handshake for ever (docs/local-test-report.md, issue 26; docs/setup.md, "A new life")."""
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp pair hosts runs where the life is (the Spark, or ./hbp setup all)")
+    if "gpu" not in roles_of(cfg):
+        raise SystemExit("The feature and teacher hosts run on another machine: ./hbp pair NAME here prints the line "
+                         "to run there (./hbp setup gpu --join CODE), then ./hbp up there.")
+    name = HERE_ON_ONE_MACHINE[0]
+    docker.run(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "revoke", name],
+                               cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    address = device_address(cfg, name, args.address, docker)
+    done = docker.run(as_life_command(cfg, home, docker, [
+        "python", "-m", "brain.distributed", "pair", "--name", name, "--address", f"{address}:47475"],
+        cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    code = _join_code(done.stdout or "")
+    if docker.dry:
+        print(f"(dry run) the hosts here would be paired anew as {name}, their join code kept in {home / 'hbp.json'}")
+        return 0
+    if done.returncode != 0 or not code:
+        print((done.stderr or done.stdout or "no join code").strip(), file=sys.stderr)
+        return done.returncode or 1
+    cfg["gpu"]["features_join"] = cfg["gpu"]["teacher_join"] = code
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    print(f"The feature and teacher hosts here are paired with this life anew ({name}); their join code is kept "
+          f"in {home / 'hbp.json'}.\nNext: ./hbp up   # starts them with it: the life sees and hears again")
+    return 0
+
+
+def hosts_paired(cfg: dict, home: Path, docker: Docker) -> Optional[bool]:
+    """Whether the life knows the feature hosts' join code here (one machine: the device it names is enrolled
+    in the life's registry, not revoked); None where that is not known (no code, no registry read)."""
+    code = (cfg.get("gpu") or {}).get("features_join") or ""
+    if not code or "spark" not in roles_of(cfg) or docker.dry:
+        return None
+    try:
+        device, _ = _join_parts(code)
+    except SystemExit:
+        return False
+    text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "status", "--json"],
+                                         cwd="/opt/hbp/code", interactive=False), check=False).strip()
+    try:
+        rows = json.loads(text) if text else None
+    except ValueError:
+        return None
+    if not isinstance(rows, list):
+        return None
+    return any(isinstance(r, dict) and r.get("id") == device and not r.get("revoked") for r in rows)
+
+
+def check_hosts_paired(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
+    """./hbp check: the GPU hosts here joined with a code the life knows. On one machine the life's registry is
+    read; anywhere, a host the life refused at its handshake says so in its last words. Red, with how to pair
+    them again (a new life, or one restored from a backup, keeps its own devices' keys)."""
+    if "gpu" not in roles_of(cfg):
+        return
+    known = hosts_paired(cfg, home, docker) if "spark" in roles_of(cfg) else None
+    if known is False:
+        report.add("feature hosts: paired", False, "their join code is not this life's (a new life, or one restored "
+                                                   "from a backup): ./hbp pair hosts, then ./hbp up")
+        return
+    profiles = role_profiles(cfg)
+    for service in [s for s in ("features", "teacher") if s in profiles]:
+        info = inspect(docker, cfg, home, service) if not docker.dry else None
+        said = last_words(docker, info.get("Id", ""), 20) if info else []
+        if any(NOT_PAIRED_WORDS in line or "HANDSHAKE_FAILURE" in line for line in said):
+            report.add(f"{service}: paired", False,
+                       "the life refuses its join code (a new life, or one restored from a backup): "
+                       + ("./hbp pair hosts, then ./hbp up" if "spark" in roles_of(cfg) else
+                          "on the main machine ./hbp pair NAME, then here ./hbp setup gpu --join CODE and ./hbp up"))
+        elif known:
+            report.add(f"{service}: paired", True, "joined with a code the life knows")
 
 
 # ------------------------------------------------------------------ machines: ./hbp add
@@ -9254,6 +9339,7 @@ def cmd_check(args) -> int:
     check_kept(cfg, home, docker, report)               # the nightly backup, the disk (docs/data.md)
     if "gpu" in roles:
         check_card(cfg, report)
+        check_hosts_paired(cfg, home, docker, report)   # a new life's hosts, still on the old code
     check_core(cfg, home, docker, report)               # the core link, from this side
     if gateway_mode(cfg) in ("local", "remote"):
         check_gateway(cfg, home, docker, report)
@@ -10166,7 +10252,8 @@ anew). --without NAME, this, or all."""))
     ft.set_defaults(func=cmd_fit, docker=False)       # this machine and --with need no Docker
     pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone), or for "
                                             "its computer's gateway on another PC (./hbp pair gateway)"))
-    pr.add_argument("name", help="the device's name; gateway: the gateway PC")
+    pr.add_argument("name", help="the device's name; gateway: the gateway PC; hosts: the feature and teacher hosts "
+                                 "beside the life on this machine, paired anew (a new life, or one restored)")
     pr.add_argument("--address", default="", help="this Spark's address as the device (or the gateway PC) sees it")
     pr.add_argument("--new", action="store_true", help="gateway: a new key (the old one stops at the next ./hbp up)")
     pr.add_argument("--card", choices=CARDS, default="",

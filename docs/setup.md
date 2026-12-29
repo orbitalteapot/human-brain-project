@@ -651,6 +651,24 @@ computed on a card (`brain/compute.py`, `brain/offload.py`), and each part on it
 `./hbp setup all` writes that placement plan by itself; [first-deployment.md](first-deployment.md)
 is the whole first day on such a machine.
 
+### A new life
+
+A new life on the same settings (its home, the `life-home` volume, made anew: a fresh start, or a
+life restored from a backup) keeps a registry of its own devices, and the feature and teacher hosts
+still hold the join code of the life before it. The life refuses that code at every handshake:
+its training waits for its senses, "no connected host serves vision, hearing", for ever. Pair
+them again, then start them with the new code:
+
+```bash
+./hbp pair hosts      # one machine: the hosts beside the life, paired anew (their old device revoked)
+./hbp up
+```
+
+On a Spark whose hosts are on a GPU PC: `./hbp pair NAME` there prints the line to run on that
+PC (`./hbp setup gpu --join CODE`), then `./hbp up` on it. The host's own log says so when the
+life refuses it ("does not know this device's join code ... pair it again"), the life's log names
+the device it refused, and `./hbp check` is red with the command ("feature hosts: paired").
+
 ## The placement plan
 
 Where each part runs is kept in one file on the main machine, `~/.config/hbp/placement.json`:

@@ -332,17 +332,67 @@ class Connection:
                 pass
 
 
+#: What to do when a device's join code is not the life's it reaches (its handshake refused): a new life, or one
+#: restored from a backup, keeps its own devices' keys, and a host still holding the old code is refused for
+#: ever (docs/local-test-report.md, issue 26). Said by the device (``NotPaired``), the life (``UnknownDevice``)
+#: and ./hbp check.
+REPAIR = ("pair it again: on the main machine, ./hbp pair hosts where its feature and teacher hosts run beside "
+          "the life (one machine), else ./hbp pair NAME there and ./hbp setup gpu --join CODE on that machine; "
+          "then ./hbp up (docs/setup.md, \"A new life\")")
+
+
+class NotPaired(ssl.SSLError):
+    """The life refused this device's handshake: its join code is not one the life there knows (it was paired
+    with another life, or revoked). Its words say what to do (``REPAIR``)."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else super().__str__()
+
+
+class UnknownDevice(ssl.SSLError):
+    """A device whose identity the life does not know (or revoked) was refused at its handshake: ``identity``."""
+
+    def __init__(self, identity: str, *args):
+        super().__init__(*args)
+        self.identity = identity
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else super().__str__()
+
+
+def refused_handshake(error: BaseException) -> bool:
+    """Whether a TLS error is the other side refusing the pre-shared key (an alert handshake failure)."""
+    words = f"{getattr(error, 'reason', '') or ''} {error}".upper()
+    return "HANDSHAKE_FAILURE" in words or "HANDSHAKE FAILURE" in words
+
+
 def connect(address: Tuple[str, int], identity: str, key: bytes, *,
             timeout: float = 10.0, max_body: int = DEFAULT_MAX_BODY) -> Connection:
-    """Connect out to the coordinator and complete the PSK handshake."""
+    """Connect out to the coordinator and complete the PSK handshake. ``NotPaired`` (an ``ssl.SSLError``) where
+    the coordinator refuses this device's key, saying how to pair it again."""
     context = client_context(identity, key)
     raw = socket.create_connection(address, timeout=timeout)
     try:
         sock = context.wrap_socket(raw, server_hostname=None)
+    except ssl.SSLError as error:
+        raw.close()
+        if refused_handshake(error):
+            raise NotPaired(f"{error}: the life at {address[0]}:{address[1]} does not know this device's join code "
+                            f"(device {identity}: paired with another life, a new one or one restored from a "
+                            f"backup, or revoked): {REPAIR}") from error
+        raise
     except BaseException:
         raw.close()
         raise
     return Connection(sock, peer=f"{address[0]}:{address[1]}", max_body=max_body)
+
+
+def _known(lookup: Callable[[str], Optional[bytes]], identity: str) -> bool:
+    """Whether ``lookup`` gives ``identity`` a key (a lookup that fails gives none)."""
+    try:
+        return bool(lookup(identity))
+    except Exception:
+        return False
 
 
 def accept(raw: socket.socket, lookup: Callable[[str], Optional[bytes]], *,
@@ -354,6 +404,13 @@ def accept(raw: socket.socket, lookup: Callable[[str], Optional[bytes]], *,
     raw.settimeout(timeout)
     try:
         sock = context.wrap_socket(raw, server_side=True)
+    except ssl.SSLError as error:
+        raw.close()
+        identity = seen.get("identity")
+        if identity and not _known(lookup, identity):
+            # A device this life does not know: paired with another life (a new one, a restored one), or revoked.
+            raise UnknownDevice(str(identity), f"device {identity} is not paired with this life: {REPAIR}") from error
+        raise
     except BaseException:
         raw.close()
         raise

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -599,3 +600,70 @@ def test_a_phone_paired_on_one_machine_gets_an_address_it_can_reach(tmp_path, mo
     monkeypatch.setattr(hbp, "source_address", lambda host, port=0: "192.168.77.10")
     _, ran = _run(tmp_path, monkeypatch, "--dry-run", "add", "gpu-pc", "--roles", "teacher")
     assert _paired_address(ran) == "192.168.77.10:47475"
+
+
+def test_a_new_life_pairs_its_hosts_again_with_one_command_and_check_says_so(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 26: a new life on kept settings lost its sight and hearing: its feature
+    host kept the old join code and the new life refused it for ever, with no hint. ./hbp pair hosts pairs the
+    hosts beside the life again (the old device revoked), keeps their new code, and says ./hbp up; ./hbp check
+    is red, with that command, while the life does not know the hosts' code."""
+    from brain.distributed.devices import Registry
+
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--address", "hbp-box")
+    old = Registry(tmp_path / "old.json")
+    old_code = old.join_code(old.add("gpu-pc"), "10.231.1.10:47475")
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--no-build", "--cpu", "--join", old_code)
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    assert cfg["gpu"]["features_join"] == old_code
+    life = Registry(tmp_path / "life.json")                    # the new life's own registry: empty
+    ran = []
+
+    class LifeDocker(hbp.Docker):
+        def __init__(self):
+            super().__init__(dry=False)
+            self.dry = False                    # _run's recording Docker makes every new one dry
+
+        def output(self, command, check=True):
+            if "status" in command:
+                return json.dumps([{"id": d.id, "name": d.name, "revoked": d.revoked} for d in life.devices()])
+            return ""
+
+        def run(self, command, check=True, input=None, capture=False, cwd=None):
+            command = list(command)
+            ran.append(command)
+            if "revoke" in command:
+                return subprocess.CompletedProcess(command, 1, "", "no such device")
+            if "pair" in command:
+                code = life.join_code(life.add(command[command.index("--name") + 1]), "10.231.1.10:47475")
+                return subprocess.CompletedProcess(command, 0, f"Enrolled gpu-pc\n  ./hbp setup gpu --join {code}\n", "")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+    docker = LifeDocker()
+    assert hbp.hosts_paired(cfg, home, docker) is False
+    report = hbp.Report()
+    hbp.check_hosts_paired(cfg, home, docker, report)
+    assert report.rows[0][:2] == ("feature hosts: paired", "FAIL") and "./hbp pair hosts" in report.rows[0][2]
+    monkeypatch.setattr(hbp, "prepared", lambda args: (cfg, home, docker))
+    capsys.readouterr()
+    assert hbp.main(["pair", "hosts"]) == 0
+    assert any("revoke" in c for c in ran) and any("pair" in c and "gpu-pc" in c for c in ran)
+    out = capsys.readouterr().out
+    assert "paired with this life anew" in out and "Next: ./hbp up" in out
+    again = hbp.load(home)
+    assert again["gpu"]["features_join"] == again["gpu"]["teacher_join"] != old_code
+    assert hbp.hosts_paired(again, home, docker) is True
+    # A host refused by the life says so in its last words, which ./hbp check reads on a GPU PC too.
+    gpu = hbp.defaults()
+    gpu.update(roles=["gpu"], nets=hbp.choose_nets([]))
+    gpu["gpu"]["features_join"] = old_code
+    monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: {"Id": f"c-{service}"})
+    monkeypatch.setattr(hbp, "last_words", lambda docker, container, lines=3: [
+        "region host: cannot reach 10.0.0.2:47476 (... the life at 10.0.0.2:47476 does not know this device's join "
+        "code (device ab12: paired with another life ...)"])
+    report = hbp.Report()
+    real = hbp.Docker(dry=False)
+    real.dry = False
+    hbp.check_hosts_paired(gpu, home, real, report)
+    assert report.rows and report.rows[0][1] == "FAIL" and "./hbp setup gpu --join CODE" in report.rows[0][2]
