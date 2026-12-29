@@ -288,3 +288,24 @@ def test_prereg_check_reads_the_never_trained_kinds_readers(tmp_path, effect, su
         assert result.n_a == result.n_b == 12
         assert (result.verdict == "supported") is supported
 
+
+# ------------------------------------------------------------------ born with
+def test_a_new_life_is_born_with_its_settings_and_a_living_one_keeps_its_own(tmp_path, capsys):
+    from brain.cli import load_config
+    from brain.config import write_config_sidecar
+
+    born = ["introspection_kinds=noise", "introspection_rate=0.3", "introspection_dropout_free=1"]
+    new = load_config(tmp_path / "new.pt", ["introspection_rate=0.2"], born_with=born)
+    assert new.introspection_kinds == ("noise",) and new.introspection_dropout_free == 1.0
+    assert new.introspection_rate == 0.2                                     # the owner's --set wins
+    living = tmp_path / "life.pt"
+    living.write_bytes(b"")
+    write_config_sidecar(Config(), living)
+    capsys.readouterr()
+    kept = load_config(living, None, born_with=born)
+    assert kept.introspection_kinds == Config().introspection_kinds          # born before: its own
+    assert kept.introspection_dropout_free == 0.0
+    said = capsys.readouterr().out
+    assert "a new life would be born with" in said and "introspection_rate=0.3" in said
+    changed = load_config(living, ["introspection_kinds=noise"], born_with=born)
+    assert changed.introspection_kinds == ("noise",)                         # --set changes a living one

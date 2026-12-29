@@ -481,6 +481,43 @@ settings by a rule written down first. The plan is `studies/introspection-settin
 committed with the code it names before any brain of the study was trained, and sealed into the
 study's research record with `prereg register`.
 
+### What a new life is born with
+
+A life set up with `./hbp setup` is born with the 40M study's setting (condition C below), not
+`brain/config.py`'s defaults:
+
+| setting | born with | `brain/config.py` default |
+|---|---|---|
+| `introspection_kinds` | `noise` | `noise`, `amplify` |
+| `introspection_rate` | 0.3 | 0.15 |
+| `introspection_strength_min` / `_max` | 1 / 3 | 0.25 / 1.5 |
+| `introspection_dropout_free` | 1: every media step without dropout | 0 |
+| `dropout` | 0.1 (text and speech steps) | 0.1 |
+
+**Why.** At the defaults the head learned close to nothing even in training (AUROC 0.51 and 0.59 at
+1.7M): amplification is close to invisible to a pre-norm workspace, and dropout buries the rest.
+In C's setting the 40M brains learned noise in training at 0.77 and 0.87 and the sense reached
+conversation, where `disturbance` rose by +0.35 and +0.54 under noise.
+
+**How.** `./hbp` composes `BORN_WITH` into the life's command line as `--born-with field=value`
+(`live_in_world.py`, `run_life.py`). `brain/cli.py`'s `load_config` applies those settings only to
+a new life, before `--set`. A life that already has a brain keeps what it was born with: a later
+default never changes it, and its log names the settings a new life would get where they differ.
+`./hbp setup ... --life-args "--set ..."` stays the owner's override: a `--set` there comes after
+and wins, at birth and on every start.
+
+**Dropout.** The code separates dropout by step, not by row. Introspection's rows exist only on
+media steps (lived moments and film), where the workspace runs. `introspection_dropout_free=1` runs
+every one of those steps with every dropout off, for every objective on it, not only the head's.
+Text steps (Broca's area) and speech steps (the ear) keep dropout 0.1. So a life is regularised by
+dropout only where it reads and hears outside a moment; what it perceives in a moment trains
+without it, as the 40M brains trained. The pilots' C has dropout 0 on its text steps too, the 40M
+study's exact setting; its media steps are the life's.
+
+**The settings are training settings.** `--set` may change them after birth, as it may any
+training setting; the tokenizer and the brain's shapes it may not. A life already born that should
+take the pilots' choice is given its `--set` line (below, once decided).
+
 ### A fairer held-out test
 
 The held-out test mixed two questions: can the core see a kind at all, and does the trained sense

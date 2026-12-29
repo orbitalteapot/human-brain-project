@@ -161,6 +161,26 @@ def test_the_lifes_settings_name_its_being_token_and_no_admin_token(tmp_path):
     assert env["HBP_EXPERIMENTS"] == "/srv/hbp/life/human-brain-project/experiments"
 
 
+def test_a_new_life_is_born_with_the_introspection_settings_chosen_and_the_owners_set_wins():
+    """hbp composes what a new life is born with (``BORN_WITH``, condition C of
+    studies/introspection-settings/plan.toml) before the owner's --life-args, as run_life.py's
+    --born-with: the owner's --set comes after it, so it wins."""
+    import shlex
+
+    import live_in_world
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    import measure_awareness_at_scale as pilots
+
+    chosen = pilots.CONDITIONS[pilots.BORN_WITH]["life"].split()
+    assert list(hbp.BORN_WITH) == [chosen[i + 1] for i in range(0, len(chosen), 2)]
+    args = hbp.life_env(_cfg("spark", spark={"life_args": "--set introspection_rate=0.2"}))["LIFE_ARGS"]
+    assert args.index("--born-with") < args.index("--set introspection_rate=0.2")
+    parsed, _ = live_in_world.build_parser().parse_known_args(
+        ["--world", "ws://world:8800", "--checkpoint", "x.pt"] + shlex.split(args))
+    assert parsed.born_with == list(hbp.BORN_WITH) and parsed.set[-1] == "introspection_rate=0.2"
+
+
 def test_the_door_lets_in_the_home_network_but_never_dockers_ranges(tmp_path):
     cfg = _cfg("spark")
     conf = hbp.door_conf(cfg, ["172.18.0.0/16"])
