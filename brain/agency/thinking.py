@@ -268,7 +268,7 @@ def inner(session):
 
 
 # -------------------------------------------------------------------- thinking
-def _in_a_talk(session, speech) -> bool:
+def _in_a_talk(speech) -> bool:
     """Whether its speech thinks in the talk's own words: inherited speech (``converses``), which
     is given the moment as text (``talk.py``) and so thinks as it answers, in a line of its own."""
     return bool(getattr(speech, "converses", False)) and hasattr(speech, "_new_lines")
@@ -288,7 +288,7 @@ def think_steps(session, question: str, *, config: Optional[ThinkConfig] = None,
     limit = int(session.cfg.text_tokens)
     room = max(limit - int(config.budget), limit // 2)
     pad = getattr(tokenizer, "pad_id", None)
-    if _in_a_talk(session, speech):
+    if _in_a_talk(speech):
         # Inherited speech thinks where it answers: the moment, the talk so far and what was said,
         # then a line of its own thought, which a line break ends (never empty).
         from . import talk
