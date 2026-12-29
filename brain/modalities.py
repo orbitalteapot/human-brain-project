@@ -21,7 +21,7 @@ sense's row is never read; it is a slot in a lookup table, not a pathway.
 **Absent is not unavailable.** A borrowed sense whose feature host dropped out is
 *unavailable* — blank tokens, and the being is told its sight is dark for now. A sense
 the brain was made without is *absent*: it has no tokens at all, the workspace runs on
-the streams it has, and its body says "I do not see; I was made without sight"
+the streams it has, and its body says "Made without sight." (data, not its words)
 (``brain/selfhood/body.py``).
 
 **Changing them.** A brain trained without vision can gain it later (``--modalities
@@ -49,7 +49,6 @@ PART = {"depth": "the scene cortex's depth encoder"}
 PART_REGION = {"depth": "scene_cortex"}
 #: Each sense in the words the self uses for it.
 WORD = {"vision": "sight", "hearing": "hearing"}
-VERB = {"vision": "see", "hearing": "hear"}
 
 
 def present(cfg) -> Tuple[str, ...]:
@@ -101,12 +100,12 @@ def text(modalities: Iterable[str]) -> str:
 
 
 def made_without(names: Iterable[str]) -> List[str]:
-    """First-person sentences for senses the being was made without."""
+    """Plain lines of data for senses the being was made without ("Made without sight."): never
+    first-person sentences written for it."""
     out = []
     for name in names:
         key = name if name in WORD else next((k for k, v in WORD.items() if v == name), name)
-        out.append(f"I do not {VERB.get(key, 'have ' + key)}; I was made without "
-                   f"{WORD.get(key, key)}.")
+        out.append(f"Made without {WORD.get(key, key)}.")
     return out
 
 

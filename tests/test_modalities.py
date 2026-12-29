@@ -472,7 +472,7 @@ def test_the_body_says_absent_not_unavailable():
     body = Body(local={"cpu_cores": 4, "memory": {"total": 8 << 30}, "gpus": []})
     body.made_without(modalities.absent(tiny("text,hearing")))
     said = body.describe()
-    assert "I do not see; I was made without sight." in said
+    assert "Made without sight." in said and "I do not" not in said
     assert "unavailable" not in said
     # A report that sight is dark is not taken: there is nothing to wait for.
     assert body.sense("sight", False, "no host") is None
@@ -483,9 +483,9 @@ def test_the_body_says_absent_not_unavailable():
     assert body.channels() == {"parts_available": 1.0, "compute_available": 1.0}
     # Hearing, which it has, still reports as before.
     assert body.sense("hearing", False, "no host") is not None
-    assert "My hearing is unavailable now" in body.describe()
+    assert "Sense hearing unavailable now" in body.describe()
     body.made_without(modalities.absent(tiny("text")))
-    assert "I do not hear; I was made without hearing." in body.describe()
+    assert "Made without hearing." in body.describe()
 
 
 # ---------------------------------------------------------------- conversation

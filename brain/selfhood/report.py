@@ -32,15 +32,16 @@ label true nearly always teaches nothing. Being unsure is, as being surprised is
 being less sure than it usually is: below the value its felt confidence has lately been above as
 often as below, in the lived moments it says how it is in (``InteroceptiveMonitor.usual``).
 
-``report_loss`` trains it (``LifespanTrainer``'s ``self_report`` objective: the true statement
-told from the false one, in each lived step's last window and in its cue-conflict moment, where
-each row was given a felt state each channel of which is from a moment of its life drawn on its
-own (``LivedStates``), with its own scene and words, so that only the felt state answers and no
-channel for another); ``preference`` reads it (the lesion study's ``selfreport`` probe, and
-``brain/eval/selfhood.py``'s report validity through ``reported``): for each attribute, how much
-more likely it finds the statement that it is so than the one that it is not. Silencing the
-default mode leaves the prefix a constant, and silencing the insula the felt state it reads:
-either way the report says nothing about the moment.
+**A probe, never a target.** Nothing trains its speech toward these sentences: no objective
+scores what it says against them (an earlier ``report_loss``, the trainer's ``self_report``
+objective, did: it taught Broca's area the fixed words "i am hungry", "i am tired", ... for
+its measured state, which is meaning put into it rather than learned). ``preference`` reads
+them (the lesion study's ``selfreport`` probe, and ``brain/eval/selfhood.py``'s report
+validity through ``reported``): for each attribute, how much more likely it finds the
+statement that it is so than the one that it is not. The probe asks and measures; it never
+answers for it. Whatever it comes to say of how it is, it learns by living and talking.
+Silencing the default mode leaves the prefix a constant, and silencing the insula the felt
+state it reads: either way the report says nothing about the moment.
 
 The idea is the experiment's anti-confabulation test (``report_validity``): a report is worth
 something only if it tracks the measured state better than the same words track someone
@@ -110,88 +111,6 @@ def _log_likelihood(speech, state: torch.Tensor, tokens: torch.Tensor, pad: int)
     log_p = F.log_softmax(logits, dim=-1).gather(-1, tokens.unsqueeze(-1)).squeeze(-1)
     keep = (tokens.eq(pad).cumsum(dim=1) <= 1).float()
     return (log_p * keep).sum(1)
-
-
-def report_loss(speech, state: torch.Tensor, truth: torch.Tensor, tokenizer,
-                available: Optional[Sequence[str]] = None,
-                shares: Optional[Dict[str, float]] = None) -> torch.Tensor:
-    """Each row says every one of ``available`` (all, by default) about itself, from ``state`` (the
-    default mode's write into speech, ``[B, D]`` or ``[B, K, D]``): the true statement told from
-    the false one, a two-way choice between their log-likelihoods (``preference``'s). Not the true
-    statement's cross-entropy as well: the words the two share ("i am") carried most of that and
-    none of the answer, and teaching Broca's area to say "i am ..." was 0.77 of the whole update
-    (its norm 8.2, the next objective's 4.5). ``truth`` ``[B, len(ATTRIBUTES)]`` from ``truths``.
-
-    ``shares``: how often each attribute has been true where it is said (``ReportShares``). Each
-    row then counts by how rare its answer is, so that over a life saying it truly when it is so
-    weighs as much as saying it truly when it is not: in the study's lived stretches hunger was
-    true in a fifth of the reports and tiredness in a quarter (in none of the first 140 rounds),
-    and a report that learnt "never" was right three times in four."""
-    rows = state.shape[0]
-    names = list(available or ATTRIBUTES)
-    pad = int(getattr(tokenizer, "pad_id", 0))
-    told = []
-    for attribute in names:
-        index = ATTRIBUTES.index(attribute)
-        _, yes, no = STATEMENTS[index]
-        tokens = _encoded(tokenizer, [yes, no], state.device)
-        # Each statement over the rows on its own, not the two side by side: a step's rows are what
-        # it was cut to fit (a night step that does not fit trains in halves), and twice as many
-        # rows in Broca's area at once would not fit where the rows do.
-        likelihood = torch.stack([_log_likelihood(speech, state, said.unsqueeze(0).expand(rows, -1), pad)
-                                  for said in tokens], dim=1)
-        true = truth[:, index].to(likelihood.device).long()
-        # Per token where they differ: summed over the ten or so tokens after "i am ", the two
-        # likelihoods drift nats apart, and a two-way choice between them saturates with a
-        # gradient ten times a per-token one (at weight 0.2 it was 0.65 of the whole update).
-        said = F.cross_entropy(likelihood / _differing(tokens, pad), 1 - true, reduction="none")
-        if shares is not None and attribute in shares:
-            said = said * balanced(true, shares[attribute]).to(said.device)
-        told.append(said)
-    return torch.cat(told).mean()
-
-
-#: The rarest an answer is taken to be when it is weighed (``balanced``): rarer answers count at
-#: most ``1 / (2 * RAREST)`` times, so a first hungry moment after many fed ones does not swamp a step.
-RAREST = 0.1
-
-
-def balanced(true: torch.Tensor, share: float) -> torch.Tensor:
-    """``[B]``: each row's weight when its attribute has been true ``share`` of the time: ``0.5 /
-    share`` where it is true, ``0.5 / (1 - share)`` where not (``share`` held within ``RAREST`` of
-    0 and 1), which is 1 on average over rows drawn at that share."""
-    share = min(max(float(share), RAREST), 1.0 - RAREST)
-    return torch.where(true.bool(), 0.5 / share, 0.5 / (1.0 - share)).float()
-
-
-class ReportShares:
-    """How often each attribute has been true where the report is trained: a running mean per
-    attribute over the steps that said it (starting at one half), for ``report_loss``'s
-    ``shares``."""
-
-    def __init__(self, momentum: float = 0.99):
-        self.momentum = momentum
-        self.shares: Dict[str, float] = {}
-
-    def update(self, truth: torch.Tensor, available: Optional[Sequence[str]] = None) -> Dict[str, float]:
-        """Take one step's ``truth`` ``[B, len(ATTRIBUTES)]`` in (the ``available`` attributes); the
-        shares as they were before it, so no step is weighed by itself."""
-        before = dict(self.shares)
-        for attribute in (available or ATTRIBUTES):
-            seen = float(truth[:, ATTRIBUTES.index(attribute)].float().mean())
-            last = self.shares.get(attribute, 0.5)
-            self.shares[attribute] = self.momentum * last + (1.0 - self.momentum) * seen
-        return {a: before.get(a, 0.5) for a in (available or ATTRIBUTES)}
-
-
-def _differing(tokens: torch.Tensor, pad: int) -> float:
-    """How many tokens two statements ``[2, L]`` have after their shared start, the longer's, up to
-    and with its end (its first PAD)."""
-    ends = [int((row.eq(pad).cumsum(0) <= 1).sum()) for row in tokens]
-    shared = 0
-    while shared < min(ends) and int(tokens[0, shared]) == int(tokens[1, shared]):
-        shared += 1
-    return float(max(max(ends) - shared, 1))
 
 
 def preference(speech, state: torch.Tensor, tokenizer) -> torch.Tensor:

@@ -115,8 +115,8 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
 * **In the donor's format.** A thinking donor's convention is used: with Qwen3.5's
   tokens the question is a user turn and the thought fills `<think> … </think>` in the
   answer. A brain without them thinks in plain text.
-* **In a talk, in the talk's own words.** Inherited speech is given the moment as text
-  (`talk.py`: where it is, how it feels, the talk so far, what was said). It thinks there too:
+* **In a talk, in the talk's own words.** Inherited speech is given the talk as text
+  (`talk.py`: a neutral transcript of the talk so far and what was said). It thinks there too:
   the same talk, then a line of its own, `(Child thinks: …)`, which a line break ends
   (`talk.thinking`; `Thought.format` is `talk`). Its answer then continues from **both**: the
   talk, its thought's line, then its turn (`talk.frame(thought=…)`). Before, inherited speech
@@ -162,34 +162,44 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
 
 ## Its name, and words in its mouth
 
-The text its inherited speech continues calls it by a neutral label (`talk.NAMELESS`,
-"Child"), never by the name the household gave it, and holds no example exchange: the only
-lines of its own in it are ones it said. It hears people call it by its name, as words they
-say, and learns the name it answers to by being called it (`embodiment/addressee.py`:
-`own_name`). Nothing it says is preprogrammed: no fixed reasons for declining a request, no
-ready-made question when it chooses to ask, no word a caregiver's hand says for it.
+The text its inherited speech continues is a **neutral transcript**: speaker labels and lines —
+what people said, what it said itself, its own thought of the turn, its turn. No narrator line
+describes it, no instruction tells its speech how to talk, and nothing it sees or feels is
+written in words for it: its state reaches its speech through the prefix (`donor.py`). Its own
+lines carry a neutral label (`talk.NAMELESS`), never the name the household gave it; it hears
+people call it by its name, as words they say, and learns the name it answers to by being called
+it (`embodiment/addressee.py`: `own_name`). Nothing it says is preprogrammed: no fixed reasons for
+declining a request, no ready-made question when it chooses to ask, no word a caregiver's hand
+says for it, no objective that teaches it fixed sentences about how it is (`selfhood/report.py`
+is a probe only), no night item whose answer is a first-person sentence (practice's `source` is
+measured only).
 
 ## The borrowed voice
 
-An optional instrument (`--voice`, off unless the life is given one): another model that
-renders what the brain has to say. The brain decides whether and when to speak, and what:
-the voice is asked only when its inherited speech wrote a draft, and is given only the
-brain's own content — the draft, its thought this turn, its measured state and confidence,
-the goal it pursues — never what was said to it, nor what an advisor or a tool brought in,
-nor an instruction to say anything of its own (`Mind._self_content`, `_reply_prompt`,
-`_question_for_you`). A choice about a request is never rendered: what it says there is its
-own draft. What the voice rendered goes back into the brain (`Mind._heard_itself`): it is
-perceived as its own words, and written into the journal after what it answered, so its own
-inherited speech learns from the rendering at night and its own voice grows.
+An optional instrument (`--voice`, off unless the life is given one). The brain decides whether
+and when to speak, and what: the voice is asked only when its inherited speech wrote a draft,
+and renders only the brain's own content, never what was said to it nor what an advisor or a
+tool brought in. A choice about a request is never rendered.
 
-**Not yet wired by learned connections.** The voice is conditioned on the brain by a
-content-only prompt, as text. A voice whose weights are local (`open:` and `scratch:` specs,
-`brain/core/backend.py`) could be conditioned instead the way the inherited speech is
-(`brain/regions/donor.py`: the brain's state as prefix vectors through a learned
-projection): a projection from the workspace and self state into the voice's input
-embeddings, trained so the rendering carries what the state says, adjustable by day and kept
-at night like the brain's other links. That is not built; a text-only voice (`remote:`,
-`advisor:`) can only ever be given the prompt.
+* **A local voice** (`open:` and `scratch:` specs, `brain/core/backend.py`'s `Core`) is wired by
+  a learned connection of the brain's own (`brain/regions/voice_bridge.py`): the state its speech
+  speaks from, projected to four prefix vectors in the voice's embedding space (`inputs_embeds`),
+  with a gain that starts at 0. The voice is given those vectors and the brain's draft — no
+  instruction prompt. Its objective trains only the bridge (the voice frozen): given the state,
+  the voice should find the brain's own words likely. By day each rendering is a small step of
+  the bridge (one in four held out); at night (`voice` phase) the day's change is kept where it
+  lowered the held-out loss and undone where not. The bridge is part of the brain: in every
+  checkpoint (`checkpoint.load_compatible` makes it before its weights load), under the night's
+  guard, and its linear layer carries the day's fast trace as every layer does.
+* **A text-only voice** (`remote:`, `advisor:`) has no embeddings to give vectors to: it is given
+  the brain's content as a prompt (draft, thought, measured state and confidence, goal), with no
+  instruction to say anything of its own. Proper wiring needs local weights.
+
+What the voice rendered goes back into the brain (`Mind._heard_itself`): perceived as its own
+words, and written into the journal after what it answered, so its own inherited speech learns
+from the rendering at night. The night's text training updates the inherited speech's own
+weights, not only its prefix: the donor's layers are copied, never frozen, and every trainable
+parameter of speech (its decoder stack, head and prefix) takes the night's text step.
 
 ## What only real weights can show
 

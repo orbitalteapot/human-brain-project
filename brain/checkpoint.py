@@ -505,6 +505,10 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
 
     recreate(model, state_dict)
     # <<< connectome
+    # The bridge to a local borrowed voice, when its checkpoint holds one (brain/regions/voice_bridge.py)
+    from .regions.voice_bridge import recreate as recreate_voice_bridge
+
+    recreate_voice_bridge(model, state_dict)
     target = model.state_dict()
     # >>> anatomy: the self's parts under their regions' names, and a self cortex for a life
     # from before it, from its own workspace

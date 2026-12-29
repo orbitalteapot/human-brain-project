@@ -169,8 +169,7 @@ def words(model, outputs, tokenizer, max_len: int = 24, moment: Optional[Moment]
         obs = moment.observation
         # Never its name (the world's handle for it): it learns what it is called by being called it.
         heard = next((h for h in obs.heard if h.text and not h.own), None)
-        text = talk.frame(talk.situation(obs), heard.text if heard else "",
-                          (heard.speaker or "") if heard else "")
+        text = talk.frame(heard.text if heard else "", (heard.speaker or "") if heard else "")
     with talk.opened(model.language_production, tokenizer, text) as talking:
         ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
                           greedy=False, temperature=0.7 if talking else 1.0,
@@ -1007,13 +1006,8 @@ class Life:
             chose = epistemic.choose(outputs, mind_rng)
             previous = epistemic.carry(previous, chose)
             world["epistemic"] = chose.clone()
-            # What meeting this moment's situation earned (``epistemic.paid``), its own reward beside
-            # the body's: the policy over its mind learns from it, the body's aim from what the body
-            # did. Judged by the moment it was met in, before anything moves: paid after the
-            # moment's actions were sent, a question asked of someone who then stepped out of view
-            # was paid nothing (8% of the questions met in the lesion study's life).
-            world["epistemic_reward"] = torch.tensor(epistemic.paid(situations, chose, self.beings,
-                                                                    getattr(trainer, "episodic", None)))
+            # No response to what a person said is rewarded as the right one: its choice of mind is
+            # credited with the moment's own reward (``LifespanTrainer._policy_loss``).
             # <<< epistemic
             # >>> day learning: this moment's errors kept, and a small step of the two day
             # groups when one is due (brain/day_learning.py); accelerated, nothing waits for it

@@ -1,65 +1,33 @@
-"""Requests are choices: help now, later, or not — weighed against its own needs and wants.
+"""Requests: a label for the research record, and a reference appraisal for the yardstick.
 
-Friendship above obedience (the owner's decision, ``docs/friendship.md``): every request
-addressed to it is a choice it may decline, and declining is never punished. Nothing
-here, and nothing anywhere in its rewards, pays it for doing what it is asked or for
-agreeing. It helps because helping someone it cares about makes them feel better and
-that matters to it (``brain/selfhood/empathy.py``: empathy by closeness), and it weighs
-that against what helping would cost it now and what it would rather be doing.
+**Not in its brain's path.** Nothing here shapes what it chooses, does or says. Its brain
+reads no request out of what it hears (no rule maps "come here" or "bring me the cup" to a
+movement or a choice), and nothing weighs a request for it: what it does about what it is
+asked is its own policy's, and what it says is its own speech's. Friendship
+(``docs/friendship.md``) is its bonds, learned from its own experience
+(``brain/selfhood/bonds.py``), and the empathic reward: how the people it is close to seem to
+feel matters to it by closeness (``brain/selfhood/empathy.py``). Nothing pays it for doing
+what it is asked or for agreeing.
 
-**Detecting a request** (``detect``): a line addressed to it (``embodiment/addressee.py``
-chose it) that asks it to do something — "can you / could you / would you / will you
-...", "please ...", "I need you to ...", "would you mind ...", or an imperative at the
-start ("bring me the cup", "Nova, open the box"). What it asks for is read into a
-``Request``: physical (``bring``, ``open``, ``come``, ``wave``, ...: a world verb and a
-thing), together (``watch``/``play``/``read`` with them) or talk (``tell``, ``sing``,
-``count``...), with an effort. This reading only weighs the request; it never moves its
-body nor words its answer.
+**A label** (``detect``): the life (``live_in_world.py``: ``Living._label_request``) labels a
+line said to it that looks like a request — "can you / could you / would you / will you ...",
+"please ...", "I need you to ...", "would you mind ...", an imperative at the start ("bring
+me the cup") — with its kind (physical, together, talk), verb and thing, and writes the label
+with what it said back (its own words) to a ``request`` row of the research record, for the
+owner's analysis (``brain/research/analysis.py``: ``request_table``). The label is data; no
+part of its brain reads it.
 
-**Weighing it** (``Requests.weigh``), from what it measures in itself (``Situation``):
+**A reference appraisal** (``Requests``, below): a hand-made model of choosing to help, put
+off or decline from measured needs and closeness. It is kept only as the autonomy measure's
+reference (``brain/eval/autonomy.py``: what such a model and an always-compliant one would
+score), never wired to the being.
 
-==============  =================================================================
-``empathic``    ``EMPATHY x care(them) x`` the change in their wellbeing it expects
-                helping to bring (learned per kind of request from what it saw
-                happen after it helped; a prior until then)
-``shared``      it wants to do this anyway (they invite it to the activity it is
-                doing or wants)
-``cost``        effort x (a base cost + fatigue, hunger, pain and cold, each
-                weighted): what doing it now would cost its body
-``interrupt``   how absorbed it is in what it is doing now (an activity it is
-                learning from, a goal it is pursuing), unless the request is that
-==============  =================================================================
-
-``help = empathic + shared - cost - interrupt``; ``later = LATER x (empathic + shared) -
-base cost - LATER_FRICTION`` (it keeps the request and may come back to it when what
-stood in the way has passed); ``decline = 0`` (it carries on with its own thing). It
-chooses by a softmax over the three at a temperature its affect sets
-(``Situation.temperature``) — a choice, not a rule. Its **reason** is the term that
-weighed most against helping (``because``: ``fatigue``, ``hunger``, ``pain``, ``cold``,
-``interrupt``, ``effort``, ``hurt``, ``stranger`` or ``none``), kept as measured data in
-its record and on the owner's console — **never as words**. Nothing here words the
-choice: what it says in that moment comes from its own speech (``Mind._own_voice``, its
-inherited speech), from the state that reaches its brain as it always does (feelings,
-drives, body). With no words of its own it says nothing, and the choice is still
-recorded (``Choice.said`` is what it actually said, ``""`` for nothing).
-
-**Learning** (``outcome``): after it chose to help, how the person's estimated wellbeing
-changed updates what it expects helping that kind of request to do; how its own body
-fared updates what it expects it to cost. Its choices change because of what helping
-did, for them and for it — never because it complied.
-
-**Its own initiative** (``propose``): when it feels well enough, wants something (an
-activity, its goal), and someone it cares about is there, it inclines to share it with
-them. The inclination is data (to whom, what it wants, how much it cares): no sentence
-is put in its mouth; whatever it says comes from its own speech.
-
-**No built-in meaning for the body.** Which world verb a request names is read here only
-to weigh it (its kind and effort). Nothing turns the words into movements: there is no
-scripted errand ("come here" does not move it to the speaker, "bring me the cup" does not
-fetch the cup). What its body does is its own policy's, learned from what its actions do
-(for the person, through the empathic reward; for itself). The robot body's hard safety
-layer (``world/robot/safety.py``) applies whatever it chooses and for whomever:
-friendship never overrides it.
+**The reference appraisal** (``Requests.weigh``) weighs ``empathic`` (care times the expected
+change in their wellbeing), ``shared`` (it wants to do this anyway), the cost (effort times a
+base cost plus fatigue, hunger, pain and cold) and the interruption: ``help = empathic + shared
+- cost - interrupt``, ``later = LATER x (empathic + shared) - base cost - LATER_FRICTION``,
+``decline = 0``, chosen by a softmax. Its reason is the factor that weighed most against
+helping, as data (never words), and ``said`` stays empty. Again: a yardstick, not the being.
 """
 
 from __future__ import annotations

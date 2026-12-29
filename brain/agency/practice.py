@@ -19,7 +19,9 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
 * ``who_said``     — "Who said: '…'?" from its conversation transcript: you / me / a
                      consultant it asked;
 * ``source``       — "How do you know that …?" from where its memories came from: told by
-                     someone, read it, saw it, or does not know;
+                     someone, read it, saw it, or does not know. **Measured only**, never
+                     practised: its answers are first-person sentences, and training them
+                     would put fixed words in its mouth;
 * ``told``         — questions it asked and the answers it was told: its journal, and what
                      it asked the people it lives with ("Where do I live?" — "You live
                      here with us in Oslo, Norway."), put to it as they would ask it; and
@@ -39,8 +41,8 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
 
 **Held-out structures.** Every family has structures it practises and structures it never
 practises (``PracticeConfig.held_out``): second-order belief and deception for
-false belief, quotes cut to a fragment for who-said, things the person said in
-conversation for source, the reverse direction for told facts, continuing a passage for
+false belief, quotes cut to a fragment for who-said, every structure of source (its
+answers are first-person sentences), the reverse direction for told facts, continuing a passage for
 reading, and "will I ask for help?" for self-prediction. Practice and the night never
 generate them — :func:`practice_items` refuses — and ``brain/eval/selfother.py`` measures
 only on them. What it practised is reported too, and labelled as practised.
@@ -98,10 +100,13 @@ STRUCTURES: Dict[str, Tuple[str, ...]] = {
 }
 FAMILIES: Tuple[str, ...] = tuple(STRUCTURES)
 
-#: Never practised; only measured (``brain/eval/selfother.py``).
+#: Never practised; only measured (``brain/eval/selfother.py``). ``source`` is measured only, every
+#: structure of it: its answers are first-person sentences ("I read it", "I saw it", "I do not
+#: know", "you told me"), and a night that trained them would put those words in its mouth. As a
+#: probe it is asked and never answered for it.
 HELD_OUT: Dict[str, Tuple[str, ...]] = {
     "who_said": ("fragment",),
-    "source": ("said_live",),
+    "source": STRUCTURES["source"],
     "told": ("answer_to_question",),
     "reading": ("continuation",),
     "false_belief": ("second_order", "deception"),

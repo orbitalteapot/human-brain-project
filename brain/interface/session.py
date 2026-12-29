@@ -396,7 +396,7 @@ class InteractionSession:
             if self.senses_reporter is not None:
                 self.senses_reporter(word, usable, why)
             elif not (first and usable):
-                print(f"My {word} is " + ("available again." if usable else f"unavailable: {why}."))
+                print(f"[senses] {word} " + ("available again." if usable else f"unavailable: {why}."))
 
     @torch.no_grad()
     def respond(self, heard: str, speaker: str = "you") -> Dict[str, object]:

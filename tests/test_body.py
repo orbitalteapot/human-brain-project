@@ -107,7 +107,8 @@ def test_describe_renders_only_measured_fields():
     body = Body(local={"cpu_cores": 4})                # nothing else measured here
     body.update([row("bare", cores=2, kinds=[])])       # no memory, no GPU, no battery
     text = body.describe()
-    assert "This machine: 4 CPU cores. It runs me." in text
+    assert "This machine: 4 CPU cores. It runs the brain." in text
+    assert not any(w in text.split() for w in ("I", "me", "my", "My"))   # data, not its words
     assert "bare, a CPU PC: 2 CPU cores. It is usable now." in text
     for unmeasured in ("GiB", "battery", "GPU", "offers", "parameters"):
         assert unmeasured not in text, unmeasured
@@ -126,7 +127,7 @@ def test_describe_renders_only_measured_fields():
 def test_parts_join_leave_and_return_and_the_channels_follow():
     body = Body(local=HERE)
     assert body.channels() == {"parts_available": 1.0, "compute_available": 1.0}
-    assert body.describe().startswith("My body is this machine alone.")
+    assert body.describe().startswith("Body: this machine alone.")
     events = body.update([gpu_pc(), phone()])
     assert [(e.part, e.kind) for e in events] == [("pc", "joined"), ("phone", "joined")]
     assert body.channels() == {"parts_available": 1.0, "compute_available": 1.0}
@@ -297,7 +298,7 @@ def test_losing_a_part_registers_in_the_self_and_how_it_says_it(tiny):
     carried = InteroceptiveState.from_tensor(mind.session.state.interoception)
     assert carried.parts_available == pytest.approx(0.5)
     how = mind.how_are_you()
-    assert "My body has 2 parts; 1 of them is usable now." in how
+    assert "Body: 2 parts; 1 usable now." in how
     assert "pc, a GPU PC" in how and "It is not connected." in how
     assert any(e.text == "pc left: it is not connected"
                for e in mind.self_model.recent(5, kind="body"))

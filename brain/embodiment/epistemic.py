@@ -25,23 +25,13 @@ report     nothing more than ending its deliberation, as in life
 use_tool   no instrument in a room: never drawn here
 =========  ==============================================================================
 
-**Where the choice pays** (``situation``, ``paid``). Most moments in a room are the same whatever
-it does with its mind, so the policy had nothing to learn from. Some now are not, as in its life:
-a moment brings one of four situations, said in its words, and only one action meets it —
-
-=========  =================================================  ==========================
-situation  what it hears                                      what meets it
-=========  =================================================  ==========================
-question   someone asks what the thing in view is called     asking (someone answers)
-passage    a page is held out to it                           reading it
-memory     someone asks where it left the thing it saw        replaying an episode kept
-problem    a puzzle is put to it                              thinking it over
-=========  =================================================  ==========================
-
-The action that meets it earns ``PAID``; any other earns nothing. A question with no one in view
-to answer, or a memory with nothing kept, pays nothing. It is the policy's own reward (``world``'s
-``epistemic_reward``), apart from the body's: what the body's aim learns from is what the body
-did.
+**What people say to it** (``situation``, ``heard``). A quiet moment may bring one of four
+things a person says — someone asks what the thing in view is called, holds out a page, asks
+where it left the thing it saw, or puts a puzzle to it. People can say anything. **No response
+is rewarded as the right one**: an earlier version paid ``0.5`` when it met each with a fixed
+action (a question with asking, a page with reading, ...), which built in what the words mean
+for it. Its choice of mind is credited with the moment's own reward — its body's needs met,
+being answered, learning progress — like any other moment.
 
 What it chose reaches the next moment as chosen (``carry``: the choice the thalamus and the
 default mode read is the one drawn, not the distribution it was drawn from), and the stretch's
@@ -64,14 +54,11 @@ PAGES = ("the fox ran over the hill", "a cup of tea sat on the table", "the rain
          "the clock struck nine", "a small boat sailed away")
 #: Never drawn in a room: no instrument there.
 UNAVAILABLE = ("use_tool",)
-#: The situations a moment can bring, what it hears, and the action that meets each.
-SITUATIONS = {"question": ("what is that called?", "ask"), "passage": ("here, read this page", "read"),
-              "memory": ("where did you leave it?", "replay"), "problem": ("what comes after two, three?", "think")}
+#: What a person may say to it in a quiet moment (no response to any of them is rewarded).
+SITUATIONS = {"question": "what is that called?", "passage": "here, read this page",
+              "memory": "where did you leave it?", "problem": "what comes after two, three?"}
 #: How often a quiet moment brings one.
 SITUATION_RATE = 1.0
-#: What meeting it earns, beside the moment's other reward (being answered earns 0.5, eating
-#: when hungry up to 3).
-PAID = 0.5
 
 
 def _someone(being) -> bool:
@@ -99,23 +86,7 @@ def situation(rng, beings: Sequence, silent: Optional[Sequence[bool]] = None) ->
 
 def heard(situations: Sequence[Optional[str]]) -> Dict[int, str]:
     """``{row: text}``: what each being hears of its situation."""
-    return {row: SITUATIONS[name][0] for row, name in enumerate(situations) if name is not None}
-
-
-def paid(situations: Sequence[Optional[str]], choice: torch.Tensor, beings: Sequence, episodic) -> List[float]:
-    """What each being's choice earned in its situation: ``PAID`` when it met it (a question only
-    with someone in view to answer it, a memory only with an episode kept to bring back), else 0."""
-    kept = episodic is not None and len(episodic) > 0
-    out = []
-    for row, name in enumerate(situations):
-        if name is None or ACTIONS[int(choice[row])] != SITUATIONS[name][1]:
-            out.append(0.0)
-            continue
-        if (name == "question" and not _someone(beings[row])) or (name == "memory" and not kept):
-            out.append(0.0)
-        else:
-            out.append(PAID)
-    return out
+    return {row: SITUATIONS[name] for row, name in enumerate(situations) if name is not None}
 
 
 def choose(outputs: Dict[str, torch.Tensor], generator: torch.Generator) -> torch.Tensor:

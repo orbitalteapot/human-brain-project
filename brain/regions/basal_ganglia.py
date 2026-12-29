@@ -63,8 +63,8 @@ LIVE_ONLY = INSTRUMENTS + ("think",)
 # <<< think
 
 #: How far the striatum's values of its actions of mind decide what it chooses: each action's logit
-#: gains this times what choosing it is worth (``BasalGanglia.worth``, in the reward's own units: a
-#: situation met earns 0.5, ``embodiment/epistemic.PAID``), so an action worth 0.05 more than the
+#: gains this times what choosing it is worth (``BasalGanglia.worth``, in the reward's own units:
+#: being answered earns 0.5, ``embodiment/life.ANSWERED``), so an action worth 0.05 more than the
 #: rest is seven times as likely as each of them, and one worth 0.5 more is all but sure. A value is
 #: learnt slowly (one lived step a round, under a learning rate that falls to a twentieth), and a
 #: choice that waits for it to stand out waits too long: on a trained brain's frozen inputs, with
@@ -329,7 +329,7 @@ class BasalGanglia(nn.Module):
     def worth(self, memory: torch.Tensor, heard: Optional[torch.Tensor] = None) -> Optional[torch.Tensor]:
         """``[B, len(ACTIONS)]``, float32: what each action of mind is worth now, from the striatum's
         input ``memory`` ``[B, memory_dim]`` and which words it heard (``heard``, ``hear``'s; none:
-        nothing heard) — what choosing it is expected to earn in this moment (``epistemic.paid`` in
+        nothing heard) — what choosing it is expected to earn in this moment (the moment's reward in
         a stretch of life). Learnt by dopamine's error on the action carried out alone
         (``policy_loss``'s ``values``), so an action not chosen keeps its worth. None in a brain
         made before it."""

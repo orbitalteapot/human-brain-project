@@ -721,8 +721,9 @@ class Living:
     def _befriend(self) -> None:
         """Its bonds (beside its people memory, shared with the Mind), learned as it lives
         (``brain/selfhood/bonds.py``); whom a person the world shows is to it (the people
-        memory's id); its own felt valence; and the Mind told who is asking and what it is
-        absorbed in, so a request is weighed as a choice (``brain/agency/requests.py``)."""
+        memory's id); its own felt valence; and the Mind told who is speaking, so how they seem
+        to feel matters to it by closeness. Nothing reads a request out of what it hears for it:
+        a line that looks like one is only labelled in the research record (``_label_request``)."""
         from brain.agency.mind import _bonds_of
         from brain.selfhood.bonds import Bonds, Friendship
 
@@ -760,84 +761,27 @@ class Living:
         friendship.clock = time.time              # real time: bonds age across restarts
         self.being.friendship = friendship
         self.friendship = friendship
-        # After it chose to help: (asker key, their feeling then, the tick, the request), to learn
-        # what helping did once ``HELP_TICKS`` have passed. Nothing moves its body for it.
-        self._helping = None
         if self.mind is not None:
             self.mind.bonds = bonds
             self.mind.who = lambda speaker: resolve(speaker, "") if speaker else ("", "")
-            self.mind.doing = self._doing
-
-    def _doing(self):
-        """What it is absorbed in now, for weighing a request: an activity it is doing
-        (a film, a book, music, play), how much it is learning from it, and its verb."""
-        obs = self.being.observation
-        media = list(getattr(obs, "media", []) or [])
-        if media:
-            first = media[0]
-            verb = {"screen": "watch", "book": "read", "music": "listen"}.get(first.source, "watch")
-            phrase = {"watch": "watching", "read": "reading", "listen": "listening to"}[verb]
-            title = first.title or {"watch": "the film", "read": "the book", "listen": "the music"}[verb]
-            return f"{phrase} {title}", 0.7, verb
-        if getattr(self.being.last_action, "verb", "") == "play":
-            return "playing", 0.6, "play"
-        return "", 0.0, ""
-
-    #: How long after it chose to help it looks at how the asker is, to learn what helping did
-    #: (about a minute of the house's time at 0.2 s a tick).
-    HELP_TICKS = 300
-
-    def _requests_now(self, obs, said, result, sent):
-        """What follows its choices about requests, all as data: after it chose to help, how the
-        asker seems ``HELP_TICKS`` later is learned as what helping did (``Mind.helped``); a request
-        it put off that it could now do comes due (recorded, ``kept_later``); and now and then, with
-        someone it cares about near, it inclines to share something (recorded, ``proposed``).
-
-        Nothing here moves its body or speaks for it: no scripted errand turns "come here" into
-        walking to the speaker, and no sentence is put in its mouth. What it does and says is its
-        own policy's and its own speech's. Returns None (no action is sent for it)."""
-        from brain.selfhood.empathy import estimate_of
-
-        mind, friendship = self.mind, self.friendship
-        if mind is None:
-            return None
-        choice = (result or {}).get("request") if result else None
-        if choice is not None and choice.get("choice") == "help" and said is not None:
-            request = mind.last_request.request if mind.last_request is not None else None
-            if request is not None:
-                key = request.who or said.speaker
-                self._helping = (key, estimate_of(self.session.last_outputs, self.session.world, key),
-                                 int(obs.tick), request)
-        if self._helping is not None and int(obs.tick) - self._helping[2] >= self.HELP_TICKS:
-            key, before, _, request = self._helping
-            after = estimate_of(self.session.last_outputs, self.session.world, key) if key else None
-            change = None if before is None or after is None else after - before
-            mind.helped(their_change=change)
-            self._write_request({"direction": "after_help", "kind": request.kind, "action": request.action,
-                                 "their_change": None if change is None else round(change, 4)},
-                                request.label or key or "", obs.tick)
-            self._helping = None
-        if said is not None or sent.say or obs.tick % 25:
-            return None
-        situation = mind.situation()
-        due = mind.requests.due(situation)
-        if due is not None:
-            self._write_request({"direction": "kept_later", "kind": due.kind, "action": due.action,
-                                 "text": due.text}, due.label or "", obs.tick)
-            return None
-        now = friendship.clock() if friendship.clock is not None else time.time()
-        people = [(key, friendship.label(key), friendship.bonds.get(key))
-                  for key, seen_at in friendship.present.items()
-                  if now - seen_at <= 5.0 and friendship.bonds.get(key) is not None]
-        proposal = mind.requests.propose(situation, people)
-        if proposal is not None:
-            self._write_request({"direction": "proposed", "what": proposal["what"],
-                                 "care": proposal["care"], "to": proposal["label"]}, "entity", obs.tick)
-        return None
 
     def _write_request(self, data, who: str, tick) -> None:
+        """A ``request`` row of the research record (``who``: the person it concerns)."""
         if self.research is not None:
             self.research.write("request", data, who=who, tick=tick)
+
+    @staticmethod
+    def _label_request(text: str, reply: str) -> Optional[dict]:
+        """A line said to it that looks like a request, labelled for the research record only
+        (``requests.detect``: its kind, verb and thing), with what it said back in its own words:
+        data for the owner's analysis. Nothing in its brain reads this label or weighs it."""
+        from brain.agency.requests import detect
+
+        found = detect(text)
+        if found is None:
+            return None
+        return {"direction": "asked", "text": found.text, "kind": found.kind, "action": found.action,
+                "thing": found.thing, "reply": reply or "", "silent": not reply, "label_only": True}
     # <<< friendship
 
     # >>> life ------------------------------------------------------- joining, naming
@@ -1078,6 +1022,17 @@ class Living:
                 life, args.checkpoint, lock=self.lock, speak=own_speech(self.session, self.lock),
                 voice=(lambda prompt: voice.word(prompt, purpose="reply")) if voice else None)
         # <<< life memory
+        # The bridge to a local borrowed voice: the day's change kept where it lowered the held-out
+        # loss, undone where not (brain/regions/voice_bridge.py)
+        if self.mind is not None and getattr(self.mind, "voice_bridge", None) is not None:
+            mind = self.mind
+
+            def voice(minutes: float) -> Dict[str, object]:
+                with self.lock:
+                    judged = mind.night_of_the_voice()
+                return {"summary": f"the voice bridge's day {'kept' if judged.get('kept') else 'undone'}"
+                                   f" ({judged})", "kept": bool(judged.get("kept"))}
+            phases["voice"] = voice
         corpus = text_root(args.corpora) if args.corpora.exists() and trainer is not None else None
         if corpus is not None:
             from brain.agency.build import load_tuner
@@ -1719,15 +1674,11 @@ class Living:
             if self.computer is not None:                               # computer: at its desk?
                 self.computer.observe(obs)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
-            from brain.agency.talk import situation
             from brain.selfhood import empathy                              # friendship
             world.update({k: v.to(self.device) for k, v in
                           empathy.stack([moment], [being], session.tokenizer, cfg).items()})
             session.world = world
             session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
-            # What it speaks from, in words: what it perceives, never its name (it learns the name
-            # people call it by being called it; brain/agency/talk.py).
-            session.situation = situation(obs)
             self.body.feel({"posture": obs.body.posture, "holding": obs.body.holding,
                             "asleep": obs.body.asleep, **session.world_body})
             if "vision" in cfg.modalities and being.views:
@@ -1803,12 +1754,9 @@ class Living:
             if sent.say and self.wander is not None:    # think: its mind is on what it said
                 self.wander.heard(obs.tick)
             # <<< life
-            # >>> friendship: whom it is speaking to; what its choices about requests lead to,
-            # as data (what helping did, a request come due, an inclination to share): nothing
-            # moves its body or speaks for it
+            # >>> friendship: whom it is speaking to
             self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
                                           if said is not None and said.speaker else None)
-            self._requests_now(obs, said, result, sent)
             # <<< friendship
             sent, reflex = self.reflex(obs, sent)
             if reflex:                                  # not its own choice; the step back is shown to it
@@ -1994,19 +1942,10 @@ class Living:
             extra["question"] = is_question(result.get("reply"))
             research.turn(result, to=said.speaker or "someone", tick=tick,
                           answers=heard_rows.get(id(said)), **extra)
-            chosen_about = result.get("request")                     # friendship
-            if chosen_about:
-                asked = chosen_about.get("request") or {}
-                research.write("request", {
-                    "direction": "asked", "text": asked.get("text", ""), "kind": asked.get("kind"),
-                    "action": asked.get("action"), "thing": asked.get("thing"),
-                    "effort": asked.get("effort"), "choice": chosen_about.get("choice"),
-                    "reason": chosen_about.get("reason"), "because": chosen_about.get("because"),
-                    "values": chosen_about.get("values"),
-                    "probabilities": chosen_about.get("probabilities"),
-                    "terms": chosen_about.get("terms"), "care": chosen_about.get("care"),
-                    "reply": chosen_about.get("said"), "silent": not chosen_about.get("said"),
-                    "answers": heard_rows.get(id(said))}, who=said.speaker or "", tick=tick)
+            labelled = self._label_request(said.text, result.get("reply") or "")   # friendship: a label
+            if labelled is not None:
+                labelled["answers"] = heard_rows.get(id(said))
+                research.write("request", labelled, who=said.speaker or "", tick=tick)
         elif sent.say:
             # asking by confidence (brain/research/asking.py): a question or not, and how
             # sure it was when it said it (its metacognition's, as the state rows hold it)

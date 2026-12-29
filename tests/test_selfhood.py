@@ -365,7 +365,7 @@ def test_capability_report_names_overconfidence():
     for index in range(40):
         model.observe_outcome("hearing", correct=1.0 if index < 10 else 0.0, confidence=0.9)
     assert model.competence["hearing"].overconfidence > 0.5
-    assert "overrate" in model.capability_report()
+    assert "overconfident" in model.capability_report() and "I " not in model.capability_report()
     assert model.weakest() == "hearing"
 
 

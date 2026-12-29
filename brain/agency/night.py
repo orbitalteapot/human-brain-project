@@ -89,8 +89,9 @@ GRACE_SECONDS = 30.0
 #: then as the clock's own pace says the end is near, but at least every ``WATCH_MAX``.
 WATCH_SECONDS, WATCH_MAX = 0.1, 5.0
 #: Short phases run first when a caller provides them, outside the default order: the
-#: diary is written about the day before the night changes anything (brain/memory/diary.py).
-EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
+#: diary is written about the day before the night changes anything (brain/memory/diary.py),
+#: and the voice bridge's day is kept or undone (brain/regions/voice_bridge.py).
+EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02), ("voice", 0.01))
 
 
 def house_clock() -> dt.datetime:
