@@ -662,7 +662,7 @@ def _mark_consolidated(episodic) -> int:
 def _autobiographical(report: Dict[str, object]) -> str:
     """The sleep in the self-model's words: the measured numbers, not an impression."""
     head = (
-        f"slept {report['steps']} steps on {report['new_bytes']} bytes I was told: "
+        f"slept {report['steps']} steps on {report['new_bytes']} bytes it was told: "
         f"that material {report['journal_loss_before']:.3f} -> "
         f"{report['journal_loss_after']:.3f} nats/token, ordinary reading "
         f"{report['corpus_loss_before']:.3f} -> {report['corpus_loss_after']:.3f} "

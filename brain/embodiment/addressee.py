@@ -11,10 +11,11 @@ house), not answered.
 The cues, each a number times its weight (``Weights``; ``docs/research/household.md``):
 
 ==================  ==================================================================
-``names_it``        the line calls it by its name (its current name, ``Identity.name``):
-                    1 as a vocative ("Nova, ..." · "..., Nova?" · "hey Nova"), 0.5 when
-                    its name is written elsewhere in the line as a name (capitalised).
-                    A being with no name yet is never named.
+``names_it``        the line calls it by its name — the name it has **learned** it is
+                    called (``own_name``), never one handed to it: 1 as a vocative
+                    ("Nova, ..." · "..., Nova?" · "hey Nova"), 0.5 when that name is
+                    written elsewhere in the line as a name (capitalised). Before it has
+                    learned a name, nothing names it.
 ``names_other``     the line calls someone else by a name it knows (a name it has heard
                     a speaker go by or seen on a face), and not it: 1 vocative, 0.5
                     named elsewhere. The speaker's own name does not count.
@@ -47,6 +48,15 @@ The cues, each a number times its weight (``Weights``; ``docs/research/household
                     add, so an aside is heard, not answered.
 ==================  ==================================================================
 
+**Its name is learned by being called it.** No one tells it its name (the household's
+record of what people call it, ``brain/embodiment/identity.py``, never reaches it). A line
+it answered that calls out a word alone at its start or end, written as a name ("Nova,
+come here", "good morning, Nova!"), that is no name it knows to be someone else's nor the
+speaker's own, counts as being called that (``called_it``). Once one word has been heard so
+at least ``NAME_EVIDENCE`` times, and more than half the times it was called anything, it is
+the name it answers to (``own_name``); a new name people start to use takes over the same
+way. Kept across restarts (``state``).
+
 Score = the sum of weight x cue. A line scoring below ``threshold`` is not for it. The
 best line wins; ties go to the owner's line, then to the later line. Deterministic: no
 chance anywhere, the same moment and history always give the same choice.
@@ -77,6 +87,8 @@ _LEADS = ("hey", "hi", "hello", "oh", "ok", "okay", "thanks", "thank you", "good
           "good afternoon", "good evening", "good night", "morning", "evening", "well", "now",
           "look", "listen", "dear", "yes", "no", "so", "and", "please", "sorry", "excuse me")
 _CLAUSES = re.compile(r"[,.!?;:\u2014\u2013]+|\s-\s")
+#: How many times it must be called a word before it takes that word as its name.
+NAME_EVIDENCE = 3
 #: What makes a line said to a listener: a question; a greeting, goodbye, thanks, sorry or
 #: please (in the house's Norwegian too); "you" or "everyone"; a request ("look ...",
 #: "come ...", "let's ..."). A line with none of these is said to the room (``aside``),
@@ -160,16 +172,57 @@ class Addressee:
     _said: Deque[Tuple[int, Optional[str]]] = field(default_factory=lambda: deque(maxlen=32))
     _partners: Dict[str, int] = field(default_factory=dict)       # speaker -> last tick talking with it
     _called: Deque[Tuple[int, str, str]] = field(default_factory=lambda: deque(maxlen=64))
+    called_it: Dict[str, int] = field(default_factory=dict)  # words it was called by, how often
+
+    # ---------------------------------------------------------- its own name --
+    @property
+    def own_name(self) -> Optional[str]:
+        """The name it has learned it is called (lowercase), or None: the word it was called by
+        most, once heard so ``NAME_EVIDENCE`` times and more than half the times it was called
+        anything. Never handed to it."""
+        if not self.called_it:
+            return None
+        word, count = max(self.called_it.items(), key=lambda item: (item[1], item[0]))
+        if count < NAME_EVIDENCE or 2 * count <= sum(self.called_it.values()):
+            return None
+        return word
+
+    def _was_called(self, text: str, speaker: str) -> None:
+        """A line it answered: a word called out alone at its start or end, written as a name,
+        that is no one else's name it knows and not the speaker's, counts as what it is called."""
+        clauses = [" ".join(c.split()) for c in _CLAUSES.split(text or "")]
+        clauses = [c for c in clauses if c]
+        if not clauses:
+            return
+        mine = self.own_name
+        for clause in {clauses[0], clauses[-1]}:
+            word = clause
+            for lead in sorted(_LEADS, key=len, reverse=True):
+                if word.lower().startswith(lead + " "):
+                    word = word[len(lead) + 1:].strip()
+                    break
+            low = word.lower()
+            if (not word or " " in word or not word[:1].isupper() or not word.replace("-", "").isalpha()
+                    or low in _LEADS or low == (speaker or "").lower()
+                    or (low in self.names and low != mine)):
+                continue
+            self.called_it[low] = self.called_it.get(low, 0) + 1
+            if len(self.called_it) > 64:                  # keep the most heard
+                keep = sorted(self.called_it.items(), key=lambda item: -item[1])[:32]
+                self.called_it = dict(keep)
 
     # ---------------------------------------------------------------- choosing --
     def choose(self, obs, lines: Optional[Sequence] = None, name: Optional[str] = None,
                owner: str = "", participants: Iterable[str] = ()):
         """The line of ``obs.heard`` (or ``lines``, a subset of it) to answer, or None
-        when none is likely meant for it. ``name``: its current name (None while it has
-        none); ``owner``: its owner's name; ``participants``: the names of the people in
-        an open research session. Call once per observation: it also remembers."""
+        when none is likely meant for it. ``name``: a name to answer to, for a test or a
+        study that sets one; a life gives none, and it answers to the name it has learned
+        it is called (``own_name``). ``owner``: its owner's name; ``participants``: the
+        names of the people in an open research session. Call once per observation: it
+        also remembers, and learns what it is called from the line it answers."""
         tick = int(getattr(obs, "tick", 0) or 0)
         heard = list(getattr(obs, "heard", []) or [])
+        name = name or self.own_name
         self._learn_names(obs, name)
         self._own_lines(heard, tick)
         if lines is None:
@@ -205,6 +258,7 @@ class Addressee:
         chosen.chosen = True
         self._partners[chosen.speaker] = tick
         self._said.append((tick, chosen.speaker))
+        self._was_called(chosen.text, chosen.speaker)     # what it is called, learned by being called
         return lines[chosen.index]
 
     def cues(self, obs, line, index: int, lines: Sequence, tick: int, within: int, mine: str,
@@ -271,23 +325,33 @@ class Addressee:
 
     # --------------------------------------------------------------- keeping --
     def state(self) -> Dict[str, object]:
-        """What to keep across a restart: the names it knows. The rest is of the last few
-        seconds, counted in ticks a new run starts again from."""
-        return {"names": sorted(self.names)}
+        """What to keep across a restart: the names it knows, and the words it was called by
+        (from which its own name is learned). The rest is of the last few seconds, counted in
+        ticks a new run starts again from."""
+        return {"names": sorted(self.names), "called_it": dict(self.called_it)}
 
     def load_state(self, state: Optional[Dict[str, object]]) -> None:
-        """Take back the names ``state`` kept (as many as ``_know`` would have learned)."""
-        for name in (state or {}).get("names") or []:
-            self._know(str(name), "")
+        """Take back the names ``state`` kept (as many as ``_know`` would have learned) and the
+        words it was called by."""
+        state = state or {}
+        self.called_it = {str(k): int(v) for k, v in (state.get("called_it") or {}).items()}
+        mine = self.own_name or ""
+        for name in state.get("names") or []:
+            self._know(str(name), mine)
 
     # -------------------------------------------------------------- remembering --
     def _learn_names(self, obs, name: Optional[str]) -> None:
+        """The names of others it meets: speakers it hears and people it sees (not a reflection,
+        which may be itself), never the name it answers to."""
         mine = (name or "").strip().lower()
+        if mine:
+            self.names.discard(mine)
         for h in getattr(obs, "heard", []) or []:
             if h.speaker and not h.own and h.speaker not in MEDIA_SPEAKERS:
                 self._know(h.speaker, mine)
         for s in getattr(obs, "seen", []) or []:
-            if getattr(s, "kind", "") == "person" and getattr(s, "name", ""):
+            if (getattr(s, "kind", "") == "person" and getattr(s, "name", "")
+                    and not getattr(s, "reflection", False)):
                 self._know(s.name, mine)
 
     def _know(self, who: str, mine: str) -> None:

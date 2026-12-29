@@ -59,7 +59,10 @@ network; `docs/people.md`).
 handle no one in the house calls it by (the people greet it without a name). Once its
 owner names it, the brain sends `{"type": "rename", "name": "Nova"}` (`World.rename`,
 `RealisticWorld.rename`): it is called that from then on, everyone in the house knows it
-by it, and it joins again as that (`brain/embodiment/identity.py`).
+by it, and it joins again as that (`brain/embodiment/identity.py`). The name is the
+household's and the world's bookkeeping, never handed to its brain: no autobiography line,
+no journal text, nothing in what its speech is given. It learns the name it answers to by
+being called it (`brain/embodiment/addressee.py`: `own_name`).
 
 With `--clock real` the world's time of day is the house's own clock: the zone in
 `world/locale.json` (Europe/Oslo, summer time included), whatever zone the machine keeps.

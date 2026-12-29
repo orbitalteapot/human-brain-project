@@ -13,14 +13,27 @@ def _obs(**body):
 
 
 def test_the_situation_says_only_what_it_perceives():
-    said = talk.situation(_obs(pain=0.5), "Nova")
+    said = talk.situation(_obs(pain=0.5))
     assert "sees Marit and an apple" in said and "feels hurt" in said and "lamp" not in said
     assert "feels well" in talk.situation(_obs())
 
 
 def test_the_frame_ends_with_its_turn_and_holds_what_was_said():
-    text = talk.frame("Nova is at home.", "Nova", "Hello\nthere", "Ada", [("Ada", "Hi", "Hi Ada!")])
-    assert text.endswith("Ada: Hello there\nNova:") and "Nova: Hi Ada!" in text
+    text = talk.frame("Child is at home.", "Hello\nthere", "Ada", [("Ada", "Hi", "Hi Ada!")])
+    assert text.endswith("Ada: Hello there\nChild:") and "Child: Hi Ada!" in text
+
+
+def test_the_frame_never_names_it_nor_puts_words_in_its_mouth():
+    """Its given name never reaches what its speech is given (the world calls it Nova: the frame
+    does not), and the only lines of its own there are ones it said: no example exchange."""
+    obs = _obs()                                     # the world's name for it: "nova"
+    where = talk.situation(obs)
+    text = talk.frame(where, "Nova, good morning!", "Ada")
+    assert "Nova, good morning!" in text                     # being called it: what was said
+    assert text.count("Nova") == 1 and "nova" not in where.lower()
+    assert "Good morning! It is nice to see you." not in text and "spoon" not in text
+    lines = [line for line in text.splitlines() if line.startswith(f"{talk.NAMELESS}:")]
+    assert lines == [f"{talk.NAMELESS}:"]                    # its turn, and nothing said for it
 
 
 def _session():

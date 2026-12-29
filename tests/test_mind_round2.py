@@ -194,7 +194,9 @@ def test_the_voice_is_given_the_selfs_draft_and_no_dialogue_to_continue(tiny):
     reply_prompt = voice.prompts[-1]
     assert first["draft"] == "DRAFT-own-words-7f3"
     assert "DRAFT-own-words-7f3" in reply_prompt
-    assert "ANSWER-from-consulting" in reply_prompt          # learned this turn
+    # What consulting brought reaches the brain (perceived); the voice renders only the brain's
+    # own content: its draft, its thought, its measured state.
+    assert "ANSWER-from-consulting" not in reply_prompt
     assert heard not in reply_prompt                         # nothing to answer on its own
     assert not re.search(r"(?im)^\s*you\s*:", reply_prompt)
     assert not re.search(r"(?i)\bit\s*:\s*$", reply_prompt.rstrip())
@@ -216,10 +218,64 @@ def test_the_voice_words_a_question_only_about_what_was_not_understood(tiny):
     result = mind.turn("the flurble is out")
     assert result["reply"] == "What do you mean by that?"
     prompt = voice.prompts[-1]
-    assert "the flurble is out" in prompt and "DRAFT-q" in prompt
+    # The voice renders its own draft as a question; it is never given what was said to answer.
+    assert "the flurble is out" not in prompt and "DRAFT-q" in prompt
     assert not re.search(r"(?im)^\s*you\s*:", prompt)
     assert mind.instruments.log[-1]["purpose"] == "question"
     assert mind.instruments.log[-1]["action"] == "ask"
+
+
+def test_the_voice_never_speaks_when_the_brain_has_no_words_of_its_own(tiny):
+    """The brain decides whether to speak: with no draft of its own the borrowed voice is not asked,
+    and it says nothing (no reply, no question)."""
+    voice = Voice("I'm not sure, can you say more?")
+    mind = make_mind(tiny, instruments=Instruments(voice=voice))
+    mind._own_voice = lambda: ""
+    script(mind, ["report"])
+    assert mind.turn("hello there")["reply"] == ""
+    script(mind, ["ask"])
+    assert mind.turn("the flurble is out")["reply"] == ""
+    assert voice.prompts == []
+    assert not any(row["purpose"] in ("reply", "question") for row in mind.instruments.log)
+
+
+def test_what_the_voice_rendered_goes_back_into_the_brain(tiny, tmp_path):
+    """A rendering is perceived as its own words and written into the journal its nights learn from,
+    after what it answered, so its own inherited speech learns from it."""
+    journal = tmp_path / "journal.txt"
+    mind = make_mind(tiny, instruments=Instruments(voice=Voice("The cup is on the table.")),
+                     journal=journal)
+    mind._own_voice = lambda: "cup table"
+    perceived = []
+    original = mind.session.perceive
+
+    def perceive(text="", *args, **kwargs):
+        perceived.append(text)
+        return original(text, *args, **kwargs)
+
+    mind.session.perceive = perceive
+    script(mind, ["report"])
+    result = mind.turn("where is the cup?")
+    assert result["reply"] == "The cup is on the table." and result["draft"] == "cup table"
+    assert perceived[-1] == "The cup is on the table."                 # it hears itself
+    assert journal.read_text() == "where is the cup?\nThe cup is on the table.\n\n"
+
+
+def test_the_borrowed_voice_is_off_unless_the_life_is_given_one():
+    """Every way a life starts leaves the borrowed voice off by default (its settings decide)."""
+    import inspect
+
+    import chat
+    import live
+    import live_in_world
+    import night
+    import talk
+    from brain.agency.build import build_mind
+
+    assert inspect.signature(build_mind).parameters["voice"].default == ""
+    for module in (live_in_world, talk, chat, live, night):
+        source = inspect.getsource(module)
+        assert '"--voice", default=""' in source, module.__name__
 
 
 # -------------------------------------------------------- fp32 policy master

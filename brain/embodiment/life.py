@@ -167,10 +167,9 @@ def words(model, outputs, tokenizer, max_len: int = 24, moment: Optional[Moment]
     text = ""
     if moment is not None:
         obs = moment.observation
-        name = str(obs.agent or "")
-        name = name[:1].upper() + name[1:] if name.isalpha() and name != "newborn" else None
+        # Never its name (the world's handle for it): it learns what it is called by being called it.
         heard = next((h for h in obs.heard if h.text and not h.own), None)
-        text = talk.frame(talk.situation(obs, name), name, heard.text if heard else "",
+        text = talk.frame(talk.situation(obs), heard.text if heard else "",
                           (heard.speaker or "") if heard else "")
     with talk.opened(model.language_production, tokenizer, text) as talking:
         ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
@@ -1025,7 +1024,7 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
-            actions = epistemic.ask(actions, chose)            # epistemic: a question, aloud
+            actions = epistemic.ask(actions, chose)            # epistemic: its own words, if any
             # The frames are kept only when the step needs them: with the features it
             # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
             # of frames were 1.2 GB for 4 beings, twice over once collated.

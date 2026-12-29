@@ -537,7 +537,7 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
         row = dict(growth.row(), by="the owner", step=len(plan.done) + 1,
                    target=dict(plan.target))
         plan.done.append(row)
-        text = f"I grew, as my owner asked: {growth.detail}."
+        text = f"grew, as the owner asked: {growth.detail}."     # its record, as data
         self_model = getattr(trainer, "self_model", None)
         if self_model is not None and hasattr(self_model, "remember_self"):
             self_model.remember_self(kind="growth", text=text, salience=0.7)

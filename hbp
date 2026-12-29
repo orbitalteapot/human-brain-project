@@ -1712,12 +1712,12 @@ def install_robot_config(source: Path, home: Path) -> Path:
 
 def body_change_command(cfg: dict, home: Path, docker: Docker, body: str) -> List[str]:
     """The body change, as the life with it stopped (brain/embodiment/change_body.py): its
-    checkpoint moved to ``body``, what carried and what adapts recorded in its body history,
-    its autobiography and its journal told, and the continuity checks of
-    brain/eval/body_change.py run on its memory — when it has lived at all."""
+    checkpoint moved to ``body``, what carried and what adapts recorded in its body history and
+    (as data) in its autobiography, and the continuity checks of brain/eval/body_change.py run
+    on its memory — when it has lived at all. Nothing ready-made goes into its journal."""
     script = ('test -f checkpoints/life.pt || { echo "No life yet: it starts in its new body."; exit 0; }; '
               'exec python -m brain.embodiment.change_body --checkpoint checkpoints/life.pt --to "$0" '
-              '--memory checkpoints/memory --journal corpora/text/learned/journal.txt')
+              '--memory checkpoints/memory')
     return as_life_command(cfg, home, docker, ["sh", "-c", script, body], interactive=False)
 
 

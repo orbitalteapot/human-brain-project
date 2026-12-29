@@ -385,8 +385,7 @@ def _grafted_mind(world, budget: int = 8):
 
     brain, cfg = grafted(world)
     session = InteractionSession(brain, cfg, torch.device("cpu"), ear_backend="learned")
-    session.situation = "Nova is a small child who is still learning about the world. Nova sees a cup."
-    session.called = "Nova"
+    session.situation = "Child is a small child who is still learning about the world. Child sees a cup."
     session.settings["sample_replies"] = False
     mind = Mind(session)
     mind.think_config = T.ThinkConfig(budget=budget, greedy=True)
@@ -417,11 +416,11 @@ def test_inherited_speech_thinks_in_the_talk_and_answers_from_the_talk_and_its_t
     assert 0 < thought.tokens <= 8 and "\n" not in thought.text
     assert thought.change > 0.0                                   # re-perceived before it answers
     said = openings[-1]
-    assert "Ada: where is the cup?" in said and "Nova sees a cup." in said
-    assert said.rstrip().endswith(f"(Nova thinks: {' '.join(thought.text.split())})\nNova:")
+    assert "Ada: where is the cup?" in said and "Child sees a cup." in said
+    assert said.rstrip().endswith(f"(Child thinks: {' '.join(thought.text.split())})\nChild:")
     assert result["reply"] == result["draft"]
     # And the thought is the thought's own line in the same talk: its opening was the talk itself.
-    assert T._ids(mind.session.tokenizer, "(Nova thinks:")
+    assert T._ids(mind.session.tokenizer, "(Child thinks:")
 
 
 def test_a_thought_changes_the_answer(world):
@@ -436,7 +435,7 @@ def test_a_thought_changes_the_answer(world):
 
     @torch.no_grad()
     def first_word(thought: str) -> torch.Tensor:
-        text = talk.frame(session.situation, "Nova", "where is the cup?", "Ada", thought=thought)
+        text = talk.frame(session.situation, "where is the cup?", "Ada", thought=thought)
         ids = torch.tensor([T._ids(session.tokenizer, text)])
         logits, _ = speech._run(torch.cat([prefix, speech.embedding(ids)], dim=1))
         return logits[0, -1].float().softmax(-1)
@@ -447,7 +446,7 @@ def test_a_thought_changes_the_answer(world):
     openings = _openings(mind)
     script(mind, ["think", "report"])
     mind.turn("where is the cup?", "Ada")
-    assert f"(Nova thinks: {' '.join(mind.thought.text.split())})" in openings[-1]
+    assert f"(Child thinks: {' '.join(mind.thought.text.split())})" in openings[-1]
     script(mind, ["report"])
     mind.turn("where is the cup?", "Ada")
     assert "thinks:" not in openings[-1]

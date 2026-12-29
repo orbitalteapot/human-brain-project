@@ -292,7 +292,10 @@ def test_a_change_keeps_every_non_body_weight_and_records_itself(tmp_path):
     assert body_of(after).name == ROBOT and body_of(before).name == "human_adult"
     episodes = after["self_model"]["autobiography"]
     assert episodes[:-1] == before["self_model"]["autobiography"]
-    assert episodes[-1]["kind"] == "body" and "I have a new body" in episodes[-1]["text"]
+    # The change is in its record as data, with no thought put in its mouth.
+    assert episodes[-1]["kind"] == "body" and episodes[-1]["text"].startswith("body change: ")
+    assert not any(w in episodes[-1]["text"].split() for w in ("I", "my", "me", "I'm"))
+    assert episodes[-1]["source"] == "recorded"
     assert any("CARRIED unchanged" in line for line in said)
     assert before.get("body_history") is None                        # the given one untouched
 
@@ -600,7 +603,8 @@ def test_the_command_line_keeps_its_name_its_memory_and_its_self(tmp_path, capsy
     assert Identity.load(out).name == "Nova"
     episodes = SelfModel.load(out.with_name(out.name + ".self.json")).autobiography
     assert [e.kind for e in episodes][-2:] == ["name", "body"]
-    assert "I have a new body" in journal.read_text() and "Are you still you?" in journal.read_text()
+    # Nothing ready-made about the change goes into the material its nights learn from.
+    assert not journal.exists() or journal.read_text() == ""
     written = torch.load(out, weights_only=False)
     assert written["body"]["name"] == ROBOT and len(written["body_history"]) == 1
     from brain.config import read_config_sidecar
@@ -610,3 +614,20 @@ def test_the_command_line_keeps_its_name_its_memory_and_its_self(tmp_path, capsy
     again = trainer_for(cfg)
     again.load(out)
     assert again.body_record["name"] == ROBOT
+
+
+def test_a_body_change_puts_no_thought_in_its_mouth(tmp_path):
+    """The change is in its record as data; nothing first-person goes into its autobiography, and
+    nothing ready-made into the journal its nights learn from (the journal is left untouched)."""
+    from brain.embodiment import bodies
+    from brain.embodiment.change_body import recorded, remember
+    from brain.selfhood.self_model import SelfModel
+
+    old, new = bodies.load("human_adult"), bodies.load(ROBOT)
+    journal = tmp_path / "journal.txt"
+    record = SelfModel()
+    remember(record, old, new, journal=journal)
+    assert not journal.exists()
+    text = record.autobiography[-1].text
+    assert text == recorded(old, new) and text.startswith("body change: ")
+    assert "I am the same" not in text and "learning how it moves" not in text and "I have" not in text

@@ -117,7 +117,7 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
   answer. A brain without them thinks in plain text.
 * **In a talk, in the talk's own words.** Inherited speech is given the moment as text
   (`talk.py`: where it is, how it feels, the talk so far, what was said). It thinks there too:
-  the same talk, then a line of its own, `(Nova thinks: …)`, which a line break ends
+  the same talk, then a line of its own, `(Child thinks: …)`, which a line break ends
   (`talk.thinking`; `Thought.format` is `talk`). Its answer then continues from **both**: the
   talk, its thought's line, then its turn (`talk.frame(thought=…)`). Before, inherited speech
   answered from the talk alone and the thought it had just had was dropped (the owner's
@@ -159,6 +159,37 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
   current thought is on `/mind`; a thought its mind wandered to is a `said` row of kind
   `thought` in the research record, and every thought is a row of `<checkpoint>.thoughts.jsonl`
   (`where`: conversation, practice, world or idle).
+
+## Its name, and words in its mouth
+
+The text its inherited speech continues calls it by a neutral label (`talk.NAMELESS`,
+"Child"), never by the name the household gave it, and holds no example exchange: the only
+lines of its own in it are ones it said. It hears people call it by its name, as words they
+say, and learns the name it answers to by being called it (`embodiment/addressee.py`:
+`own_name`). Nothing it says is preprogrammed: no fixed reasons for declining a request, no
+ready-made question when it chooses to ask, no word a caregiver's hand says for it.
+
+## The borrowed voice
+
+An optional instrument (`--voice`, off unless the life is given one): another model that
+renders what the brain has to say. The brain decides whether and when to speak, and what:
+the voice is asked only when its inherited speech wrote a draft, and is given only the
+brain's own content — the draft, its thought this turn, its measured state and confidence,
+the goal it pursues — never what was said to it, nor what an advisor or a tool brought in,
+nor an instruction to say anything of its own (`Mind._self_content`, `_reply_prompt`,
+`_question_for_you`). A choice about a request is never rendered: what it says there is its
+own draft. What the voice rendered goes back into the brain (`Mind._heard_itself`): it is
+perceived as its own words, and written into the journal after what it answered, so its own
+inherited speech learns from the rendering at night and its own voice grows.
+
+**Not yet wired by learned connections.** The voice is conditioned on the brain by a
+content-only prompt, as text. A voice whose weights are local (`open:` and `scratch:` specs,
+`brain/core/backend.py`) could be conditioned instead the way the inherited speech is
+(`brain/regions/donor.py`: the brain's state as prefix vectors through a learned
+projection): a projection from the workspace and self state into the voice's input
+embeddings, trained so the rendering carries what the state says, adjustable by day and kept
+at night like the brain's other links. That is not built; a text-only voice (`remote:`,
+`advisor:`) can only ever be given the prompt.
 
 ## What only real weights can show
 
