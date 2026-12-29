@@ -646,7 +646,8 @@ class Living:
 
         self.being.activity = ActivityMind().load(folder_beside(args.state))
         self.being.observation = self._join(args.kind)
-        self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
+        # Its body there, never its name: the world's name for it is the household's bookkeeping.
+        self.body.inhabit(args.world, "someone", form=self.form)
         self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
         # The day's frames for its night go to disk as each stretch closes (12 GB a day at
@@ -685,7 +686,7 @@ class Living:
         if self.computer is not None:
             self.computer.load_state(_read_kept(kept_file(args, "computer.json")))
         # <<< life
-        self._befriend()                          # friendship: its bonds, requests, errands
+        self._befriend()                          # friendship: its bonds and requests
         if self.research is not None:                                        # research
             self.research.life_start(
                 checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
@@ -759,8 +760,9 @@ class Living:
         friendship.clock = time.time              # real time: bonds age across restarts
         self.being.friendship = friendship
         self.friendship = friendship
-        self.errand = None                        # a physical request it chose to help with
-        self._errand_from = None                  # (asker key, their feeling when it began)
+        # After it chose to help: (asker key, their feeling then, the tick, the request), to learn
+        # what helping did once ``HELP_TICKS`` have passed. Nothing moves its body for it.
+        self._helping = None
         if self.mind is not None:
             self.mind.bonds = bonds
             self.mind.who = lambda speaker: resolve(speaker, "") if speaker else ("", "")
@@ -781,12 +783,19 @@ class Living:
             return "playing", 0.6, "play"
         return "", 0.0, ""
 
+    #: How long after it chose to help it looks at how the asker is, to learn what helping did
+    #: (about a minute of the house's time at 0.2 s a tick).
+    HELP_TICKS = 300
+
     def _requests_now(self, obs, said, result, sent):
-        """A request it chose to help with becomes its errand; one it put off and can now
-        do is done; and now and then, with someone it cares about near, it proposes
-        something itself. Returns the action its errand sends this tick (a skill step,
-        sent as a guide its motor cortex learns from), or None."""
-        from brain.agency.requests import Errand
+        """What follows its choices about requests, all as data: after it chose to help, how the
+        asker seems ``HELP_TICKS`` later is learned as what helping did (``Mind.helped``); a request
+        it put off that it could now do comes due (recorded, ``kept_later``); and now and then, with
+        someone it cares about near, it inclines to share something (recorded, ``proposed``).
+
+        Nothing here moves its body or speaks for it: no scripted errand turns "come here" into
+        walking to the speaker, and no sentence is put in its mouth. What it does and says is its
+        own policy's and its own speech's. Returns None (no action is sent for it)."""
         from brain.selfhood.empathy import estimate_of
 
         mind, friendship = self.mind, self.friendship
@@ -795,35 +804,26 @@ class Living:
         choice = (result or {}).get("request") if result else None
         if choice is not None and choice.get("choice") == "help" and said is not None:
             request = mind.last_request.request if mind.last_request is not None else None
-            errand = Errand.of(request, person=said.speaker) if request is not None else None
-            if errand is not None:
-                self.errand = errand
+            if request is not None:
                 key = request.who or said.speaker
-                self._errand_from = (key, estimate_of(self.session.last_outputs, self.session.world, key))
-        if self.errand is not None:
-            action = self.errand.next(obs)
-            if action is not None:
-                return action
-            key, before = self._errand_from or ("", None)
+                self._helping = (key, estimate_of(self.session.last_outputs, self.session.world, key),
+                                 int(obs.tick), request)
+        if self._helping is not None and int(obs.tick) - self._helping[2] >= self.HELP_TICKS:
+            key, before, _, request = self._helping
             after = estimate_of(self.session.last_outputs, self.session.world, key) if key else None
-            mind.helped(their_change=None if before is None or after is None else after - before)
-            if self.research is not None:
-                self.research.write("request", {
-                    "direction": "done", "kind": self.errand.request.kind,
-                    "action": self.errand.request.action, "completed": bool(self.errand.done),
-                    "their_change": None if before is None or after is None else round(after - before, 4)},
-                    who=self.errand.person or "", tick=obs.tick)
-            self.errand, self._errand_from = None, None
-            return None
+            change = None if before is None or after is None else after - before
+            mind.helped(their_change=change)
+            self._write_request({"direction": "after_help", "kind": request.kind, "action": request.action,
+                                 "their_change": None if change is None else round(change, 4)},
+                                request.label or key or "", obs.tick)
+            self._helping = None
         if said is not None or sent.say or obs.tick % 25:
             return None
         situation = mind.situation()
         due = mind.requests.due(situation)
         if due is not None:
-            sent.say = f"Now I can {due.what} for you" + (f", {due.label}" if due.label else "") + "."
-            self.errand = Errand.of(due, person=due.label)
             self._write_request({"direction": "kept_later", "kind": due.kind, "action": due.action,
-                                 "text": due.text, "reply": sent.say}, due.label or "", obs.tick)
+                                 "text": due.text}, due.label or "", obs.tick)
             return None
         now = friendship.clock() if friendship.clock is not None else time.time()
         people = [(key, friendship.label(key), friendship.bonds.get(key))
@@ -831,10 +831,8 @@ class Living:
                   if now - seen_at <= 5.0 and friendship.bonds.get(key) is not None]
         proposal = mind.requests.propose(situation, people)
         if proposal is not None:
-            sent.say = proposal["text"]
             self._write_request({"direction": "proposed", "what": proposal["what"],
-                                 "care": proposal["care"], "reply": proposal["text"],
-                                 "to": proposal["label"]}, "entity", obs.tick)
+                                 "care": proposal["care"], "to": proposal["label"]}, "entity", obs.tick)
         return None
 
     def _write_request(self, data, who: str, tick) -> None:
@@ -858,15 +856,12 @@ class Living:
         return join(self.being.name, kind)
 
     def named(self, name: str, given_by: str) -> None:
-        """Its owner gave it a name: it keeps it — here, in its autobiography, in what it
-        was told (the night consolidates it), and in the world, which calls it so."""
-        from brain.embodiment.identity import remember_naming
-
+        """Its owner gave it a name: the household keeps it (``<checkpoint>.identity.json``) and
+        the world is told, so the people there call it so. Bookkeeping only: nothing tells its
+        brain the name (no autobiography line, no journal text, nothing in what its speech is
+        given); it learns what it is called by being called it (``embodiment/addressee.py``)."""
         previous = self.identity.name
-        naming = self.identity.give(name, given_by)
-        self_model = self.mind.self_model if self.mind is not None else None
-        remember_naming(self_model, naming, self._journal_now(self.args.journal),   # research
-                        age_years=float(self.session.state.age_years), previous=previous)
+        self.identity.give(name, given_by)
         rename = getattr(self.world, "rename", None)
         if callable(rename):
             try:
@@ -878,7 +873,6 @@ class Living:
         else:
             self.being.name = name
         self.recorder.name = name
-        self.body.inhabit(self.args.world, name, form=getattr(self, "form", ""))
         print(f"[name] {given_by} named it {name}." + (f" (It was {previous}.)" if previous else ""))
     # <<< life
 
@@ -1674,7 +1668,7 @@ class Living:
         """One tick of its life. It perceives what the world sent; the night may take the tick over
         (going to bed, asleep, waking). Otherwise the line most likely said to it is answered by the self
         (or the session); its motor cortex chooses an action (a caregiver's hand may guide it early in
-        life, and an errand it chose may lead it); the action, with its reply, is sent; what it felt is
+        life); the action, with its reply, is sent; what it felt is
         kept for its nights unless a session asked not to be learned from; and the research record gets
         the tick."""
         from brain.embodiment.life import decide, sent_and_felt
@@ -1731,8 +1725,9 @@ class Living:
                           empathy.stack([moment], [being], session.tokenizer, cfg).items()})
             session.world = world
             session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
-            session.called = self.identity.name                     # what it speaks from, in words
-            session.situation = situation(obs, self.identity.name)
+            # What it speaks from, in words: what it perceives, never its name (it learns the name
+            # people call it by being called it; brain/agency/talk.py).
+            session.situation = situation(obs)
             self.body.feel({"posture": obs.body.posture, "holding": obs.body.holding,
                             "asleep": obs.body.asleep, **session.world_body})
             if "vision" in cfg.modalities and being.views:
@@ -1749,7 +1744,9 @@ class Living:
             # The line most likely said to it (brain/embodiment/addressee.py): naming it,
             # facing it, near, a reply to it, its owner's or a session participant's; lines
             # between other people are heard (perceived below), not answered.
-            said = self.addressee.choose(obs, spoken, name=self.identity.name, owner=self.owner,
+            # It answers to the name it has learned it is called (``Addressee.own_name``), never the
+            # name the household keeps for it.
+            said = self.addressee.choose(obs, spoken, owner=self.owner,
                                          participants=self._session_participants())
             if said is not None:
                 # A line the speech host was unsure of (brain/embodiment/senses.py ``unsure``)
@@ -1758,7 +1755,8 @@ class Living:
 
                 clear = not unsure(said)
                 words = said.text if clear else f"(unclear) {said.text}"
-                # >>> life: only its owner names it, in words it heard clearly; it keeps the name
+                # >>> life: only its owner names it, in words heard clearly: the household's record of
+                # what people call it, and the world told (bookkeeping; its brain is not told)
                 given = self.identity.hear(said.text, said.speaker, self.owner) if clear else None
                 if given:
                     self.named(given, said.speaker)
@@ -1805,16 +1803,12 @@ class Living:
             if sent.say and self.wander is not None:    # think: its mind is on what it said
                 self.wander.heard(obs.tick)
             # <<< life
-            # >>> friendship: whom it is speaking to; its errand (its own choice to help,
-            # carried out by its skills, learned from as a guide); a request it put off,
-            # now done; something it proposes itself
+            # >>> friendship: whom it is speaking to; what its choices about requests lead to,
+            # as data (what helping did, a request come due, an inclination to share): nothing
+            # moves its body or speaks for it
             self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
                                           if said is not None and said.speaker else None)
-            errand = self._requests_now(obs, said, result, sent)
-            self._errand_now = errand is not None and not guided
-            if self._errand_now:
-                errand.say = sent.say
-                led, guided, sent = errand, True, errand
+            self._requests_now(obs, said, result, sent)
             # <<< friendship
             sent, reflex = self.reflex(obs, sent)
             if reflex:                                  # not its own choice; the step back is shown to it
@@ -2011,15 +2005,14 @@ class Living:
                     "values": chosen_about.get("values"),
                     "probabilities": chosen_about.get("probabilities"),
                     "terms": chosen_about.get("terms"), "care": chosen_about.get("care"),
-                    "reply": chosen_about.get("said"),
+                    "reply": chosen_about.get("said"), "silent": not chosen_about.get("said"),
                     "answers": heard_rows.get(id(said))}, who=said.speaker or "", tick=tick)
         elif sent.say:
             # asking by confidence (brain/research/asking.py): a question or not, and how
             # sure it was when it said it (its metacognition's, as the state rows hold it)
             research.said(sent.say, kind="speech", tick=tick, question=is_question(sent.say),
                           confidence=inner_state(self.session).get("confidence"))
-        research.action(sent, guided=guided, tick=tick, own=own,
-                        **({"by": "errand"} if getattr(self, "_errand_now", False) else {}))
+        research.action(sent, guided=guided, tick=tick, own=own)
         if not sample:
             return
         policy = {}

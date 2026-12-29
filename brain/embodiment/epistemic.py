@@ -9,8 +9,9 @@ stretch of life (``life.Life.rollout``), the action is drawn from its policy and
 consequence it has in life, the next moment:
 
 =========  ==============================================================================
-ask        it asks aloud ("what is that?"): whoever is near hears it and answers, as Ada
-           answers anything said to her (and being answered is rewarded, ``life.ANSWERED``)
+ask        it asks in its own words, if it has any (nothing is put in its mouth): whoever
+           is near hears them and answers, as Ada answers anything said to her (and being
+           answered is rewarded, ``life.ANSWERED``); with no words it asks nothing aloud
 read       a page: the next moment's words are a line of a book (``PAGES``)
 replay     an episode comes back: the next moment's words are what it said or heard in one
            it kept (``EpisodicStore``), when it has kept any
@@ -61,8 +62,6 @@ from ..regions.basal_ganglia import ACTIONS
 PAGES = ("the fox ran over the hill", "a cup of tea sat on the table", "the rain fell all night",
          "she opened the door and smiled", "seven birds sat on the wire", "the apple was red and sweet",
          "the clock struck nine", "a small boat sailed away")
-#: What it asks when it chooses to ask.
-QUESTION = "what is that?"
 #: Never drawn in a room: no instrument there.
 UNAVAILABLE = ("use_tool",)
 #: The situations a moment can bring, what it hears, and the action that meets each.
@@ -143,10 +142,11 @@ def carry(previous: Optional[Dict[str, torch.Tensor]], choice: torch.Tensor) -> 
 
 
 def ask(actions: List, choice: torch.Tensor) -> List:
-    """Each being's action with its question said aloud where it chose to ask and says nothing else."""
-    for row, action in enumerate(actions):
-        if int(choice[row]) == ACTIONS.index("ask") and not getattr(action, "say", None):
-            action.say = QUESTION
+    """Each being's action as it chose it: where it chose to ask, its question is whatever its own
+    speech says this moment (``action.say``), and nothing when it says nothing. No ready-made
+    question ("what is that?") is put in its mouth; ``choice`` is read only to keep the call's
+    shape (the choice itself is paid by ``paid``)."""
+    del choice
     return actions
 
 

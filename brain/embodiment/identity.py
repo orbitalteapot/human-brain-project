@@ -1,4 +1,4 @@
-"""Its name: none until it is given one, and then its own.
+"""Its name: the household's record of what people call it — never handed to its brain.
 
 Nothing in the code names the being. ``--name`` gives it a name when it is started; a
 being started without one **has no name yet** — it lives in the world under a handle
@@ -8,20 +8,26 @@ without a name. Its owner names it in the world, by saying so where it can hear:
     "your name is Nova"  ·  "you are called Nova"  ·  "I'll call you Nova"  ·  "I name you Nova"
 
 Only the owner can (the voice the world says is the owner's: ``--owner``, the visitor's
-name). Anyone else saying it is heard like anything else and changes nothing. Once
-named it keeps the name:
+name). Anyone else saying it is heard like anything else and changes nothing.
 
-* **here** — ``<checkpoint>.identity.json`` (its name, who gave it, when; read at every
-  start, so a restart, a night or a move to another world keeps it);
-* **in its autobiography** — a ``name`` episode (``SelfModel.remember_self``), so its
-  self knows when and from whom it got its name;
-* **in what it was told** — the naming goes into the journal the night consolidates
-  ("What is your name? / My name is Nova."), so the night puts it into the weights;
-* **in the world** — the world is told (``rename``): everyone there calls it by it from
-  then on, and it joins as that.
+**Bookkeeping, not knowledge.** ``given_name`` and ``Identity.hear`` are read by the life
+that hosts the being (``live_in_world.py``), on the household's side, so that people have a
+name to call it by. What they decide goes only to:
+
+* **the household's record** — ``<checkpoint>.identity.json`` (its name, who gave it, when;
+  read at every start, so a restart, a night or a move to another world keeps it);
+* **the world** — the world is told (``rename``): everyone there calls it by it from then
+  on, and it joins as that.
+
+Nothing hands the name to its brain: no line in its autobiography, nothing in the journal
+its nights learn from ("What is your name? / My name is ..." was written there once, and
+is no longer), nothing in the text its speech is given (``brain/agency/talk.py`` calls it
+by a neutral label), nothing in its listening (``brain/embodiment/addressee.py`` learns
+the name it answers to from being called it). It hears people use the name, as words
+they say, and learns it as any word.
 
 The owner can give it another name later in the same way; the last name given is the
-one it has, and every naming stays in its autobiography.
+one the household keeps, and every naming stays in ``history``.
 """
 
 from __future__ import annotations
@@ -173,22 +179,3 @@ class Identity:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last.at)) if last else ""
         return (f"Its name is {self.name}" + (f", given by {last.given_by} ({last.how}, {when})"
                                               if last else "") + ".")
-
-
-def remember_naming(self_model, naming: Naming, journal: Optional[Path] = None,
-                    age_years: float = 0.0, previous: Optional[str] = None) -> None:
-    """Its autobiography and what it was told keep the naming (the night consolidates the
-    journal into the weights)."""
-    text = (f"{naming.given_by} gave me my name: {naming.name}."
-            + (f" Before, I was called {previous}." if previous else
-               " Before, I had no name."))
-    if self_model is not None and callable(getattr(self_model, "remember_self", None)):
-        self_model.remember_self(kind="name", text=text, state=None, age_years=age_years,
-                                 source="told", salience=1.0)
-    if journal is not None:
-        journal = Path(journal)
-        journal.parent.mkdir(parents=True, exist_ok=True)
-        with journal.open("a", encoding="utf-8") as handle:
-            handle.write(f"What is your name?\nMy name is {naming.name}.\n\n"
-                         f"Who gave you your name?\n{naming.given_by} gave me my name, "
-                         f"{naming.name}.\n\n")

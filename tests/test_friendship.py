@@ -11,8 +11,11 @@ These hold (``docs/friendship.md``):
   from its losses, and start with no effect (an old checkpoint loads and perceives as
   before; a brain without a body is made exactly as before);
 * the empathic reward scales with the bond and with the other's change;
-* a request it is too tired for is put off or declined with that reason, and nothing
+* a request it is too tired for is put off or declined with that reason, kept as data
+  (never a fixed sentence: what it says is its own speech, or nothing), and nothing
   rewards or punishes complying or declining as such;
+* no scripted errand turns heard words into movements, and nothing is said for it when a
+  put-off request comes due or when it inclines to share something;
 * in the same state it helps a close friend more than a stranger (statistical, seeded;
   a longer run with ``BRAIN_SLOW_TESTS=1``);
 * bonds in ``state`` rows and requests in ``request`` rows are sealed and forgettable;
@@ -22,13 +25,13 @@ These hold (``docs/friendship.md``):
 from __future__ import annotations
 
 import dataclasses
-import math
 import os
 
 import pytest
 import torch
 
-from brain.agency.requests import Errand, Requests, Situation, detect
+from brain.agency import requests as requests_module
+from brain.agency.requests import CHOICES, Requests, Situation, detect
 from brain.brain import Brain
 from brain.config import Config
 from brain.selfhood import empathy
@@ -325,9 +328,11 @@ def test_a_request_it_is_too_tired_for_is_put_off_with_its_reason_and_nothing_pu
     assert helped <= 12
     for choice in choices:
         if choice.choice != "help":
-            assert choice.because == "fatigue" and "I'm tired" in choice.said
+            # The reason is the measured factor, as data; nothing is worded for it.
+            assert choice.because == "fatigue" and choice.reason == "fatigue"
+        assert choice.said == ""
     later = [c for c in choices if c.choice == "later"]
-    assert later and "when I've rested" in later[0].said
+    assert later and later[0].said == ""
     # Nothing is learned from complying or declining: only from what helping did.
     before = requests.state()
     for choice in choices:
@@ -370,6 +375,9 @@ def test_a_mind_turn_weighs_a_request_and_no_voice_words_its_choice(tmp_path):
     chosen = result["request"]
     assert chosen["choice"] in ("help", "later", "decline")
     assert result["reply"] == chosen["said"] and "Sure!" not in result["reply"]
+    # What it said is its own speech's draft of the moment (or nothing), never a fixed sentence.
+    assert chosen["said"] == result["draft"].strip()
+    assert chosen["reason"] in ("", chosen["because"])
     assert chosen["request"]["who"] == "Marit" and mind.bonds.get("Marit").asked == 1
     # Its reward is what its actions did to it (confidence, its goal, how the asker
     # seems to feel): nothing for agreeing or declining.
@@ -436,31 +444,80 @@ def test_it_proposes_things_itself_only_to_people_it_cares_about():
     well = Situation(valence=0.4, doing="watching the film", engaged=0.5, activity="watch")
     made = [requests.propose(well, [("p1", "Marit", friend)], rate=0.5) for _ in range(40)]
     proposals = [p for p in made if p]
-    assert proposals and proposals[0]["text"] == "Do you want to watch with me, Marit?"
+    # An inclination, as data: no sentence is put in its mouth.
+    assert proposals and proposals[0]["what"] == "watch" and proposals[0]["label"] == "Marit"
+    assert "text" not in proposals[0]
     assert all(requests.propose(well, [("p2", "", stranger)], rate=1.0) is None for _ in range(20))
     assert requests.propose(Situation(fatigue=0.9), [("p1", "Marit", friend)], rate=1.0) is None
 
 
-def test_a_physical_errand_is_carried_out_by_its_skills():
-    from brain.embodiment.fake_world import FakeWorld
+FIXED = ("I'm tired", "I'm hungry", "I'm hurting", "I'm cold", "I'm still upset with you",
+         "I don't know you well yet", "I don't feel like it", "when I've rested", "I'd rather",
+         "Okay", "Not now", "No,", "Now I can", "Do you want to", "Shall we", "Will you help me")
 
-    world = FakeWorld(seed=0, person=True)
-    world.join("kit")
-    me, ada = world.body_of("kit"), world.person.body
-    world.person.active = False                       # she stays put
-    ada.x, ada.z = 1.0, 1.0
-    ball = world.things["ball-1"]
-    ball.x, ball.z = 4.5, 1.0
-    me.x, me.z, me.heading = 3.0, 1.0, 0.0
-    errand = Errand.of(detect("can you bring me the ball?"), person="Ada")
-    obs = world.observe("kit")
-    for _ in range(300):
-        action = errand.next(obs)
-        if action is None:
-            break
-        obs = world.act("kit", action)
-    assert errand.done
-    assert math.hypot(ball.x - ada.x, ball.z - ada.z) < 1.5 and not ball.state.get("held_by")
+
+def test_no_choice_about_a_request_is_ever_worded_for_it():
+    """Whatever it chooses, in whatever state and from whomever, nothing is said for it: the reason
+    is one of the measured factors, and ``said`` waits for its own speech."""
+    requests = Requests(seed=3)
+    states = [Situation(), Situation(fatigue=0.9), Situation(hunger=0.9), Situation(pain=0.8),
+              Situation(cold=0.9), Situation(doing="watching the film", engaged=0.9, activity="watch")]
+    bonds = [Bond(warmth=0.8, together=7200), Bond(), Bond(hurt=0.6)]
+    seen = set()
+    for i in range(240):
+        choice = requests.weigh(detect(("can you bring me the ball?", "please open the box",
+                                        "will you sing for me?")[i % 3]),
+                                states[i % len(states)], bonds[i % len(bonds)])
+        seen.add(choice.choice)
+        assert choice.said == "" and choice.choice in CHOICES
+        assert choice.reason in ("", "fatigue", "hunger", "pain", "cold", "interrupt", "effort",
+                                 "hurt", "stranger", "none")
+        assert not any(phrase in choice.reason for phrase in FIXED)
+    assert seen == set(CHOICES)
+    for gone in ("sentence", "reason_for", "Errand"):
+        assert not hasattr(requests_module, gone), gone
+
+
+def test_the_life_moves_nothing_and_says_nothing_for_its_choices_about_requests():
+    """``Living._requests_now``: a help choice sends no action and no words (no scripted errand:
+    "come here" does not move it), and what helping did is learned a while later; a put-off
+    request come due and an inclination to share are recorded as data, nothing said."""
+    import time
+    from types import SimpleNamespace
+
+    import live_in_world
+
+    helped, written = [], []
+    request = detect("could you come here?")
+    request.who, request.label = "Marit", "Marit"
+    friendship = Friendship()
+    friendship.clock = lambda: 100.0
+    friendship.bonds.meet("Marit", now=0.0).warmth = 0.9
+    friendship.present["Marit"] = 99.0
+    mind = SimpleNamespace(last_request=SimpleNamespace(request=request), requests=Requests(seed=0),
+                           helped=lambda their_change=None: helped.append(their_change),
+                           situation=lambda: Situation(valence=0.6, doing="playing", engaged=0.1,
+                                                       activity="play"))
+    life = SimpleNamespace(mind=mind, friendship=friendship, _helping=None,
+                           HELP_TICKS=live_in_world.Living.HELP_TICKS,
+                           session=SimpleNamespace(last_outputs=None, world=None),
+                           _write_request=lambda data, who, tick: written.append(data))
+    run = live_in_world.Living._requests_now
+    sent = Action()
+    said = Heard(text="could you come here?", speaker="Marit")
+    assert run(life, moment(1), said, {"request": {"choice": "help"}}, sent) is None
+    assert sent == Action() and life._helping is not None          # nothing moved, nothing said
+    for tick in range(2, life.HELP_TICKS + 2):
+        assert run(life, moment(tick), None, None, sent) is None
+    assert helped == [None] and life._helping is None               # learned, a while later
+    assert written and written[0]["direction"] == "after_help"
+    mind.requests.pending.append((request, "fatigue", time.time()))
+    mind.requests.rng.seed(1)
+    for tick in range(1000, 1000 + 25 * 400, 25):
+        run(life, moment(tick), None, None, sent)
+    directions = {w["direction"] for w in written}
+    assert {"kept_later", "proposed"} <= directions, directions
+    assert sent == Action() and not any("reply" in w for w in written)
 
 
 # ------------------------------------------------------------------ the world's people
@@ -508,7 +565,7 @@ def test_bonds_and_requests_are_sealed_and_forgettable_in_the_record(tmp_path):
         state = writer.event("state", {"bonds": {"Marit": {"warmth": 0.4}, "Tobias": {"warmth": -0.1}},
                                        "felt_for_others": 0.2}, who="entity")
         asked = writer.event("request", {"direction": "asked", "text": "Marit's words", "choice": "decline",
-                                         "reason": "I'm tired", "reply": "No, Marit, I won't",
+                                         "reason": "fatigue", "reply": "its own words",
                                          "values": {"help": -0.3}}, who="Marit")
     finally:
         writer.close()

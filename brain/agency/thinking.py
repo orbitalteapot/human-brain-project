@@ -70,7 +70,7 @@ MAX_THOUGHTS = 50
 #: What precedes the answer in a practice prompt (``Item.prompt``).
 ANSWER_CUE = "Answer: "
 #: What its mind wanders over when nothing in particular is on it (``Wander``).
-WANDERING = "what I see and feel now"
+WANDERING = "what is seen and felt now"            # the moment, not a line written in its person
 
 
 @dataclass

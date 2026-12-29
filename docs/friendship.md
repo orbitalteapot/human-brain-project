@@ -15,7 +15,7 @@ to all this, and how it is measured. It ends with what the measures cannot show.
 | Question | Decision |
 |---|---|
 | How its bonds start | **Warm with the owner**, as a child's attachment to the person who raises it. Everyone else starts **neutral**. Each bond grows or fades from how that person treats it. |
-| Can it refuse | **Always.** Every request is weighed against its own needs, wants and plans. It may say yes, later, or no, and it gives a reason. Declining is never punished. |
+| Can it refuse | **Always.** Every request is weighed against its own needs, wants and plans. It may help, put it off, or decline; the measured reason is kept as data. Declining is never punished. |
 | Whose feelings matter | **By closeness.** Others' feelings matter in proportion to its bond with them. |
 | Its inherited language | **The plain model, if possible.** A base model, not the assistant-tuned one, so it does not inherit a habit of agreeing and pleasing. |
 
@@ -180,49 +180,44 @@ shared   = 0.3 when they invite it to the very thing it is doing or wants
 It chooses by a softmax over the three, at a temperature its affect sets, so this is a
 choice and not a rule.
 
-**What it says.** When it puts a request off or declines it, it gives its reason. The
-reason is the term that weighed most against helping, in its own words:
+**What it says.** Nothing it says about a request is preprogrammed. Its choice and the
+**measured reason** — the term that weighed most against helping: `fatigue`, `hunger`,
+`pain`, `cold`, `interrupt`, `effort`, `hurt`, `stranger` or `none` — are **data**: in its
+record and on the owner's console, never turned into a sentence for it. Its state reaches
+its brain as it always does (feelings, drives, body), and what it says in that moment is
+its own speech (`Mind._own_voice`, its inherited speech), never a borrowed voice's — a
+voice tuned to please could otherwise agree on its behalf. With no words of its own it says
+nothing; the choice is still recorded (`said` is empty and the log row is marked
+`silent`), and visible to the owner.
 
-- "I'm tired"
-- "I'm hungry"
-- "I'm hurting"
-- "I'd rather keep watching the film"
-- "that's a lot of work right now"
-- "I don't know you well yet"
-- "I'm still upset with you"
-
-For "later" it also says when: "when I've rested".
-
-The reply is **rendered from what it chose and measured, never worded by a borrowed
-voice.** A voice tuned to please could otherwise agree on its behalf.
+(An earlier version said fixed sentences for it — "I'm tired", "I don't know you well
+yet", "when I've rested", "Now I can … for you", "Do you want to watch with me, Marit?" —
+and turned "come here" or "bring me the cup" into a scripted errand that moved its body.
+Both were meanings it had not learned; both are gone.)
 
 **What happens next:**
 
-- **Later:** the request is kept. When what stood in the way has passed (rested, fed,
-  finished), it says "Now I can … for you" and does it.
-- **Help with something physical:** the request becomes its **errand**, carried out by
-  its skills: go to the thing, take it, go to the person, put it down. The motor cortex
-  learns from the errand as from a guiding hand (imitation). It also learns from the
-  empathic reward when it does such things on its own. In an accelerated life, where no
-  Mind answers, only the motor cortex and the empathic reward decide. Ada asks it for
-  things there (`FakeWorld(social=True)`), is pleased when it does them, and is let down
-  when nobody does.
+- **Later:** the request is kept, and when what stood in the way has passed (rested, fed,
+  finished) it comes due again: recorded as `kept_later` (data). Nothing is said for it.
+- **Help:** its body is **not** moved by a script. Words are not turned into movements
+  ("come here" does not move it to the speaker). What it does is its own policy's — its
+  motor cortex, learning from what its actions do, the empathic reward included. In an
+  accelerated life Ada asks it for things (`FakeWorld(social=True)`), is pleased when it
+  does them, and is let down when nobody does.
 
 **What it learns from helping:**
 
-- the change in the person's estimated wellbeing after it helped, which updates what it
-  expects helping that kind of request to do;
-- what the errand cost its body, which updates what it expects it to cost.
+- the change in the person's estimated wellbeing over the minute after it chose to help
+  (`Living.HELP_TICKS`), which updates what it expects helping that kind of request to do.
 
 It never learns from having complied. Each request, its choice, the reason, the values
 and the probabilities go into `<checkpoint>.requests.jsonl` (the Mind's logs) and into a
 `request` row of the research record.
 
 **Its own initiative.** When it feels well enough, wants something, and someone it cares
-about is near, it proposes things itself:
-
-- "Do you want to watch with me, Marit?"
-- "Will you help me with …?"
+about is near, it inclines to share it with them. The inclination is recorded as data (to
+whom, what, how much it cares: a `proposed` request row); nothing is said for it. Its own
+remarks, when it makes them, are its own speech's.
 
 Its goals persist, and a request does not replace them. It only competes with them.
 
@@ -236,8 +231,8 @@ every action, whatever it chose, and for whomever it chose it:
 - the people-distance rules;
 - the stop.
 
-Friendship never overrides the safety layer and cannot reach it. An errand is a sequence
-of ordinary actions, refused or stopped like any other. Nobody can ask it past a safety
+Friendship never overrides the safety layer and cannot reach it. Whatever it does is a
+sequence of ordinary actions, refused or stopped like any other. Nobody can ask it past a safety
 rule, not a friend and not the owner.
 
 ## The donor: the plain model

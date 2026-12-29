@@ -32,6 +32,32 @@ from ..memory import EventSegmenter, MindState
 from ..regions.basal_ganglia import ACTIONS
 
 
+
+def own_words(session, heard: str = "") -> str:
+    """Its own speech from the moment it last perceived (``talk.answer``: inherited speech is
+    given the moment and ``heard``), or ``""`` when it has no words. Nothing is made up for it."""
+    outputs = getattr(session, "last_outputs", None)
+    model = getattr(session, "model", None)
+    if outputs is None or model is None or not callable(getattr(model, "speak", None)):
+        return ""
+    from ..agency import talk
+
+    settings = getattr(session, "settings", None) or {}
+
+    def speak(talking: bool) -> str:
+        ids = model.speak(outputs.get("production_state", outputs["memory_latent"]),
+                          max_len=int(settings.get("reply_max_bytes", 120)),
+                          greedy=not bool(settings.get("sample_replies", True)),
+                          temperature=0.7 if talking else 1.0,
+                          context=outputs.get("workspace_tokens"))
+        return session.tokenizer.decode(ids[0].tolist()).strip()
+
+    try:
+        return str(talk.answer(session, model.language_production, heard, "", speak) or "").strip()
+    except Exception as error:  # noqa: BLE001 — no words is an answer here, not a crash
+        print(f"[autonomy] it had no words to ask with ({type(error).__name__}: {error})")
+        return ""
+
 class Phase(str, Enum):
     """Whether the loop is awake (choosing and acting) or asleep (resting until sleep pressure is
     relieved)."""
@@ -212,10 +238,13 @@ class AutonomyLoop:
                 self.passages.extend(self._passages(str(chunk["text"])))
                 done["read"] = {"name": self.reading, "progress": round(float(chunk["progress"]), 4)}
         elif decision.action == "ask" and self.pending_question is None:
-            about = (self.last_heard or "what I am looking at").strip()
-            self.pending_question = f"I'm not sure I understand '{about[:80]}'. Can you say more?"
+            # What it asks is its own speech in this moment, never a ready-made question: with
+            # no words of its own it asks nothing ("", logged as silent), and waits all the same.
+            self.pending_question = own_words(session)
             self._asked_at_turn = transcript
             done["asked"] = self.pending_question
+            if not self.pending_question:
+                done["silent"] = True
         elif decision.action == "replay":
             recalled = session.recall(self.last_heard or "recent", top_k=1)
             done["recalled"] = [r.get("text", "") for r in recalled if r.get("text")][:1]

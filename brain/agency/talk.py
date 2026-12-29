@@ -9,6 +9,13 @@ enters, quietly at first (``donor.PREFIX_GAIN``), and counts for more as trainin
 mean something.
 
 A brain whose speech was grown from nothing (bytes) speaks from its state alone, as before.
+
+**Not its name, and no words in its mouth.** The frame calls it by a neutral label
+(``NAMELESS``), never by the name people gave it: its name is the household's and the
+world's to use when they speak to it, and it learns it by being called it (what was said to
+it is in the frame, word for word). Nothing in the frame says "its name is ..." or "I am
+...", and no example exchange is put in its mouth: the only lines of its own there are ones
+it said.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from typing import Callable, Iterable, List, Optional, Tuple
 
 #: How long an exchange stays part of the talk (seconds), and how many of them.
 RECENT, TURNS = 180.0, 3
+#: The neutral label its lines carry in the frame: never the name it was given.
 NAMELESS = "Child"
 
 
@@ -27,9 +35,10 @@ def _list(words: List[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
-def situation(obs, name: Optional[str] = None, most: int = 6) -> str:
-    """What it perceives now, in a few plain sentences."""
-    name = name or NAMELESS
+def situation(obs, most: int = 6) -> str:
+    """What it perceives now, in a few plain sentences, under the neutral label ``NAMELESS``
+    (never the name it was given)."""
+    name = NAMELESS
     body = obs.body
     seen: List[str] = []
     for thing in sorted((s for s in obs.seen if not s.reflection), key=lambda s: s.distance):
@@ -49,23 +58,23 @@ def _line(text: str, most: int = 300) -> str:
     return " ".join(str(text).split())[:most]
 
 
-def frame(where: Optional[str], name: Optional[str] = None, heard: str = "", speaker: str = "",
+def frame(where: Optional[str], heard: str = "", speaker: str = "",
           before: Iterable[Tuple[str, str, str]] = (), thought: str = "", thinking: bool = False) -> str:
     """The text its words continue: the moment, the talk so far, what was said, its turn.
 
+    Its lines carry the neutral label ``NAMELESS``, never its given name, and the only lines of its
+    own in the frame are ones it said (``before``): no example exchange is put in its mouth.
     ``thought``: what it thought this turn (``thinking.py``), a line of its own before its turn, so
     that what it says continues from the talk and from its own thought. ``thinking``: the text a
     thought continues instead, the same talk ending in the opening of that line."""
-    name = name or NAMELESS
+    name = NAMELESS
     where = where or f"{name} is a small child who is still learning about the world."
     if not heard.strip():                     # nobody spoke: it says what it notices
         if thinking:
             return f"{where}\n({name} thinks:"
         mind = f" ({name} thinks: {_line(thought)})" if thought.strip() else ""
         return f"{where}{mind} {name} says one short thing about what {name} sees or feels now.\n{name}:"
-    lines = [where, f"{name} listens and answers in short, simple English sentences.", "",
-             "Visitor: Good morning!", f"{name}: Good morning! It is nice to see you.",
-             "Visitor: This is a spoon. We eat soup with it.", f"{name}: A spoon! It is for eating soup."]
+    lines = [where, f"{name} listens and answers in short, simple English sentences.", ""]
     for who, what, answer in before:
         lines += [f"{who}: {_line(what)}", f"{name}: {_line(answer)}"]
     who = speaker if speaker and speaker not in ("you", "someone") else "Visitor"
@@ -87,8 +96,7 @@ def _recent(session) -> list:
 def thinking(session, heard: str, speaker: str = "") -> str:
     """The text a thought of inherited speech continues: the moment, the talk so far and what was
     said, then the opening of a line of its own thought (``frame(thinking=True)``)."""
-    return frame(session.__dict__.get("situation"), session.__dict__.get("called"), heard, speaker,
-                 _recent(session), thinking=True)
+    return frame(session.__dict__.get("situation"), heard, speaker, _recent(session), thinking=True)
 
 
 @contextmanager
@@ -166,12 +174,12 @@ def answer_steps(session, speech, heard: str, speaker: str, speak, thought: str 
     recent = session.__dict__.setdefault("_talk", deque(maxlen=TURNS))
     now = time.monotonic()
     before = _recent(session)
-    where, name = session.__dict__.get("situation"), session.__dict__.get("called")
-    with opened(speech, session.tokenizer, frame(where, name, heard, speaker, before, thought=thought)):
+    where = session.__dict__.get("situation")
+    with opened(speech, session.tokenizer, frame(where, heard, speaker, before, thought=thought)):
         said = yield from speak(True)
     if said.strip().lower() in {b[2].strip().lower() for b in before}:
         recent.clear()
-        with opened(speech, session.tokenizer, frame(where, name, heard, speaker, thought=thought)):
+        with opened(speech, session.tokenizer, frame(where, heard, speaker, thought=thought)):
             said = yield from speak(True)
     if heard.strip() and said.strip():
         recent.append((now, who, heard, said))

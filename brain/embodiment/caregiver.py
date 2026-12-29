@@ -3,7 +3,8 @@
 Early in life it guides: given what the being perceives (its own observation — nothing
 more), it says what to do about its needs — go to food and eat when hungry, to bed and
 sleep when tired (or when it is night), to the heater when cold — and otherwise to look
-about, turn toward someone speaking, and say hello. The being imitates it
+about and turn toward someone speaking. It never speaks for it: no word is put in its mouth
+for it to imitate. The being imitates it
 (``objective.py``) while the guidance lasts, and guidance fades with age (``life.py``).
 
 It sees only the observation, so it can only guide toward what is in view; to find
@@ -74,7 +75,7 @@ def _guide(obs: Observation, night: bool = False, rng: Optional[random.Random] =
     most pressing need it can see an answer to wins: bed when tired or at night, food when hungry,
     warmth when cold; it walks there and, once close and facing it, does the verb. A need with
     nothing in view sends it searching. With nothing needed it stands up, turns to whoever speaks
-    and says hello, or wanders and looks about (now and then waving at itself in a mirror)."""
+    (saying nothing for it), or wanders and looks about (now and then waving at itself in a mirror)."""
     rng = rng or random
     body = obs.body
     need = needs(body)
@@ -107,8 +108,9 @@ def _guide(obs: Observation, night: bool = False, rng: Optional[random.Random] =
         return Action(verb="stand")
     for heard in obs.heard:
         if not heard.own and heard.speaker:
-            return Action(turn=max(min(heard.bearing * 2.0, 1.0), -1.0), say="hello",
-                          look=(0.0, 0.0))
+            # The hand turns it toward the voice; it never speaks for it (no word is put in its
+            # mouth to imitate: what it says is its own speech's).
+            return Action(turn=max(min(heard.bearing * 2.0, 1.0), -1.0), look=(0.0, 0.0))
     # Nothing needed: wander and look about, wave at whoever is in the mirror.
     reflection = next((s for s in obs.seen if s.reflection and s.kind == "being"), None)
     if reflection is not None and rng.random() < 0.1:

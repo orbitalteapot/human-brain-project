@@ -565,7 +565,8 @@ def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkey
     assert world["action"]["verb"] in __import__("world.api", fromlist=["VERBS"]).VERBS
     assert "energy" in snap["self"]["channels"]
     assert len(living.recorder) == 25
-    assert "Kit in fake" in living.body.describe()
+    # Its body in the world, never its name: the name is the household's bookkeeping.
+    assert "someone in fake" in living.body.describe() and "Kit" not in living.body.describe()
     said = [t for t in living.session.state.transcript if t.speaker == "being"]
     heard = [t for t in living.session.state.transcript if t.speaker == "Ada"]
     assert heard and said                     # Ada spoke; the self answered in the world
