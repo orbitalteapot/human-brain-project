@@ -781,7 +781,7 @@ class Person:
         (``world/nature.py``)."""
         world = self.world
         nature = world.nature
-        if self.hosted and not self.scripted and not nature.asks(text) and not household_life.asks(world, text):
+        if self.hosted and not self.scripted and not nature.asks(text):
             from .minds import TemplateMind
             mind = world.mind if isinstance(world.mind, TemplateMind) else TemplateMind()
             fallback = TemplateMind.reply(mind, self, speaker, text)        # grounded in beliefs; may learn
@@ -1293,8 +1293,9 @@ class Person:
 
     def perception(self) -> Dict[str, object]:
         """One message for the runner: the observation, and this person's own state —
-        their routine, goal, what was said to them, and their beliefs (what they saw,
-        did or were told; never the world's truth)."""
+        their routine, goal, what was said to them, their beliefs (what they saw, did or
+        were told; never the world's truth), and what they know today of the household's
+        life (``household_life.known``: dinner, what happened)."""
         from .minds import TemplateMind
 
         world, me = self.world, self.agent
@@ -1320,6 +1321,7 @@ class Person:
             "inside": {k: list(v) for k, v in self.inside.items()},
             "household": {"mode": self.mode, "room": self.mode_room},
             "today": household_days.today(world),       # the date, the day, where they live
+            "known": household_life.known(self),        # dinner, what happened: theirs to know
         }
         self.goal_events, self.addressed = [], []
         return {"observation": self.observation().to_dict(), "person": person}

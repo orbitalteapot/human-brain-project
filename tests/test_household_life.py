@@ -334,16 +334,38 @@ def test_a_thing_put_away_where_it_could_not_see_is_logged():
     assert world.ask("Marit", "Where is the book?") == "The book is in the basket in the living room."
 
 
-def test_a_question_about_dinner_never_waits_for_a_hosted_model():
-    world = World(start="17:50", day=2, seed=3)
-    _with_ada(world, "Nora")
-    nora = world.person("Nora")
-    nora.host(True)
+def test_a_model_playing_them_is_told_what_they_know_of_dinner_and_the_day():
+    from world.nature import Nature
+    from world.people_host import HostedPerson, Memory
+
+    world = World(start="10:30", day=1, seed=2)                 # Marit in the garden since ten
+    world.step(5)
+    news = LIFE["news"]["happenings"]["Marit"]["lines"][1]
+    assert household_life.known(world.person("Nora")) == [
+        "You are cooking dinner tonight: potato pancakes, ready in the kitchen at about half past five.",
+        "Marit was in the garden today; you were not there."]
+    assert household_life.known(world.person("Marit")) == [
+        "Nora is cooking dinner tonight; you do not know what.", f"Today in the garden: {news}"]
+    perception = world.person("Marit").perception()
+    assert perception["person"]["known"] == household_life.known(world.person("Marit"))
+    marit = HostedPerson("Marit", lambda messages: "", {}, Nature(world.household.get("nature")), Memory("Marit"),
+                         lambda line: None)
+    marit.hello = {"card": {"role": "You are Marit."}}
+    prompt = marit.prompt(perception, [{"speaker": "Ada", "text": "What happened in the garden?"}])[-1]["content"]
+    assert f"What you know of today: Nora is cooking dinner tonight; you do not know what. Today in the garden: " \
+           f"{news}" in prompt
+    # The question goes to the model that plays them, as every question does; the template's
+    # answer is what is said if it does not answer in time.
+    _with_ada(world, "Marit")
+    me = world.person("Marit")
+    me.host(True)
     _live(world, 300)
-    world.act("Ada", Action(say="Nora, what's for dinner?"))
+    world.act("Ada", Action(say="Marit, what happened in the garden?"))
     _live(world, 5)
-    entry = next(e for e in nora.addressed if "dinner" in e["text"])
-    assert entry["answered"] == "template"
+    entry = next(e for e in me.addressed if "garden" in e["text"])
+    assert entry["answered"] is None                            # waiting for its model, within the grace
+    heard = _live(world, int(15 / TICK_SECONDS))
+    assert ("Marit", news) in heard
 
 
 # --------------------------------------------------------------------------- the mirror --
@@ -523,6 +545,10 @@ def test_godot_knows_dinner_and_what_happened_as_the_reference_world_does(godot_
     assert news["ingrid"] == news["ingrid_today"] == "I wasn't in the garden today. Marit was; ask Marit."
     assert news["tobias_study"] == "Nothing that I know of."
     assert [(e["person"], e["room"], e["being_there"]) for e in news["news"]] == [("Marit", "garden", False)]
+    world = World(start="10:30", day=1, seed=2)                 # what a model playing them is told: the same
+    world.step(5)
+    assert news["known"] == {name: household_life.known(world.person(name)) for name in ("Nora", "Marit")}
+    assert news["perceived"] == news["known"]["Marit"]
     [put] = godot_life["put"]["put"]
     assert (put["person"], put["thing"], put["on"], put["room"], put["being_room"]) == \
         ("Marit", "book", "basket", "living room", "kitchen")

@@ -326,10 +326,13 @@ household mode but `normal`, or while a model hosting them has a goal under way.
 | where something was put while it was elsewhere ("Where is the book?") | whoever put it or saw it, from their beliefs, as always | "I don't know where the book is." |
 
 The answer helps it do what it wants: be in the kitchen when the meal is ready and eat it (a
-meal relieves hunger, `docs/world.md`), find the bread. These answers are the world's, from
-the household file, as where it lives is: a model playing them is not told the menu or the
-day's happenings, so a question about them never waits for it. Christmas Eve and the other
-days with a dinner of their own are not answered from the menu.
+meal relieves hunger, `docs/world.md`), find the bread. Its question reaches them as any line
+does, and they answer it as they answer anything: the templates from the household file, and
+a model playing one of them from what its person knows, which the runner puts in its prompt
+("What you know of today: Nora is cooking dinner tonight; you do not know what. Today in the
+garden: A hare nibbled the lettuce."; `household_life.known`, in each perception as `known`),
+with the template's answer said if the model does not answer in time. Christmas Eve and the
+other days with a dinner of their own are not answered from the menu.
 
 **Told by name, and "who was it?" later.** Once a day each of them, near it (in its room,
 within 4 m), free (no conversation going, nothing left to say, 30 s since they last spoke with
@@ -384,8 +387,9 @@ plays the people of the reference world and of the realistic world in Godot.
   (their wide field of view, line of sight, light), what they heard and who said it if
   they know the voice, the sounds, what happened to them. With it come their own state
   (routine, goal, what was said to them), the day (`today`: the date, what the day is in
-  Norway, the season, where they live) and their **beliefs**: where they last saw each
-  thing, put it, or were told it is. Never the world's truth.
+  Norway, the season, where they live), what they know of the household's life today
+  (`known`: dinner, what happened, "A life that asks of it") and their **beliefs**: where
+  they last saw each thing, put it, or were told it is. Never the world's truth.
 - **Memory of their own.** The runner keeps what they saw where and when (worked out from
   their own position and the bearing and distance of what they saw), who they last saw,
   what was said, what happened, and notes the model writes for itself. It is kept on disk

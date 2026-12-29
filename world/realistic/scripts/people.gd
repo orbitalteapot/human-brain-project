@@ -1455,7 +1455,7 @@ class Person:
 	func _respond(speaker, text: String) -> void:
 		var People = load("res://scripts/people.gd")
 		var asks: bool = People.asks_nature(text)
-		if hosted and not scripted and not asks and not Life.asks(text):
+		if hosted and not scripted and not asks:
 			var fallback: String = world.mind.answer(self, speaker, text)
 			var uid = _note_addressed(speaker, text, null)
 			var grace = float(People.host_settings().get("reply_grace_seconds", 12.0))
@@ -1691,7 +1691,8 @@ class Person:
 		return ("on the floor " + room) if zone != "garden" else "on the ground in the garden"
 
 	## One message for the runner: the observation, and their own state: routine, goal,
-	## what was said to them, and their beliefs (never the world's truth).
+	## what was said to them, their beliefs (never the world's truth), and what they know
+	## today of the household's life (household_life.gd's known: dinner, what happened).
 	func perception() -> Dictionary:
 		var me = agent
 		var list = []
@@ -1721,7 +1722,8 @@ class Person:
 			"goal_events": goal_events.duplicate(true), "addressed": addressed.duplicate(true),
 			"awaiting": pending, "beliefs": list, "inside": inside_out,
 			"household": {"mode": mode, "room": mode_room if mode_room != "" else null},
-			"today": Days.today(world)}        # the date, the day, where they live
+			"today": Days.today(world),        # the date, the day, where they live
+			"known": Life.known(self)}         # dinner, what happened: theirs to know
 		goal_events = []
 		addressed = []
 		return {"observation": observation(), "person": out}

@@ -190,7 +190,9 @@ func _news() -> Dictionary:
 	var out := {"marit": world.ask("Marit", "What happened in the garden?"),
 		"ingrid": world.ask("Ingrid", "What happened in the garden?"),
 		"ingrid_today": world.ask("Ingrid", "What happened today?"),
-		"tobias_study": world.ask("Tobias", "What happened in the study?"), "news": events(world, "news")}
+		"tobias_study": world.ask("Tobias", "What happened in the study?"), "news": events(world, "news"),
+		"known": {"Nora": Life.known(world.agent("Nora").controller), "Marit": Life.known(world.agent("Marit").controller)},
+		"perceived": world.agent("Marit").controller.perception()["person"]["known"]}
 	world.queue_free()
 	return out
 

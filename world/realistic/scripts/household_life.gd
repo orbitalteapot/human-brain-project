@@ -317,16 +317,33 @@ static func _news_today(world, life: Dictionary, spec: Dictionary) -> Array:
 	return out
 
 
-## Whether ``text`` asks what only the household's life knows (dinner, what happened): the world
-## answers it from here, never a model.
-static func asks(text: String) -> bool:
+## What ``person`` knows today of the household's life, in words, for a model playing them
+## (world/household_life.py's known, the person-runner's prompt): tonight's dinner, the
+## happening they saw today, and who else saw one, where.
+static func known(person) -> Array:
+	var world = person.world
 	var spec := section()
-	return _match(spec.get("dinner", {}).get("asks", []), text) != null \
-		or _match(spec.get("news", {}).get("asks", []), text) != null
+	var name: String = person.agent.name
+	var out := []
+	var dinner: Dictionary = spec.get("dinner", {})
+	if not dinner.is_empty() and cooks_today(world):
+		var cook := str(dinner.get("cook", "Nora"))
+		if name == cook:
+			out.append("You are cooking dinner tonight: %s, ready in the kitchen at %s." % [dish(world, dinner),
+				str(dinner.get("ready_words", "about half past five"))])
+		else:
+			out.append("%s is cooking dinner tonight; you do not know what." % cook)
+	for pair in _news_today(world, of(world), spec):
+		if pair[0] == name:
+			out.append("Today in the %s: %s" % [pair[1]["room"], pair[1]["text"]])
+		else:
+			out.append("%s was in the %s today; you were not there." % [pair[0], pair[1]["room"]])
+	return out
 
 
 ## ``person``'s answer about dinner or what happened, or "" when ``text`` asks neither (or the
-## house cooks no dinner today that they know of).
+## house cooks no dinner today that they know of). The templates' answer: a person's own model
+## answers from ``known`` in its place when it can.
 static func answer(person, text: String) -> String:
 	var spec := section()
 	var dinner: Dictionary = spec.get("dinner", {})

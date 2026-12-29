@@ -20,9 +20,12 @@ where           where someone put something while it was elsewhere: their belief
                 they always did (``world/minds.py``); a put it could not see is logged.
 ==============  ==========================================================================
 
-Every question it asks one of them is logged with whether they knew (``asked``), so the
-household's log says how often it asked the right person; how sure it was when it asked is
-in the research record (``brain/research/asking.py``).
+Its question reaches them as any line does, and they answer as they answer anything: the
+templates from here (``answer``), or a model playing one of them from what its person knows
+(``known``, in each perception the person-runner puts in its prompt). Every question it asks
+one of them is logged with whether they knew (``asked``), so the household's log says how
+often it asked the right person; how sure it was when it asked is in the research record
+(``brain/research/asking.py``).
 
 **Told by name.** Once a day each of them, near it (the same room, ``near`` metres), free (no
 conversation going, nothing still to say, ``quiet_seconds`` since they last spoke with it,
@@ -355,17 +358,35 @@ def _news_today(world, life: Life, spec: Dict[str, Any]) -> List[Tuple[str, Dict
 
 
 # --------------------------------------------------------------------------- answers --
-def asks(world, text: str) -> bool:
-    """Whether ``text`` asks what only the household's life knows (dinner, what happened):
-    the world answers it from here, never a model (which is not told these)."""
+def known(person) -> List[str]:
+    """What ``person`` knows today of the household's life, in words, for a model playing
+    them (the person-runner's prompt, ``world/people_host.py``): tonight's dinner (the cook,
+    the dish and when; the others, who cooks), the happening they saw today, and who else
+    saw one, where."""
+    world = person.world
     spec = section(world)
-    return bool(_match(dict(spec.get("dinner") or {}).get("asks") or [], text)
-                or _match(dict(spec.get("news") or {}).get("asks") or [], text))
+    name = person.agent.name
+    out: List[str] = []
+    dinner = dict(spec.get("dinner") or {})
+    if dinner and _cooks_today(world):
+        cook = str(dinner.get("cook", "Nora"))
+        if name == cook:
+            out.append(f"You are cooking dinner tonight: {dish(world, dinner)}, ready in the kitchen at "
+                       f"{dinner.get('ready_words', 'about half past five')}.")
+        else:
+            out.append(f"{cook} is cooking dinner tonight; you do not know what.")
+    for who, seen in _news_today(world, of(world), spec):
+        if who == name:
+            out.append(f"Today in the {seen['room']}: {seen['text']}")
+        else:
+            out.append(f"{who} was in the {seen['room']} today; you were not there.")
+    return out
 
 
 def answer(person, asker, text: str) -> Optional[str]:
     """``person``'s answer about dinner or what happened, or None when ``text`` asks
-    neither (or the house cooks no dinner today that they know of)."""
+    neither (or the house cooks no dinner today that they know of). The templates' answer:
+    a person's own model answers from ``known`` in its place when it can."""
     world = person.world
     spec = section(world)
     dinner = dict(spec.get("dinner") or {})
