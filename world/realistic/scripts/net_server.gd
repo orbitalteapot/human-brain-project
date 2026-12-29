@@ -138,6 +138,8 @@ var lockstep_patience := 30.0
 # computes its layers on it then: brain/offload.py); drawing starts again before a being that woke
 # is sent its view (_rest_render_now).
 var rest_render := false
+var _max_fps := Engine.max_fps
+var own_view := false               # a window of its own shows the house (--local, --spectate)
 var _first_act_ms := 0             # when a being first acted for the coming tick while others had not
 # Under lockstep a tick's observations wait for what the library still sends them (activities.gd's
 # waiting(): a film's frame at that tick, the dialogue of a film put on in it): what a being
@@ -222,6 +224,7 @@ func start(the_world, options: Dictionary) -> bool:
 	timing_every = maxi(int(options.get("timing", 0)), 0)
 	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)
 	rest_render = bool(options.get("rest_render", false))
+	own_view = bool(options.get("own_view", false))
 	print("Being token (the life joins with it): %s (readable only by you; give the life a copy)" % being_token_file)
 	var known: int = join.visitors().size()
 	print("Visitors join with their join token (%s: %d known%s); guests %s" % [visitors_file, known,
@@ -400,14 +403,17 @@ func _rest_render_now() -> bool:
 	if not rest_render:
 		return true
 	var beings = _connected_beings()
-	var resting = not beings.is_empty()
+	var resting = not (beings.is_empty() and own_view)      # with nobody in it, nobody sees a frame
 	for s in beings:
 		var a = world.agent(s.name)
 		if a == null or not a.asleep:
 			resting = false
-	if RenderingServer.render_loop_enabled == resting:
+	if RenderingServer.render_loop_enabled == resting or (resting and (Engine.max_fps == 60) != beings.is_empty() and _max_fps != 60):
 		RenderingServer.render_loop_enabled = not resting
-		print("rest-render: %s" % ("every being asleep: no frames drawn" if resting else "drawing again"))
+		# Nobody to tick fast for: the empty loop would spin a whole core.
+		Engine.max_fps = 60 if resting and beings.is_empty() else _max_fps
+		print("rest-render: %s" % ("drawing again" if not resting else
+			("nobody in it" if beings.is_empty() else "every being asleep") + ": no frames drawn"))
 	return not resting
 
 

@@ -643,6 +643,9 @@ class Living:
         self.guidance = float(getattr(args, "live_guidance", 0.0) or 0.0)
         from brain.embodiment.reflex import Withdrawal
 
+        from brain.agency.talk import Pace
+
+        self.pace = Pace()
         self.reflex = Withdrawal()        # draws back from what it bumps into (brain/embodiment/reflex.py)
         import random as _random
 
@@ -1598,20 +1601,27 @@ class Living:
                 if self.computer is not None:           # computer: alone at it, it may look something up
                     self.computer.idle(self.mind)
             outputs = session.last_outputs
+            converses = getattr(self.model.language_production, "converses", False)
+            may = self.pace.may(obs)
             actions, chosen = decide(self.model, outputs, [moment], session.tokenizer,
-                                     greedy=False, say_max=24)
+                                     greedy=False, say_max=24, speak=may or not converses)
             action = actions[0]
+            if converses:                               # its own remarks: not all the time, nor the same
+                action.say = self.pace.remark(action.say, obs.tick) if not reply else None
             # >>> life: early in life a caregiver's hand may guide (``--live-guidance``)
             led, guided = None, False
             if self.guidance > 0.0:
                 from brain.embodiment import caregiver
 
-                led = caregiver.guide(obs, rng=self.rng)
+                self.hand = getattr(self, "hand", None) or caregiver.Hand()
+                led = self.hand(obs, rng=self.rng)
                 guided = led is not None and self.rng.random() < self.guidance
             sent = led if guided else action
             if reply:
                 sent.say = " ".join("".join(c if c.isprintable() else " " for c in reply)
                                     .split())[:200] or None
+                if sent.say:
+                    self.pace.said(sent.say, obs.tick)
             # <<< life
             # >>> friendship: whom it is speaking to; its errand (its own choice to help,
             # carried out by its skills, learned from as a guide); a request it put off,

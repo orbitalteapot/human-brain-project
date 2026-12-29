@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from brain.agency import talk
-from world.api import Body, Observation, Seen
+from world.api import Body, Heard, Observation, Seen
 
 
 def _obs(**body):
@@ -39,3 +39,11 @@ def test_grown_speech_speaks_from_its_state_alone():
     session, speech = _session(), SimpleNamespace()
     assert talk.answer(session, speech, "Hi", "Ada", lambda talking: str(talking)) == "False"
     assert not hasattr(session, "_talk")
+
+
+def test_its_own_remarks_wait_and_are_not_repeated():
+    pace, obs = talk.Pace(), lambda tick, heard=(): Observation(agent="nova", tick=tick, clock=9.0, day=1, heard=list(heard))
+    assert pace.may(obs(0)) and pace.remark("I see a cup.", 0) == "I see a cup."
+    assert not pace.may(obs(50)) and pace.may(obs(100))
+    assert pace.remark("i see a  cup.", 100) is None and pace.remark("I am warm.", 100)
+    assert not pace.may(obs(210, [Heard(text="Hello", speaker="Ada")])) and not pace.may(obs(240)) and pace.may(obs(250))

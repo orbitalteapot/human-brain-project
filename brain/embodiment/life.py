@@ -184,15 +184,16 @@ def words(model, outputs, tokenizer, max_len: int = 24, moment: Optional[Moment]
 
 @torch.no_grad()
 def decide(model, outputs: Dict[str, torch.Tensor], moments: Sequence[Moment], tokenizer,
-           greedy: bool = False, temperature: float = 1.0, say_max: int = 24
+           greedy: bool = False, temperature: float = 1.0, say_max: int = 24, speak: bool = True
            ) -> Tuple[List[Action], Dict[str, torch.Tensor]]:
-    """Each being's action this moment from the motor cortex, and what was chosen."""
+    """Each being's action this moment from the motor cortex, and what was chosen (``speak`` False:
+    it chose as ever, but no words are made of it)."""
     chosen = model.motor_cortex.act(outputs, greedy=greedy, temperature=temperature)
     choice = chosen["choice"]
     actions = []
     for row, moment in enumerate(moments):
         say = None
-        if float(choice.speak[row]) > 0.5:
+        if speak and float(choice.speak[row]) > 0.5:
             single = {k: (v[row:row + 1] if torch.is_tensor(v) and v.dim() > 0 and
                           v.shape[0] == len(moments) else v) for k, v in outputs.items()
                       if k in ("production_state", "memory_latent", "workspace_tokens")}
@@ -883,6 +884,7 @@ class Life:
 
                 being.ear = Ear(self.cfg)
         self.guidance = guidance
+        self.hands: Dict[str, caregiver.Hand] = {}    # the caregiver's hand on each, by name
         self.reflexes: Dict[str, Withdrawal] = {}      # each being's, by name (reflex.py)
         self.rng = random.Random(seed)
         self.say_max = say_max
@@ -1059,8 +1061,8 @@ class Life:
         for being, mine in zip(self.beings, own_actions):
             led = None
             if guidance > 0.0:
-                led = caregiver.guide(being.observation, night=self.night(being.observation),
-                                      rng=self.rng)
+                led = self.hands.setdefault(being.name, caregiver.Hand())(
+                    being.observation, night=self.night(being.observation), rng=self.rng)
             use_guide = led is not None and self.rng.random() < guidance
             sent, reflex = self.reflexes.setdefault(being.name, Withdrawal())(
                 being.observation, led if use_guide else mine)

@@ -29,10 +29,14 @@ ports and networks could not clash with other stacks.
 | 18 | Growing up leaves its memory on the card | 16.0 of 16.3 GB used until a restart | restart tested |
 | 19 | A visitor cannot open the front door from close enough to reach it | The owner cannot get into the house | tested |
 | 20 | Nothing keeps a young body from walking into the same wall again | Pain at 0.6 or more for 28% of its time, four welfare alerts | tested in the reference world |
-| 21 | The caregiver's hand walks blindly into walls | A guided body is in pain almost all the time | reflex tested, cause open |
+| 21 | The caregiver's hand walks blindly into walls and never opens a door | A guided body is in pain almost all the time, and stays in one room | tested |
 | 22 | A short infancy teaches almost nothing: the learning rate is still warming up | Random movement and speech | open |
 | 23 | `./hbp update --dirty` conflicts with its own earlier dirty builds | An update is refused and a self-change is blamed | worked around |
 | 24 | Inherited speech mixes scripts | Chinese, Korean and Cyrillic letters in an English house | tested |
+| 25 | The world draws at full speed with nobody in it | Five processor cores used by an empty house | tested |
+| 26 | A new life on kept settings loses its sight and hearing | Training pauses for ever, with no hint how to pair again | worked around |
+| 27 | A life talks all the time and answers with stock sentences | Nobody can answer it, and "I'm not sure I understand" is common | in the code, not yet heard live |
+| 28 | The designed house is bare, and its bedroom and kitchen have no windows | Looks unreal | furnished; windows open |
 
 ## GPU and memory
 
@@ -194,7 +198,8 @@ ports and networks could not clash with other stacks.
 - **Symptom:** a body guided all the time by `caregiver.guide` in the reference world bumped into things 55 times a minute, with a mean pain of 0.98.
 - **Cause:** with no need to meet, `_guide` walks forward and turns at random, and does not react to `you bumped into …`.
 - **Effect:** the accelerated days teach the being to walk like this, and `--live-guidance` would hurt it more.
-- **Fix tested:** the reflex above also acts on guided movement: 3.9 knocks a minute, mean pain 0.51. The caregiver should also turn away from what it hits.
+- **Fix tested:** the reflex above also acts on guided movement: 3.9 knocks a minute, mean pain 0.51. 
+- **Cause fixed:** a new `caregiver.Hand` stays with one body: it walks to things it sees, looks at them, opens the doors indoors, goes round what it hits and slows down beside furniture. `Life._live` and `live_in_world.py` use it. Five runs of 15 minutes each, with the reflex on in both: 3.9 to 2.0 knocks a minute, mean pain 0.51 to 0.29, time at 0.6 or more 10% to 0%, and 15.6 to 26 square metres of floor visited.
 
 ### 22. A short infancy teaches almost nothing: the learning rate is still warming up
 
@@ -214,6 +219,31 @@ ports and networks could not clash with other stacks.
 - **Symptom:** the being spoke in Chinese, Korean and Cyrillic letters as well as Latin ones.
 - **Cause:** the donor's vocabulary covers many languages, and nothing limits which tokens may be said.
 - **Fix tested:** inherited speech may only use tokens in plain ASCII. What it hears, reads and learns from is not limited. None of six replies afterwards had a foreign letter. This does not make its words make sense (issue 17), and it should be a setting for homes that speak another language.
+
+## A new life, and the house
+
+### 25. The world draws at full speed with nobody in it
+
+- **Symptom:** the realistic world on the CPU renderer used 498 to 543% processor time with no being and no visitor connected.
+- **Cause:** `_rest_render_now` rests only when a connected being sleeps, and `hbp` passes `--rest-render` only in some placements.
+- **Fix tested:** with `--rest-render` the world also rests while no being is connected, at 60 loops a second: 20%. `hbp` should pass it for a CPU-rendered world too.
+
+### 26. A new life on kept settings loses its sight and hearing
+
+- **Symptom:** after `life-home` was replaced, the life logged `Training paused: no connected host serves vision, hearing, speaker`, and the features host `SSLV3_ALERT_HANDSHAKE_FAILURE`, for ever.
+- **Cause:** the enrolled devices are kept in the life's volume, and the features host keeps the old join code.
+- **Workaround tested:** `./hbp pair`, then `./hbp setup … --features-join CODE` and `./hbp up`. A command for starting a new life would avoid this.
+
+### 27. A life talks all the time and answers with stock sentences
+
+- **Symptom:** 235 lines spoken in 13 minutes, many of them the same; many replies were "I'm not sure I understand '…'".
+- **Cause:** a young motor cortex chooses to speak at almost any moment, and `Mind._question_for_you` uses a fixed sentence without a borrowed voice.
+- **Change:** `talk.Pace` spaces out its own remarks and does not repeat them; with inherited speech the question is answered in its own words. Unit tests pass; it has not been heard in a live life yet.
+
+### 28. The designed house is bare, and its bedroom and kitchen have no windows
+
+- **Change:** `scripts/decor.gd` and `data/decor.json` add rugs, curtains, pictures, wall cupboards, tiles, a cooker hood, shelves and plants, and the bookshelf is full. They are only drawn: no collision, no id, nothing in the observations.
+- **Open:** windows for the two rooms change the walls and the daylight in both worlds. The people are still plain jointed figures.
 
 ## Tests
 

@@ -1399,6 +1399,8 @@ class Mind:
         """What it would ask you. Worded by the voice, from what the self supplies."""
         fallback = f"I'm not sure I understand '{heard[:80]}'. Can you say more?"
         if self.instruments.voice is None:
+            if getattr(self.brain.language_production, "converses", False):
+                return self._own_voice() or fallback        # it has words of its own to answer with
             return fallback
         draft = self._own_voice()
         prompt = (

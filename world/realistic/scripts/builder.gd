@@ -51,6 +51,7 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 		_furniture(layout.furniture[id])
 	for id in layout.lights:
 		_lamp(layout.lights[id])
+	load("res://scripts/decor.gd").new().dress(root, layout, assets, curtains)     # for the eye only
 	_roof()
 	_scenery()
 	if high_quality:
