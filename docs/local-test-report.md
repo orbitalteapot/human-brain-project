@@ -37,6 +37,7 @@ ports and networks could not clash with other stacks.
 | 26 | A new life on kept settings loses its sight and hearing | Training pauses for ever, with no hint how to pair again | worked around |
 | 27 | A life talks all the time and answers with stock sentences | Nobody can answer it, and "I'm not sure I understand" is common | in the code, not yet heard live |
 | 28 | The designed house is bare, and its bedroom and kitchen have no windows | Looks unreal | furnished; windows open |
+| 29 | The life's page answers "502 Bad Gateway" for hours while it grows up | Looks broken | tested |
 
 ## GPU and memory
 
@@ -244,6 +245,12 @@ ports and networks could not clash with other stacks.
 
 - **Change:** `scripts/decor.gd` and `data/decor.json` add rugs, curtains, pictures, wall cupboards, tiles, a cooker hood, shelves and plants, and the bookshelf is full. They are only drawn: no collision, no id, nothing in the observations.
 - **Open:** windows for the two rooms change the walls and the daylight in both worlds. The people are still plain jointed figures.
+
+### 29. The life's page answers "502 Bad Gateway" for hours while it grows up
+
+- **Cause:** with `--grow-when now` the life opens its page only after the last accelerated day, and the door has nothing else to show.
+- **Fix tested:** `deploy/container/progress.py` reads the life's log and shows the day, the step, the learning error and the expected finish. The door shows it in place of its own error page (`error_page 502`); the status stays 502, so checks see what they saw before.
+- **Open:** it was started by hand (`docker run`, host network, the log folder mounted read-only). It should be a service in `deploy/compose.yaml`.
 
 ## Tests
 

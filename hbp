@@ -1014,6 +1014,8 @@ def tls_lines() -> str:
 
 #: The life's page's port on this machine's door (deploy/compose.yaml, the door's rules).
 LIFE_PAGE_PORT = 8080
+#: Where this machine's door finds the page shown while the life grows up (deploy/container/progress.py).
+PROGRESS_PORT = 8071
 
 
 def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, timeout: float = 3.0) -> Dict[str, object]:
@@ -1141,7 +1143,7 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     allow += ["    deny all;"]
     rules = "\n".join(allow)
 
-    def page(port: int, upstream: str, what: str) -> str:
+    def page(port: int, upstream: str, what: str, without: str = "") -> str:
         return f"""
   # {what}
   server {{
@@ -1165,8 +1167,17 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
       client_max_body_size 256m;
       proxy_read_timeout 1h;
       proxy_send_timeout 1h;
-    }}
+    }}{without}
   }}"""
+
+    # While the life grows up its page is not up yet: what is said instead (deploy/container/progress.py,
+    # where it runs). The status stays 502; without it the door's own error page shows, as before.
+    growing = f"""
+    error_page 502 @growing;
+    location @growing {{
+      proxy_pass http://127.0.0.1:{PROGRESS_PORT};
+      proxy_connect_timeout 2s;
+    }}"""
 
     streams = [console_module("commands").door_stream(cfg.get('bind') or '0.0.0.0', rules)
                if cfg.get("console", True) else ""]
@@ -1228,7 +1239,7 @@ http {{
   ssl_prefer_server_ciphers off;
   ssl_session_cache shared:door:1m;
   ssl_session_timeout 1h;
-{page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).")}
+{page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
 {page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
 {console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules, tls_lines()) if cfg.get("console", True) else ""}
 
