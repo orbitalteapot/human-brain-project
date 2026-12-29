@@ -29,6 +29,22 @@ for thinking, and it is used: Qwen3.5 thinks inside ``<think> … </think>`` in 
 assistant turn, so a brain whose vocabulary has those tokens frames the question as a
 user turn and thinks in that block. A brain without them thinks in plain text.
 
+**In a talk, inherited speech thinks in the talk's own words** (``format`` ``talk``). It is
+given the moment as text (``talk.py``: where it is, how it feels, the talk so far, what was
+said), and it thinks there: the same talk, then a line of its own, ``(Nova thinks: …)``, which
+a line break ends (``talk.thinking``). Its answer then continues from the talk *and* that line
+(``talk.frame(thought=…)``): before, inherited speech answered from the talk alone, and a
+thought changed nothing it said.
+
+**Across ticks.** The act is a generator of steps (``think_steps``, ``Mind.turn_steps``): each
+token its speech writes and each moment it perceives is one. ``think`` and ``Mind.turn`` drive
+it to its end at once; a life on a slow machine takes the steps that fit what a tick has to spare
+(``Unfinished``, ``live_in_world.py``), so the house never waits for it.
+
+**Its mind wanders** (``Wander``, ``Mind.wander_steps``): with nothing asked of it, now and then,
+its policy chooses whether to think, and a thought had this way is never said aloud; how often it
+takes the opening is learned from what thinking did to it, as every choice is.
+
 **Distilled reasoning** (optional, at night): the teacher, in thinking mode, writes the
 reasoning that reaches the right answer of a practised item — correcting the being's own
 thought when it had one (on-policy: it thinks, the teacher corrects) — and those traces

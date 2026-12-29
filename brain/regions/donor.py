@@ -566,10 +566,7 @@ def _token_strings(cfg) -> Tuple[List[Optional[str]], str]:
     inner = getattr(tokenizer, "_inner", tokenizer)
     subvocab = getattr(tokenizer, "subvocab", None)
     ids = list(subvocab.kept) if subvocab is not None else list(range(tokenizer.vocab_size))
-    try:
-        strings = _Vocabulary(inner).tokens(ids)
-    except AttributeError:      # a tokenizer that knows only its size (a brain sized on the meta device,
-        strings = []            # ``hardware._SizeOnly``): no token is named, so none is barred
+    strings = _Vocabulary(inner).tokens(ids)
     strings += [None] * (tokenizer.vocab_size - len(strings))   # tokens the brain added
     return strings, ("cut" if subvocab is not None else "full")
 

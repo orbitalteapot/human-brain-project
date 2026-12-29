@@ -1490,10 +1490,17 @@ class Living:
                          people=copy.deepcopy(getattr(life, "people", None)),
                          name=self.identity.name or "", life=getattr(session.continuity, "life", None),
                          experience_seconds=float(getattr(session.state, "experience_seconds", 0.0) or 0.0))
+        taken = []
+
+        def taking():
+            taken.append(True)
+            return step()
         try:
-            done = guarded(step, being, log, kind="consolidation", what="the day's fast connections consolidated",
+            done = guarded(taking, being, log, kind="consolidation", what="the day's fast connections consolidated",
                            undo=undo, record=recorder(self.research))
         except Exception as error:  # noqa: BLE001 — a battery that fails takes nothing back, and says so
+            if not taken:
+                step()
             return True, f"not judged: the battery failed ({type(error).__name__}: {error})"
         return (not done.undone), done.verdict.words()
 
@@ -1503,7 +1510,7 @@ class Living:
             from brain.checkpoint import load_payload
 
             payload = load_payload(self.args.checkpoint, map_location="cpu", mmap=True)
-            return int(payload.get("step") or 0)
+            return int(payload.get("steps") or payload.get("step") or 0)
         except Exception:  # noqa: BLE001 — none saved yet
             connectome = getattr(self.model, "connectome", None)
             return max([0] + [int(e.step) for e in getattr(connectome, "events", [])])
