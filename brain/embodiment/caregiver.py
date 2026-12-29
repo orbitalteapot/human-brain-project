@@ -175,6 +175,9 @@ class Hand:
         self.goal, self.looking = None, 0
 
     def _wander(self, obs: Observation, rng) -> Action:
+        """With no need to meet: on through a doorway it is in, else to a thing or door it sees and
+        has not been to lately (doors chosen more often), looked at once it is near, and turned
+        round to look again when nothing new is in sight."""
         tick = obs.tick
         if self.through > 0:                                 # in a doorway: on, into the next room
             self.through -= 1

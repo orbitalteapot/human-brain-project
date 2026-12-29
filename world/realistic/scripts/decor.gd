@@ -62,6 +62,7 @@ func _on_wall(item: Dictionary) -> Node3D:
 	return node
 
 
+## A rug on the floor at the item's place and size, woven (``_woven``) or round, casting no shadow.
 func _rug(item: Dictionary) -> void:
 	var size := C.v2(item["size"])
 	var at := C.v2(item["at"])
@@ -105,6 +106,7 @@ func _woven(item: Dictionary) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
+## A framed picture on the wall: a wooden frame, a pale mount and a painted landscape (``_painted``).
 func _picture(item: Dictionary) -> void:
 	var size := C.v2(item["size"])
 	var node := _on_wall(item)

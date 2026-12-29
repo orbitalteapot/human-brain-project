@@ -256,6 +256,7 @@ class _LevelTap:
         module.level = tapped
 
     def remove(self) -> None:
+        """``level`` as the module had it again (the tap was set on the instance only)."""
         self._module.__dict__.pop("level", None)
 
 
