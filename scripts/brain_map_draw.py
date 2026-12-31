@@ -913,7 +913,15 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                     (f"recall: a query {D} picks the top {c['workspace_memory_tokens']} of the store; they "
                      f"and its life memory become workspace tokens", "ink"),
                     m.status_line("hippocampus"),
-                    (f"↺ its state {dims(state)} → itself, and the senses' context, next moment", "next")]),
+                    (f"↺ its state {dims(state)} → itself, and the senses' context, next moment", "next"),
+                    *([("beside it, the inner compass (entorhinal cortex, its places): from its own moves (the "
+                        "efference copy) and what it sees, which way it faces and where it is; a token "
+                        f"{dims(m.shape('entorhinal', 'prefrontal_cortex'))} into the workspace", "in",
+                        [pair("action", "entorhinal"), pair("world", "entorhinal"),
+                         pair("entorhinal", "prefrontal_cortex")]),
+                       ("↺ the compass's heading and position → itself, next moment", "next",
+                        [pair("entorhinal", "entorhinal")])]
+                      if m.has("world", "entorhinal") else [])]),
         dict(name="episodic_store", x=520, w=180, title="Episodic store", kind="store",
              lines=[(f"{store_shape[0]:,} × {store_shape[1]} episodes, a store, not parameters", "ink2"),
                     (f"in: an episode {D} at each boundary, and vision's key {dims(visual_key)}", "in",
