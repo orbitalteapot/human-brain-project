@@ -115,6 +115,10 @@ func play(a, target) -> bool:
 	if target == null or str(target) == "":
 		return false
 	var r: Array = world.resolve(a, target)
+	if r[0] == "thing" and str(r[1].kind) == "football" and r[1].held_by == null and world.activities != null:
+		if not world._refuse_reach(a, r[0], r[1]):
+			world.activities._kick(a, r[1])         # kicked as the ball is
+		return true
 	if r[0] == "thing" and str(r[1].kind) in ["blocks", "puzzle", "cards", "paper", "sledge"]:
 		if not world._refuse_reach(a, r[0], r[1]):
 			call("_" + str(r[1].kind), a, r[1])

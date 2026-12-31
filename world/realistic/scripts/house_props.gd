@@ -313,6 +313,11 @@ static func thing(t, root: Node3D, assets) -> bool:
 			var colours := [Color(0.9, 0.25, 0.2), Color(0.2, 0.5, 0.85), Color(0.95, 0.8, 0.2), Color(0.3, 0.7, 0.35)]
 			for k in 4:
 				P.box(Vector3(0.06, 0.06, 0.06), assets.plain(colours[k], 0.6), Vector3((k % 2) * 0.07 - 0.035, 0.03 + (k / 2) * 0.06, (k % 3) * 0.02), root)
+		"football":
+			P.sphere(s * 0.5, assets.plain(col, 0.5), Vector3(0, s * 0.5, 0), root)
+			for k in 3:                                        # its dark patches
+				P.sphere(s * 0.16, assets.plain(Color(0.1, 0.1, 0.1), 0.5),
+					Vector3(cos(k * 2.1) * s * 0.4, s * 0.62, sin(k * 2.1) * s * 0.4), root)
 		"paper":
 			P.box(Vector3(0.3, 0.004, 0.21), assets.plain(col, 0.9), Vector3(0, 0.002, 0), root)
 		"letter":

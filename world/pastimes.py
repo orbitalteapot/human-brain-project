@@ -18,9 +18,10 @@ exploring, logged (``docs/houses.md``, "The large house").
   waters it (``WATERINGS`` from a full can). Holding the bird seed, ``touch`` the bird feeder
   fills it; it empties over ``FEEDER_DAYS`` days, and while it has seed birds come to it by
   day, heard as ``birdsong``. ``play`` ``swing`` swings (a creak), ``play`` ``sandbox`` builds
-  a sand castle (a snowball when snow lies), ``play`` ``sledge`` rides it over the snow. The
-  beds and the patch follow the year (``Seen.state`` ``season``: under snow, bare, growing,
-  in flower, ripe; ``watered`` today or not). The post comes each morning at ``POST_HOUR``: a
+  a sand castle (a snowball when snow lies), ``play`` ``sledge`` rides it over the snow, and
+  ``play`` the ``football`` on the lawn kicks it, as the ball is kicked. The beds and the
+  patch follow the year (``Seen.state`` ``season``: under snow, bare, growing, in flower,
+  ripe; ``watered`` today or not). The post comes each morning at ``POST_HOUR``: a
   letter taken out of the mailbox is back in it.
 * **The library's bookcases** hold the owner's books past the study shelf's, ``CASE_BOOKS``
   to a case: read, carried and put back like any book.
@@ -157,6 +158,10 @@ class Pastimes:
             return self.sound(agent, furn, note)
         kind, obj = self.world.resolve(agent, target) if target else (None, None)
         what = getattr(obj, "kind", "")
+        if kind == "thing" and what == "football" and not obj.held_by and self.world.activities is not None:
+            if not self.world._refuse_reach(agent, kind, obj):
+                self.world.activities._kick(agent, obj)       # kicked as the ball is
+            return True
         if kind == "thing" and what in ("blocks", "puzzle", "cards", "paper", "sledge"):
             if self.world._refuse_reach(agent, kind, obj):
                 return True
