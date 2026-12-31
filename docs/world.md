@@ -315,6 +315,23 @@ television's `Seen.state` says `shared: true`. It ends when the sharer stops, le
 picture for 15 s; the history and snapshots (`activities.shares`) keep who and how long, never
 the picture.
 
+### A video call through the tablet
+
+The house has a tablet on the kitchen counter (`kind` "tablet", in both houses). The owner (or
+a visitor with their own join token) calls the being from `/call` on the world
+(`world/video_call.py`, `docs/calls.md`): the tablet shows their camera's picture and gives their
+voice, live. A being with the tablet in view within 4 m takes in `Media(source="call",
+item="call:<who>", title=<who>)`, `position` the seconds since the call began, `duration` 0, the
+caller's picture as the frame; their voice is sound from the tablet in the ears of the beings in
+earshot (`World.audio`, `speaker` ""), never the people's. The being's eye view, its words near
+the tablet and its voice go back to the caller. The tablet's `Seen.state` says `lit`, `ringing`
+and `call`. `touch tablet` (or `open tablet`) while nothing is on rings the owner (the event says
+only "you touched the tablet"), at most `--rings-per-hour` times an hour, for 45 s; the owner
+answers or declines on the call page, and the console says it rings (`GET /api/call`). For the
+research record only, `Observation.call` says the call it is on or the ring it began (with whom,
+who began it, when, how long); the brain never reads it. A call ends when the caller hangs up or
+leaves, or no picture comes for 15 s; nothing of it is kept.
+
 ### The owner's library
 
 A folder of the owner's files on the world PC, or a NAS share mounted there, in any

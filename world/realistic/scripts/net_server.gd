@@ -52,6 +52,17 @@
 #             It ends too when the connection closes or no picture comes for 15 s. The page that
 #             shares (world/static/share.html) is served by the door (net_gate.gd) at /share.
 #
+# A video call through the house's tablet (world/video_call.py, docs/calls.md; video_call.gd):
+# the owner or a listed visitor (their own token), never a guest:
+#             -> {"type": "call", "op": "start" | "answer", "name", "token", "rate": 16000}
+#             <- {"type": "call", "ok": true, "calling", "item": "call:<who>", "by": "owner"|"being"}
+#             -> binary b"F" + a JPEG of their camera | b"A" + PCM16 mono   (live, never kept)
+#             <- binary b"V" + a JPEG of the being's eyes | b"A" + rate (u32 LE) + PCM16: its voice
+#             <- {"type": "call", "said": ...}    -> {"type": "call", "op": "stop"}
+#             -> {"type": "call", "op": "listen" | "decline", "name", "token"}: told of its rings,
+#             <- {"type": "call", "ring": {"by", "since"}} ... {"type": "call", "ring": null, "why"}
+#             The page is served at /call, and GET /api/call says who rings and who is on a call.
+#
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
 # view, the observation saying how many ("frames": n). A visitor (the owner) has the remote:
@@ -199,6 +210,9 @@ class Session:
 	var failures = 0
 	var closed_at = 0               # when the world closed it (msec; 0: it has not)
 	var sharing = ""                # whose screen it shares to the television (activities.gd share_start)
+	var calling = ""                # who calls on it through the tablet (video_call.gd)
+	var listening = ""              # who is told of the tablet's rings on it, and whether the owner
+	var listen_owner = false
 	var share_allowance = 4.0 * 1024.0 * 1024.0
 	var share_at = 0
 
@@ -233,6 +247,9 @@ func start(the_world, options: Dictionary) -> bool:
 	if visitors_file == "":
 		visitors_file = ProjectSettings.globalize_path("res://").path_join("../visitors.json").simplify_path()
 	join.setup(admin_token, being_token, visitors_file, bool(options.get("allow_guests", false)))
+	if world.activities != null:
+		world.activities.calls.configure(int(options.get("rings_per_hour", 4)), bool(options.get("call_visitors", false)))
+		gate.api = func(): return world.activities.calls.snapshot()
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
 	timing_every = maxi(int(options.get("timing", 0)), 0)
 	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)
@@ -482,6 +499,7 @@ func _observe() -> void:
 			_flush(s)
 	if timing_every > 0:
 		_timed(_tick_times[0], _tick_times[1], Time.get_ticks_usec())
+	_call_out()
 	for s in sessions:
 		if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
 			continue
@@ -601,6 +619,9 @@ func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array,
 	var frames: Array = obs.get("_frames", [])
 	obs.erase("_frames")
 	var message = {"type": "observation", "observation": obs, "view": has_view, "frames": frames.size()}
+	var calls = world.activities.calls if world.activities != null else null
+	if has_view and calls != null and calls.call != null and calls.call["being"] == str(obs.get("agent", "")):
+		calls.last_view = [view, int(obs["view_size"])]     # its eyes, for the one it is on a call with
 	if has_depth:
 		message["depth"] = true
 	s.ws.send_text(JSON.stringify(message))
@@ -714,6 +735,8 @@ func _poll() -> void:
 			_release(s.name)                 # back to the routine and the templates
 		if s.sharing != "":
 			world.activities.share_stop(s.sharing, "left")     # a share ends with its connection
+		if s.calling != "" and world.activities != null:
+			world.activities.calls.stop(s.calling, "left")    # a call ends with its connection
 		# a being's body stays: joining again with the same name takes it back
 
 
@@ -871,6 +894,8 @@ func _handle(s, m: Dictionary) -> void:
 				s.verb = [vb, m.get("target", null)]
 		"share":
 			_share(s, m)
+		"call":
+			_call(s, m)
 		"screen", "radio":
 			if s.kind != "visitor":
 				_send_text(s, {"type": "error", "error": "the remote is the owner's"})
@@ -980,8 +1005,12 @@ func _spend(s, cost: float, sound: bool = false) -> bool:
 
 ## A binary frame: a visitor's piece of voice (announced by an "audio" message), heard at
 ## once by the beings that listen and kept for transcription (at most the last minute at 16
-## kHz). Sound past its budget is dropped.
+## kHz). Sound past its budget is dropped. A session on a call or sharing a screen sends its
+## pictures and sound instead (_call_bytes, _share_bytes).
 func _binary(s, packet: PackedByteArray) -> void:
+	if s.calling != "":
+		_call_bytes(s, packet)
+		return
 	if s.sharing != "":
 		_share_bytes(s, packet)
 		return
@@ -1048,6 +1077,134 @@ func _share_bytes(s, packet: PackedByteArray) -> void:
 		why = world.activities.share_audio(s.sharing, packet.slice(1))
 	if why != "":
 		_send_text(s, {"type": "share", "ok": false, "error": why})
+
+
+# --------------------------------------------------------------- a video call --
+## A "call" message (video_call.gd): listen, start, answer and decline want the owner's admin
+## token or a listed visitor's own join token, never a guest's; the being's ring reaches the owner,
+## and listed visitors only when the owner allows it; stop ends this session's call.
+func _call(s, m: Dictionary) -> void:
+	var calls = world.activities.calls if world.activities != null else null
+	var op := str(m.get("op", "start"))
+	if calls == null:
+		_send_text(s, {"type": "call", "ok": false, "error": "no tablet here"})
+		return
+	if op == "stop":
+		var ended = calls.stop(s.calling, "stopped") if s.calling != "" else null
+		s.calling = ""
+		_send_text(s, {"type": "call", "ok": true, "ended": ended})
+		return
+	if not op in ["listen", "start", "answer", "decline"]:
+		_send_text(s, {"type": "call", "ok": false, "error": "unknown call op " + op})
+		return
+	var token := str(m.get("token", "")) if m.get("token", null) != null else ""
+	var verdict: Dictionary = {"error": "a call wants your join token (the owner's, or a visitor's own)"}
+	if token.strip_edges() != "":
+		verdict = join.admit("visitor", str(m.get("name", "")), token)
+	if verdict.has("error") or bool(verdict.get("guest", false)):
+		s.failures += 1
+		_send_text(s, {"type": "call", "ok": false, "refused": "token",
+			"error": str(verdict.get("error", "a call wants your join token"))})
+		return
+	var who := str(verdict["name"])
+	var owner: bool = join.is_admin(token)
+	if op == "listen":
+		if not calls.may_ring(who, owner):
+			_send_text(s, {"type": "call", "ok": false, "error": "the owner has not let the being ring visitors"})
+			return
+		s.listening = who
+		s.listen_owner = owner
+		var said: Dictionary = calls.snapshot()
+		said.merge({"type": "call", "ok": true, "listening": who}, true)
+		_send_text(s, said)
+		return
+	if (op == "answer" or op == "decline" or calls.ring != null) and not calls.may_ring(who, owner):
+		_send_text(s, {"type": "call", "ok": false, "error": "the tablet rings the owner"})
+		return
+	if op == "decline":
+		var r: Dictionary = calls.decline(who)
+		r["type"] = "call"
+		_send_text(s, r)
+		return
+	if s.sharing != "":
+		_send_text(s, {"type": "call", "ok": false, "error": "this connection shares a screen: call from another"})
+		return
+	var rate := int(_number(m.get("rate", 16000), 16000.0))
+	var reply: Dictionary = calls.answer(who, rate) if op == "answer" else calls.start(who, rate, str(m.get("being", "")))
+	if reply.get("ok", false):
+		s.calling = who
+		s.share_at = Time.get_ticks_msec()
+	reply["type"] = "call"
+	_send_text(s, reply)
+
+
+## A binary frame of a session on a call: b"F" + a picture of the caller, b"A" + their voice,
+## within the share's budget of bytes (2 MB a second, 4 MB at once); past it the session is closed.
+func _call_bytes(s, packet: PackedByteArray) -> void:
+	var now := Time.get_ticks_msec()
+	s.share_allowance = minf(4.0 * 1024.0 * 1024.0, s.share_allowance + float(now - s.share_at) * 0.001 * 2.0 * 1024.0 * 1024.0)
+	s.share_at = now
+	if s.share_allowance < packet.size():
+		_close(s, 1008, "too much at once")
+		return
+	s.share_allowance -= packet.size()
+	var calls = world.activities.calls
+	var why := "a call's message is b'F' + a picture or b'A' + its sound"
+	if packet.size() > 0 and packet[0] == 70:
+		why = calls.frame(s.calling, packet.slice(1))
+	elif packet.size() > 0 and packet[0] == 65:
+		why = calls.audio(s.calling, packet.slice(1))
+	if why != "":
+		_send_text(s, {"type": "call", "ok": false, "error": why})
+
+
+## After each tick: the tablet's rings to those listening who may be rung, the end of a call the
+## world ended to its caller, the being's words and voice, and (5 a second) a JPEG of its newest
+## view. Nothing of it is kept.
+func _call_out() -> void:
+	if world.activities == null:
+		return
+	var calls = world.activities.calls
+	for notice in calls.take_notices():
+		var message := {"type": "call"}
+		if notice[0] == "ended":
+			message["ok"] = true
+			message["ended"] = notice[1]
+		else:
+			message["ring"] = notice[1] if notice[0] == "ring" else null
+			if notice[0] != "ring":
+				message["why"] = notice[1]
+		for s in sessions:
+			if notice[0] == "ended" and s.calling == str(notice[1]["with"]):
+				s.calling = ""
+				_send_text(s, message)
+			elif notice[0] != "ended" and s.listening != "" and calls.may_ring(s.listening, s.listen_owner):
+				_send_text(s, message)
+	if calls.call == null:
+		return
+	var caller = null
+	for s in sessions:
+		if s.calling == calls.call["who"] and s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			caller = s
+	if caller == null:
+		return
+	for item in calls.call["out"]:
+		if item[0] == "said":
+			_send_text(caller, {"type": "call", "said": item[1]})
+		else:
+			var voice := PackedByteArray([65, 0, 0, 0, 0])
+			voice.encode_u32(1, int(item[1][1]))
+			voice.append_array(item[1][0])
+			caller.ws.put_packet(voice)
+	calls.call["out"] = []
+	if calls.last_view != null and calls.eye_due():
+		var size: int = int(calls.last_view[1])
+		var image := Image.create_from_data(size, size, false, Image.FORMAT_RGB8, calls.last_view[0])
+		if size > 320:
+			image.resize(320, 320, Image.INTERPOLATE_BILINEAR)
+		var eyes := PackedByteArray([86])
+		eyes.append_array(image.save_jpg_to_buffer(0.7))
+		caller.ws.put_packet(eyes)
 
 
 # ------------------------------------------------------------------ hosting --

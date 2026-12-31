@@ -250,6 +250,11 @@ class Observation:
     # or clipped what was asked this tick: the body did not do what was sent. For learning
     # only (the efference loss masks the tick), never perceived; the worlds leave it False.
     limited: bool = False
+    # A video call through the house's tablet (``world/video_call.py``) that it is on, or a ring it
+    # began: ``{"state": "on"|"ringing", "with", "by": "owner"|"being", "began", "seconds"}``. For the
+    # research record only (who, when, how long, who began it), never perceived: the brain does not
+    # read it. Empty when there is none, and then left out of the JSON.
+    call: Dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, object]:
         """The observation as JSON-ready data. The bytes (view, depth, film frames) are left
@@ -260,6 +265,8 @@ class Observation:
         data.pop("depth", None)
         if not data.get("limited"):
             data.pop("limited", None)             # only a robot bridge ever sets it
+        if not data.get("call"):
+            data.pop("call", None)                # no call: the old protocol, exactly
         for seen in data.get("seen", []):
             if not seen.get("face"):
                 seen.pop("face", None)            # no face in view: the old protocol, exactly

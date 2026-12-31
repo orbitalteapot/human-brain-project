@@ -38,6 +38,12 @@ its eyes took in while one was in front of it are not put in the day-frames arch
 (``shows_shared_screen``, ``life.Recorder``, ``docs/data.md``). And it is not changed for a
 film: the chooser never puts a film on over someone's shared screen.
 
+**A call through the house's tablet** (``world/video_call.py``, ``docs/calls.md``): while the
+tablet is in view and near, the caller is ``Media(source="call", item="call:<who>")``, a thing of
+kind "tablet" lit with their name, and their picture is what its eyes see when it faces them
+(as a film's is). Nothing in it says what the tablet is for. Its frames during a call are never
+archived (``private_view``), and its diaries keep nothing of it.
+
 **Choosing** (``ActivityChooser``, called by ``life.Being.send``). Choosing to watch, read
 or listen is the motor cortex's (verbs and targets like any other); *what* to watch is
 filled in here when the choice is left open — ``watch tv`` on an idle television,
@@ -69,6 +75,7 @@ import torch.nn.functional as F
 
 from world.api import TICK_SECONDS, Action, Media, Observation
 from world.screen_share import is_shared
+from world.video_call import is_call
 
 #: Reward for learning progress on an activity, and per tick of doing it with someone.
 CURIOSITY = 2.0
@@ -77,7 +84,7 @@ SOCIAL = 0.02
 WORDS_PER_TICK = 4
 #: What each source of media is to it (a scene token's kind, a learning stream's), and
 #: the sources it reads a page of, a few words a tick: a book's, and its computer's screen.
-KINDS = {"screen": "film", "book": "book", "music": "music", "computer": "computer"}
+KINDS = {"screen": "film", "book": "book", "music": "music", "computer": "computer", "call": "tablet"}
 READ = ("book", "computer")
 #: Ticks without the film in front of it before a viewing is closed into scenes.
 CLOSE_TICKS = 25
@@ -144,6 +151,20 @@ def shows_shared_screen(obs: Optional[Observation]) -> bool:
     if any(m.source == "screen" and is_shared(m.item) for m in obs.media):
         return True
     return any(isinstance(s.state, dict) and s.state.get("shared") for s in obs.seen)
+
+
+def private_view(obs: Optional[Observation]) -> bool:
+    """Whether the frames of this tick are never to be archived: a shared screen before its eyes
+    (``shows_shared_screen``), a call through the tablet in view (``Media(source="call")``, or a
+    tablet in view that has one on), or a call it is on at all (``Observation.call``: during a
+    call every frame is archived black)."""
+    if obs is None:
+        return False
+    if shows_shared_screen(obs) or (getattr(obs, "call", None) or {}).get("state") == "on":
+        return True
+    if any(m.source == "call" for m in obs.media):
+        return True
+    return any(isinstance(s.state, dict) and s.state.get("call") for s in obs.seen)
 
 
 def _words(text: str) -> List[str]:
@@ -566,8 +587,8 @@ class ActivityChooser:
         total = 0.0
         heard = [h.text for h in obs.heard if h.speaker == "film"]
         now = {m.item for m in obs.media}
-        for item in [i for i in self._expect if is_shared(i) and i not in now]:
-            del self._expect[item]                # what it expected of a shared screen goes with it
+        for item in [i for i in self._expect if (is_shared(i) or is_call(i)) and i not in now]:
+            del self._expect[item]                # what it expected of a shared screen or a call goes with it
         for media in obs.media:
             if not media.item:
                 kind = "film" if media.source == "screen" else media.source
@@ -735,7 +756,8 @@ def mind_of(being) -> ActivityMind:
 def attend(being, moment, cfg, frame: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
     """``Being.perceive``: what it takes in from an activity joins this moment — a token
     per activity, the words in the text stream, the film frame as what its eyes see —
-    and its diaries take the observation in. Returns the frame for vision."""
+    and its diaries take the observation in. Returns the frame for vision (a film's, or the
+    picture of someone calling through the tablet in view)."""
     obs = moment.observation
     if not obs.media and getattr(being, "activity", None) is None:
         return frame
@@ -746,7 +768,7 @@ def attend(being, moment, cfg, frame: Optional[torch.Tensor]) -> Optional[torch.
     _tokens(moment, media, getattr(cfg, "scene_objects", 16))
     mind.observe(obs)
     if mind.foveate and cfg is not None and "vision" in getattr(cfg, "modalities", ()):
-        screen = next((m for m in media if m.source == "screen" and m.frame is not None), None)
+        screen = next((m for m in media if m.source in ("screen", "call") and m.frame is not None), None)
         if screen is not None:
             film = media_frame(screen, int(cfg.image_size))
             if film is not None:

@@ -364,6 +364,10 @@ class DemoBackend(Backend):
 
     demo = True
 
+    def world_call(self) -> Dict[str, object]:
+        """No world in a demonstration: nothing rings."""
+        return {"ringing": None, "on": None}
+
     def __init__(self, which: str = "owner", home: Optional[Path] = None, pace: float = 0.25, newborn: bool = False,
                  away: bool = False):
         super().__init__(home or Path("/nonexistent-hbp-demo"))

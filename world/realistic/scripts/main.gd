@@ -140,6 +140,8 @@ func _ready() -> void:
 		# who may join as whom (net_join.gd, docs/research/visiting.md)
 		"being_token_file": str(args.get("being_token_file", "")), "visitors_file": str(args.get("visitors_file", "")),
 		"allow_guests": args.has("allow_guests"), "max_sessions": int(args.get("max_sessions", 32)),
+		# the being's tablet: rings at most so many an hour, and the listed visitors too (video_call.gd)
+		"rings_per_hour": int(args.get("rings_per_hour", 4)), "call_visitors": args.has("call_visitors"),
 		"timing": int(args.get("timing", 0)), "lockstep_patience": float(args.get("lockstep_patience", 30.0)),
 		"rest_render": args.has("rest_render"), "own_view": args.has("local") or args.has("spectate")})
 	if not ok:

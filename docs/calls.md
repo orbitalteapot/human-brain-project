@@ -1,0 +1,129 @@
+# Video calls: the owner and the being, face to face through the house's tablet
+
+The house has a **tablet** on the kitchen counter (`kind` "tablet", in both houses and both
+worlds; the television stays the television). It is how the owner and the being see and hear
+each other when the owner is not in the house:
+
+* **the owner calls the being**: from the world's call page, with the browser's camera and
+  microphone; the tablet shows the owner's face and gives their voice, and the being sees and
+  hears them there, as it perceives a person through a screen; the page shows what the being's
+  eyes see and plays what it says;
+* **the being calls the owner**: nothing in it knows what the tablet is for. It is a thing in
+  the house, and touching it (or opening it) while nothing is on makes it **ring** the owner: the
+  call page and the console say so, and the owner answers or declines. Whether the being learns
+  that the tablet brings the owner is its own learning.
+
+`world/video_call.py` (the reference world) and `world/realistic/scripts/video_call.gd` (the
+Godot world) hold it; both speak one protocol on the world's one WebSocket.
+
+## Calling the being
+
+Open the world's call page in Chrome, Edge or Firefox on your own PC (not inside a sandboxed
+viewer: the page needs your camera):
+
+* through the door's HTTPS, `https://<the main machine>:8801/call`, when the world runs on its
+  own PC (the door relays the world there, as for the share page; `docs/films.md`); or
+* on the world's own PC, `http://localhost:8800/call`.
+
+Browsers lend a camera and a microphone only to a secure context (`https://`, or
+`http://localhost`). Type your name and your join token (the owner's admin token, or a
+visitor's own join token; never a guest's), press **Call the being**, and allow the camera and
+the microphone. The console's Talk section links the page ("Call").
+
+What happens:
+
+| | from the caller | to the caller |
+|---|---|---|
+| picture | `b"F"` + a JPEG of the camera, five a second, at most 640 px | `b"V"` + a JPEG of the being's eye view, five a second, at most 320 px |
+| sound | `b"A"` + PCM16 mono at 16 kHz, a fifth of a second a piece | `b"A"` + the rate (uint32 LE) + PCM16: the being's voice |
+| words | | `{"type": "call", "said": "..."}`: what it said near the tablet |
+
+The tablet's screen shows the caller's newest picture (the Godot world draws it on the
+tablet's screen mesh). A being whose eyes have the tablet in view, within 4 m, takes in
+`Media(source="call", item="call:<who>", title=<who>)`, `position` the seconds since the call
+began, `duration` 0, and the caller's picture as its frame (letterboxed, as a film's); facing
+it, that picture is what its eyes see (`brain/embodiment/activities.py attend`), and its scene
+has a lit "tablet" thing with the caller's name. Their voice reaches **the beings in earshot
+only**, from the tablet, unnamed (`speaker` ""), as loud as it is where each one is
+(`World.audio`, `heard_audio` in Godot): the people of the house never hear a call. The
+caller's words reach it as sound only (no speech recognition of a call yet).
+
+Its own side goes back: its eye view (its newest view; the reference world makes one for the
+call when it has none), its words when the tablet hears them (loud enough there to be
+understood), and its voice once the voices service has made it (`docs/voices.md`), as loud as
+it is at the tablet. Nothing of anyone else in the house is sent to the caller.
+
+A call ends when the caller hangs up, closes the page or its connection, or no picture has come
+for 15 s. One call at a time; a connection either shares a screen or calls. Touching the tablet
+during a call does not end it.
+
+## The being rings
+
+`touch tablet` (or `open tablet`) while no call is on and it is not ringing: the being is told
+only "you touched the tablet". The tablet lights and rings (its state `ringing`, a `ring`
+sound at the tablet) for at most 45 s. Who is told:
+
+* the **owner**, always: on the call page after **Be told when it rings** (a connection with
+  the owner's token: `{"type": "call", "op": "listen", ...}`), and on the console, whose Talk
+  notice says "The being is ringing you" with a link to the call page;
+* **listed visitors**, only when the owner allows it: `--call-visitors` (the reference world's
+  `python -m world.server`, and the Godot world's command line).
+
+**Answer** starts the call (begun by the being); **Decline** ends the ring; a ring nobody
+answers is **missed**. It rings **at most `--rings-per-hour` times in any hour of real time**
+(4 unless the owner sets another number, 0 for never): a touch past them does nothing at all.
+
+The protocol (both worlds):
+
+    -> {"type": "call", "op": "listen", "name": "Owner", "token": T}
+    <- {"type": "call", "ok": true, "listening": "Owner", "ringing": null | {...}, "on": ...}
+    <- {"type": "call", "ring": {"by": "<the being>", "since": <unix time>}}
+    <- {"type": "call", "ring": null, "why": "answered" | "declined" | "missed"}
+    -> {"type": "call", "op": "answer" | "decline", "name", "token", "rate": 16000}
+    -> {"type": "call", "op": "start", "name", "token", "rate": 16000}       the owner calls
+    <- {"type": "call", "ok": true, "calling": "Owner", "item": "call:Owner", "by": "owner" | "being"}
+    -> {"type": "call", "op": "stop"}    <- {"type": "call", "ok": true, "ended": {...}}
+
+`GET /api/call` (both worlds; the home network only, as `/api/state`) says whether it rings
+(who, since when), who is on a call (with whom, who began it, when, how long), the rings left
+this hour and the last calls: never a picture or a sound. The console's manager asks it every
+few seconds (`brain/console/manager.py world_call`).
+
+## Privacy and security
+
+* **Nothing of a call's picture or sound is kept.** The caller's newest picture is held in
+  memory while the call is on, and let go at the next one and when it ends; their voice goes to
+  the being's ears and nowhere else; the being's eye view and voice go down the caller's socket
+  and are kept nowhere. The world's history and snapshots say that a call was on, with whom, who
+  began it and for how long.
+* **Day frames during a call are archived black** (`docs/data.md`): every tick of a call it is
+  on, and every tick a tablet with a call is in its view, is `unarchived` in its stretch, as a
+  shared screen's (`brain/embodiment/activities.py private_view`, `life.Recorder`).
+* **The research record** keeps one `world` row a call (`kind` "call"): with whom (`with`), who
+  began it (`by`: "owner" or "being"), when (`began`, unix time), how long (`seconds`), and
+  whether it was answered; a ring nobody answered is a row too. The world puts these in the
+  being's observation as `Observation.call`, a field the brain never reads
+  (`brain/research/capture.py`).
+* **Tokens are as for a shared screen**: the owner's admin token or a listed visitor's own join
+  token, sent over the page's connection, never in an address; never a guest. The page's
+  policy runs its own script only, connects to its own world only, frames nothing, and lends
+  the camera and microphone to this page alone. The door serves it over TLS.
+* **The household cannot listen in**: the caller's voice is delivered to beings only, and the
+  people's minds are never given a call's words or sound; nothing of the household's own
+  speech is sent to the caller.
+* Each call's bytes have the share's budget (2 MB a second, 4 MB at once): past it the
+  connection is closed.
+
+## Settings
+
+| where | setting | what |
+|---|---|---|
+| `python -m world.server` | `--rings-per-hour N` | rings at most N times an hour (4; 0: never) |
+| | `--call-visitors` | ring the listed visitors too |
+| the Godot world | `--rings-per-hour N`, `--call-visitors` | the same |
+
+## Tests
+
+`tests/test_video_call.py` (the reference world, its socket, its page and API, the being's
+senses, the rings and their bound, the archive and the record, the console's link and notice)
+and `tests/test_realistic_call.py` (the Godot world, with `GODOT_BIN`, under xvfb).

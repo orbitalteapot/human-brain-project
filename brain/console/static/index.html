@@ -32,10 +32,15 @@
     </div>
   </header>
 
+  <!-- The being rings through the house's tablet (world/video_call.py): said here, answered on the call page. -->
+  <div class="notice" id="call-ring" role="alert" hidden><strong>The being is ringing you</strong> from the house's
+    tablet: <a id="call-answer" href="#" target="_blank" rel="noopener">answer (or decline) on the call page</a>.</div>
+
   <main id="main">
     <section class="section" id="s-talk" hidden aria-labelledby="h-talk">
       <h1 id="h-talk">Talk</h1>
       <p class="lede">The life's own conversation page: its camera, its microphone, what it says. Its page token is handed over by the console.</p>
+      <p class="secondary">Call: <a id="call-link" href="#" target="_blank" rel="noopener">a video call with the being, through the house's tablet</a> (your camera and microphone; the world's call page, through the door; your join token there).</p>
       <p class="secondary">Watch together: <a id="share-link" href="#" target="_blank" rel="noopener">share your screen, or YouTube in its own player, to the house's television</a> (the world's share page, through the door; your join token there).</p>
       <div class="notice" id="talk-note" hidden></div>
       <iframe class="framed" id="talk-frame" title="The conversation page" allow="camera; microphone"
