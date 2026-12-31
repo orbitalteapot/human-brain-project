@@ -11,17 +11,17 @@
   "training_only": "a matrix no lived moment uses: inside its part"
  },
  "totals": {
-  "neurons": 3027806,
-  "synapses": 8175028124,
-  "inside": 6975754230,
-  "between": 1199273894,
-  "between_parts": 731035636,
-  "from_inputs": 468238258,
-  "settings": 1144679,
+  "neurons": 3030366,
+  "synapses": 8175171484,
+  "inside": 6975514673,
+  "between": 1199656811,
+  "between_parts": 731754299,
+  "from_inputs": 467902512,
+  "settings": 1154919,
   "training_only": 123628072,
-  "links": 79,
-  "input_links": 37,
-  "parameters": 8176172803
+  "links": 80,
+  "input_links": 40,
+  "parameters": 8176326403
  },
  "parts": [
   {
@@ -48,9 +48,9 @@
    "does": "attends over every stream as tokens; CLS is the readout",
    "neurons": 360785,
    "synapses": 947071488,
-   "inside": 798817393,
-   "from_parts": 82746102,
-   "from_inputs": 65507993,
+   "inside": 798577836,
+   "from_parts": 83464765,
+   "from_inputs": 65028887,
    "out": 67839316,
    "settings": 89240,
    "training_only": 2030080,
@@ -147,7 +147,7 @@
    "inside": 262507520,
    "from_parts": 0,
    "from_inputs": 5242880,
-   "out": 15987697,
+   "out": 15748142,
    "settings": 66689,
    "training_only": 2560,
    "matrices": 31
@@ -179,7 +179,7 @@
    "inside": 115021142,
    "from_parts": 26542080,
    "from_inputs": 4369066,
-   "out": 115241647,
+   "out": 115002094,
    "settings": 54016,
    "training_only": 46202880,
    "matrices": 13
@@ -195,7 +195,7 @@
    "inside": 39334400,
    "from_parts": 20482,
    "from_inputs": 40958,
-   "out": 13839844,
+   "out": 13600291,
    "settings": 38400,
    "training_only": 0,
    "matrices": 12
@@ -211,7 +211,7 @@
    "inside": 19676160,
    "from_parts": 3276800,
    "from_inputs": 3540480,
-   "out": 80862476,
+   "out": 80622920,
    "settings": 23040,
    "training_only": 0,
    "matrices": 10
@@ -243,7 +243,7 @@
    "inside": 26214400,
    "from_parts": 13127704,
    "from_inputs": 40960,
-   "out": 2880497,
+   "out": 2640942,
    "settings": 23043,
    "training_only": 0,
    "matrices": 6
@@ -403,8 +403,24 @@
    "inside": 0,
    "from_parts": 10240,
    "from_inputs": 20480,
-   "out": 2874649,
+   "out": 2635095,
    "settings": 7680,
+   "training_only": 0,
+   "matrices": 1
+  },
+  {
+   "id": "entorhinal",
+   "title": "Compass",
+   "area": "entorhinal and retrosplenial cortex: head direction, grid and place cells (the fly's central complex)",
+   "band": "self",
+   "does": "the inner compass: which way it faces and where it is, from its own moves and what it sees; places it knows; the way back",
+   "neurons": 2560,
+   "synapses": 143360,
+   "inside": 0,
+   "from_parts": 0,
+   "from_inputs": 143360,
+   "out": 2635095,
+   "settings": 10240,
    "training_only": 0,
    "matrices": 1
   },
@@ -419,7 +435,7 @@
    "inside": 0,
    "from_parts": 0,
    "from_inputs": 15360,
-   "out": 10192834,
+   "out": 9953281,
    "settings": 0,
    "training_only": 0,
    "matrices": 1
@@ -435,7 +451,7 @@
    "inside": 0,
    "from_parts": 514,
    "from_inputs": 0,
-   "out": 3169900,
+   "out": 2930347,
    "settings": 12,
    "training_only": 0,
    "matrices": 1
@@ -557,7 +573,7 @@
   {
    "from": "in:world",
    "to": "prefrontal_cortex",
-   "synapses": 62572881,
+   "synapses": 62333328,
    "pair_count": 27,
    "pairs": [
     {
@@ -649,14 +665,14 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "",
@@ -733,14 +749,14 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "",
@@ -754,7 +770,7 @@
   {
    "from": "scene_cortex",
    "to": "prefrontal_cortex",
-   "synapses": 62567009,
+   "synapses": 62327453,
    "pair_count": 30,
    "pairs": [
     {
@@ -846,28 +862,28 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "(its output)",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 476625
+     "synapses": 436907
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 476625
+     "synapses": 436907
     },
     {
      "from": "(its output)",
@@ -944,28 +960,28 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 3724
+     "synapses": 3413
     },
     {
      "from": "(its output)",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 3724
+     "synapses": 3413
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 3724
+     "synapses": 3413
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 3724
+     "synapses": 3413
     }
    ]
   },
@@ -1976,7 +1992,7 @@
   {
    "from": "in:body_state",
    "to": "prefrontal_cortex",
-   "synapses": 2907805,
+   "synapses": 2668252,
    "pair_count": 6,
    "pairs": [
     {
@@ -1984,14 +2000,14 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "",
@@ -2005,14 +2021,14 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "",
@@ -2026,7 +2042,7 @@
   {
    "from": "thalamus",
    "to": "prefrontal_cortex",
-   "synapses": 2880497,
+   "synapses": 2640942,
    "pair_count": 5,
    "pairs": [
     {
@@ -2034,28 +2050,28 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906501
+     "synapses": 1747626
     },
     {
      "from": "relay.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "relay.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6826
     },
     {
      "from": "relay.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6826
     },
     {
      "from": "stream",
@@ -2069,7 +2085,7 @@
   {
    "from": "visual_cortex",
    "to": "prefrontal_cortex",
-   "synapses": 2880497,
+   "synapses": 2640942,
    "pair_count": 5,
    "pairs": [
     {
@@ -2077,28 +2093,28 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906501
+     "synapses": 1747626
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6826
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6826
     },
     {
      "from": "stream",
@@ -2112,7 +2128,7 @@
   {
    "from": "brainstem",
    "to": "prefrontal_cortex",
-   "synapses": 2874649,
+   "synapses": 2635095,
    "pair_count": 4,
    "pairs": [
     {
@@ -2120,35 +2136,71 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "network.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873814
     },
     {
      "from": "network.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7448
+     "synapses": 6827
     },
     {
      "from": "network.0.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7448
+     "synapses": 6827
+    }
+   ]
+  },
+  {
+   "from": "entorhinal",
+   "to": "prefrontal_cortex",
+   "synapses": 2635095,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1747627
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 873814
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 6827
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 6827
     }
    ]
   },
   {
    "from": "hippocampus",
    "to": "prefrontal_cortex",
-   "synapses": 2874647,
+   "synapses": 2635094,
    "pair_count": 4,
    "pairs": [
     {
@@ -2156,35 +2208,35 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "retrieval_project.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "retrieval_project.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "retrieval_project.weight",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     }
    ]
   },
   {
    "from": "insula",
    "to": "prefrontal_cortex",
-   "synapses": 2874647,
+   "synapses": 2635094,
    "pair_count": 4,
    "pairs": [
     {
@@ -2192,35 +2244,35 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "stream",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     }
    ]
   },
   {
    "from": "locus_coeruleus",
    "to": "prefrontal_cortex",
-   "synapses": 2874647,
+   "synapses": 2635094,
    "pair_count": 4,
    "pairs": [
     {
@@ -2228,35 +2280,35 @@
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "(its output)",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "(its output)",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "(its output)",
      "from_neurons": null,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     }
    ]
   },
   {
    "from": "social",
    "to": "prefrontal_cortex",
-   "synapses": 2874647,
+   "synapses": 2635094,
    "pair_count": 4,
    "pairs": [
     {
@@ -2264,28 +2316,28 @@
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_qkv.weight",
      "to_neurons": 8192,
-     "synapses": 1906502
+     "synapses": 1747627
     },
     {
      "from": "bond",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_z.weight",
      "to_neurons": 4096,
-     "synapses": 953251
+     "synapses": 873813
     },
     {
      "from": "bond",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_a.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     },
     {
      "from": "bond",
      "from_neurons": 2560,
      "to": "workspace.layers.0.attention.in_proj_b.weight",
      "to_neurons": 32,
-     "synapses": 7447
+     "synapses": 6827
     }
    ]
   },
@@ -3123,6 +3175,51 @@
   },
   {
    "from": "in:action",
+   "to": "entorhinal",
+   "synapses": 47787,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 47787
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "entorhinal",
+   "synapses": 47787,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 47787
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "entorhinal",
+   "synapses": 47786,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 47786
+    }
+   ]
+  },
+  {
+   "from": "in:action",
    "to": "parietal",
    "synapses": 42240,
    "pair_count": 1,
@@ -3854,6 +3951,7 @@
   "basal_ganglia": 128,
   "cerebellum": 3456,
   "default_mode": 2560,
+  "entorhinal": 2560,
   "inquiry": 2560,
   "insula": 2560,
   "language_cortex": 2560,
@@ -4909,6 +5007,12 @@
      "reach": 22856232,
      "holds": 256200
     },
+    "entorhinal": {
+     "layers": 1,
+     "language": 0,
+     "reach": 143360,
+     "holds": 20936
+    },
     "hippocampus": {
      "layers": 13,
      "language": 0,
@@ -5006,8 +5110,8 @@
      "holds": 1381600
     }
    },
-   "traced": 622,
-   "reach": 7803647686,
+   "traced": 623,
+   "reach": 7803791046,
    "left_out": [
     {
      "why": "a convolution's weight is a filter bank, not one matrix applied to activity",

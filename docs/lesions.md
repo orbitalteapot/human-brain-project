@@ -77,6 +77,9 @@ Each probe measures one job a region is documented to do. Each says which part d
 by the phrases the region table uses for it: an anatomical area, a title, or what the part
 does. For example, `see` looks for "visual cortex" and `feel` looks for "insula". A probe whose
 part is not on the map is not run, and the matrix lists it as **waiting** for that part.
+The `heading` probe (which way it faces, kept by the inner compass: [brain-anatomy.md](brain-anatomy.md#the-inner-compass))
+came after the committed study ran; that study's brain had no compass, so its matrix lists `heading` as
+waiting, with a note, until the study is run again.
 
 Every probe is scored on items it builds itself. The items are the same for every lesion, so
 each item's value under a lesion is paired with its value intact. A probe reads the brain's

@@ -754,7 +754,17 @@
    "above_chance": true
   }
  },
- "waiting": {},
+ "waiting": {
+  "heading": {
+   "job": "keeping which way it faces from its own moves and what it sees (head direction)",
+   "waits_for": [
+    "entorhinal",
+    "head direction",
+    "compass"
+   ],
+   "note": "added after this study ran: its brain had no inner compass (brain/regions/compass.py), so the region table had no part for it"
+  }
+ },
  "matrix": {
   "visual_cortex": {
    "see": {

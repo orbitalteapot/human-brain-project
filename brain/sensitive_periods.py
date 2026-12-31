@@ -8,7 +8,8 @@ system and the cerebellum a little after; language's sensitive period runs throu
 subcortical regulation in childhood; association cortex later; and the front of the brain (the
 prefrontal workspace, the self, the anterior cingulate, the default mode network) matures last and
 stays plastic longest, into the twenties (Huttenlocher & Dabholkar 1997; Gogtay et al. 2004;
-Larsen & Luna 2018). The hippocampus keeps its plasticity for life.
+Larsen & Luna 2018). The hippocampus keeps its plasticity for life, and so does the entorhinal cortex
+beside it (the inner compass: its maps are made anew in every new place, at any age).
 
 **The rule** (``Period``): each kind of part is fully plastic (1) until its ``peak`` age, then its
 plasticity halves every ``half`` years down to its ``floor``::
@@ -100,6 +101,13 @@ PARTS: Dict[str, str] = {
     "prefrontal_cortex": "front", "self_cortex": "front", "anterior_cingulate": "front",
     "default_mode": "front", "insula": "front",
     "hippocampus": "memory", "narrative": "memory",
+    # The inner compass (brain/regions/compass.py: the entorhinal cortex's head direction and grid, the
+    # hippocampus's places) is the hippocampal formation's, plastic for life as the hippocampus is: an
+    # adult's place cells and grid cells form a new map in every new place it comes to (Wilson &
+    # McNaughton 1993; Leutgeb et al. 2005; Barry et al. 2012), and its head-direction cells learn which
+    # landmarks to trust at any age (Knierim, Kudrimoti & McNaughton 1995). A new house, or a body that
+    # turns and steps differently, is learned whenever it comes.
+    "entorhinal": "memory",
 }
 
 #: A connectome target (``regions/connectome.py``'s ``TARGET_REGIONS``) by the kind of part it enters:
