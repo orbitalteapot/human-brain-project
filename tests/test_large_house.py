@@ -414,6 +414,8 @@ def test_godot_the_household_uses_the_new_rooms():
     assert ["put", "dining_table", "you put the letter on the table"] in out["verbs"]
     assert "playroom" in out["rooms"]["Tobias"]
     assert ["play", "drum", "you beat the drum: boom"] in out["verbs"]
+    assert ["touch", "rain_barrel", "you filled the watering can at the rain barrel"] in out["verbs"]
+    assert ["touch", "vegetable_patch", "you watered the vegetable patch"] in out["verbs"]
 
 
 renders = pytest.mark.skipif(GODOT is None or shutil.which("xvfb-run") is None,

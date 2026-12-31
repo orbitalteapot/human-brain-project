@@ -180,12 +180,13 @@ func _toys() -> Dictionary:
 		"letter": str(world.things["letter"].on)}
 
 
-## The household's afternoon: Marit fetches the post (from 13:10), Tobias drums in the playroom
-## (from 16:20); the rooms each was in and what they opened, put and played.
+## The household's day in the new rooms: Marit waters the vegetable patch (from 10:25) and fetches
+## the post (from 13:10), Tobias drums in the playroom (from 16:20); the rooms each was in and
+## what they opened, put, played and touched.
 func _household() -> Dictionary:
 	var rooms := {}
 	var verbs := []
-	for start in ["13:10", "16:20"]:
+	for start in ["10:25", "13:10", "16:20"]:
 		var world = await make_world({"people": true, "start": start})
 		world.join("Ada", "being", 0)
 		for i in 4500:
@@ -198,7 +199,7 @@ func _household() -> Dictionary:
 					rooms[a.name] = {}
 				rooms[a.name][world.layout.zone_at(Vector2(a.x, a.y))] = true
 		for entry in world.log_entries:
-			if str(entry[2]) in ["open", "put", "play"]:
+			if str(entry[2]) in ["open", "put", "play", "touch"]:
 				verbs.append([str(entry[2]), str(entry[3]), str(entry[4])])
 	var seen := {}
 	for name in rooms:
