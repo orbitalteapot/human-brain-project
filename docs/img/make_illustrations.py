@@ -394,6 +394,8 @@ NIGHT_WORDS = {
     "improve": ("its weakest measured skill: practise it, write a helper, change its code (through the "
                 "gate), or tune", "a means only if the target rose more than a control did; code is "
                                   "measured again the next night"),
+    "voice": ("the day's change to the bridge into its borrowed voice is judged on renderings held back "
+              "from it", "the change only if it lowered the loss on those held-out renderings"),
     "save": ("the night's brain is saved; in the morning the living brain takes its weights and any "
              "grown shape", "all of it; nothing, if a phase was left running or a shard was lost"),
 }
