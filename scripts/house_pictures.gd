@@ -25,6 +25,13 @@ const SHOTS := [
 	{"name": "hall", "date": "2027-01-21", "start": "12:15", "at": [6.45, 3.6, 1.6], "look": [5.3, 0.4, 0.7]},
 	{"name": "lamps", "date": "2027-01-21", "start": "17:30", "fire": true, "lights": ["living_light", "hall_light"],
 		"at": [4.7, 0.35, 1.6], "look": [0.8, 3.2, 1.2]},
+	# The large house (docs/houses.md, "The large house"): the back garden, the playroom, the
+	# library's music corner, the east garden with the outbuilding, the back garden in snow.
+	{"name": "back-garden", "date": "2027-07-15", "start": "13:00", "at": [-3.5, 24.0, 1.7], "look": [6.0, 18.5, 1.2]},
+	{"name": "back-garden-winter", "date": "2027-01-21", "start": "12:15", "at": [-3.5, 24.0, 1.7], "look": [6.0, 18.5, 1.2]},
+	{"name": "east-garden", "date": "2027-07-15", "start": "13:00", "at": [19.5, -3.5, 1.7], "look": [15.5, 10.0, 1.2]},
+	{"name": "playroom", "date": "2027-07-15", "start": "13:00", "at": [5.0, 8.4, 1.6], "look": [1.0, 11.5, 0.6]},
+	{"name": "library", "date": "2027-07-15", "start": "13:00", "at": [10.8, 14.4, 1.6], "look": [7.8, 17.4, 0.9]},
 ]
 
 

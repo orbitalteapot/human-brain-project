@@ -2626,6 +2626,7 @@ func _targets() -> Array:
 			state["full"] = t.full
 		if activities != null:
 			state.merge(activities.thing_state(t), true)
+		state.merge(pastimes.thing_state(t), true)
 		targets.append({"id": t.id, "kind": t.kind, "obj": t, "points": [Vector3(p.x, p.y, p.z + t.size * 0.5)],
 			"size": t.size, "color": t.color, "state": state,
 			"rids": _rids_of("furniture", str(t.on)) if within else [] as Array[RID], "glow": t.light > 0.0 and t.lit,
@@ -2639,6 +2640,7 @@ func _targets() -> Array:
 		if activities != null:
 			st.merge(activities.furniture_state(fid), true)
 			glow = glow or activities.glows(fid)
+		st.merge(pastimes.furniture_state(f), true)
 		targets.append({"id": fid, "kind": f["kind"], "obj": f,
 			"points": [Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.9), Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.5)],
 			"size": float(f["size"]), "color": C.color_of(f.get("color", [0.5, 0.5, 0.5])), "state": st,

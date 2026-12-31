@@ -5,13 +5,15 @@
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
+const HouseProps = preload("res://scripts/house_props.gd")      # the large house's own kinds
 
 # The plan heading each oriented piece is drawn facing. A piece facing elsewhere (an
 # imported home's, or one turned by the importer) is drawn the same way and turned.
 const BUILT_FACING := {"sofa": -PI / 2.0, "counter": -PI / 2.0, "sink": -PI / 2.0, "television": PI / 2.0,
 	"fire": 0.0, "fridge": -PI / 2.0, "oven": -PI / 2.0, "dishwasher": -PI / 2.0, "washer": -PI / 2.0,
 	"toilet": -PI / 2.0, "chair": -PI / 2.0, "storage": -PI / 2.0, "dresser": -PI / 2.0, "stairs": -PI / 2.0,
-	"bathtub": -PI / 2.0}
+	"bathtub": -PI / 2.0, "piano": -PI / 2.0, "toy chest": -PI / 2.0, "wardrobe": -PI / 2.0, "sideboard": -PI / 2.0,
+	"bookcase": -PI / 2.0, "armchair": -PI / 2.0, "workbench": -PI / 2.0, "swing": -PI / 2.0, "mailbox": -PI / 2.0}
 
 
 # How far a fridge's door swings open (about its hinge, out towards its front).
@@ -264,7 +266,10 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 				var depth = d / steps
 				box(Vector3(w, h, depth), wood, Vector3(0, h * 0.5, d * 0.5 - (i + 0.5) * depth), root)
 		_:
-			box(Vector3(w, top, d), assets.plain(C.color_of(furn.get("color", [0.5, 0.4, 0.3]))), Vector3(0, top * 0.5, 0), root)
+			if not HouseProps.furniture(kind, root, furn, w, d, top, assets):
+				box(Vector3(w, top, d), assets.plain(C.color_of(furn.get("color", [0.5, 0.4, 0.3]))), Vector3(0, top * 0.5, 0), root)
+	if kind == "table" and furn.get("seat", null) != null:
+		HouseProps.chairs(outer, furn, assets)
 	return outer
 
 
@@ -687,7 +692,7 @@ static func thing(t, assets) -> Node3D:
 			if model == null:
 				cyl(0.025, 0.12, assets.plain(col, 0.6), Vector3(0, 0.06, 0), root)
 		_:
-			if model == null:
+			if model == null and not HouseProps.thing(t, root, assets):
 				box(Vector3(t.size, t.size, t.size), assets.plain(col), Vector3(0, t.size * 0.5, 0), root)
 	if model != null:
 		var holder = Node3D.new()
@@ -697,6 +702,7 @@ static func thing(t, assets) -> Node3D:
 			height = 0.095
 		assets.fit(model, Vector3(t.size * 1.6, height, t.size * 1.6), true)
 		root.add_child(holder)
+	HouseProps.lod(root, 12.0)                      # a small thing past 12 m is a pixel or two
 	return root
 
 

@@ -20,6 +20,7 @@ func _initialize() -> void:
 
 ## Dispatches the case.
 func _main() -> void:
+	await process_frame                            # the root is in the tree from here
 	var argv := OS.get_cmdline_user_args()
 	var case := argv[0] if argv.size() > 0 else ""
 	var home := argv[1] if argv.size() > 1 else ""
@@ -33,6 +34,8 @@ func _main() -> void:
 			out = await _things()
 		"household":
 			out = await _household()
+		"toys":
+			out = await _toys()
 		"cost":
 			out = await _cost(home)
 		_:
@@ -151,6 +154,32 @@ func _things() -> Dictionary:
 	return out
 
 
+## The toys, the drawing and the garden, as test_large_house.py's TOYS plays them in the reference
+## world: each step [who, verb, target, at furniture or ""], its events; and what was seen of them.
+func _toys() -> Dictionary:
+	var world = await make_world({"date": "2027-01-21", "start": "11:00"})
+	world.join("Ada", "being", 0)
+	world.join("Bo", "being", 0)
+	world.move_thing("watering_can", "floor", Vector2(11.3, 19.1))
+	var steps: Array = JSON.parse_string(OS.get_environment("HBP_TOYS"))
+	var out := []
+	for step in steps:
+		if str(step[3]) != "":
+			stand_at(world, str(step[0]), str(step[3]))
+		var action := {"verb": str(step[1])}
+		if step[2] != null:
+			action["target"] = str(step[2])
+		out.append(act(world, str(step[0]), action))
+	var seen := {}
+	for fid in ["vegetable_patch", "sandbox", "swing"]:
+		seen[fid] = world.pastimes.furniture_state(world.furniture[fid])
+	seen["watering_can"] = world.pastimes.thing_state(world.things["watering_can"])
+	world.set_time(9.5, 2)
+	world.step()
+	return {"events": out, "seen": seen, "counts": world.snapshot()["pastimes"]["counts"],
+		"letter": str(world.things["letter"].on)}
+
+
 ## The household's afternoon: Marit fetches the post (from 13:10), Tobias drums in the playroom
 ## (from 16:20); the rooms each was in and what they opened, put and played.
 func _household() -> Dictionary:
@@ -177,40 +206,52 @@ func _household() -> Dictionary:
 	return {"rooms": seen, "verbs": verbs}
 
 
-## What drawing the house costs: built and drawn by a camera walked through it, frame times and
-## memory (the test runs this under xvfb, with --quality low and high).
+## What drawing the house costs: built and drawn by a camera at the rooms and the garden both
+## houses have (and, in the large one, at its new rooms too), turning: per frame the time and the
+## draw calls (medians and the 90th centile), and memory. The test runs this under xvfb.
 func _cost(home: String) -> Dictionary:
 	var quality := OS.get_environment("HBP_HOUSE_QUALITY")
 	var world = await make_world({"home": home, "no_view": false, "placeholders": false,
 		"quality": quality if quality != "" else "low"})
+	root.size = Vector2i(480, 270)                  # a small window: lavapipe draws on the CPU
 	var cam := Camera3D.new()
 	world.add_child(cam)
 	cam.current = true
-	var spots: Array = []
-	for name in world.layout.waypoints:
-		if not (name in ["gate", "away"]):
-			spots.append(world.layout.waypoints[name])
-	var times := []
-	for i in 60:
-		var p: Vector2 = spots[i % spots.size()]
-		cam.global_position = C.p2g(p.x, p.y, 1.5)
-		cam.rotation = Vector3(0.0, float(i) * 0.7, 0.0)
-		var t0 := Time.get_ticks_usec()
-		await process_frame
-		RenderingServer.force_draw(false)
-		times.append((Time.get_ticks_usec() - t0) / 1000.0)
-	times.sort()
+	var common := ["living", "hall_s", "hall_n", "bedroom", "study", "kitchen", "porch", "garden_w", "garden_e", "garden_s"]
+	var out := {"rooms": world.layout.zones.size()}
+	for part in ["common", "new"]:
+		var spots: Array = []
+		for name in world.layout.waypoints:
+			if (name in common) == (part == "common") and not (name in ["gate", "away", "front_door", "mailbox"]):
+				spots.append(world.layout.waypoints[name])
+		if spots.is_empty():
+			continue
+		var times := []
+		var calls := []
+		for i in 24:
+			var p: Vector2 = spots[i % spots.size()]
+			cam.global_position = C.p2g(p.x, p.y, 1.5)
+			cam.rotation = Vector3(0.0, float(i) * 0.7, 0.0)
+			var t0 := Time.get_ticks_usec()
+			await process_frame
+			RenderingServer.force_draw(false)
+			times.append((Time.get_ticks_usec() - t0) / 1000.0)
+			calls.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		times.sort()
+		calls.sort()
+		out[part] = {"frame_ms_median": times[times.size() / 2], "frame_ms_p90": times[int(times.size() * 0.9)],
+			"draw_calls_median": calls[calls.size() / 2], "draw_calls_p90": calls[int(calls.size() * 0.9)]}
 	var nodes := 0
 	var meshes := 0
 	var stack: Array = [world]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		nodes += 1
-		if n is MeshInstance3D:
+		if n is GeometryInstance3D:
 			meshes += 1
 		stack.append_array(n.get_children())
-	return {"frame_ms_median": times[times.size() / 2], "frame_ms_p90": times[int(times.size() * 0.9)],
-		"static_mb": OS.get_static_memory_usage() / 1048576.0,
-		"video_mb": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
-		"draw_calls": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
-		"nodes": nodes, "meshes": meshes, "rooms": world.layout.zones.size()}
+	out["static_mb"] = OS.get_static_memory_usage() / 1048576.0
+	out["video_mb"] = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0
+	out["nodes"] = nodes
+	out["meshes"] = meshes
+	return out

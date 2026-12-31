@@ -5,6 +5,7 @@ extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 const Props = preload("res://scripts/props.gd")
+const HouseProps = preload("res://scripts/house_props.gd")
 
 var layout
 var assets
@@ -51,9 +52,10 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 		_furniture(layout.furniture[id])
 	for id in layout.lights:
 		_lamp(layout.lights[id])
-	load("res://scripts/decor.gd").new().dress(root, layout, assets, curtains)     # for the eye only
+	load("res://scripts/decor.gd").new().dress(root, layout, assets, curtains, high_quality)     # for the eye only
 	_roof()
 	_scenery()
+	HouseProps.garden(root, layout, assets, high_quality)   # for the eye only
 	if high_quality:
 		_probes()
 	return root
@@ -598,6 +600,10 @@ func _furniture_visual(furn: Dictionary) -> void:
 		visual = Props.furniture(furn, assets)
 	root.add_child(visual)
 	furniture_nodes[furn["id"]] = visual
+	if str(furn["kind"]) != "tree" and furn.get("screen", null) == null:
+		# Drawn only near the eye that looks: a piece of furniture past 14 m (more for a large
+		# one) is a few pixels, and the large house's far rooms cost no draws.
+		HouseProps.lod(visual, maxf(14.0, 6.0 * float(furn.get("size", 1.0))))
 	if str(furn["kind"]) == "tree":
 		_trees.append(visual)
 		if not season.is_empty():

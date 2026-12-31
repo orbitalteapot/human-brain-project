@@ -2,22 +2,75 @@
 # "The large house"): the piano and the drum sound when played or touched (a "piano" or "drum"
 # noise, heard as any sound is; the player told the note), and a being's exploring is logged with
 # the household's life events: "explored" the first time it comes into a room, "found" each time
-# it opens a container (the container, what it is and the kinds of things in it).
+# it opens a container (the container, what it is and the kinds of things in it). The toys (the
+# blocks' tower, the puzzle, cards, drawing on paper with the crayons) and the garden (the watering
+# can, the bird feeder, the swing, the sandbox, the sledge, the beds through the year, the post each
+# morning) as world/pastimes.py has them.
 extends RefCounted
 
 const HL = preload("res://scripts/household_life.gd")
 const NOTES := ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "D5", "E5", "F5", "G5", "A5", "B5"]
 const LOUDNESS := {"piano": 0.6, "drum": 0.9}
+const TOWER := 8
+const PIECES := 24
+const NEAR := 2.5
+const MARKS := 40
+const WATERINGS := 3
+const FEEDER_DAYS := 4
+const POST_HOUR := 9.0
+const BIRDSONG_TICKS := 150
+const PLANTS := ["flower bed", "vegetable patch", "plant"]
+const CASE_BOOKS := 12            # the owner's books on each of the library's bookcases
+const CARD_NAMES := ["ace", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "jack",
+	"queen", "king"]
 
 var world
 var next_note := {}
 var visited := {}                 # being's name -> {rooms: {room: true}, containers: {id: true}}
 var played: Array = []
+var counts := {}                  # tower, pieces, marks, castles, cards: by id
+var can := {}                     # a watering can's waterings left
+var watered := {}                 # a bed's last day watered
+var feeder := {}                  # a bird feeder: the seconds it was filled at
+var swinging := {}                # a swing: the tick it swings until
+var post_day := 0
 
 
 ## Binds the pastimes to their world.
 func setup(the_world) -> void:
 	world = the_world
+
+
+## The owner's books past the study shelf's (activities.gd SHELF_BOOKS) on the library's
+## bookcases, CASE_BOOKS to a case, as the study shelf holds its own; their ids.
+func shelve_more(library, shelf_books: int) -> Array:
+	var cases := []
+	for fid in world.layout.furniture_order:
+		if str(world.furniture[fid]["kind"]) == "bookcase":
+			cases.append(world.furniture[fid])
+	if library == null or cases.is_empty():
+		return []
+	var books: Array = library.of_kind("book").slice(shelf_books, shelf_books + CASE_BOOKS * cases.size())
+	var placed := []
+	for index in books.size():
+		var item: Dictionary = books[index]
+		var id := str(item["id"])
+		var case: Dictionary = cases[index / CASE_BOOKS]
+		var box: Array = case["boxes"][0]
+		var k := index % CASE_BOOKS
+		var along_y: bool = float(box[3]) - float(box[1]) >= float(box[2]) - float(box[0])
+		var share := 0.1 + 0.8 * (k + 0.5) / CASE_BOOKS
+		var x := (float(box[0]) + float(box[2])) * 0.5 if along_y else float(box[0]) + share * (float(box[2]) - float(box[0]))
+		var y := float(box[1]) + share * (float(box[3]) - float(box[1])) if along_y else (float(box[1]) + float(box[3])) * 0.5
+		var hue = float(id.hash() % 1000) / 1000.0
+		if not world.things.has(id):
+			var t = world._make_thing({"id": id, "kind": "book", "on": str(case["id"]), "at": [x, y], "size": 0.22,
+				"color": [0.3 + 0.5 * hue, 0.25 + 0.3 * (1.0 - hue), 0.3], "title": str(item["title"]),
+				"home": str(case["id"]), "model": ""})
+			world._settle_thing(t)
+		library.want_pages(id)
+		placed.append(id)
+	return placed
 
 
 ## [furniture, note] for a target that names an instrument ("piano", "piano:G4"), else [null, ""].
@@ -53,17 +106,234 @@ func sound(a, furn: Dictionary, note: String = "") -> bool:
 	return true
 
 
-## The verb play on an instrument; true when it was one.
+## The verb play on an instrument, a toy, the paper, the swing, the sandbox or the sledge; true when
+## it was one of them.
 func play(a, target) -> bool:
 	var found := instrument(target)
-	return found[0] != null and sound(a, found[0], found[1])
+	if found[0] != null:
+		return sound(a, found[0], found[1])
+	if target == null or str(target) == "":
+		return false
+	var r: Array = world.resolve(a, target)
+	if r[0] == "thing" and str(r[1].kind) in ["blocks", "puzzle", "cards", "paper", "sledge"]:
+		if not world._refuse_reach(a, r[0], r[1]):
+			call("_" + str(r[1].kind), a, r[1])
+		return true
+	if r[0] == "furniture" and str(r[1]["kind"]) in ["swing", "sandbox"]:
+		if not world._refuse_reach(a, r[0], r[1]):
+			call("_" + str(r[1]["kind"]), a, r[1])
+		return true
+	return false
 
 
-## The verb touch on an instrument; true when it was one.
+## The verb touch on an instrument, the paper with a crayon in hand, a tap or a bed with the
+## watering can, the bird feeder with the seed; true when it was one of them.
 func touch(a, kind, obj) -> bool:
 	if kind == "furniture" and LOUDNESS.has(str(obj["kind"])):
 		return sound(a, obj)
+	var held = world.things.get(a.holding, null) if a.holding != null else null
+	if held == null:
+		return false
+	var what := str(obj.kind) if kind == "thing" else (str(obj["kind"]) if kind == "furniture" else "")
+	if kind == "thing" and what == "paper" and str(held.kind) == "crayons":
+		_paper(a, obj)
+		return true
+	if str(held.kind) == "watering can" and kind == "furniture" and bool(obj.get("drink", false)):
+		can[held.id] = WATERINGS
+		world._event(a, "you filled the watering can at the %s" % what)
+		_noise("water", obj["center"], 0.3, str(obj["id"]))
+		return true
+	if str(held.kind) == "watering can" and what in PLANTS:
+		if int(can.get(held.id, 0)) <= 0:
+			world._event(a, "the watering can is empty")
+			return true
+		can[held.id] = int(can[held.id]) - 1
+		var id := str(obj.id) if kind == "thing" else str(obj["id"])
+		watered[id] = world.day()
+		world._event(a, "you watered the %s" % what)
+		_noise("water", _where(kind, obj), 0.2, id)
+		return true
+	if str(held.kind) == "bird seed" and kind == "furniture" and what == "bird feeder":
+		feeder[str(obj["id"])] = world.seconds()
+		world._event(a, "you filled the bird feeder with seed")
+		return true
 	return false
+
+
+## Where a thing or a piece of furniture is on the plan.
+func _where(kind, obj) -> Vector2:
+	return Vector2(obj.x, obj.y) if kind == "thing" else obj["center"]
+
+
+## A sound made at a point of the plan.
+func _noise(kind: String, at: Vector2, loudness: float, source: String) -> void:
+	world._noise(kind, at.x, at.y, loudness, source)
+
+
+## Adds ``step`` to a count kept by id, and returns it.
+func _count(id: String, step: int) -> int:
+	counts[id] = int(counts.get(id, 0)) + step
+	return int(counts[id])
+
+
+## A block more on the tower; at TOWER it topples.
+func _blocks(a, t) -> void:
+	var height := _count(t.id, 1)
+	if height >= TOWER:
+		counts[t.id] = 0
+		world._event(a, "the tower of blocks fell down")
+		_noise("crash", Vector2(t.x, t.y), 0.5, t.id)
+		return
+	world._event(a, "you put a block on the tower: %d high" % height)
+	_noise("click", Vector2(t.x, t.y), 0.1, t.id)
+
+
+## A piece of the puzzle fitted; the whole picture done, played again: taken apart.
+func _puzzle(a, t) -> void:
+	if int(counts.get(t.id, 0)) >= PIECES:
+		counts[t.id] = 0
+		world._event(a, "you took the puzzle apart")
+		return
+	var pieces := _count(t.id, 1)
+	if pieces == PIECES:
+		world._event(a, "you fitted the last piece: the puzzle is done, a red house by a lake")
+	else:
+		world._event(a, "you fitted a piece of the puzzle: %d of %d" % [pieces, PIECES])
+
+
+## A card for it and for each other body within NEAR; the highest wins.
+func _cards(a, t) -> void:
+	var others := []
+	for o in world.agents.values():
+		if o != a and o.present and not o.asleep and Vector2(o.x - a.x, o.y - a.y).length() <= NEAR:
+			others.append(o)
+	others.sort_custom(func(x, y): return str(x.id) < str(y.id))
+	var players := [a] + others
+	var turn := _count(t.id, 1)
+	var drawn := []
+	for index in players.size():
+		drawn.append([players[index], (turn * 7 + 5 * index + str(players[index].name).length()) % 13 + 1])
+	if drawn.size() == 1:
+		world._event(a, "you laid out a card: the %s" % CARD_NAMES[int(drawn[0][1]) - 1])
+		return
+	var best := 0
+	for d in drawn:
+		best = maxi(best, int(d[1]))
+	var winners := 0
+	for d in drawn:
+		winners += 1 if int(d[1]) == best else 0
+	for d in drawn:
+		var words := []
+		for e in drawn:
+			if e[0] != d[0]:
+				words.append("%s the %s" % [world.what(d[0], str(e[0].id)), CARD_NAMES[int(e[1]) - 1]])
+		var result := "you lose"
+		if int(d[1]) == best:
+			result = "you win" if winners == 1 else "a draw"
+		world._event(d[0], "you drew the %s, %s: %s" % [CARD_NAMES[int(d[1]) - 1], ", ".join(words), result])
+
+
+## A mark drawn on the paper, with the crayons in hand.
+func _paper(a, t) -> void:
+	var held = world.things.get(a.holding, null) if a.holding != null else null
+	if held == null or str(held.kind) != "crayons":
+		world._event(a, "you need the crayons to draw")
+		return
+	var marks := mini(_count(t.id, 1), MARKS)
+	counts[t.id] = marks
+	world._event(a, "you drew on the paper: %d mark%s" % [marks, "" if marks == 1 else "s"])
+
+
+## The sledge ridden over the snow (none: it cannot be).
+func _sledge(a, t) -> void:
+	if world.snow_cm() < 2.0:
+		world._event(a, "there is no snow for the sledge")
+		return
+	world._event(a, "you rode the sledge across the snow")
+	_noise("swish", Vector2(t.x, t.y), 0.2, t.id)
+
+
+## The swing swung (a creak).
+func _swing(a, f: Dictionary) -> void:
+	swinging[str(f["id"])] = world.tick + 50
+	world._event(a, "you swung on the swing")
+	_noise("creak", f["center"], 0.25, str(f["id"]))
+
+
+## A sand castle built in the sandbox (a snowball when snow lies).
+func _sandbox(a, f: Dictionary) -> void:
+	if world.snow_cm() >= 2.0:
+		world._event(a, "you made a snowball in the snow")
+		return
+	var castles := _count(str(f["id"]), 1)
+	world._event(a, "you built a sand castle: %d in the sandbox" % castles)
+
+
+## What a flower bed or the vegetable patch is in a month (1-12): under snow, bare, growing, in
+## flower, or (the patch) ripe.
+static func season_of(kind: String, month: int, snow: bool) -> String:
+	if snow:
+		return "under snow"
+	if month in [11, 12, 1, 2, 3]:
+		return "bare"
+	if kind == "vegetable patch":
+		if month in [8, 9]:
+			return "ripe"
+		return "growing" if month in [4, 5, 6, 7] else "bare"
+	return "in flower" if month in [5, 6, 7, 8] else "growing"
+
+
+## The month of the world's date (July without one).
+func _month() -> int:
+	var date: String = world.date_string()
+	return int(date.split("-")[1]) if date != "" else 7
+
+
+## How full a bird feeder is (1 just filled, 0 empty after FEEDER_DAYS).
+func seed_left(fid: String) -> float:
+	if not feeder.has(fid):
+		return 0.0
+	return maxf(0.0, 1.0 - (world.seconds() - float(feeder[fid])) / (FEEDER_DAYS * 86400.0))
+
+
+## Seen.state of a bed or the patch (the season, watered today), the bird feeder (its seed, birds
+## at it), the swing (swinging), the sandbox (its castles).
+func furniture_state(f: Dictionary) -> Dictionary:
+	var kind := str(f["kind"])
+	var id := str(f["id"])
+	if kind in PLANTS:
+		return {"season": season_of(kind, _month(), world.snow_cm() >= 2.0), "watered": watered.get(id, -1) == world.day()}
+	if kind == "bird feeder":
+		var s := seed_left(id)
+		return {"seed": snappedf(s, 0.01), "birds": 2 if s > 0.0 and world.sun() > 0.3 else 0}
+	if kind == "swing":
+		return {"swinging": world.tick <= int(swinging.get(id, -1))}
+	if kind == "sandbox":
+		return {"castles": int(counts.get(id, 0))}
+	return {}
+
+
+## Seen.state of the blocks (tower), the puzzle (pieces), the paper (marks), a watering can (full).
+func thing_state(t) -> Dictionary:
+	var keys := {"blocks": "tower", "puzzle": "pieces", "paper": "marks"}
+	if keys.has(str(t.kind)):
+		return {keys[str(t.kind)]: int(counts.get(t.id, 0))}
+	if str(t.kind) == "watering can":
+		return {"full": int(can.get(t.id, 0)) > 0}
+	return {}
+
+
+## The post each morning; birdsong at a filled feeder by day.
+func _garden() -> void:
+	if world.clock() >= POST_HOUR and post_day != world.day():
+		post_day = world.day()
+		var letter = world.things.get("letter", null)
+		if letter != null and world.furniture.has("mailbox") and str(letter.on) != "mailbox" and letter.held_by == null:
+			world.move_thing("letter", "mailbox")
+	if world.tick % BIRDSONG_TICKS == 0:
+		for fid in feeder:
+			if world.furniture.has(fid) and seed_left(fid) > 0.0 and world.sun() > 0.3:
+				_noise("birdsong", world.furniture[fid]["center"], 0.3, fid)
 
 
 ## What a being has explored (made on first use).
@@ -73,8 +343,9 @@ func _seen(a) -> Dictionary:
 	return visited[a.name]
 
 
-## Each tick: a being's first time in a room is noted.
+## Each tick: a being's first time in a room is noted; the post and the birds.
 func tick() -> void:
+	_garden()
 	for a in world.agents.values():
 		if a.kind != "being" or not a.present:
 			continue
@@ -103,7 +374,7 @@ func opened(a, obj, is_thing: bool) -> void:
 		"things": inside, "first": first, "room": world.layout.zone_at(at)})
 
 
-## What has been played lately, and where each being has been.
+## What has been played lately, the toys' and the garden's state, and where each being has been.
 func snapshot() -> Dictionary:
 	var seen := {}
 	for name in visited:
@@ -112,4 +383,8 @@ func snapshot() -> Dictionary:
 		rooms.sort()
 		containers.sort()
 		seen[name] = {"rooms": rooms, "containers": containers}
-	return {"played": played.slice(maxi(0, played.size() - 10)), "visited": seen}
+	var feeders := {}
+	for fid in feeder:
+		feeders[fid] = snappedf(seed_left(fid), 0.001)
+	return {"played": played.slice(maxi(0, played.size() - 10)), "counts": counts.duplicate(),
+		"watered": watered.duplicate(), "feeders": feeders, "visited": seen}

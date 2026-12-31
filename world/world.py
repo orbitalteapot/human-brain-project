@@ -41,7 +41,7 @@ from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs, pace, stumbling
 from .geometry import TAU, Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
-from .place import DOOR_HEIGHT, SWITCH_HEIGHT, Door, Furniture, Light, Mirror, Place, ThingSpec, default_place
+from .place import DOOR_HEIGHT, SWITCH_HEIGHT, WALL_HEIGHT, Door, Furniture, Light, Mirror, Place, ThingSpec, default_place
 
 # --- the senses -------------------------------------------------------------------
 FIELD_OF_VIEW = math.radians(90.0)          # a being's eyes: horizontal = vertical (square view)
@@ -2195,11 +2195,37 @@ class World(WorldClient):
         """How a body at (x, y) facing ``heading`` is turned from an eye: 0 = facing it."""
         return wrap(heading - math.atan2(ey - y, ex - x))
 
-    def _targets(self, observer: Agent) -> List[tuple]:
+    def _targets(self, observer: Agent, room=None, eye=None, shown=()) -> List[tuple]:
         """Everything that could be seen, with the points to aim at: one tuple per thing,
         ``(id, kind, obj, points, size, color, state, ignore, glow, agent, flat)`` (``state``
         None for a body; ``flat`` the door, window or mirror whose point is pulled towards
-        the eye)."""
+        the eye). With the eye's ``room`` (``_sight_room``) and ``eye``: a thing, piece of
+        furniture, door, window, lamp or body every point of which a wall of that room hides
+        from the eye (``_walled_off``), and which is behind each mirror the eye may see in
+        (``shown``), is left out: what perceive would not see anyway."""
+        if room is not None:
+            ex, ey, ez = eye
+            planes = [(m.a[0], m.a[1], m.front[0], m.front[1]) for m in shown]
+
+            def hidden(points) -> bool:
+                for px, py, pz in points:
+                    if not _walled_off(room, ex, ey, ez, px, py, pz):
+                        return False
+                    for ax, ay, nx, ny in planes:
+                        if (px - ax) * nx + (py - ay) * ny > 0.01:
+                            return False      # in front of a mirror: it may be seen in it
+                return True
+
+            def flat_hidden(px, py, pz) -> bool:
+                d = math.hypot(ex - px, ey - py) or 1.0
+                return hidden(((px + 0.05 * (ex - px) / d, py + 0.05 * (ey - py) / d, pz),)) and \
+                    hidden(((px, py, pz),))
+        else:
+            def hidden(points) -> bool:
+                return False
+
+            def flat_hidden(px, py, pz) -> bool:
+                return False
         targets = []
         append = targets.append
         activities = self.activities
@@ -2208,6 +2234,8 @@ class World(WorldClient):
             if self.shut_away(thing):
                 continue
             x, y, z = self.thing_position(thing)
+            if room is not None and hidden(((x, y, z + thing.size / 2.0),)):
+                continue
             state: Dict[str, object] = {}
             inside = None if thing.held_by else furniture.get(thing.on)
             inside = inside if inside is not None and inside.opens else None
@@ -2225,11 +2253,15 @@ class World(WorldClient):
                 state["full"] = thing.full
             if activities is not None:
                 state.update(activities.thing_state(thing))
+            if thing.kind in PASTIME_THINGS:
+                state.update(self.pastimes.thing_state(thing))
             append((thing.id, thing.kind, thing, [(x, y, z + thing.size / 2.0)], thing.size, thing.color,
                     state, pairs[inside.id] if inside is not None else (-1, -1),
                     thing.light > 0 and thing.lit, None, None))
         for furn in furniture.values():
             top, (cx, cy), size = furn._extent()
+            if room is not None and hidden(((cx, cy, top * 0.9), (cx, cy, top * 0.5))):
+                continue
             state = {"lit": furn.lit} if furn.fire else {}
             if furn.opens:
                 state["open"] = furn.open
@@ -2237,14 +2269,20 @@ class World(WorldClient):
             if activities is not None:
                 state.update(activities.furniture_state(furn))
                 glow = glow or activities.glows(furn)
+            if furn.kind in PASTIME_FURNITURE:
+                state.update(self.pastimes.furniture_state(furn))
             append((furn.id, furn.kind, furn, [(cx, cy, top * 0.9), (cx, cy, top * 0.5)], size, furn.color,
                     state, pairs[furn.id], glow, None, None))
         for door in self.doors.values():
             mx, my = self._mid(door)
+            if room is not None and flat_hidden(mx, my, 1.0):
+                continue
             append((door.id, "door", door, [(mx, my, 1.0)], 2.1, door.color, {"open": door.open},
                     (-1, -1), False, None, door))
         for window in self.windows.values():
             mx, my = self._mid(window)
+            if room is not None and flat_hidden(mx, my, 1.5):
+                continue
             append((window.id, "window", window, [(mx, my, 1.5)], 2.0, (0.7, 0.85, 0.95), {},
                     (-1, -1), False, None, window))
         for mirror in self.mirrors.values():
@@ -2253,13 +2291,19 @@ class World(WorldClient):
                     mirror.z1 - mirror.z0, (0.8, 0.85, 0.9), {"covered": mirror.covered},
                     (-1, -1), False, None, mirror))
         for light in self.lights.values():          # a room's lamp, and its switch by the way in
+            if room is not None and hidden(((light.at[0], light.at[1], light.z),
+                                            (light.switch[0], light.switch[1], SWITCH_HEIGHT))):
+                continue
             append((light.id, light.kind, light,
                     [(light.at[0], light.at[1], light.z), (light.switch[0], light.switch[1], SWITCH_HEIGHT)],
                     0.4, light.color, {"lit": light.lit}, (-1, -1), light.lit, None, None))
         for other in self.agents.values():
             if not other.present:
                 continue
-            append((other.id, "person", other, other.points(), other.height, other.color, None,
+            points = other.points()
+            if room is not None and other is not observer and hidden(points):
+                continue
+            append((other.id, "person", other, points, other.height, other.color, None,
                     (-1, -1), False, other, None))
         return targets
 
@@ -2312,6 +2356,42 @@ class World(WorldClient):
         digest = hashlib.sha1(f"{self.seed}:{mirror_id}:{thing_id}".encode()).hexdigest()[:8]
         return f"x{digest}"
 
+    def _sight_room(self, x: float, y: float):
+        """The room rectangle round an eye at (x, y) with the stretches of its edges that a
+        full-height wall closes (``_room_walls``), or None (on an edge, or in no room)."""
+        for x0, y0, x1, y1, edges in self._room_walls():
+            if x0 + 1e-4 < x < x1 - 1e-4 and y0 + 1e-4 < y < y1 - 1e-4:
+                return x0, y0, x1, y1, edges
+        return None
+
+    def _room_walls(self):
+        """Each room rectangle with, along each of its four edges, the stretches a full-height
+        wall closes (windows, doors, arches, fences and open edges do not): what line of sight
+        out of a room may skip, kept while the house's walls and rooms are the same lists."""
+        place = self.place
+        cached = self.__dict__.get("_room_walls_cache")
+        if cached is not None and cached[0] is place.walls and cached[1] is place.zones:
+            return cached[2]
+        rooms = []
+        for zone in place.zones:
+            x0, y0, x1, y1 = zone.rect
+            edges = {"x0": [], "x1": [], "y0": [], "y1": []}
+            for wall in place.walls:
+                if wall.kind != "wall":
+                    continue
+                (ax, ay), (bx, by) = wall.a, wall.b
+                if ay == by:
+                    for name, line in (("y0", y0), ("y1", y1)):
+                        if abs(ay - line) < 1e-9:
+                            edges[name].append((min(ax, bx), max(ax, bx)))
+                elif ax == bx:
+                    for name, line in (("x0", x0), ("x1", x1)):
+                        if abs(ax - line) < 1e-9:
+                            edges[name].append((min(ay, by), max(ay, by)))
+            rooms.append((x0, y0, x1, y1, edges))
+        self.__dict__["_room_walls_cache"] = (place.walls, place.zones, rooms)
+        return rooms
+
     def perceive(self, observer: Agent, fov: float = FIELD_OF_VIEW, vfov: Optional[float] = None,
                  mirrors: bool = True, faces: bool = False) -> List[Seen]:
         """What ``observer`` sees now: line of sight, field of view, light; and mirrors.
@@ -2325,7 +2405,14 @@ class World(WorldClient):
         yaw = observer.eye_yaw
         pitch = observer.gaze_pitch
         half_h, half_v = fov / 2.0, vfov / 2.0
-        targets = self._targets(observer)
+        # The walls round the eye: in a large house, what is behind them is not looked at (a
+        # small one has too little to see for the test to pay).
+        room = self._sight_room(ex, ey) if len(self.furniture) > SIGHT_CULL_FURNITURE else None
+        # What lies behind those walls is left out from the start, unless a mirror the eye
+        # might see could show it.
+        shown = [m for m in self.mirrors.values() if not m.covered and not _mirror_walled_off(room, eye, m)] \
+            if room is not None and mirrors else []
+        targets = self._targets(observer, room, eye, shown)
         rays_s, rays_t, rays_ignore = [], [], []
         candidates = []                       # (target, point index, reflection info)
         atan2, hypot, sqrt, pi = math.atan2, math.hypot, math.sqrt, math.pi
@@ -2358,6 +2445,8 @@ class World(WorldClient):
                 elevation = atan2(dz, horizontal) - pitch
                 if abs(bearing) > half_h or abs(elevation) > half_v:
                     continue
+                if room is not None and _walled_off(room, ex, ey, ez, px, py, pz):
+                    continue                  # a wall of the eye's own room is in the way, for sure
                 rays_s.append(eye)
                 rays_t.append((px, py, pz))
                 rays_ignore.append(ignore)
@@ -2617,6 +2706,100 @@ class World(WorldClient):
             "activities": self.activities.snapshot() if self.activities is not None else None,
             "pastimes": self.pastimes.snapshot(),
         }
+
+
+#: A house with more furniture than this has its far rooms left out of a look early (perceive).
+SIGHT_CULL_FURNITURE = 30
+#: The kinds whose state the pastimes keep (``world/pastimes.py``).
+PASTIME_THINGS = frozenset({"blocks", "puzzle", "paper", "watering can"})
+PASTIME_FURNITURE = frozenset({"flower bed", "vegetable patch", "plant", "bird feeder", "swing", "sandbox"})
+
+
+def _mirror_walled_off(room, eye, mirror) -> bool:
+    """Whether nothing can be seen in ``mirror`` from the eye: the eye is behind it (as
+    perceive asks), or the lines from the eye to a grid of points over its glass all leave the
+    eye's room through full-height walls, each next to its neighbour on one stretch of wall or
+    on two that meet in a corner (so the lines between them do too)."""
+    ex, ey, ez = eye
+    (ax, ay), (bx, by) = mirror.a, mirror.b
+    nx, ny = mirror.front
+    if (ex - ax) * nx + (ey - ay) * ny <= 0.02:
+        return True
+    x0, y0, x1, y1, _ = room
+    steps = 5
+    grid = []
+    for i in range(steps):
+        u = i / (steps - 1)
+        px, py = ax + u * (bx - ax) + 0.01 * nx, ay + u * (by - ay) + 0.01 * ny
+        row = []
+        for j in range(steps):
+            pz = mirror.z0 + j / (steps - 1) * (mirror.z1 - mirror.z0)
+            exit_ = _wall_exit(room, ex, ey, ez, px, py, pz)
+            if exit_ is None:
+                return False
+            row.append(exit_)
+        grid.append(row)
+    corners = {"x0": x0, "x1": x1, "y0": y0, "y1": y1}
+
+    def joined(one, two) -> bool:
+        if one == two:
+            return True
+        if one[0][0] == two[0][0]:
+            return False                      # two stretches on one edge: an opening between
+        xe, ye = (one, two) if one[0][0] == "x" else (two, one)
+        cx, cy = corners[xe[0]], corners[ye[0]]
+        return xe[1] - 1e-9 <= cy <= xe[2] + 1e-9 and ye[1] - 1e-9 <= cx <= ye[2] + 1e-9
+
+    for i in range(steps):
+        for j in range(steps):
+            if i + 1 < steps and not joined(grid[i][j], grid[i + 1][j]):
+                return False
+            if j + 1 < steps and not joined(grid[i][j], grid[i][j + 1]):
+                return False
+    return True
+
+
+def _walled_off(room, ex: float, ey: float, ez: float, px: float, py: float, pz: float) -> bool:
+    """Whether a straight sight line from an eye inside ``room`` (``World._sight_room``) to a
+    point outside it leaves the room through a full-height wall below its top, so that the
+    occluders would block it (``_wall_exit``): then it need not be tested."""
+    return _wall_exit(room, ex, ey, ez, px, py, pz) is not None
+
+
+def _wall_exit(room, ex: float, ey: float, ez: float, px: float, py: float, pz: float):
+    """Where a straight sight line from an eye inside ``room`` (``World._sight_room``) to a
+    point outside it leaves the room, when that is through a full-height wall below its top
+    (the occluders would block it): ``(edge, the wall's stretch)``; else None. Any doubt (the
+    point in the room or on its edge, the line leaving near a corner, an end, the wall's top
+    or through an opening) says None, so what is seen is exactly as before."""
+    x0, y0, x1, y1, edges = room
+    if x0 - 1e-4 <= px <= x1 + 1e-4 and y0 - 1e-4 <= py <= y1 + 1e-4:
+        return None
+    dx, dy = px - ex, py - ey
+    t, edge = 2.0, ""
+    if dx > 0:
+        t, edge = (x1 - ex) / dx, "x1"
+    elif dx < 0:
+        t, edge = (x0 - ex) / dx, "x0"
+    if dy > 0 and (y1 - ey) / dy < t:
+        t, edge = (y1 - ey) / dy, "y1"
+    elif dy < 0 and (y0 - ey) / dy < t:
+        t, edge = (y0 - ey) / dy, "y0"
+    if not 1e-4 < t < 1.0 - 1e-4:
+        return None
+    z = ez + t * (pz - ez)
+    if not 1e-4 < z < WALL_HEIGHT - 1e-4:
+        return None
+    if edge in ("x0", "x1"):
+        along, lo, hi = ey + t * dy, y0, y1
+    else:
+        along, lo, hi = ex + t * dx, x0, x1
+    if along < lo + 1e-4 or along > hi - 1e-4:
+        return None                       # at a corner
+    for a, b in edges[edge]:
+        if a + 1e-4 < along < b - 1e-4:
+            return edge, a, b
+    return None
 
 
 def _keep_newest(agent: Agent) -> None:

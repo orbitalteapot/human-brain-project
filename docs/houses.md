@@ -79,6 +79,71 @@ Textures of the owner's own for these roles (`wall_panel`, `floor_pine`, `wall_c
 swaps (`--vary`) is drawn with the swapped material; one it keeps as drawn keeps the
 house's look.
 
+## The large house
+
+The designed house is a large one-storey Norwegian house of 12 x 18 m (216 m²) in a garden all
+round (26 x 33 m inside the fence), so there is much to do and to explore. Its first five rooms
+are the old house's, with the same ids, spots and paths (the scenarios, the routines and what was
+learned there carry over); behind them a north wing and, in the east garden, an outbuilding:
+
+| Room | What there is |
+|---|---|
+| hall | the front door, the boot and shoe shelf and the coats; the mirror |
+| living room | the wood-burning stove, the sofa (Nora's sofa bed), the television, the basket and ball |
+| bedroom | **the being's own**: its bed, the bedside lamp, a chest of drawers (`dresser`: a teddy, socks); a window to the west |
+| kitchen | as before, and a window to the east; an arch to the dining room |
+| study | the owner's study: the desk, its computer, the tea tin, *Lantern Path*, the shelf of books |
+| dining room | the dining table with four places, the sideboard (candles, a tablecloth); the pantry off it |
+| pantry | a shelf of jam and flour, and a cookie jar with a lid and cookies in it |
+| back hall | the corridor of the north wing, with the back door to the terrace |
+| playroom | the toy chest (blocks, a toy car, a doll), a low table with paper and crayons, a toy shelf (a jigsaw puzzle, cards), the drum, a beanbag |
+| bathroom | the bath (lie in it), the toilet, the basin (drink), a cabinet (a rubber duck, a towel); the sauna off it |
+| sauna | its slatted bench (sit, lie) and its stove |
+| Nora's room | her bed, her wardrobe (a scarf, mittens), a desk with a bike lamp |
+| laundry | the washing machine (a shirt in it), the laundry basket, a cupboard (pegs) |
+| library | two bookcases (the owner's books past the study shelf's), the reading armchair and its lamp, and the music corner: **the piano** |
+| workshop | the workbench (a hammer, a birdhouse), the tool cupboard (screws, the bird seed) |
+| shed | the woodpile and its firewood, the sledge |
+| garden | the terrace and garden table by the back door, the swing, the sandbox, the vegetable patch (carrots), two flower beds, the bird feeder, the rain barrel and the watering can, the mailbox by the gate (a letter each morning), the bench, the tree, an apple tree and two more, a football; hedges, bushes, flowers along the house, gravel paths and stepping stones; beyond the fence the forest edge and the hills |
+
+Every room has its ceiling lamp and switch, and every room but the two halls a window. Cupboards,
+drawers, the toy chest, the wardrobe, the washer, the mailbox and the tool cupboard open like the
+fridge: what is in them is out of sight and reach until opened.
+
+**Things to do, with the being's own verbs** (`world/pastimes.py`; the realistic world's
+`scripts/pastimes.gd` is its twin, and `tests/test_large_house.py` plays the same steps in both):
+`play` or `touch` the **piano** sounds a note (the next of a C major scale, or `piano:G4`), a
+`piano` sound heard through the house as the radio's music is; the **drum** booms. `play`
+`blocks` stacks a tower (it falls at 8, with a crash), `play` `puzzle` fits a piece (24 make the
+picture), `play` `cards` deals a card to it and to whoever is near (the highest wins); holding the
+crayons, `touch` or `play` the `paper` draws on it. Holding the watering can, `touch` the rain
+barrel or a tap fills it and `touch` a flower bed or the vegetable patch waters it; holding the
+bird seed, `touch` the bird feeder fills it (it empties over four days, and birds sing at it by
+day). `play` the swing, the sandbox (a sand castle, or a snowball when snow lies) and the sledge
+(only on snow). The beds and the patch follow the year: under snow, bare, growing, in flower,
+ripe in August and September. `Seen.state` says what each is now (`tower`, `pieces`, `marks`,
+`season`, `watered`, `seed`, `birds`, `swinging`, `castles`, `full`).
+
+**Exploring is logged** with the household's other life events (`household_life`'s log, the
+household status's `life`): `explored` the first time a being comes into a room, `found` each time
+it opens a container (which, what it is, the kinds of things in it, and whether it was the first
+time). The world's snapshot has `pastimes`: what was played, the toys' and the garden's state,
+and the rooms and containers each being has been in.
+
+**The old house** is kept as the named house `small` (`world/realistic/data/houses/small.json`;
+`--home small` in both worlds, `world.place.load_place("small")`, `small_place()`): five rooms and
+the front garden, for tests and small PCs. The household lives in it as in any house, the steps
+that need what it has not (the post, the drum) left out; the scenarios stand where they were
+written, as in the designed house.
+
+**Cheap on a small PC.** What the large house adds is drawn in the house's own look, with no files
+of any kind (`scripts/house_props.gd`, `decor.gd`). Small parts (the piano's keys, books, plants,
+chair legs, the garden's flowers and stones) and every decor item are drawn only near the eye
+that looks (Godot's visibility ranges: each eye its own), the pictures, plants, wall shelves,
+flowers and stepping stones are left out at `--quality low`, and the far hills and forest are a
+few low-poly shapes without shadows. `tests/test_large_house.py` measures the frame time and
+memory of both houses in the realistic world (below, "What the large house costs").
+
 ## Varying the designed house
 
 Off unless asked for — tests and scenarios that need a fixed house get the house as drawn.
@@ -393,7 +458,7 @@ The procedure for the move from the designed house to the real home:
 
 ## Limits
 
-* One storey; walls are straight (oblique walls are kept, curved ones become their
+* One storey (the large house too); walls are straight (oblique walls are kept, curved ones become their
   chords); rooms are unions of rectangles in the aligned frame (a room at an odd angle
   is its bounding rectangles).
 * A scanned object turned off the walls' axes is its axis-aligned bounding box.

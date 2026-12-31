@@ -1608,8 +1608,11 @@ class Person:
         return True, Action(verb="sit", target=furniture)
 
     def _face(self, target) -> Tuple[bool, Optional[Action]]:
+        """Turn towards ``target``: a piece of furniture itself (its middle, not the place to
+        stand at it), else the point it stands for. Done when facing it."""
         me = self.agent
-        tx, ty = self._point(target)
+        furn = self.world.furniture.get(target) if isinstance(target, str) else None
+        tx, ty = furn.center if furn is not None else self._point(target)
         want = math.atan2(ty - me.y, tx - me.x)
         delta = _wrap(want - me.heading)
         if abs(delta) < 0.1:

@@ -163,7 +163,116 @@ def test_the_piano_and_the_drum_sound_through_the_house():
     assert [p["note"] for p in snap["played"]] == ["C4", "G4", "D4", ""]
 
 
+#: The toys, the drawing and the garden, played alike in both worlds: [who, verb, target, standing
+#: at this furniture's place first ("" where it stands)].
+TOYS = [
+    ["Ada", "open", "toy_chest", "toy_chest"], ["Ada", "play", "blocks", ""], ["Ada", "play", "blocks", ""],
+    ["Ada", "play", "puzzle", "toy_shelf"], ["Ada", "play", "cards", ""],
+    ["Ada", "touch", "paper", "play_table"], ["Ada", "grab", "crayons", ""], ["Ada", "touch", "paper", ""],
+    ["Ada", "play", "paper", ""], ["Ada", "drop", None, ""],
+    ["Ada", "grab", "watering_can", "rain_barrel"], ["Ada", "touch", "vegetable_patch", "vegetable_patch"],
+    ["Ada", "touch", "rain_barrel", "rain_barrel"], ["Ada", "touch", "vegetable_patch", "vegetable_patch"],
+    ["Ada", "play", "swing", "swing"], ["Ada", "play", "sandbox", "sandbox"],
+]
+
+
+def _stand_at(world, who, fid):
+    import math
+
+    furn = world.furniture[fid]
+    x, y = furn.approach
+    world.place_agent(who, x, y, math.atan2(furn.center[1] - y, furn.center[0] - x))
+
+
+def _act(world, who, action, tries=20):
+    for _ in range(tries):
+        obs = world.act(who, action)
+        if obs.events:
+            return obs.events
+    return []
+
+
+def _toys():
+    world = World(people=False, date="2027-01-21", start="11:00")
+    world.join("Ada")
+    world.join("Bo")
+    world.move_thing("watering_can", "floor", (11.3, 19.1))
+    events = []
+    for who, verb, target, at in TOYS:
+        if at:
+            _stand_at(world, who, at)
+        events.append(_act(world, who, Action(verb=verb, target=target)))
+    seen = {fid: world.pastimes.furniture_state(world.furniture[fid]) for fid in ("vegetable_patch", "sandbox", "swing")}
+    seen["watering_can"] = world.pastimes.thing_state(world.things["watering_can"])
+    world.set_time(9.5, 2)
+    world.step()
+    return {"events": events, "seen": seen, "counts": world.snapshot()["pastimes"]["counts"],
+            "letter": world.things["letter"].on}
+
+
+def test_toys_drawing_and_the_garden_with_the_beings_own_verbs():
+    out = _toys()
+    events = out["events"]
+    assert events[0] == ["you opened the toy chest"]
+    assert events[1:3] == [["you put a block on the tower: 1 high"], ["you put a block on the tower: 2 high"]]
+    assert events[3] == ["you fitted a piece of the puzzle: 1 of 24"] and events[4][0].startswith("you laid out a card")
+    assert events[5] == ["you touched the paper"] and events[7:9] == [["you drew on the paper: 1 mark"],
+                                                                       ["you drew on the paper: 2 marks"]]
+    assert events[11] == ["the watering can is empty"]
+    assert events[12] == ["you filled the watering can at the rain barrel"]
+    assert events[13] == ["you watered the vegetable patch"]
+    assert events[14] == ["you swung on the swing"] and events[15] == ["you made a snowball in the snow"]
+    assert out["counts"] == {"blocks": 2, "puzzle": 1, "cards": 1, "paper": 2}
+    assert out["seen"]["vegetable_patch"]["season"] == "under snow" and out["seen"]["vegetable_patch"]["watered"]
+    assert out["letter"] == "mailbox"                                # the post came back next morning
+    # Tower and puzzle, played on: the tower topples, the puzzle is done and taken apart.
+    world = World(people=False)
+    world.join("Ada")
+    _stand_at(world, "Ada", "toy_chest")
+    _act(world, "Ada", Action(verb="open", target="toy_chest"))
+    said = [_act(world, "Ada", Action(verb="play", target="blocks"))[0] for _ in range(8)]
+    assert said[-1] == "the tower of blocks fell down"
+    _stand_at(world, "Ada", "toy_shelf")
+    said = [_act(world, "Ada", Action(verb="play", target="puzzle"))[0] for _ in range(25)]
+    assert said[23].startswith("you fitted the last piece") and said[24] == "you took the puzzle apart"
+    # The seasons: the beds in flower in July without snow; the bird feeder filled, then empty.
+    from world.pastimes import season_of
+    assert [season_of("flower bed", m, False) for m in (1, 4, 6, 10)] == ["bare", "growing", "in flower", "growing"]
+    assert [season_of("vegetable patch", m, False) for m in (5, 8, 11)] == ["growing", "ripe", "bare"]
+    world.move_thing("bird_seed", "floor", (13.4, -2.6))
+    _stand_at(world, "Ada", "bird_feeder")
+    _act(world, "Ada", Action(verb="grab", target="bird_seed"))
+    assert _act(world, "Ada", Action(verb="touch", target="bird_feeder")) == ["you filled the bird feeder with seed"]
+    assert world.pastimes.furniture_state(world.furniture["bird_feeder"])["birds"] == 2
+    world.set_time(12.0, world.day + 5)
+    assert world.pastimes.furniture_state(world.furniture["bird_feeder"]) == {"seed": 0.0, "birds": 0}
+
+
+def test_the_librarys_bookcases_hold_the_owners_books_past_the_study_shelfs(tmp_path):
+    from world.activities import SHELF_BOOKS
+    from world.library import Library
+
+    (tmp_path / "books").mkdir()
+    for k in range(30):
+        (tmp_path / "books" / f"Book {k:02d}.txt").write_text(f"Book {k}\n\nPage one of book {k}.")
+    library = Library(tmp_path)
+    world = World(people=False, library=library)
+    on = {}
+    for item in library.of_kind("book"):
+        on.setdefault(world.things[item.id].on, []).append(item.id)
+    assert len(on["shelf"]) == SHELF_BOOKS and len(on["bookcase"]) == 12 and len(on["bookcase_2"]) == 4
+    world.join("Ada")
+    _stand_at(world, "Ada", "bookcase")
+    book = on["bookcase"][0]
+    said = _act(world, "Ada", Action(verb="read", target=book))
+    assert said[0] in (f"you took {world.things[book].title}",) or said[0].startswith("you opened")
+
+
 def test_the_household_uses_the_new_rooms():
+    world = World(seed=1, start="10:00")                    # Marit waters the vegetable patch
+    world.join("Ada")
+    world.run(60 * 60)
+    assert ("touch", "vegetable_patch", "you watered the vegetable patch") in [e[2:] for e in world.log]
     world = World(seed=1, start="13:10")
     world.join("Ada")
     world.run(25 * 60)
@@ -243,6 +352,21 @@ def test_godot_opens_every_door_and_finds_what_the_containers_hold():
 
 
 @needs_godot
+def test_godot_plays_the_toys_and_the_garden_as_the_reference_world():
+    import os
+
+    os.environ["HBP_TOYS"] = json.dumps(TOYS)
+    try:
+        out = _godot_checks("toys")
+    finally:
+        os.environ.pop("HBP_TOYS", None)
+    ours = _toys()
+    assert out["events"] == ours["events"]
+    assert out["counts"] == ours["counts"] and out["letter"] == ours["letter"]
+    assert out["seen"] == ours["seen"]
+
+
+@needs_godot
 def test_godot_the_household_uses_the_new_rooms():
     out = _godot_checks("household")
     assert ["open", "mailbox", "you opened the mailbox"] in out["verbs"]
@@ -260,6 +384,6 @@ def test_godot_measures_what_drawing_each_house_costs(capsys):
     costs = {home or "designed": _godot_checks("cost", home, render=True) for home in ("", "small")}
     with capsys.disabled():
         print("\nhouse cost:", json.dumps(costs))
-    assert costs["designed"]["rooms"] > costs["small"]["rooms"]
+    assert costs["designed"]["rooms"] > costs["small"]["rooms"] and "new" in costs["designed"]
     for cost in costs.values():
-        assert cost["frame_ms_median"] > 0 and cost["static_mb"] > 0
+        assert cost["common"]["frame_ms_median"] > 0 and cost["static_mb"] > 0

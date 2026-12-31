@@ -21,6 +21,7 @@ from world import World, household_life
 from world.api import TICK_SECONDS, Action
 from world.body import Needs, pace, stumbling
 from world.household_control import set_household, status
+from world.place import load_place
 
 try:
     from test_realistic_world import GODOT, needs_godot
@@ -440,9 +441,10 @@ def test_a_tired_body_stumbles_more():
     assert speed == pytest.approx(0.8) and chance == 0.5
 
     def falls(rest):
-        """Thirty runs east at 1.05 m/s into the garden fence (one world, its own random stream)."""
+        """Thirty runs east at 1.05 m/s into the garden fence (one world, its own random stream): the
+        small house's, whose front garden ends 9 m east."""
         count = 0
-        world = World(people=False, start="12:00", seed=1)
+        world = World(people=False, start="12:00", seed=1, place=load_place("small"))
         world.join("Ada")
         for _ in range(30):
             world.place_agent("Ada", 6.0, -4.0, 0.0)

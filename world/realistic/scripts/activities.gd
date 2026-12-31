@@ -130,6 +130,8 @@ func _shelve() -> void:
 			var t = world._make_thing(spec)
 			world._settle_thing(t)
 		library.want_pages(id)
+	if world.pastimes != null:
+		world.pastimes.shelve_more(library, SHELF_BOOKS)     # the rest on the library's bookcases
 
 
 ## The library's films, in its order.

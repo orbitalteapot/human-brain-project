@@ -2043,9 +2043,13 @@ class Person:
 			return Vector2(a.x, a.y)
 		return Vector2(agent.x, agent.y)
 
+	## Turns towards a target: a piece of furniture itself (its middle), else the point it
+	## stands for; done when facing it.
 	func _face(target) -> Array:
 		var me = agent
 		var p = _point(target)
+		if typeof(target) == TYPE_STRING and world.furniture.has(target):
+			p = world.furniture[target]["center"]      # the piece itself, not the place to stand at it
 		var want = atan2(p.y - me.y, p.x - me.x)
 		var delta = C.wrap(want - me.heading)
 		if absf(delta) < 0.1:
