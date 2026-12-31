@@ -367,13 +367,20 @@ Your spoken words go to the speech recogniser on the PC's CPU: a few seconds for
 
 ### Watch YouTube together (share a screen to its television)
 
-On your PC, open the world's share page in Chrome or Edge: through the door's HTTPS where it
-serves the world's page, or on the world's own PC as `http://localhost:8800/share` (the reference
-world; browsers share a screen only from a secure context). Type your name and your join token,
+On your PC, open the world's share page in Chrome or Edge: `https://MAIN:8801/share` (the main
+machine's door serves it over TLS when the world runs on its own PC; the console's *Talk* section
+links it), or, on the world's own PC, `http://localhost:8800/share` (a world run there directly).
+Browsers share a screen only from a secure context, and phones' browsers not at all. With the
+world in a container beside the life on one machine the door does not serve it yet. Type your name and your join token,
 paste a YouTube link, press *Play here* (YouTube's own embedded player plays it in your
 browser), then *Share this tab* and include the tab's audio. The television in the house shows
 it live, and the being watches with you; *Stop sharing* (or closing the tab) ends it. Nothing of
 it is downloaded or kept; what you share is your responsibility (`docs/films.md`).
+
+More than your own films: `./hbp fetch --videos` (on the world PC, once, with the internet) adds
+a few GB of public-domain and openly licensed films from official sources to the library's
+`free-videos/` (`--small`: about 400 MB); `docs/films.md` says which and how their licences are
+checked.
 
 ## 9. The laptop joins the house: the senses' card, and the daily anchor
 

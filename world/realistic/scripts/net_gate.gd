@@ -13,6 +13,9 @@
 #     rebinding). Browsers apply no same-origin rule to WebSockets: without this any page
 #     open in a browser on the home network could open the socket;
 #   * fewer than MAX_WAITING handshakes are being read, and the world has room.
+# One plain page is answered besides: GET /share (and its /share.js), the page that shares a
+# screen to the television (world/static/share.html, world/screen_share.py's headers), to a
+# home-network peer naming the world by a home-network name; it carries no token.
 # A refused request is answered 403 (or 400) and closed; a world without room answers 503,
 # after it has read the request (closed with the request unread, the socket would be reset,
 # and the reset can reach the peer before the answer does, or while it is still sending: it
@@ -191,6 +194,12 @@ func poll(room: int = MAX_WAITING) -> Array:
 			else:
 				still.append(d)
 			continue
+		var page := page_answer(d.head.slice(0, end).get_string_from_utf8())
+		if not page.is_empty():              # the share page: answered, and closed
+			if d.outside.get_status() == StreamPeerTCP.STATUS_CONNECTED:
+				d.outside.put_data(page)
+			d.outside.disconnect_from_host()
+			continue
 		if d.full:
 			_refuse(d.outside, "the world is full: try again later", 503)
 			continue
@@ -232,6 +241,43 @@ func poll(room: int = MAX_WAITING) -> Array:
 			_strays[port][0].disconnect_from_host()
 			_strays.erase(port)
 	return ready
+
+
+const SHARE_FILES := {"/share": ["share.html", "text/html; charset=utf-8"],
+	"/share.js": ["share.js", "text/javascript; charset=utf-8"]}
+const SHARE_HEADERS := "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nPermissions-Policy: display-capture=(self), camera=(), microphone=(), geolocation=()\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n"
+
+
+## The answer to a plain GET of the share page or its script (world/static/, with
+## world/screen_share.py's PAGE_HEADERS), or nothing: any other request, a WebSocket's, or one
+## whose Host is not a home-network name (DNS rebinding).
+static func page_answer(request: String) -> PackedByteArray:
+	var lines := request.split("\r\n")
+	if lines.is_empty() or not lines[0].begins_with("GET "):
+		return PackedByteArray()
+	var path := lines[0].get_slice(" ", 1).get_slice("?", 0)
+	if not SHARE_FILES.has(path):
+		return PackedByteArray()
+	var host := ""
+	for i in range(1, lines.size()):
+		var at := lines[i].find(":")
+		if at > 0:
+			var key := lines[i].substr(0, at).strip_edges().to_lower()
+			if key == "upgrade":
+				return PackedByteArray()
+			if key == "host":
+				host = lines[i].substr(at + 1).strip_edges()
+	if not trusted_host(host):
+		return PackedByteArray()
+	var file := ProjectSettings.globalize_path("res://").path_join("../static").path_join(SHARE_FILES[path][0])
+	var body := FileAccess.get_file_as_bytes(file)
+	if body.is_empty():
+		return PackedByteArray()
+	var head := "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n" % [
+		SHARE_FILES[path][1], body.size(), SHARE_HEADERS]
+	var out := head.to_utf8_buffer()
+	out.append_array(body)
+	return out
 
 
 ## The length of the request's head (through its blank line), or -1 while incomplete.

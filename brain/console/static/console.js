@@ -15,6 +15,7 @@ const PHASES = ["diary", "relive", "consolidate", "practice", "connect", "tune",
 const NS = "http://www.w3.org/2000/svg";
 
 const $ = (id) => document.getElementById(id);
+const WORLD_SHARE_PORT = 8801;          // hbp's WORLD_SHARE_PORT: the door's port for the world's share page
 const state = { info: null, section: "", machines: null, whatifs: { with: [], without: [] }, scale: null,
                 timers: {}, numbers: false, job: null };
 
@@ -1687,6 +1688,8 @@ function show() {
   if (section === "machines") state.timers.refresh = setInterval(() => load("machines", true), 15000);
 }
 window.addEventListener("hashchange", show);
+// The world's share page (world/screen_share.py), served over TLS by this machine's door (./hbp door_conf).
+$("share-link").href = `https://${location.hostname}:${WORLD_SHARE_PORT}/share`;
 
 (async () => {
   if (!token()) await askToken();

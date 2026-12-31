@@ -306,3 +306,46 @@ def test_the_research_record_says_who_shared_and_for_how_long_never_what():
     rows = [data for kind, data, _ in Record.rows if data.get("kind") == "shared_screen"]
     assert len(rows) == 1 and rows[0]["by"] == "Owner" and 1.5 <= rows[0]["seconds"] <= 2.5
     assert set(rows[0]) == {"text", "kind", "by", "seconds"}
+
+
+# ------------------------------------------------------------------ the door and ./hbp --
+def _hbp():
+    import importlib.machinery
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "hbp"
+    loader = importlib.machinery.SourceFileLoader("hbp_share", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("hbp_share", loader))
+    loader.exec_module(module)
+    return module
+
+
+def test_the_door_serves_the_worlds_share_page_over_tls_and_the_console_links_it(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    hbp = _hbp()
+    cfg = hbp.defaults()
+    cfg.update(roles=["spark"], variant="gpu", nets=hbp.choose_nets([]))
+    cfg["owner"].update(name="Kari", uid=os.getuid(), gid=os.getgid())
+    cfg["spark"].update(world="worldpc", address="spark")
+    conf = hbp.door_conf(cfg, ["172.18.0.0/16"])
+    server = conf[conf.index(f"listen 0.0.0.0:{hbp.WORLD_SHARE_PORT} ssl;"):]
+    server = server[:server.index("  }")]
+    assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server and "proxy_pass http://worldpc:8800;" in server
+    assert "deny 172.18.0.0/16;" in server and "proxy_set_header Upgrade $http_upgrade;" in server
+    cfg["spark"]["world"] = ""
+    cfg["roles"] = ["spark", "world"]
+    assert f":{hbp.WORLD_SHARE_PORT} ssl;" not in hbp.door_conf(cfg, [])    # its world beside it: no relay
+    console = (Path(__file__).resolve().parents[1] / "brain" / "console" / "static")
+    assert 'id="share-link"' in (console / "index.html").read_text()
+    assert f"WORLD_SHARE_PORT = {hbp.WORLD_SHARE_PORT};" in (console / "console.js").read_text()
+
+    ran = []
+    monkeypatch.setattr(hbp.subprocess, "run", lambda command, check=False: ran.append(command) or
+                        type("Done", (), {"returncode": 0})())
+    assert hbp.fetch_videos({"world": {"library": str(tmp_path / "films")}}, small=True) == 0
+    assert ran[0][1].endswith("scripts/fetch_videos.py") and ran[0][2:] == [
+        "--dest", str(tmp_path / "films" / "free-videos"), "--small"]
+    assert hbp.fetch_videos({"world": {"library": ""}}) == 1

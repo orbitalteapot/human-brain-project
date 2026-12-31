@@ -85,7 +85,12 @@ owner's responsibility** (their account, their choice, the service's terms).
   run its own script alone; no YouTube data passes through the house's code but the live picture
   and sound of your tab.
 * **Secure context.** Browsers share a screen only from `https://` (or `http://localhost` on the
-  world's own PC); through the door's HTTPS see `docs/first-deployment.md`.
+  world's own PC). With the world on its own PC, the main machine's door serves the page over TLS
+  at `https://MAIN:8801/share` (`./hbp`'s `WORLD_SHARE_PORT`; the console's *Talk* section links
+  it); see `docs/first-deployment.md`.
+* **Both worlds** take shares: the reference world (`world/server.py`) and the Godot world (its
+  door, `net_gate.gd`, serves the same page; `net_server.gd` takes the share; `activities.gd`
+  draws its picture on the television's screen and gives it to the watchers).
 * **The television** shows it as a source beside films: `Media(source="screen",
   item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle (no
   speech recognition of it yet). A film that was playing pauses under it. The remote and the
@@ -97,7 +102,21 @@ owner's responsibility** (their account, their choice, the service's terms).
   research record says that a shared screen was watched, who shared it and for how long
   (`shared_screen` rows), never what was on it.
 
-The reference world takes shares today; the Godot world does not yet (`docs/realistic-world.md`).
+### More than the owner's films: openly licensed films from official sources
+
+`./hbp fetch --videos` (or `python scripts/fetch_videos.py --dest DIR`) takes a small curated set
+of public-domain and openly licensed films (CC0, CC BY, public domain: cartoons and films from the
+Internet Archive, clips from Wikimedia Commons, NASA footage), asked of each source's official API
+and downloaded from its official file host only, into their own folder (the library's
+`free-videos/`). Anything whose licence is not clearly one of those is skipped (share-alike,
+non-commercial, no-derivatives, unknown, a Commons file with restrictions, a NASA item naming a
+copyright). Each film has its record beside it (`Film.mp4.licence.json`: licence, its address,
+author, the item's page, the file's address, the API, SHA-256), and the library's catalogue
+shows it (`licence`). At most 3 GB (`--max-gb`), `--small` about 400 MB. Subtitles where the
+source gives them; otherwise the film waits for speech recognition like any other (`pending`).
+The being chooses them by curiosity as it chooses the owner's films (`ActivityChooser`). The
+curated identifiers were not checked against the live sources when this was written: one that
+no longer answers, or whose licence changed, is skipped and said.
 
 ---
 

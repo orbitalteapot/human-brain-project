@@ -201,7 +201,10 @@ def defaults() -> dict:
 #: The pages' ports, as they are unless the owner chose others (hbp.json ``ports``; ``page_ports``).
 PAGE_PORTS = {"console": 8070, "life": 8080, "research": 8090}
 #: The ports this machine's door and its parts take otherwise: a page may not take one of them.
-FIXED_PORTS = {8800: "the world", 18079: "the door's health check", 8071: "the page shown while it grows up",
+#: The door's port for the world's share page (world/screen_share.py: a screen or YouTube shared to the
+#: television; browsers share a screen from https only), when the world runs on another PC.
+WORLD_SHARE_PORT = 8801
+FIXED_PORTS = {8800: "the world", WORLD_SHARE_PORT: "the world's share page", 18079: "the door's health check", 8071: "the page shown while it grows up",
                47470: "the console's manager", 47474: "the devices' beacon", 47475: "the device links",
                47476: "the life's feature port", 47477: "the machines' agents", 47478: "the agents' link",
                47480: "the gateway", 47481: "the code writer", 47483: "the main machine's announcements"}
@@ -1313,6 +1316,8 @@ http {{
   ssl_session_timeout 1h;
 {page(ports["life"], f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
 {page(ports["research"], f"{page_ip}:8090", "The research page (brain/research/page.py).")}
+{page(WORLD_SHARE_PORT, world_target(cfg), "The world's share page (world/screen_share.py), over TLS: browsers share a "
+      "screen from https only.") if world_target(cfg) else ""}
 {console_rule}
 
   # The container's own health check.
@@ -6132,6 +6137,20 @@ def cmd_visit(args) -> int:
 
 
 # ------------------------------------------------------------------ fetching
+def fetch_videos(cfg: dict, small: bool = False) -> int:
+    """./hbp fetch --videos [--small]: a small set of public-domain and openly licensed films (CC0, CC BY) from
+    the Internet Archive, Wikimedia Commons and NASA's official APIs (scripts/fetch_videos.py: standard library
+    only, run here), each with its licence record beside it, into the world's library folder's ``free-videos``
+    (its own folder; the library catalogues them as films). A few GB at most; --small a few hundred MB."""
+    library = (cfg.get("world") or {}).get("library") or ""
+    if not library:
+        print("The world has no library folder (./hbp setup --library DIR): the films would have nowhere to be shown.",
+              file=sys.stderr)
+        return 1
+    command = [sys.executable, str(REPO / "scripts" / "fetch_videos.py"), "--dest", str(Path(library) / "free-videos")]
+    return subprocess.run(command + (["--small"] if small else []), check=False).returncode
+
+
 def cmd_fetch(args) -> int:
     """./hbp fetch, once, with the internet: what this machine's roles need that the images do not
     hold, fetched by the images' own scripts. On the Spark the models of its preset and the books its
@@ -6139,8 +6158,11 @@ def cmd_fetch(args) -> int:
     ~4 MB, for a small machine; --corpora adds the speech, --no-corpora fetches neither; --only-books
     nothing else); on the GPU PC its hosts' models; on the world PC the owner's own assets, copied into the world's volume; the door's and
     SearXNG's images pulled, so ./hbp up needs no internet afterwards. On the Spark it ends by saying
-    whether its nights have books. Returns nonzero when anything was not fetched."""
+    whether its nights have books. Returns nonzero when anything was not fetched. --videos: only the
+    openly licensed films for the television (``fetch_videos``)."""
     cfg, home, docker = prepared(args)
+    if getattr(args, "videos", False):
+        return fetch_videos(cfg, bool(getattr(args, "small", False)))
     roles = roles_of(cfg)
     behind = images_behind(cfg, docker)              # the fetch runs the images' scripts, not the checkout's
     if behind:
@@ -10031,6 +10053,9 @@ def parser() -> argparse.ArgumentParser:
                                                              "rehearsal, whose tiny brain needs none)")
     f.add_argument("--missing", action="store_true", help="only the models it serves that are not here yet, nothing "
                                                            "else (no network when none is missing)")
+    f.add_argument("--videos", action="store_true", help="world: only openly licensed films for its television "
+                                                          "(scripts/fetch_videos.py), into the library's free-videos")
+    f.add_argument("--small", action="store_true", help="with --videos: a few hundred MB, for a small PC")
     f.add_argument("--ca-file", default=None)
     f.set_defaults(func=cmd_fetch)
 

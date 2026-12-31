@@ -580,8 +580,11 @@ capsules that slide along what they hit.
 ## Differences from the reference world
 
 * **A shared screen** (`world/screen_share.py`, `docs/films.md`: how YouTube is watched
-  together) is taken by the reference world only for now: the Godot world does not serve the
-  share page or accept a share yet.
+  together) is taken as in the reference world: the door (`net_gate.gd`) answers `GET /share`
+  and `/share.js` with the share page (and nothing else that is not a WebSocket), `net_server.gd`
+  takes `share` messages and the binary pictures and sound, and `activities.gd` draws the newest
+  picture on the television's screen mesh and gives it, letterboxed, to the watchers. Its sound
+  goes to the beings' ears (`heard_audio`, speaker `film`), not to the visit client.
 
 * **Walls have thickness** (0.15 m, centred on the reference wall lines). Rooms are about
   7.5 cm smaller on each side. The mirror's glass is 8.7 cm in front of the wall line,

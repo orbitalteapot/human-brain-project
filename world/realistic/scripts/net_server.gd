@@ -42,6 +42,16 @@
 #             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY),
 #             within bounds on the sessions it begins (snapshots.gd: a refusal is an "error").
 #
+# A shared screen (world/screen_share.py; how YouTube is watched together, docs/films.md): the
+# owner (the admin token) or a listed visitor (their own join token), never a guest, on any
+# connection:
+#             -> {"type": "share", "op": "start", "name", "token", "rate": 16000}
+#             <- {"type": "share", "ok": true, "sharing", "item": "shared:<who>", "title"}
+#             -> binary b"F" + a JPEG/PNG of the screen | b"A" + PCM16 mono at "rate"  (live, never kept)
+#             -> {"type": "share", "op": "stop"}  <- {"type": "share", "ok": true, "ended": {...}}
+#             It ends too when the connection closes or no picture comes for 15 s. The page that
+#             shares (world/static/share.html) is served by the door (net_gate.gd) at /share.
+#
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
 # view, the observation saying how many ("frames": n). A visitor (the owner) has the remote:
@@ -188,6 +198,9 @@ class Session:
 	var at = 0
 	var failures = 0
 	var closed_at = 0               # when the world closed it (msec; 0: it has not)
+	var sharing = ""                # whose screen it shares to the television (activities.gd share_start)
+	var share_allowance = 4.0 * 1024.0 * 1024.0
+	var share_at = 0
 
 
 ## Starts serving the world: the admin and being tokens (read from their owner-only files,
@@ -699,6 +712,8 @@ func _poll() -> void:
 			world.leave(s.name)              # a visitor's avatar leaves with them
 		if s.kind == "host" and s.name != "":
 			_release(s.name)                 # back to the routine and the templates
+		if s.sharing != "":
+			world.activities.share_stop(s.sharing, "left")     # a share ends with its connection
 		# a being's body stays: joining again with the same name takes it back
 
 
@@ -854,6 +869,8 @@ func _handle(s, m: Dictionary) -> void:
 			var vb = str(m.get("verb", "none"))
 			if s.kind == "visitor" and C.VERBS.has(vb):
 				s.verb = [vb, m.get("target", null)]
+		"share":
+			_share(s, m)
 		"screen", "radio":
 			if s.kind != "visitor":
 				_send_text(s, {"type": "error", "error": "the remote is the owner's"})
@@ -965,6 +982,9 @@ func _spend(s, cost: float, sound: bool = false) -> bool:
 ## once by the beings that listen and kept for transcription (at most the last minute at 16
 ## kHz). Sound past its budget is dropped.
 func _binary(s, packet: PackedByteArray) -> void:
+	if s.sharing != "":
+		_share_bytes(s, packet)
+		return
 	if s.kind != "visitor" or not s.expect_audio:
 		return
 	s.expect_audio = false
@@ -974,6 +994,60 @@ func _binary(s, packet: PackedByteArray) -> void:
 	if s.audio_buffer.size() > 16000 * 2 * 60:
 		s.audio_buffer = s.audio_buffer.slice(s.audio_buffer.size() - 16000 * 2 * 60)
 	world.deliver_audio(s.name, packet, s.audio_rate)
+
+
+# ------------------------------------------------------------- a shared screen --
+## A "share" message: start (the owner's admin token, or a listed visitor's own join token;
+## never a guest, never without a token), or stop. Answered {"type": "share", ...}.
+func _share(s, m: Dictionary) -> void:
+	var op := str(m.get("op", "start"))
+	if op == "stop":
+		var ended = world.activities.share_stop(s.sharing, "stopped") if s.sharing != "" else null
+		s.sharing = ""
+		_send_text(s, {"type": "share", "ok": true, "ended": ended})
+		return
+	if op != "start":
+		_send_text(s, {"type": "share", "ok": false, "error": "unknown share op " + op})
+		return
+	var token := str(m.get("token", "")) if m.get("token", null) != null else ""
+	var verdict: Dictionary = {"error": "sharing a screen wants your join token (the owner's, or a visitor's own)"}
+	if token.strip_edges() != "":
+		verdict = join.admit("visitor", str(m.get("name", "")), token)
+	if verdict.has("error") or bool(verdict.get("guest", false)):
+		s.failures += 1
+		_send_text(s, {"type": "share", "ok": false, "refused": "token",
+			"error": str(verdict.get("error", "sharing a screen wants your join token"))})
+		return
+	var who := str(verdict["name"])
+	if s.sharing != "" and s.sharing != who:
+		world.activities.share_stop(s.sharing, "stopped")
+	var rate := int(_number(m.get("rate", 16000), 16000.0))
+	var r: Dictionary = world.activities.share_start(who, str(m.get("screen", "tv")), rate)
+	if r.get("ok", false):
+		s.sharing = who
+		s.share_at = Time.get_ticks_msec()
+	r["type"] = "share"
+	_send_text(s, r)
+
+
+## A binary frame of a session that shares a screen: b"F" + a picture, b"A" + a piece of its
+## sound, within the share's own budget of bytes (2 MB a second, 4 MB at once: screen_share.py
+## BUDGET); past it the session is closed.
+func _share_bytes(s, packet: PackedByteArray) -> void:
+	var now := Time.get_ticks_msec()
+	s.share_allowance = minf(4.0 * 1024.0 * 1024.0, s.share_allowance + float(now - s.share_at) * 0.001 * 2.0 * 1024.0 * 1024.0)
+	s.share_at = now
+	if s.share_allowance < packet.size():
+		_close(s, 1008, "too much at once")
+		return
+	s.share_allowance -= packet.size()
+	var why := "a shared screen's message is b'F' + a picture or b'A' + its sound"
+	if packet.size() > 0 and packet[0] == 70:
+		why = world.activities.share_frame(s.sharing, packet.slice(1))
+	elif packet.size() > 0 and packet[0] == 65:
+		why = world.activities.share_audio(s.sharing, packet.slice(1))
+	if why != "":
+		_send_text(s, {"type": "share", "ok": false, "error": why})
 
 
 # ------------------------------------------------------------------ hosting --

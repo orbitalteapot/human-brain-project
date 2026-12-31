@@ -8,6 +8,12 @@
 # every being's eyes see it), and each watcher is given the film's frame at its eye
 # size as bytes beside its observation.
 #
+# A screen the owner (or a visitor with their own join token) shares to the television, live
+# (world/screen_share.py: how YouTube is watched together, docs/films.md), is shown in place of a
+# film: its newest picture on the screen mesh and as the watchers' frame, its sound heard as a
+# film's, nothing of it kept. net_server.gd takes the share; share_start, share_frame,
+# share_audio and share_stop here, as the reference world's.
+#
 # The library answers a few frames after it is asked. Under lockstep the world waits for it
 # (waiting(), net_server.gd): a tick's observations carry that tick's frame, and a film's
 # lines are said in the tick they begin, even in the tick the film was put on (its dialogue
@@ -72,6 +78,13 @@ var _wanted: Dictionary = {}      # "screen|size|fit" -> screen id: the frames t
 var _meals := 0
 var _shelved := false
 var computers: Dictionary = {}    # thing id -> computer dict (its computer: docs/computer.md)
+var shares: Dictionary = {}       # screen id -> a screen shared to it (share_start): never kept
+
+const SHARE_PREFIX := "shared:"
+const SHARE_MAX_FRAME := 240 * 1024  # world/screen_share.py: MAX_FRAME, MAX_SIDE, KEEP_SIDE, IDLE_SECONDS
+const SHARE_MAX_SIDE := 1920
+const SHARE_KEEP_SIDE := 640
+const SHARE_IDLE_MSEC := 15000
 
 
 ## A new player of films (a screen) or music (a radio), with nothing on: what it plays,
@@ -218,6 +231,8 @@ func control(op: String, pid: String = "tv", item = null, seconds = null, volume
 	var p = screens.get(pid, radios.get(pid, null))
 	if p == null:
 		return {"ok": false, "error": "there is no %s here" % pid}
+	if shares.has(pid) and op != "volume":
+		return {"ok": false, "error": "%s is sharing a screen on the television" % shares[pid]["who"]}
 	match op:
 		"play":
 			var chosen = null
@@ -270,6 +285,11 @@ func control(op: String, pid: String = "tv", item = null, seconds = null, volume
 ## A player's state as observations, snapshots and the remote report it, with the line of
 ## dialogue spoken now.
 func player_state(p: Dictionary) -> Dictionary:
+	if shares.has(p["id"]):
+		var sh: Dictionary = shares[p["id"]]
+		return {"id": p["id"], "kind": p["kind"], "item": SHARE_PREFIX + sh["who"], "title": "Shared screen: " + sh["who"],
+			"position": _shared_seconds(sh), "duration": 0.0, "playing": true, "volume": p["volume"], "line": "",
+			"started_by": "", "shared_by": sh["who"]}
 	var line = library.line_at(p["item"], p["position"]) if p["kind"] == "screen" and p["item"] != "" else ""
 	return {"id": p["id"], "kind": p["kind"], "item": p["item"], "title": p["title"],
 		"position": C.r4(p["position"]), "duration": C.r4(p["duration"]), "playing": p["playing"],
@@ -296,7 +316,7 @@ func tick() -> void:
 	for p in screens.values() + radios.values():
 		if p["kind"] == "radio" and not world.things.has(p["id"]):
 			continue
-		if p["item"] == "" or not p["playing"]:
+		if p["item"] == "" or not p["playing"] or shares.has(p["id"]):
 			continue
 		p["position"] += C.TICK_SECONDS
 		var at := _point(p)
@@ -314,6 +334,7 @@ func tick() -> void:
 				p["position"] = p["duration"]
 				p["playing"] = false
 				_log("", "ended", p["item"], p["title"])
+	_shares_on()
 	_read_on()
 	_computers_on()
 	_fly()
@@ -389,6 +410,8 @@ const FRAMES_ASKED := 2              # asked for at once per screen and size (no
 func _refresh_frames() -> void:
 	_wanted.clear()
 	for p in screens.values():
+		if shares.has(p["id"]):
+			continue                       # a shared screen's picture is drawn as it comes (share_frame)
 		if p["item"] == "":
 			if world.builder.has_method("set_screen"):
 				world.builder.set_screen(p["id"], null)
@@ -599,7 +622,19 @@ func media(a, seen: Array) -> Array:
 			if watching.get(a.id, "") == p["id"]:
 				watching.erase(a.id)
 			continue
-		if p["item"] != "":
+		if shares.has(p["id"]):               # a screen shared to it: live, no words of its own
+			var sh: Dictionary = shares[p["id"]]
+			var ssize := frame_size_of(a)
+			var sbytes: PackedByteArray = _share_eyes(sh, ssize) if ssize > 0 else PackedByteArray()
+			var with_it = []
+			for o in world.agents.values():
+				if o != a and Vector2(o.x - a.x, o.y - a.y).length() <= SHARE_RANGE and _eyes_on(o, p):
+					with_it.append(_name(a, o))
+			out.append(media_dict("screen", "Shared screen: " + sh["who"], SHARE_PREFIX + sh["who"], _shared_seconds(sh),
+				0.0, "", true, ssize if not sbytes.is_empty() else 0, with_it))
+			if not sbytes.is_empty():
+				frames.append(sbytes)
+		elif p["item"] != "":
 			var size := frame_size_of(a)
 			var bytes: PackedByteArray = frame_for(p, size) if size > 0 else PackedByteArray()
 			var shared = []
@@ -649,13 +684,15 @@ func media(a, seen: Array) -> Array:
 # ------------------------------------------------------------- the world --
 ## Whether a screen is lit: playing something, or showing its menu.
 func glows(fid: String) -> bool:
-	return screens.has(fid) and (screens[fid]["item"] != "" or not films().is_empty())
+	return screens.has(fid) and (screens[fid]["item"] != "" or shares.has(fid) or not films().is_empty())
 
 
 ## What an activity adds to a piece of furniture's state: a screen lit and playing, a stove
 ## cooking.
 func furniture_state(fid: String) -> Dictionary:
 	if screens.has(fid):
+		if shares.has(fid):
+			return {"lit": true, "playing": true, "shared": true}
 		return {"lit": glows(fid), "playing": screens[fid]["playing"]}
 	if bool(world.furniture[fid].get("stove", false)):
 		return {"lit": cooking.has(fid)}
@@ -708,7 +745,7 @@ func snapshot() -> Dictionary:
 		"board": board_state() if board != null else null, "computers": cm,
 		"hide": hide_score() if hide != null else null,
 		"games": games.slice(maxi(0, games.size() - 10)), "history": history.slice(maxi(0, history.size() - 20)),
-		"library": library.items.size(), "library_url": library.url}
+		"library": library.items.size(), "library_url": library.url, "shares": _shares_state()}
 
 
 # ---------------------------------------------------------- watch and listen --
@@ -749,7 +786,13 @@ func watch(a, target) -> void:
 	if _sees_screen(a, p, seen) < 0.0:
 		world._event(a, "you cannot see the television from here")
 		return
-	if item != "":
+	if shares.has(sid):                      # a screen shared to it: watched, not changed
+		var who: String = shares[sid]["who"]
+		if item != "" and item != SHARE_PREFIX + who:
+			world._event(a, "%s is sharing a screen on the television" % who)
+			return
+		world._event(a, "you are watching Shared screen: " + who)
+	elif item != "":
 		var result = control("play", sid, item, null, null, a)
 		if not result["ok"]:
 			world._event(a, str(result["error"]))
@@ -1431,7 +1474,9 @@ func _cook_on() -> void:
 func touch(a, kind, obj) -> bool:
 	if kind == "furniture" and screens.has(str(obj["id"])):
 		var p: Dictionary = screens[str(obj["id"])]
-		if p["item"] != "":
+		if shares.has(p["id"]):
+			world._event(a, "the television shows %s's screen" % shares[p["id"]]["who"])
+		elif p["item"] != "":
 			control("toggle", p["id"], null, null, null, a)
 			world._event(a, "you pressed the television's button: " + ("playing" if p["playing"] else "paused"))
 		elif control("play", p["id"], null, null, null, a)["ok"]:
@@ -1673,6 +1718,8 @@ func computer_text(id: String) -> String:
 ## in the room, stops the one they put on.
 func person_screen(a, op: String) -> void:
 	for p in screens.values():
+		if shares.has(p["id"]):
+			continue                         # someone shares a screen there: left as it is
 		if op == "play" and not (p["item"] != "" and p["playing"]):
 			if control("play", p["id"], null, null, null, a)["ok"]:
 				world._say(a, "Let's put a film on: %s." % p["title"])
@@ -1685,3 +1732,158 @@ func person_screen(a, op: String) -> void:
 					others = true
 			if not others:
 				control("stop", p["id"], null, null, null, a)
+
+
+# ------------------------------------------------------------- a shared screen --
+## Seconds since a share began, by the world's ticks.
+func _shared_seconds(sh: Dictionary) -> float:
+	return C.r4((world.tick - int(sh["started"])) * C.TICK_SECONDS)
+
+
+## Who shares a screen on which television, and for how long (never what is on it).
+func _shares_state() -> Dictionary:
+	var out := {}
+	for sid in shares:
+		out[sid] = {"by": shares[sid]["who"], "seconds": _shared_seconds(shares[sid]), "frames": shares[sid]["frames"]}
+	return out
+
+
+## The share of ``who``, or {} when they share none.
+func _share_of(who: String) -> Dictionary:
+	for sh in shares.values():
+		if sh["who"] == who:
+			return sh
+	return {}
+
+
+## ``who`` (admitted already: net_server.gd) begins sharing a screen to the television
+## ``sid``: refused while someone else shares; a film playing there is paused. ``rate``: its
+## sound's (8-48 kHz).
+func share_start(who: String, sid: String = "tv", rate: int = 16000) -> Dictionary:
+	if not screens.has(sid):
+		return {"ok": false, "error": "there is no %s here" % sid}
+	if shares.has(sid) and shares[sid]["who"] != who:
+		return {"ok": false, "error": "%s is sharing a screen on the television" % shares[sid]["who"]}
+	if rate < 8000 or rate > 48000:
+		return {"ok": false, "error": "the shared sound's rate is 8000-48000 Hz"}
+	var p: Dictionary = screens[sid]
+	if not shares.has(sid) and p["item"] != "" and p["playing"]:
+		p["playing"] = false
+		_log(who, "pause", p["item"], p["title"])
+	shares[sid] = {"who": who, "screen": sid, "started": world.tick, "rate": rate, "image": null,
+		"seen_at": Time.get_ticks_msec(), "frames": 0, "eyes": {}}
+	_log(who, "share", SHARE_PREFIX + who, "Shared screen: " + who)
+	return {"ok": true, "sharing": who, "item": SHARE_PREFIX + who, "title": "Shared screen: " + who}
+
+
+## A new picture of ``who``'s shared screen (a JPEG or a PNG, at most SHARE_MAX_FRAME bytes and
+## SHARE_MAX_SIDE a side): kept in place of the last, at most SHARE_KEEP_SIDE a side, and drawn on
+## the television. Why it was refused, or "".
+func share_frame(who: String, data: PackedByteArray) -> String:
+	var sh := _share_of(who)
+	if sh.is_empty():
+		return "you are not sharing a screen (start first)"
+	if data.is_empty() or data.size() > SHARE_MAX_FRAME:
+		return "a shared picture is at most %d KB" % (SHARE_MAX_FRAME / 1024)
+	var image := Image.new()
+	var err := ERR_FILE_UNRECOGNIZED
+	if data.size() > 3 and data[0] == 0xFF and data[1] == 0xD8:
+		err = image.load_jpg_from_buffer(data)
+	elif data.size() > 8 and data[0] == 0x89 and data[1] == 0x50:
+		err = image.load_png_from_buffer(data)
+	if err != OK or image.is_empty():
+		return "a shared picture is a JPEG or a PNG"
+	if image.get_width() > SHARE_MAX_SIDE or image.get_height() > SHARE_MAX_SIDE:
+		return "a shared picture is at most %d pixels a side" % SHARE_MAX_SIDE
+	image.convert(Image.FORMAT_RGB8)
+	var longest := maxi(image.get_width(), image.get_height())
+	if longest > SHARE_KEEP_SIDE:
+		image.resize(maxi(1, image.get_width() * SHARE_KEEP_SIDE / longest),
+			maxi(1, image.get_height() * SHARE_KEEP_SIDE / longest), Image.INTERPOLATE_BILINEAR)
+	sh["image"] = image
+	sh["eyes"] = {}
+	sh["frames"] = int(sh["frames"]) + 1
+	sh["seen_at"] = Time.get_ticks_msec()
+	if world.builder != null and world.builder.has_method("set_screen"):
+		world.builder.set_screen(sh["screen"], image)
+	return ""
+
+
+## The newest shared picture at a watcher's eye ``size``: the whole picture, its long side
+## ``size`` (each side even), letterboxed on a black square, as RGB bytes (made once a picture
+## and size).
+func _share_eyes(sh: Dictionary, size: int) -> PackedByteArray:
+	if sh["image"] == null or size <= 0:
+		return PackedByteArray()
+	if not sh["eyes"].has(size):
+		var image: Image = (sh["image"] as Image).duplicate()
+		var w := image.get_width()
+		var h := image.get_height()
+		var sw := size if w >= h else mini(size, maxi(2, roundi(float(size) * w / h / 2.0) * 2))
+		var sh_h := mini(size, maxi(2, roundi(float(size) * h / w / 2.0) * 2)) if w >= h else size
+		image.resize(sw, sh_h, Image.INTERPOLATE_BILINEAR)
+		var square := Image.create(size, size, false, Image.FORMAT_RGB8)
+		square.fill(Color(0, 0, 0))
+		square.blit_rect(image, Rect2i(0, 0, sw, sh_h), Vector2i((size - sw) / 2, (size - sh_h) / 2))
+		sh["eyes"][size] = square.get_data()
+	return sh["eyes"][size]
+
+
+## A piece of ``who``'s shared sound (PCM16 mono at its rate, at most a second): heard, as a
+## film's sound, by the beings in earshot of the television (world.heard_audio, speaker "film"),
+## as loud as it is where each one is; a sleeper only when it would wake it. Not kept. Why it
+## was refused, or "".
+func share_audio(who: String, pcm: PackedByteArray) -> String:
+	var sh := _share_of(who)
+	if sh.is_empty():
+		return "you are not sharing a screen (start first)"
+	if pcm.size() > int(sh["rate"]) * 2:
+		return "a piece of shared sound is at most 1 s"
+	if pcm.size() % 2 == 1:
+		pcm = pcm.slice(0, pcm.size() - 1)
+	if pcm.is_empty():
+		return ""
+	var p: Dictionary = screens[sh["screen"]]
+	var at := _point(p)
+	for l in world.agents.values():
+		if not l.present or l.kind != "being":
+			continue
+		var level: float = world.loudness(at.x, at.y, l.x, l.y, FILM_VOLUME * p["volume"])
+		if level < C.SOUND_LOUDNESS or (l.asleep and level < C.WAKE_LOUDNESS):
+			continue
+		world.heard_audio.get_or_add(l.id, []).append({"speaker": "film", "rate": int(sh["rate"]),
+			"loudness": C.r4(level), "bearing": C.r4(world._bearing(l, at.x, at.y)), "pcm": pcm})
+	return ""
+
+
+## ``who``'s share ends (``why``: stopped, left, idle): the picture let go, the television back
+## to what was on it (a film paused there stays paused). {by, seconds, frames, why}, or null
+## when none was on.
+func share_stop(who: String, why: String = "stopped"):
+	var sh := _share_of(who)
+	if sh.is_empty():
+		return null
+	var sid: String = sh["screen"]
+	shares.erase(sid)
+	var seconds := _shared_seconds(sh)
+	sh["image"] = null
+	sh["eyes"] = {}
+	if world.builder != null and world.builder.has_method("set_screen"):
+		world.builder.set_screen(sid, null)
+	for aid in watching:
+		if watching[aid] == sid and world.agents.has(aid):
+			world.agents[aid].events.append("%s stopped sharing a screen" % who)
+	_log(who, "share ended (%s, %s s)" % [why, str(seconds)], SHARE_PREFIX + who, "Shared screen: " + who)
+	return {"by": who, "seconds": seconds, "frames": sh["frames"], "why": why}
+
+
+## One tick of each shared screen: its sound (a film's noise), and a share whose picture has
+## not come for SHARE_IDLE_MSEC ends.
+func _shares_on() -> void:
+	for sh in shares.values().duplicate():
+		if Time.get_ticks_msec() - int(sh["seen_at"]) > SHARE_IDLE_MSEC:
+			share_stop(sh["who"], "idle")
+			continue
+		var p: Dictionary = screens[sh["screen"]]
+		var at := _point(p)
+		world._noise("film", at.x, at.y, FILM_SOUND * p["volume"], p["id"])
