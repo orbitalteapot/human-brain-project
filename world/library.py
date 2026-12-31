@@ -17,6 +17,11 @@ films, books and music, in any layout: each file is classified by its suffix.
   cut into pages of about ``page_chars`` characters at paragraph and sentence breaks.
 * **Music** (``.mp3 .flac .ogg .opus .wav .m4a .aac``): tracks, titled from their tags.
 
+A film fetched from an official source under a free licence (``scripts/fetch_videos.py``:
+public domain, CC0, CC BY) has its record beside it, ``Film.mp4.licence.json``; the catalogue
+says its licence and where it came from (``licence``: title, author, licence, its address, the
+item's page). Such films are catalogued, framed and chosen like the owner's own.
+
 Frames are decoded with PyAV and framed exactly as ``brain/film/decode.decode_film``
 frames a film for the brain: the short side scaled to the eye's size and the centre
 cropped, never squashed (``fit="crop"``); ``fit="full"`` keeps the whole picture for a
@@ -80,6 +85,7 @@ class Item:
     duration: float = 0.0
     dialogue: str = ""              # film: srt | vtt | transcript | embedded | "" (none yet)
     added: float = 0.0              # the file's modification time
+    licence: Optional[Dict[str, str]] = None    # a fetched film's record (scripts/fetch_videos.py)
 
     def to_dict(self, root: Optional[Path] = None) -> Dict[str, object]:
         """The item as the catalogue lists it, its file relative to ``root`` (its name alone
@@ -88,8 +94,11 @@ class Item:
             rel = str(self.path.relative_to(root)) if root else self.path.name
         except ValueError:
             rel = self.path.name
-        return {"id": self.id, "kind": self.kind, "title": self.title, "duration": round(self.duration, 3),
-                "dialogue": self.dialogue, "file": rel, "added": self.added}
+        out = {"id": self.id, "kind": self.kind, "title": self.title, "duration": round(self.duration, 3),
+               "dialogue": self.dialogue, "file": rel, "added": self.added}
+        if self.licence:
+            out["licence"] = dict(self.licence)
+        return out
 
 
 def _kind_of(path: Path) -> Optional[str]:
@@ -195,6 +204,26 @@ def _transcript(path: Path) -> Optional[Path]:
     link."""
     side = path.with_name(path.stem + TRANSCRIPT_SUFFIX)
     return side if side.exists() and not side.is_symlink() else None
+
+
+#: A fetched film's licence record beside it (``scripts/fetch_videos.py``), and what of it is listed.
+LICENCE_SUFFIX = ".licence.json"
+LICENCE_FIELDS = ("title", "author", "source", "licence", "licence_url", "page")
+
+
+def licence_record(path: Path) -> Optional[Dict[str, str]]:
+    """The licence record beside a fetched film (``Film.mp4.licence.json``: never a link, at most
+    64 KB), as the catalogue lists it; None when there is none or it cannot be read."""
+    side = path.with_name(path.name + LICENCE_SUFFIX)
+    try:
+        if side.is_symlink() or not side.is_file() or side.stat().st_size > 64 * 1024:
+            return None
+        data = json.loads(side.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("licence"):
+        return None
+    return {key: str(data.get(key) or "")[:500] for key in LICENCE_FIELDS}
 
 
 def glob_escape(text: str) -> str:
@@ -578,6 +607,7 @@ class Library:
                 item.title = tags["title"]
             if item.kind == "film":
                 item.dialogue = self._dialogue_source(item.path)
+                item.licence = licence_record(item.path)
         elif item.kind == "book" and item.path.suffix.lower() == ".epub":
             title, _ = _epub(item.path)
             if title:
