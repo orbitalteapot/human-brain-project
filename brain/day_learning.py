@@ -267,6 +267,20 @@ def _norm(tensors: Sequence[torch.Tensor]) -> float:
     return float(torch.linalg.vector_norm(torch.stack(torch._foreach_norm(list(tensors)))))
 
 
+#: The day learners alive, each shown every optimizer's step (``DayLearner._watch``) by one global hook
+#: (``_STEP_HOOK``) that is never removed. A hook of each learner's own, removed when it was collected,
+#: could be removed while torch iterated over the hooks (a learner collected in the middle of another
+#: optimizer's step): "OrderedDict mutated during iteration". A weak set lets a learner go at any time.
+_LEARNERS: "weakref.WeakSet" = weakref.WeakSet()
+_STEP_HOOK = None
+
+
+def _shown_every_step(optimizer, args, kwargs) -> None:
+    """After any optimizer's step: shown to every day learner alive (``DayLearner._stepped``)."""
+    for learner in list(_LEARNERS):
+        learner._stepped(optimizer)
+
+
 class DayLearner:
     """The day's learning for one brain (``model``: a ``Brain``): see the module docstring.
 
@@ -296,7 +310,6 @@ class DayLearner:
         self.groups: Dict[str, _Group] = {}
         #: Parameters of ours another optimizer stepped since the day last looked (``_watch``).
         self._touched: set = set()
-        self._hook = None
         self._bind()
         self._watch()
         #: What earlier nights folded into the weights and no checkpoint has saved yet (the night
@@ -424,20 +437,17 @@ class DayLearner:
         self.began = time.time()
 
     def _watch(self) -> None:
-        """See every optimizer step from now on (``torch.optim``'s global step hook, held by a weak
-        reference, as ``brain/offload.py`` does): a step of another optimizer over a parameter of
-        ours (the Mind's policy, the infancy's trainer) is noted (``_touched``), whatever the
-        optimizer: an 8-bit or fused one writes its weights without moving their version."""
+        """See every optimizer step from now on (``torch.optim``'s global step hook, one for every
+        learner alive, ``_shown_every_step``; each held by a weak reference, as ``brain/offload.py``
+        holds its own): a step of another optimizer over a parameter of ours (the Mind's policy, the
+        infancy's trainer) is noted (``_touched``), whatever the optimizer: an 8-bit or fused one writes
+        its weights without moving their version."""
+        global _STEP_HOOK
         from torch.optim.optimizer import register_optimizer_step_post_hook
 
-        mine = weakref.ref(self)
-
-        def stepped(optimizer, args, kwargs) -> None:
-            learner = mine()
-            if learner is not None:
-                learner._stepped(optimizer)
-
-        self._hook = register_optimizer_step_post_hook(stepped)
+        _LEARNERS.add(self)
+        if _STEP_HOOK is None:
+            _STEP_HOOK = register_optimizer_step_post_hook(_shown_every_step)
 
     def _stepped(self, optimizer) -> None:
         """After ``optimizer`` stepped: the parameters of ours it holds are noted as changed by
@@ -447,11 +457,6 @@ class DayLearner:
             for param in group.get("params", ()):
                 if id(param) in ours:
                     self._touched.add(id(param))
-
-    def __del__(self):
-        hook = getattr(self, "_hook", None)
-        if hook is not None:
-            hook.remove()
 
     @staticmethod
     def _differs(left: torch.Tensor, right: torch.Tensor) -> bool:
