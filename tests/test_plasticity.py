@@ -758,6 +758,33 @@ def test_layer_traces_survive_a_restart_and_an_unsaved_consolidation_is_added_ag
     assert torch.allclose(module.weight, consolidated, atol=1e-6)
 
 
+def test_layer_consolidations_of_two_nights_that_saved_nothing_are_both_added_again(tiny, tmp_path):
+    session = _session(tiny)
+    settings = FastSettings(held=256, layer_held=64, budget=64 * 2**20)
+    fast = FastConnections(session.model, settings, log=_quiet_log)
+    name = "hippocampus.retrieval_project"
+    _, _, module = _layer(fast, name)
+    original = module.weight.detach().clone()               # the checkpoint: before both nights
+    for night in range(2):
+        _taught_layers(fast, name, "hippocampus.retrieval_query")
+        assert name in fast.night()["report"]["layers"]["kept"]
+        if night == 0:
+            after_first = module.weight.detach().clone()
+        fast.morning(saved=False)                            # neither night saved a checkpoint
+    both = module.weight.detach().clone()
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    with torch.no_grad():
+        module.weight.copy_(original)
+    restart = FastConnections(session.model, settings, log=_quiet_log)
+    assert "added again" in restart.restore(kept)
+    assert torch.allclose(module.weight, both, atol=1e-6)    # both nights' consolidations, once each
+    # A checkpoint that holds the first night's (a night saved it; its morning never came): the second's only.
+    with torch.no_grad():
+        module.weight.copy_(after_first)
+    FastConnections(session.model, settings, log=_quiet_log).restore(kept)
+    assert torch.allclose(module.weight, both, atol=1e-6)
+
+
 def test_a_moments_layer_writing_keeps_within_its_time_and_the_rest_waits_its_turn(tiny):
     session = _session(tiny)
     fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20, layer_ms=1e-9),

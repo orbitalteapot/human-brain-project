@@ -447,9 +447,10 @@ class FastConnections:
         #: Pathways a night formed from a trace that no checkpoint has saved yet (a night that saved
         #: nothing): their weights, kept beside the checkpoint so a restart forms them again.
         self.unsaved: Dict[str, Dict[str, torch.Tensor]] = {}
-        #: Layer consolidations no checkpoint has saved yet: the factors added and the weight's
-        #: fingerprint after, so a restart adds them again where the weight is as it was before.
-        self.unsaved_layers: Dict[str, Dict[str, object]] = {}
+        #: Layer consolidations no checkpoint has saved yet, by layer, one step a night in the order
+        #: they were made: the factors added and the weight's fingerprint before and after, so a restart
+        #: adds them again from where the weight is.
+        self.unsaved_layers: Dict[str, List[Dict[str, object]]] = {}
         self.silent = False                                # the night: traces not read (it decides)
         self._pending: Optional[Dict[str, object]] = None  # a moment's keys and values, written at its end
         self.importance: Dict[str, float] = {}             # the last moment's, as the neuromodulators gave it
@@ -1152,7 +1153,9 @@ class FastConnections:
             verdicts[name]["consolidated"] = how
         for name, how in layers_done.items():
             layer_verdicts[name]["consolidated"] = {k: v for k, v in how.items() if k not in ("A", "B")}
-            self.unsaved_layers[name] = {k: how[k] for k in ("A", "B", "fingerprint", "before")}
+            # After an earlier night's that no checkpoint saved either (``morning``): both are kept.
+            self.unsaved_layers[name] = _steps(self.unsaved_layers.get(name)) + [
+                {k: how[k] for k in ("A", "B", "fingerprint", "before")}]
         for verdict in layer_verdicts.values():
             verdict["kept"] = bool(verdict["kept"]) and "consolidated" in verdict
         born = self._prune_born(verdicts)
@@ -1353,7 +1356,7 @@ class FastConnections:
                 "scales": dict(self.scales), "moments": self.moments, "began": self.began,
                 "unsaved": {k: dict(v) for k, v in self.unsaved.items()},
                 "layers": self.layers.state() if self.layers is not None else {},
-                "unsaved_layers": {k: dict(v) for k, v in self.unsaved_layers.items()},
+                "unsaved_layers": {k: [dict(step) for step in _steps(v)] for k, v in self.unsaved_layers.items()},
                 "exuberant": None if self.exuberant is None else list(self.exuberant),
                 "frame": {"sources": dict(self.connectome.sources), "targets": dict(self.connectome.targets)}}
 
@@ -1428,28 +1431,36 @@ class FastConnections:
             if added else "")
 
     @torch.no_grad()
-    def _add_unsaved_layers(self, unsaved: Dict[str, Dict[str, object]]) -> List[str]:
-        """Layer consolidations an earlier night made and no checkpoint saved, added again where the
-        layer's weight is as it was before them (its fingerprint); kept beside the checkpoint until a
-        night saves. A weight that changed since (a night trained it) is left as it is. The names added."""
+    def _add_unsaved_layers(self, unsaved: Dict[str, object]) -> List[str]:
+        """Layer consolidations earlier nights made and no checkpoint saved, added again: for each layer,
+        its nights' steps (``unsaved_layers``) from the first whose weight before it is the layer's weight
+        now (its fingerprint), each in turn while the weight is as that one found it; kept beside the
+        checkpoint until a night saves. A weight that changed since (a night trained it) is left as it
+        is. The names added."""
         from .plasticity_layers import fingerprint
 
         added = []
         where = self.layers.where if self.layers is not None else {}
+        close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
         for name, how in unsaved.items():
             if name not in where:
                 continue
             group, i = where[name]
             weight = group.layers[i].weight
+            steps = [dict(step) for step in _steps(how)]
             now = fingerprint(weight)
-            close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
-            if close(now, float(how.get("before", float("nan")))):
-                delta = how["A"].to(weight.device) @ how["B"].to(weight.device).T
-                weight.data.add_(delta.to(weight.dtype))
+            start = next((n for n, step in enumerate(steps) if close(now, float(step.get("before", float("nan"))))),
+                         None)
+            if start is not None:
+                for step in steps[start:]:
+                    if not close(fingerprint(weight), float(step.get("before", float("nan")))):
+                        break                         # the weight changed otherwise between those nights
+                    delta = step["A"].to(weight.device) @ step["B"].to(weight.device).T
+                    weight.data.add_(delta.to(weight.dtype))
                 added.append(name)
-                self.unsaved_layers[name] = dict(how)
-            elif close(now, float(how.get("fingerprint", float("nan")))):
-                self.unsaved_layers[name] = dict(how)
+                self.unsaved_layers[name] = steps
+            elif any(close(now, float(step.get("fingerprint", float("nan")))) for step in steps):
+                self.unsaved_layers[name] = steps
         return added
 
     @torch.no_grad()
@@ -1475,6 +1486,14 @@ class FastConnections:
                 self.connectome.remove(name, 0, 0.0, kind="undone")
                 self.unsaved.pop(name, None)
         return formed
+
+
+def _steps(kept) -> List[Dict[str, object]]:
+    """A layer's unsaved consolidations (``FastConnections.unsaved_layers``) as its list of steps, one a
+    night: a list as it is, one night's alone (a sidecar from before the steps) as one, none as none."""
+    if kept is None:
+        return []
+    return list(kept) if isinstance(kept, (list, tuple)) else [kept]
 
 
 # ---------------------------------------------------------------------- the algebra
