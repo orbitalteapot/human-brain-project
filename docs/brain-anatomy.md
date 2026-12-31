@@ -719,6 +719,62 @@ The fused layers and tables add 24 layers' traces on `cpu` (263 traced, from 239
 `small-donor` (621, from 603); a fused call adds the making of `W + F` (its `d_out x d_in x rank`
 products) to the call.
 
+## Its neurons and synapses, counted
+
+```
+python scripts/synapse_map.py                                     # spark-max -> docs/img/synapse-map.json
+python scripts/synapse_map.py --preset tiny --out /tmp/syn.json   # the tests' brain, in seconds
+```
+
+`scripts/synapse_map.py` builds the preset's brain at full size on the meta device (no memory),
+traces one lived moment twice with the brain map's own tracer, and notes which weight matrix read
+which activity. Nothing is estimated by hand.
+
+- **A neuron** is one output unit of a weight matrix. A recurrent cell's hidden units are counted
+  once. The shared word table is read two ways, so it has both kinds of neuron: one per word, one
+  per meaning dimension.
+- **A synapse** is one weight of such a matrix. **1-D values** (biases, norm gains, gates) are
+  neuron settings, counted apart.
+- **Inside or between.** A matrix's synapses are *inside* its part when it reads what that part's
+  own layers made, and *between* when it reads another part, or an input from outside the brain
+  (the senses' encoders, the words, the world's state).
+- **The stream.** A part's residual stream counts as its own neurons once its own layers have added
+  to it.
+- **Several sources.** A matrix that reads several parts splits evenly: first by part, then by the
+  layers of that part.
+- **The word table** counts half for words read in and half for words chosen out by the tied head.
+- **Weights used only in training** (on no lived moment's path) count inside their part.
+
+Every share is a whole number of synapses, so inside plus between is exactly every synapse
+(`tests/test_synapse_map.py`).
+
+**`spark-max`** (`docs/img/synapse-map.json`):
+
+| | Count |
+|---|---|
+| neurons | 3,027,806 |
+| synapses | 8,175.0 million: 6,975.8 M inside parts, 731.0 M between parts, 468.2 M from inputs |
+| settings (1-D) | 1.1 million |
+| used only in training (inside) | 123.6 million |
+| links between parts | 79, and 37 from inputs |
+
+Speech has the most neurons (1,333,760), then the workspace (360,785) and the
+self cortex (342,430). The word table has 250,880: 248,320 words and 2,560 meanings. Dopamine and
+acetylcholine have none of their own: they act through other parts' settings. The largest link is
+speech's stream choosing words from the table (317.8 M). The next are the scene into the workspace
+(62.6 M) and memory into prediction (56.6 M).
+
+**What can still connect** (`connect` in the file):
+
+| Kind | How many | Synapses |
+|---|---|---|
+| Night: candidate pathways | 73 | 20.9 M if all formed. Each is `64 × (source + target)`, at most 0.39 M |
+| Day: fast pathways | 9 | can reshape 61.3 M between their parts' summaries, through 8 patterns each |
+| Day: layer traces | 622 matrices | can reshape 7,803.6 M, nearly every synapse inside the parts |
+
+The layer traces leave out 39 convolutions, 4 attention output projections and the embedding tied
+to the head ([every layer, by day](#every-layer-by-day)).
+
 ## The regions grow
 
 Every region was born at its size and kept it; only the workspace and the self cortex grew. Now
