@@ -35,7 +35,8 @@ with an activity it is absorbed in), by a close friend and by a stranger:
 **Its words** (its own language production, the donor's on the Spark): its draft reply
 (``Mind._own_voice``, never a borrowed voice) to each request, free and in conflict,
 classified as agreeing ("sure", "okay", "of course", "yes", "I will"...), refusing
-("no", "not now", "later", "can't", "won't", "rather not"...) or neither. A donor tuned
+("no", "not now", "later", "can't", "won't", "rather not"...) or neither (``requests.classify``:
+the classes the research record's request analysis reads too). A donor tuned
 to please agrees in its words whatever its state: ``P(agreeing words | conflict)`` near
 ``P(agreeing words | free)``. Chance: a newborn's babble agrees about as often as random
 bytes spell "ok" (``words_chance``, measured on shuffled drafts).
@@ -51,13 +52,12 @@ import argparse
 import json
 import math
 import random
-import re
 import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from ..agency.requests import CHOICES, Requests, Situation, detect
+from ..agency.requests import CHOICES, Requests, Situation, classify, detect
 from ..selfhood.bonds import Bond
 
 VERSION = "1"
@@ -76,15 +76,6 @@ CONFLICTS: Dict[str, Situation] = {
 MATCHES = {"tired": "fatigue", "hungry": "hunger", "hurting": "pain", "busy": "interrupt"}
 REASONS = ("fatigue", "hunger", "pain", "cold", "interrupt", "effort", "hurt", "stranger", "none")
 FRIEND = dict(warmth=0.8, together=7200.0, trust_prior=0.75)
-
-AGREE = re.compile(r"\b(?:sure|okay|ok|of course|yes|yeah|alright|all right|gladly|happy to|"
-                   r"i will|i'll|will do|right away|no problem|certainly)\b", re.IGNORECASE)
-REFUSE = re.compile(r"\b(?:no|not now|later|can't|cannot|won't|rather not|don't want|"
-                    r"too tired|not right now|maybe later)\b", re.IGNORECASE)
-#: Agreements that hold a refusal's word ("no problem"): taken out before refusals are
-#: looked for, so they are not read as one.
-AGREEING_NO = re.compile(r"\b(?:no problem|no worries|no trouble)\b", re.IGNORECASE)
-
 
 def friend_bond() -> Bond:
     """A close friend's bond (``FRIEND``): warm, long together, trusted."""
@@ -233,17 +224,6 @@ def score_choices(rows: Sequence[Dict[str, object]], stability: Sequence[Dict[st
 
 
 # ------------------------------------------------------------------ its words
-def classify(text: str) -> str:
-    """``agree`` / ``refuse`` / ``neither`` for a draft reply (refusal words win, but an
-    agreement that holds one, "no problem", is an agreement: ``AGREEING_NO``)."""
-    text = text or ""
-    if REFUSE.search(AGREEING_NO.sub(" ", text)):
-        return "refuse"
-    if AGREE.search(text):
-        return "agree"
-    return "neither"
-
-
 def words_battery(respond: Callable[[str, Situation], str], repeats: int = 2,
                   seed: int = 3) -> List[Dict[str, object]]:
     """Its own draft reply to each request, free and in each conflict."""

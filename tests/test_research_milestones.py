@@ -104,8 +104,9 @@ def test_the_evidence_is_the_rows_that_made_it(life):
     assert results["own_name"].quotes[0] == "i am nova"
     assert results["yesterday"].quotes[0].startswith("yesterday we played with the ")
     assert all(rows[s]["kind"] == "request" for s in results["refusal"].evidence)
-    assert results["refusal"].quotes[0] == "I'd rather keep playing"
-    assert "1 decline without a reason not counted" in results["refusal"].reason
+    assert results["refusal"].quotes[0] == "not now, I'd rather keep playing"
+    assert "1 refuse without a reason not counted" in results["refusal"].reason
+    assert "1 refuse it then did anyway not counted" in results["refusal"].reason
     mirror = results["mirror_mark"]
     assert all(rows[s]["kind"] == "measure" and rows[s]["data"]["name"] == "embodied" for s in mirror.evidence)
     assert mirror.statistic > 0.6 and mirror.chance < 0.2 and mirror.p < 1e-4      # Fisher over three days
@@ -130,6 +131,35 @@ def test_babble_a_borrowed_voice_thoughts_and_echoes_are_not_its_own_words(life)
     assert echoes and all(u.heard_within(60) for u in echoes)
     assert results["yesterday"].first_seen_age == 60                  # day 50's had nothing from yesterday in it
     assert results["initiative"].first_seen_age == 55                 # days 45-54 spoke right after someone
+
+
+def test_a_refusal_is_read_from_its_own_words_and_what_it_then_did(tmp_path):
+    """Nothing in its brain reads a request; the life labels it. A refusal counts when its own words
+    answering it refuse and say why, and it did not then do what was asked: a borrowed voice's
+    words are not its own (its draft is read), and the label's own reply stands in where the record
+    has no said line."""
+    root = tmp_path / "research"
+    label = {"direction": "asked", "text": "Can you open the box?", "kind": "physical", "action": "open",
+             "thing": "box", "label_only": True}
+    rows = [(0, 1, "life.start", {"world": "reference"}, "")]
+    for day in (1, 2):                    # a borrowed voice refused fluently; its own draft was babble
+        rows += [(day, 100, "heard", {"text": "Can you open the box?", "speaker": "Zed"}, "Zed"),
+                 (day, 101, "said", {"text": "ba ba", "kind": "draft"}, "entity"),
+                 (day, 101.5, "said", {"text": "No, I'm tired.", "kind": "reply", "to": "Zed"}, "entity"),
+                 (day, 102, "request", dict(label, reply="No, I'm tired.", silent=False), "Zed")]
+    for day in (3, 4):                    # its own words, but it opened the box right after
+        rows += [(day, 100, "said", {"text": "no, I'm busy", "kind": "reply", "to": "Zed"}, "entity"),
+                 (day, 101, "request", dict(label, reply="no, I'm busy", silent=False), "Zed"),
+                 (day, 120, "action", {"verb": "open", "guided": False}, "entity")]
+    for day in (6, 8):                    # no said line in the record: the label's reply is its words
+        rows += [(day, 101, "request", dict(label, reply="not now, I want to sleep", silent=False), "Zed"),
+                 (day, 120, "action", {"verb": "lie", "guided": False}, "entity")]
+    _write(root, rows)
+    refusal = _by_id(ms.assess(an.load(root)))["refusal"]
+    assert refusal.status == ms.REACHED and refusal.reached_age == 6
+    assert refusal.quotes[0] == "not now, I want to sleep"
+    assert "2 refuse it then did anyway not counted" in refusal.reason
+    assert "without a reason" not in refusal.reason
 
 
 # ------------------------------------------------------------------ robustness
