@@ -175,13 +175,26 @@ func _segment_box(a: Vector2, b: Vector2, z0: float, z1: float, thickness: float
 	return mi
 
 
-## +1 when the outside of the house is on the left normal of a->b, -1 otherwise.
+## +1 when the outside of the house is on the left normal of a->b, -1 otherwise: the side
+## with no room on it when only one side has one (a garden's outbuilding too), else the side
+## away from the house's middle.
 func _outside_sign(a: Vector2, b: Vector2) -> float:
 	var dir = (b - a).normalized()
 	var normal = Vector2(-dir.y, dir.x)
 	var mid = (a + b) * 0.5
+	var left_in := _indoor_at(mid + normal * 0.3)
+	if left_in != _indoor_at(mid - normal * 0.3):
+		return -1.0 if left_in else 1.0
 	var middle: Vector2 = layout.centre()
 	return 1.0 if (mid + normal * 0.3).distance_to(middle) > mid.distance_to(middle) else -1.0
+
+
+## Whether a point of the plan is in an indoor room.
+func _indoor_at(p: Vector2) -> bool:
+	for zone in layout.zones:
+		if layout._rect_has(zone["rect"], p):
+			return bool(zone.get("indoor", false))
+	return false
 
 
 ## Whether the wall piece a..b is the one a mirror hangs on (it is hidden from reflection
@@ -1063,6 +1076,7 @@ func set_season(view: Dictionary) -> void:
 			_snow_ground.visible = cover >= 0.5          # the owner's snow texture: lying or not
 	for slab in _snow_roof:
 		slab.visible = cover > 0.3
+	HouseProps.season(furniture_nodes, layout, str(view.get("date", "")), cover)    # the beds through the year
 	for fall in _snowfall:
 		fall.emitting = bool(view.get("snowing", false))
 		fall.visible = fall.emitting

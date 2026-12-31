@@ -122,6 +122,7 @@ static func furniture(kind: String, root: Node3D, furn: Dictionary, w: float, d:
 			many(root, unit("box"), col, 0.25, keys)
 			for sx in [-1.0, 1.0]:
 				P.box(Vector3(0.06, 0.3, 0.12), black, Vector3(sx * (w * 0.5 - 0.05), 0.15, d * 0.5 + 0.05), root)
+			P.box(Vector3(w, 0.3, d * 0.5), black, Vector3(0, 0.15, -d * 0.25), root)                 # its foot
 			P.box(Vector3(0.8, 0.05, 0.35), black, Vector3(0, 0.46, d * 0.5 + 0.55), root)          # the bench
 			for sx in [-1.0, 1.0]:
 				near(P.box(Vector3(0.04, 0.44, 0.3), black, Vector3(sx * 0.36, 0.22, d * 0.5 + 0.55), root))
@@ -284,6 +285,24 @@ static func _cabinet(kind: String, root: Node3D, col: Color, w: float, d: float,
 				lid.name = "lid"
 
 
+## The flower beds and the vegetable patch through the year (builder.gd's set_season): their plants
+## show from April to October unless snow covers them (``cover`` half or more), their flowers from
+## May to August; with no date, summer.
+static func season(nodes: Dictionary, layout, date: String, cover: float) -> void:
+	var month := int(date.split("-")[1]) if date.count("-") == 2 else 7
+	for fid in nodes:
+		var kind := str(layout.furniture.get(fid, {}).get("kind", ""))
+		if kind != "flower bed" and kind != "vegetable patch":
+			continue
+		var node: Node = nodes[fid]
+		var plants = node.find_child("plants", true, false)
+		var flowers = node.find_child("flowers", true, false)
+		if plants != null:
+			plants.visible = month >= 4 and month <= 10 and cover < 0.5
+		if flowers != null:
+			flowers.visible = month >= 5 and month <= 8 and cover < 0.5
+
+
 ## Draws a thing of a kind props.gd does not know under ``root`` (its bottom centre); false for a
 ## kind not drawn here.
 static func thing(t, root: Node3D, assets) -> bool:
@@ -403,6 +422,25 @@ static func garden(root: Node3D, layout, assets, high_quality: bool) -> int:
 				stones.append(placed(C.p2g(p.x + 0.45, p.y, 0.015), Vector3(0.5, 0.03, 0.5)))
 			many(node, unit("cylinder"), Color(0.55, 0.55, 0.53), 0.9, stones, [], 25.0)
 			n += 1
+	for spec in sc.get("roofs", []):                     # the outbuilding's own pitched roof
+		var r: Array = spec["footprint"]
+		var x0 := float(r[0]) - 0.3
+		var x1 := float(r[2]) + 0.3
+		var y0 := float(r[1]) - 0.3
+		var y1 := float(r[3]) + 0.3
+		var rise: float = float(spec.get("ridge_height", 3.4)) - float(layout.wall_height)
+		var half := (x1 - x0) * 0.5
+		var angle := atan2(rise, half)
+		var roof = assets.material("roof")
+		for side in [-1.0, 1.0]:
+			var slope := P.box(Vector3(half / cos(angle), 0.06, y1 - y0), roof,
+				C.p2g((x0 + x1) * 0.5 + side * half * 0.5, (y0 + y1) * 0.5, layout.wall_height + rise * 0.5), node)
+			slope.rotation.z = -side * angle
+		for end in [y0 + 0.3, y1 - 0.3]:
+			var gable := PrismMesh.new()
+			gable.size = Vector3(x1 - x0 - 0.6, rise, 0.12)
+			P.mesh(gable, assets.material("wall_exterior"), C.p2g((x0 + x1) * 0.5, end, layout.wall_height + rise * 0.5), node)
+		n += 1
 	var hills: Dictionary = sc.get("hills", {})
 	if not hills.is_empty():
 		var far := float(hills.get("distance", 70.0))

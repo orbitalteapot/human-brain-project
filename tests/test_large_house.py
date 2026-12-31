@@ -268,6 +268,47 @@ def test_the_librarys_bookcases_hold_the_owners_books_past_the_study_shelfs(tmp_
     assert said[0] in (f"you took {world.things[book].title}",) or said[0].startswith("you opened")
 
 
+def test_a_look_leaves_out_only_what_the_walls_hide(monkeypatch):
+    """The early cull of what a wall of the eye's own room hides changes nothing that is seen:
+    beings and people anywhere in the house and garden, near the hall mirror too."""
+    import math
+    import random
+
+    import world.world as W
+
+    rng = random.Random(7)
+    world = World(seed=0, start="16:40")
+    world.join("Ada")
+    world.run(60)
+    me = world.agent("Ada")
+
+    def seen(observer, fov):
+        return [(s.id, s.bearing, s.elevation, s.distance, s.reflection,
+                 sorted((k, str(v)) for k, v in s.state.items() if k != "expression"))
+                for s in world.perceive(observer, fov=fov)]
+
+    compared = culled = 0
+    for k in range(260):
+        x, y = (rng.uniform(0, 12), rng.uniform(0, 18)) if k % 2 else (rng.uniform(-5, 21), rng.uniform(-8, 25))
+        if world._body_blocked(x, y, 0.25, me.id) is not None:
+            continue
+        world.place_agent("Ada", x, y, rng.uniform(-math.pi, math.pi))
+        me.gaze_pitch = rng.uniform(-0.6, 0.6)
+        observers = [me] + [p.agent for p in world.people.values() if p.agent.present]
+        for observer in observers[:2]:
+            for fov in (W.FIELD_OF_VIEW, 2 * math.pi):
+                room = world._sight_room(*observer.eye_point[:2])
+                culled += room is not None and len(world._targets(observer, room, observer.eye_point)) < \
+                    len(world._targets(observer))
+                with_cull = seen(observer, fov)
+                with monkeypatch.context() as m:
+                    m.setattr(W, "_walled_off", lambda *args: False)
+                    m.setattr(W, "_mirror_walled_off", lambda *args: False)
+                    assert seen(observer, fov) == with_cull, (observer.name, x, y)
+                compared += 1
+    assert compared > 300 and culled > 100
+
+
 def test_the_household_uses_the_new_rooms():
     world = World(seed=1, start="10:00")                    # Marit waters the vegetable patch
     world.join("Ada")

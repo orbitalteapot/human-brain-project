@@ -144,6 +144,27 @@ flowers and stepping stones are left out at `--quality low`, and the far hills a
 few low-poly shapes without shadows. `tests/test_large_house.py` measures the frame time and
 memory of both houses in the realistic world (below, "What the large house costs").
 
+### What the large house costs
+
+Measured on this repository's shared 4-core machine (no GPU: Godot's Vulkan renderer on Mesa's
+lavapipe, under Xvfb, a 480 x 270 window, `--quality low`), by `tests/test_large_house.py`
+(`tests/godot_house_checks.gd cost`): a camera at the rooms and garden spots both houses have,
+turning, 24 frames each; and the reference world's ticks with one being and three people.
+
+| | the small house | the large house |
+|---|---|---|
+| shapes drawn in the scene (geometry instances) | 1,178 | 3,201 |
+| draw calls a frame, median (90th centile) | 1,130 (2,166) | 2,646 (5,373) |
+| frame time on the CPU renderer, median (the machine busy with other work) | 1.8 s | 2.4 s |
+| Godot's static memory / video memory | 121 / 105 MB | 155 / 118 MB |
+| reference world, ticks a CPU second (one being, three people) | about 950 | about 600 |
+
+So the large house costs about 2.3 times the draws and 25 % more memory; on a GPU the frame is
+a few milliseconds either way. The reference world looks at more than three times as much in
+it: a look leaves out what a full-height wall of the eye's own room hides before testing it
+(exact: `tests/test_large_house.py` checks that what is seen is the same), which halved its
+cost; the old house is the named house `small` for a small PC (`--home small`).
+
 ## Varying the designed house
 
 Off unless asked for — tests and scenarios that need a fixed house get the house as drawn.
