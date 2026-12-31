@@ -24,6 +24,9 @@ learning progress on what it engaged with, and being answered when it speaks
 (``brain/embodiment/objective.py``). Early in life a scripted caregiver can guide it and
 it imitates; that guidance fades as it grows.
 
+**Instincts** (``brain/regions/instincts.py``): the brainstem's innate circuits push on the
+locomotion's mean and the aim's logits from birth, added to what it chose, fading with age.
+
 Every action is copied to the cerebellum (``brain/embodiment/forward.py``) — the
 efference copy its sense of agency is made from.
 
@@ -120,7 +123,7 @@ class MotorCortex(nn.Module):
         logits = self._pointer(state, options, valid, outputs)
         if target is None:
             target = logits.argmax(dim=-1)
-        return self._heads(state, options, logits, target)
+        return self._heads(state, options, logits, target, outputs.get("instinct_move"))
 
     def _pointer(self, state, options, valid, outputs) -> torch.Tensor:
         """The target's logits ``[B, 2 + things]`` in fp32: what its state attends to among the
@@ -134,19 +137,29 @@ class MotorCortex(nn.Module):
         values = outputs.get("striatal_values")
         if values is not None and values.shape == logits.shape:
             logits = logits + values.to(logits.device, logits.dtype)
+        aim = outputs.get("instinct_aim")
+        if aim is not None and aim.shape == logits.shape:
+            # The instincts' lean on what it aims at (``regions/instincts.py``): added, not imposed.
+            logits = logits + aim.to(logits.device, logits.dtype)
         return logits.masked_fill(~valid, -1e4)
 
-    def _heads(self, state, options, logits, target) -> Dict[str, torch.Tensor]:
+    def _heads(self, state, options, logits, target, move: Optional[torch.Tensor] = None
+               ) -> Dict[str, torch.Tensor]:
         """The rest of the action distribution once ``target`` is fixed: the state plus the value of the
         option aimed at gives the intent, which the locomotion mean, verb logits and speak logit are
-        read from; the critic reads the state alone. Every output is in fp32."""
+        read from; the critic reads the state alone. ``move`` (``[B, 5]``, the instincts' push,
+        ``regions/instincts.py``) is added to the locomotion's mean: a bias the learned mean can outvote,
+        in the distribution it samples from and learns by. Every output is in fp32."""
         rows = torch.arange(state.shape[0], device=state.device)
         aimed = self.value(options[rows, target.clamp(0, options.shape[1] - 1)])
         intent = state + aimed
+        mean = self.locomotion(intent).float()
+        if move is not None and move.shape == mean.shape:
+            mean = mean + move.to(mean.device, mean.dtype)
         return {
             "target_logits": logits,
             "target": target,
-            "mean": self.locomotion(intent).float(),
+            "mean": mean,
             "log_std": self.log_std.float().clamp(-3.0, 1.0).expand(state.shape[0], -1),
             "verb_logits": self.verb(intent).float(),
             "speak_logit": self.speak(intent).squeeze(-1).float(),
@@ -164,7 +177,7 @@ class MotorCortex(nn.Module):
         t = max(float(temperature), 1e-3)
         target = (logits.argmax(-1) if greedy else
                   torch.distributions.Categorical(logits=logits / t).sample())
-        out = self._heads(state, options, logits, target)
+        out = self._heads(state, options, logits, target, outputs.get("instinct_move"))
         std = out["log_std"].exp() * t
         raw = out["mean"] if greedy else out["mean"] + std * torch.randn_like(out["mean"])
         verb = (out["verb_logits"].argmax(-1) if greedy else

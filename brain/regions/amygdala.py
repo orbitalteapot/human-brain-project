@@ -131,6 +131,14 @@ class Amygdala(nn.Module):
             drive = most if drive is None else drive + most
         return drive
 
+    def startled(self, salience: torch.Tensor, startle: torch.Tensor) -> torch.Tensor:
+        """The fast route's ``salience`` ``[B]`` with a startle on it (``startle`` ``[B]`` in [0, 1], the
+        brainstem's: ``regions/instincts.py``): what is left below 1 filled by its share. A sudden loud
+        sound or a looming thing reaches the amygdala by the short route (LeDoux 1996) and matters at
+        once, before anything knows what it was."""
+        startle = startle.to(salience.device, salience.dtype)
+        return salience + (1.0 - salience) * startle
+
     def perceive(self, tokens: torch.Tensor, spans: Dict[str, Tuple[int, int]]) -> Optional[Dict[str, torch.Tensor]]:
         """The fast route over this moment's workspace ``tokens`` ``[B, T, D]``: ``salience``
         ``[B]`` in [0, 1], ``weights`` over the percept tokens and a ``token`` ``[B, D]``.

@@ -14,8 +14,9 @@ learning"):
   moment brought, less what the critic expected), regressed as the night regresses it
   (``policy_loss``'s baseline: smooth L1).
 
-``Brain.day_learning_groups()`` names the two groups; nothing else in the brain changes by
-day. On ``small-donor`` they are 19.3M and 0.5M of its 1.58B parameters.
+``Brain.day_learning_groups()`` names the two groups; nothing else in the brain's weights changes
+by day. Beside them, the brainstem's instincts' gains (``brain/regions/instincts.py``) are tuned by the
+lived moments while the day learns, and judged at its ``night`` with it. On ``small-donor`` they are 19.3M and 0.5M of its 1.58B parameters.
 
 **The day step** (``DayLearner``). Each moment's two errors are kept, as what produced them
 (the cerebellum's input a moment ago and the moment it was graded against; the striatum's
@@ -854,8 +855,22 @@ class DayLearner:
             verdict = "kept" if name in kept else ("dropped" if name in dropped else "nothing to keep")
             words.append(f"{name} {verdict} ({why.get(name)}: {said}; delta {size.get(name, 0.0):.2%} of its weights)")
         summary = f"the day's learning ({steps} steps): " + "; ".join(words)
+        judged = self._instincts_night()
+        if judged is not None:
+            report["instincts"] = judged["report"]
+            if any(abs(float(d["change"])) > 1e-9 for d in judged["report"].values()):
+                summary += "; " + judged["summary"]
         self.begin_day()
-        return {"summary": summary, "kept": bool(kept), "report": report}
+        return {"summary": summary, "kept": bool(kept) or bool(judged and judged["kept"]), "report": report}
+
+    def _instincts_night(self) -> Optional[Dict[str, object]]:
+        """The brainstem's instincts' day (``regions/instincts.py``: their gains' changes, written by the
+        lived moments) kept or let go on their own held-out moments, with the day's learning's check;
+        None for a brain without them."""
+        from .regions.instincts import instincts_of
+
+        circuits = instincts_of(self.model)
+        return None if circuits is None else circuits.night()
 
     def _fold(self, group: _Group) -> None:
         """(No grad.) The group's delta kept: part of the weights the night trains from now on.

@@ -57,7 +57,7 @@
 <g data-pairs="hippocampus->motor_cortex"><path d="M506.0,804.0 L940.0,804.0 L940.0,817.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="cerebellum->curiosity"><path d="M324.0,547.0 L351.0,547.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="cerebellum->event_segmenter"><path d="M310.0,495.0 L310.0,461.0 L804.0,461.0 L804.0,350.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="motor_cortex->action"><path d="M998.0,984.0 L998.0,1129.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="motor_cortex->action"><path d="M998.0,1016.0 L998.0,1129.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="action->scene_cortex"><path d="M1038.0,1130.0 L1038.0,1121.0 L1054.0,1121.0 L1054.0,1129.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g data-pairs="action->cerebellum lexicon->cerebellum scene_cortex->cerebellum social->cerebellum world->cerebellum"><path d="M948.0,1130.0 L948.0,1089.0 L16.0,1089.0 L16.0,525.0 L23.0,525.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g><path d="M84.0,1064.0 L84.0,1078.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4"/></g>
@@ -304,8 +304,8 @@
 <rect x="871.4" y="986.5" width="1.6" height="4.0" rx="1.5" fill="#00a888"/>
 </g>
 <g data-node="motor_cortex">
-<rect x="928.0" y="818.0" width="308.0" height="166.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="928.0" y="818.0" width="308.0" height="166.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<rect x="928.0" y="818.0" width="308.0" height="198.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="928.0" y="818.0" width="308.0" height="198.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
 <text x="939.0" y="842.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
 <text x="939.0" y="859.0" font-size="12" fill="#f0f6fc" text-anchor="start">aims: one of 18 (nothing, its body, 16 things)</text>
 <text x="939.0" y="875.5" font-size="12" fill="#f0f6fc" text-anchor="start">moves: 5 (forward, strafe, turn, look_yaw,</text>
@@ -320,7 +320,13 @@
 <g data-pairs="basal_ganglia->motor_cortex">
 <text x="939.0" y="956.5" font-size="11.5" fill="#9198a1" text-anchor="start">striatum's)</text>
 </g>
-<text x="939.0" y="973.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">31.6M · grown</text>
+<g data-pairs="brainstem->motor_cortex">
+<text x="939.0" y="972.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the brainstem's instincts, a push on how it</text>
+</g>
+<g data-pairs="brainstem->motor_cortex">
+<text x="939.0" y="988.5" font-size="11.5" fill="#9198a1" text-anchor="start">moves and what it aims at</text>
+</g>
+<text x="939.0" y="1005.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">31.6M · grown</text>
 </g>
 <g data-node="advisers">
 <rect x="24.0" y="1130.0" width="164.0" height="116.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
@@ -409,14 +415,14 @@
 <text x="35.0" y="1450.5" font-size="12" fill="#9198a1" text-anchor="start">carry it; slow: the appraisal into valence,</text>
 <text x="35.0" y="1467.0" font-size="12" fill="#9198a1" text-anchor="start">arousal, salience (what memory keeps) and</text>
 <text x="35.0" y="1483.5" font-size="12" fill="#9198a1" text-anchor="start">the senses' gain</text>
-<g data-pairs="anterior_cingulate->amygdala body_state->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1499.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Memory, Insula,</text>
+<g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
+<text x="35.0" y="1499.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Brainstem, Memory,</text>
 </g>
-<g data-pairs="anterior_cingulate->amygdala body_state->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1515.5" font-size="11.5" fill="#9198a1" text-anchor="start">Noradrenaline, Parietal, Workspace, Self and</text>
+<g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
+<text x="35.0" y="1515.5" font-size="11.5" fill="#9198a1" text-anchor="start">Insula, Noradrenaline, Parietal, Workspace, Self</text>
 </g>
-<g data-pairs="anterior_cingulate->amygdala body_state->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1531.5" font-size="11.5" fill="#9198a1" text-anchor="start">other, Dopamine, world</text>
+<g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
+<text x="35.0" y="1531.5" font-size="11.5" fill="#9198a1" text-anchor="start">and other, Dopamine, world</text>
 </g>
 <g data-pairs="amygdala->locus_coeruleus amygdala->self_cortex amygdala->thalamus">
 <text x="35.0" y="1547.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Noradrenaline, Self cortex, Thalamus</text>
@@ -532,8 +538,8 @@
 <text x="441.0" y="1892.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Noradrenaline · locus coeruleus</text>
 <text x="441.0" y="1909.0" font-size="12" fill="#9198a1" text-anchor="start">surprise against its baseline: arousal's anchor; gain per</text>
 <text x="441.0" y="1925.5" font-size="12" fill="#9198a1" text-anchor="start">workspace stream; exploration's temperature</text>
-<g data-pairs="amygdala->locus_coeruleus body_state->locus_coeruleus cerebellum->locus_coeruleus insula->locus_coeruleus world->locus_coeruleus">
-<text x="441.0" y="1941.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, body state, Prediction, Insula, world</text>
+<g data-pairs="amygdala->locus_coeruleus body_state->locus_coeruleus brainstem->locus_coeruleus cerebellum->locus_coeruleus insula->locus_coeruleus world->locus_coeruleus">
+<text x="441.0" y="1941.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, body state, Brainstem, Prediction, Insula, world</text>
 </g>
 <g data-pairs="locus_coeruleus->amygdala locus_coeruleus->prefrontal_cortex">
 <text x="441.0" y="1957.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Workspace</text>
@@ -726,7 +732,7 @@
 <text x="512.0" y="799.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory's readout 2048: what it asks,</text>
 <text x="512.0" y="812.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">speaks and acts from</text>
 <text x="810.0" y="364.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">surprise (1 number)</text>
-<text x="1004.0" y="999.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">raw 5, a verb, a target, speak?</text>
+<text x="1004.0" y="1031.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">raw 5, a verb, a target, speak?</text>
 <text x="30.0" y="1104.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">efference copy 33 → the cerebellum's efference model (with the scene's things and its body); what it said, through the lexicon, and when → its own voice expected</text>
 <text x="90.0" y="1077.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">consult, use_tool: two of its eight actions</text>
 <text x="808.0" y="1010.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">its top-k tokens (distillation)</text>

@@ -1917,6 +1917,13 @@
      "describe": "Linear 12 \u2192 2048",
      "parameters": 30720,
      "status": "grown"
+    },
+    {
+     "path": "instincts",
+     "type": "Instincts",
+     "describe": "Instincts",
+     "parameters": 0,
+     "status": "empty"
     }
    ]
   },
@@ -7748,6 +7755,180 @@
   },
   {
    "from": "body_state",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "arg": "felt",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "arg": "felt",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "age_fraction",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    1
+   ],
+   "shapes": {
+    "1": [
+     1
+    ],
+    "2": [
+     1
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "needs",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "world.features",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    31
+   ],
+   "shapes": {
+    "1": [
+     16,
+     31
+    ],
+    "2": [
+     16,
+     31
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "world.mask",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "world.types",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
    "to": "vta",
    "via": "VentralTegmental.level",
    "arg": "felt",
@@ -7830,6 +8011,25 @@
     "2": [
      24
     ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "brainstem",
+   "to": "locus_coeruleus",
+   "via": "LocusCoeruleus.startled",
+   "arg": "startle",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
    },
    "batched": true,
    "dtype": "float32",
@@ -9798,52 +9998,6 @@
    ]
   },
   {
-   "from": "body_state",
-   "to": "hypothalamus",
-   "via": "Hypothalamus.needs_of",
-   "arg": "felt",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    24
-   ],
-   "shapes": {
-    "1": [
-     24
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1
-   ]
-  },
-  {
-   "from": "world",
-   "to": "hypothalamus",
-   "via": "Hypothalamus.needs_of",
-   "arg": "felt",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    24
-   ],
-   "shapes": {
-    "1": [
-     24
-    ],
-    "2": [
-     24
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
    "from": "anterior_cingulate",
    "to": "basal_ganglia",
    "via": "BasalGanglia.option_values",
@@ -10125,6 +10279,25 @@
      16,
      9
     ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "brainstem",
+   "to": "amygdala",
+   "via": "Amygdala.startled",
+   "arg": "startle",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
    },
    "batched": true,
    "dtype": "float32",
@@ -11253,6 +11426,56 @@
    ]
   },
   {
+   "from": "brainstem",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.instinct_aim",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    18
+   ],
+   "shapes": {
+    "1": [
+     18
+    ],
+    "2": [
+     18
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "brainstem",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.instinct_move",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "motor_cortex",
    "to": "action",
    "via": "action",
@@ -11862,6 +12085,27 @@
   },
   {
    "from": "insula",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "arg": "felt",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "insula",
    "to": "vta",
    "via": "VentralTegmental.level",
    "arg": "felt",
@@ -12349,27 +12593,6 @@
    "from": "insula",
    "to": "hypothalamus",
    "via": "Hypothalamus.motivate",
-   "arg": "felt",
-   "delayed": true,
-   "return": false,
-   "shape": [
-    24
-   ],
-   "shapes": {
-    "2": [
-     24
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    2
-   ]
-  },
-  {
-   "from": "insula",
-   "to": "hypothalamus",
-   "via": "Hypothalamus.needs_of",
    "arg": "felt",
    "delayed": true,
    "return": false,
@@ -13597,6 +13820,32 @@
    "outputs": {}
   },
   {
+   "region": "hypothalamus",
+   "via": "Hypothalamus.needs_of",
+   "outputs": {
+    "out": [
+     5
+    ]
+   }
+  },
+  {
+   "region": "brainstem",
+   "via": "Instincts (instincts)",
+   "outputs": {
+    "instinct_move": [
+     5
+    ],
+    "instinct_aim": [
+     18
+    ],
+    "instinct_parts": [
+     4,
+     5
+    ],
+    "startle": []
+   }
+  },
+  {
    "region": "vta",
    "via": "VentralTegmental.level",
    "outputs": {
@@ -13606,6 +13855,13 @@
   {
    "region": "locus_coeruleus",
    "via": "LocusCoeruleus.level",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "locus_coeruleus",
+   "via": "LocusCoeruleus.startled",
    "outputs": {
     "out": []
    }
@@ -13958,15 +14214,6 @@
    }
   },
   {
-   "region": "hypothalamus",
-   "via": "Hypothalamus.needs_of",
-   "outputs": {
-    "out": [
-     5
-    ]
-   }
-  },
-  {
    "region": "basal_ganglia",
    "via": "BasalGanglia.option_values",
    "outputs": {
@@ -13982,6 +14229,13 @@
     "out": [
      16
     ]
+   }
+  },
+  {
+   "region": "amygdala",
+   "via": "Amygdala.startled",
+   "outputs": {
+    "out": []
    }
   },
   {
@@ -14291,7 +14545,7 @@
   }
  ],
  "meta_answers": {
-  "a number read as 1": 22,
+  "a number read as 1": 32,
   "a yes/no read as no": 14,
   "the log-mel measured on the CPU from a silent window": 2,
   "unique() of the decoded frames returned as they are": 2
@@ -14397,6 +14651,28 @@
    "world->insula|Insula.carry|state|0|0": [
     24
    ],
+   "body_state->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
+    24
+   ],
+   "world->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
+    24
+   ],
+   "body_state->brainstem|Instincts (instincts)|age_fraction|0|0": [
+    1
+   ],
+   "hypothalamus->brainstem|Instincts (instincts)|needs|0|0": [
+    5
+   ],
+   "world->brainstem|Instincts (instincts)|world.features|0|0": [
+    9,
+    31
+   ],
+   "world->brainstem|Instincts (instincts)|world.mask|0|0": [
+    9
+   ],
+   "world->brainstem|Instincts (instincts)|world.types|0|0": [
+    9
+   ],
    "body_state->vta|VentralTegmental.level|felt|0|0": [
     24
    ],
@@ -14409,6 +14685,7 @@
    "world->locus_coeruleus|LocusCoeruleus.level|felt|0|0": [
     24
    ],
+   "brainstem->locus_coeruleus|LocusCoeruleus.startled|startle|0|0": [],
    "visual_cortex->basal_forebrain|BasalForebrain.uncertainty|seen.slot_instability|0|0": [
     7
    ],
@@ -14658,12 +14935,6 @@
    "hippocampus->hypothalamus|Hypothalamus.regulate|memory|0|0": [
     40
    ],
-   "body_state->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
-    24
-   ],
-   "world->hypothalamus|Hypothalamus.needs_of|felt|0|0": [
-    24
-   ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.option_values|state|0|0": [
     40
    ],
@@ -14702,6 +14973,7 @@
     9,
     9
    ],
+   "brainstem->amygdala|Amygdala.startled|startle|0|0": [],
    "prefrontal_cortex->cerebellum|Cerebellum.place|perceived|0|0": [
     48
    ],
@@ -14831,6 +15103,12 @@
    "basal_ganglia->motor_cortex|MotorCortex.act|outputs.striatal_values|0|0": [
     11
    ],
+   "brainstem->motor_cortex|MotorCortex.act|outputs.instinct_aim|0|0": [
+    11
+   ],
+   "brainstem->motor_cortex|MotorCortex.act|outputs.instinct_move|0|0": [
+    5
+   ],
    "motor_cortex->action|action|choice.raw|0|0": [
     5
    ],
@@ -14908,6 +15186,9 @@
    "insula->insula|Insula.carry|state|1|0": [
     24
    ],
+   "insula->hypothalamus|Hypothalamus.needs_of|felt|1|0": [
+    24
+   ],
    "insula->vta|VentralTegmental.level|felt|1|0": [
     24
    ],
@@ -14979,9 +15260,6 @@
     3
    ],
    "insula->hypothalamus|Hypothalamus.motivate|felt|1|0": [
-    24
-   ],
-   "insula->hypothalamus|Hypothalamus.needs_of|felt|1|0": [
     24
    ],
    "cerebellum->cerebellum|Cerebellum.place|trace|1|0": [

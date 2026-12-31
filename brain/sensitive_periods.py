@@ -25,6 +25,11 @@ plasticity``; the day's own small steps (``brain/day_learning.py``: the cerebell
 critic's) at ``lr x plasticity``; and the night's training at each part's rate (``install_night``:
 each part's parameters stepped at the night's learning rate times its plasticity).
 
+**The instincts fade by the same rule** (``INSTINCTS``): each innate circuit's strength, full at
+birth, then halving down to a floor, as the primitive reflexes give way to the cortex in the first
+year (``brain/regions/instincts.py``); the tuning of their gains by day goes at the brainstem's
+plasticity (the body's kind).
+
 **Configurable at birth**: ``cfg.sensitive_periods`` (``--born-with sensitive_periods=...``):
 ``human`` (the table below), ``off`` (every part fully plastic at every age, as before), or
 ``human`` with any kind changed, ``human,senses=1/2/0.2,front=25/20/0.6`` (peak/half/floor).
@@ -68,6 +73,17 @@ HUMAN: Dict[str, Period] = {
     "association": Period(8.0, 10.0, 0.4),
     "front": Period(16.0, 15.0, 0.5),
     "memory": Period(float("inf"), 1.0, 1.0),
+}
+
+#: How each innate circuit (``brain/regions/instincts.py``) fades as the cortex takes over, in the same
+#: rule (``Period``: its strength, not its plasticity): the newborn's orienting to faces and voices gives
+#: way to the cortex's by about two months (Johnson & Morton 1991), rooting by four, the Moro startle by
+#: six (Zafeiriou 2004), while an adult's startle and withdrawal remain, weaker (their floors).
+INSTINCTS: Dict[str, Period] = {
+    "withdrawal": Period(0.5, 1.0, 0.3),
+    "orienting": Period(0.15, 0.25, 0.1),
+    "startle": Period(0.3, 0.5, 0.25),
+    "seeking": Period(0.3, 0.5, 0.1),
 }
 
 #: Each top-level part of a ``Brain`` (and the night trainer's narrative cortex), by kind.

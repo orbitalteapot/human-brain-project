@@ -48,6 +48,10 @@ the code, is [brain-map.md](brain-map.md); the regions' list is its table
   its prediction error and the striatum's critic from dopamine's error, a bounded delta on the
   night's weights that each night checks on held-out moments of the day and keeps or drops.
   Everything else learns only at night.
+- **Instincts from birth** ([below](#instincts-from-birth)): the brainstem holds four innate
+  circuits (withdrawal, orienting, startle, seeking) that push on the motor cortex's choice from
+  birth, read only what it perceives, fade with age as the cortex takes over, and are tuned by day
+  and kept or let go at night. Switching each off changes what a newborn does in the reference house.
 - **The regions grow** ([below](#the-regions-grow)). Each region's own layers — a stack of
   blocks, or a hidden layer of its own — can gain units or a layer of their own at night, where
   that region's measured need asks for it, and two regions can gain a pathway. A grown region is
@@ -74,7 +78,7 @@ departure that mattered, and what was done.
 | `scene_cortex` | dorsal stream, body schema | things, voices, its body, its last action as tokens | the world → the workspace | parietal and dorsal stream | fine |
 | `social` | OFC/vmPFC: the value of a person | adds each person's bond to their token | bonds → the scene's tokens | OFC/vmPFC, amygdala, striatum | **two jobs lumped**: it also read how people feel (the TPJ's job); moved |
 | `thalamus` | thalamus (relay, VMpo, pulvinar) | relays the felt state; gain on the senses | the felt state → **now** the insula; context; **now** the last choice and acetylcholine | every sense but smell; VMpo → posterior insula; BG and cerebellum → VA/VL/MD; reticular nucleus gates | **relay went around the insula** (a copy straight into the workspace: the lesion study found the self redundant because of it); **loop missing**: the basal ganglia's output did not reach it; both fixed |
-| `brainstem` | brainstem | telemetry, drives, age as a token | → workspace | reticular formation, nuclei | fine |
+| `brainstem` | brainstem | telemetry, drives, age as a token; with a body, its instincts (`instincts`: the perceived scene, the needs) | → workspace; instincts → motor cortex, locus coeruleus, amygdala | reticular formation, nuclei, superior colliculus | fine |
 | `vta` | VTA, substantia nigra (dopamine) | the reward prediction error | the felt state → valence's anchor, the striatum's gain | striatum, PFC, hippocampus (Schultz et al. 1997) | **missing**; added |
 | `locus_coeruleus` | locus coeruleus (noradrenaline) | surprise against a baseline; arousal; exploration | the felt state, surprise, the amygdala → arousal's anchor and its drive (`arouse`), workspace gain, temperature | whole cortex; input from ACC, OFC, amygdala (Aston-Jones & Cohen 2005) | **missing**; added; exploration moved here from the amygdala |
 | `basal_forebrain` | basal forebrain (acetylcholine) | expected uncertainty | the felt state → the relay's precision | cortex, thalamus, hippocampus (Hasselmo 2006; Yu & Dayan 2005) | **missing**; added |
@@ -718,6 +722,86 @@ machine's CPU, one thread, **shared with test runs**, so both figures are inflat
 The fused layers and tables add 24 layers' traces on `cpu` (263 traced, from 239) and 18 on
 `small-donor` (621, from 603); a fused call adds the making of `W + F` (its `d_out x d_in x rank`
 products) to the call.
+
+### Instincts from birth
+
+Wiring alone produces sensible behaviour: the fruit fly's connectome, simulated with no learning at
+all, turns a taste into feeding and a touch into grooming (Shiu et al., Nature 2024). A human newborn
+acts with a few such circuits too, the primitive reflexes and the subcortical orienting system, and
+they fade as the cortex matures. Before them its body moved at random and got hurt
+([local-test-report.md](local-test-report.md), issue 20). Code: `brain/regions/instincts.py`
+(`Instincts`, held by the brainstem: `brain.brainstem.instincts`), `brain/embodiment/reflex.py`;
+tests: `tests/test_instincts.py`, `tests/test_reflex.py`.
+
+| Instinct | Where in a human brain | What sets it off (perceived only) | What it does |
+|---|---|---|---|
+| withdrawal | spinal cord and brainstem: the withdrawal reflex | a knock it is told of, pain | steps back from where it was stopped, is held back from walking on into it for 30 s, slows in pain (`reflex.py`, on the motor output) |
+| orienting | superior colliculus (newborns orient to faces subcortically: Johnson & Morton 1991) | a voice, a sudden sound, a face turned to it, a thing that moves | turns eyes and body towards it; the motor cortex's aim leans to it |
+| startle | pontine reticular formation, to the locus coeruleus and the amygdala (Davis 1984; LeDoux 1996) | a sound that begins loud (a crash, its own fall, a shout close by), a thing coming at it fast | flinches back; noradrenaline's level and the amygdala's salience rise at once |
+| seeking | the hypothalamus's need, through the colliculus's approach | hunger and a small, ripe-coloured thing in view; cold and a glowing thing in view, the larger the warmer | turns and walks towards it; the aim leans to it |
+
+**What they read.** The scene's tensors (`senses.stack`): each token's bearing, nearness, size, colour,
+state flags and motion, whether it is a voice, a sound or a thing, a face turned to it (`faces`: the
+view's face box, or without a view a body facing it), and the body's needs. A voice or sound that began
+this moment is `new`, as a thing first seen is. Never a word: the kind and name of a thing are its
+words, which nothing here reads (a test renames every thing and scrambles every word and the pushes do
+not change), so nothing it says or understands is given to it. Never a place: where the food and the
+fire are is what it sees. The seeking circuit's notion of food is a prior on what it sees, not a
+label: small, saturated and warm in hue, as the primate eye's bias to ripe fruit (Regan et al. 2001);
+a red ball looks like food to it too, and learning tunes how much that pull is worth.
+
+**Biases, not overrides.** Each circuit's push is added to the motor cortex's distribution: the
+locomotion's mean (`MotorCortex._heads`) and the aim's logits (`_pointer`). What it samples, and what
+its actor-critic and imitation learn from, is the policy with the instinct in it; a learned mean the
+other way outvotes it (a test). The withdrawal reflex adds its step back to what the body was about to
+do and takes away that share of a walk towards where it was knocked.
+
+**They fade with age** (`sensitive_periods.INSTINCTS`, the same rule as the sensitive periods; the
+curriculum's years):
+
+| Instinct | Full until | Halves every | Floor | Basis |
+|---|---|---|---|---|
+| withdrawal | 0.5 | 1 | 0.3 | an adult still withdraws from pain |
+| orienting | 0.15 | 0.25 | 0.1 | the subcortical orienting to faces gives way to the cortex's by about two months |
+| startle | 0.3 | 0.5 | 0.25 | the Moro reflex goes by six months; an adult's startle remains, weaker |
+| seeking | 0.3 | 0.5 | 0.1 | rooting goes by four months (Zafeiriou 2004) |
+
+**Learning tunes them.** Each has a gain: what the nights kept (`gain`, a buffer saved with the brain)
+plus the day's change (`trace`). While the day learns (`--day-learning on`; frozen or off, nothing),
+each lived moment writes the trace by a three-factor rule: how far the body went the instinct's way
+(its push against the raw action sent; for the reflex, whether it acted), times how much better than
+usual the moment turned out for its body (the reward less its running mean), at the brainstem's
+plasticity at its age (`ETA` x the body's sensitive period), bounded at +-0.5. It counts at once: a
+gain raised at ten is stronger at five past. One moment in four is held out. At the day learning's
+night check (`DayLearner.night`) each trace is **kept**, folded into the gain, where at least eight
+held-out moments the circuit acted in agree with its direction, and **let go** otherwise; the decision
+and its numbers go into the night's `day` row (`report["instincts"]`).
+
+**Configurable at birth**: `--born-with instincts=all` (the default), `off`, or the ones it is born
+with (`--born-with instincts=orienting,startle`); only a brain with a body has them. They have no
+weights, so a brain is made, parameter for parameter and random draw for random draw, as before, and
+the brain map's parameter counts are unchanged; a life from before them gains them at a gain of one,
+at the strength its age leaves.
+
+**The lesion check** (`tests/test_instincts.py`): in the reference house (`world.World`), a newborn
+(an untrained motor cortex's spread of random choices, its instincts' pushes added, the reflex at its
+strength) against the same newborn with one instinct switched off, same seed:
+
+| Measure (reference world) | All on | Withdrawal off | Orienting off | Startle off | Seeking off |
+|---|---|---|---|---|---|
+| knocks into walls, 600 ticks | 4 | **15** | 4 | 4 | 2 |
+| looking towards someone talking to it (within 45 degrees), 600 ticks | 0.49 | 0.47 | **0.19** | 0.46 | 0.44 |
+| moving forward the tick after a crash beside it | -0.76 | -0.82 | -0.76 | **+0.03** | -0.82 |
+| hungry in the kitchen, within 1 m of the apple at an episode's end | 0.58 | 0.58 | 0.58 | 0.58 | **0.08** |
+| cold across the room from the lit hearth, within 2 m of it at an episode's end | 0.67 | | 0.50 | | **0.33** |
+
+Each lesion changes its own measure, and switching off any other leaves it near where it was. In the
+brain itself, a tiny newborn's motor cortex's mean and aim shift by exactly the pushes, a silenced
+circuit takes its push away, and a startle raises noradrenaline and the amygdala's salience.
+
+**Not yet**: rooting and sucking (feeding is the world's `eat`, chosen by the cortex); habituation of
+the startle beyond a sound that goes on; a learned template of what food and warmth look like (only
+the gains are tuned; the priors are fixed).
 
 ## The regions grow
 

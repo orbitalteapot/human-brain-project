@@ -1819,7 +1819,10 @@ class Living:
             self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
                                           if said is not None and said.speaker else None)
             # <<< friendship
-            sent, reflex = self.reflex(obs, sent)
+            from brain.embodiment.life import tune_instincts, withdrawal_strength
+
+            years = self._years()                       # instincts: the reflex at its strength at this age
+            sent, reflex = self.reflex(obs, sent, withdrawal_strength(self.model, years))
             if reflex:                                  # not its own choice; the step back is shown to it
                 led, guided = (sent if reflex == "back" else led), True
             if self.computer is not None:               # computer: what its look-up brought, on its screen
@@ -1828,6 +1831,8 @@ class Living:
             record = self._live_tick(moment, sent, {k: v[0] for k, v in chosen.items()},
                                      led=led, guided=guided)
             feel([being], [record])
+            # Instincts: their gains tuned by the moment while the day learns (judged at its night).
+            tune_instincts(self.model, cfg, self.day, outputs, [sent], [record.reward], [bool(reflex)], years)
             tokens = session.tokenizer.encode(moment.heard_text)
             if self._learning:              # research: learn:false sessions are not relived
                 from brain.embodiment.activities import shows_shared_screen
