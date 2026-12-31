@@ -21,9 +21,11 @@ Godot world) hold it; both speak one protocol on the world's one WebSocket.
 Open the world's call page in Chrome, Edge or Firefox on your own PC (not inside a sandboxed
 viewer: the page needs your camera):
 
-* through the door's HTTPS, `https://<the main machine>:8801/call`, when the world runs on its
-  own PC (the door relays the world there, as for the share page; `docs/films.md`); or
-* on the world's own PC, `http://localhost:8800/call`.
+* through the door's HTTPS, `https://<the main machine>:8801/call`: the door relays the world,
+  on its own PC or beside the life on one machine, as for the share page (`docs/films.md`: on one
+  machine the world believes the door's own address on the life's network, and no other, about
+  which browser it relays); or
+* on the world's own PC, `http://localhost:8800/call`, with a world run there directly.
 
 Browsers lend a camera and a microphone only to a secure context (`https://`, or
 `http://localhost`). Type your name and your join token (the owner's admin token, or a

@@ -368,10 +368,12 @@ Your spoken words go to the speech recogniser on the PC's CPU: a few seconds for
 ### Watch YouTube together (share a screen to its television)
 
 On your PC, open the world's share page in Chrome or Edge: `https://MAIN:8801/share` (the main
-machine's door serves it over TLS when the world runs on its own PC; the console's *Talk* section
-links it), or, on the world's own PC, `http://localhost:8800/share` (a world run there directly).
-Browsers share a screen only from a secure context, and phones' browsers not at all. With the
-world in a container beside the life on one machine the door does not serve it yet. Type your name and your join token,
+machine's door serves it over TLS, the world on its own PC or beside the life on one machine; the
+console's *Talk* section links it), or, on the world's own PC, `http://localhost:8800/share` (a
+world run there directly). Browsers share a screen only from a secure context, and phones'
+browsers not at all. On one machine, `https://localhost:8801/share` on the machine itself works
+too: the door passes on your browser's own address, and the world checks it is on the home
+network (`docs/films.md`). Type your name and your join token,
 paste a YouTube link, press *Play here* (YouTube's own embedded player plays it in your
 browser), then *Share this tab* and include the tab's audio. The television in the house shows
 it live, and the being watches with you; *Stop sharing* (or closing the tab) ends it. Nothing of
@@ -379,7 +381,8 @@ it is downloaded or kept; what you share is your responsibility (`docs/films.md`
 
 ### Call the being (a video call through the house's tablet)
 
-The same way, `https://MAIN:8801/call` (or `http://localhost:8800/call` on the world's own PC):
+The same way, `https://MAIN:8801/call` (on one machine too; or `http://localhost:8800/call` on
+the world's own PC):
 your name and join token, then *Call the being* and allow your camera and microphone. The tablet
 on the kitchen counter shows you and gives your voice; the page shows what its eyes see and
 plays what it says. *Be told when it rings* keeps the page listening: the being can ring you by

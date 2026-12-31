@@ -336,8 +336,10 @@ def test_the_door_serves_the_worlds_share_page_over_tls_and_the_console_links_it
     assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server and "proxy_pass http://worldpc:8800;" in server
     assert "deny 172.18.0.0/16;" in server and "proxy_set_header Upgrade $http_upgrade;" in server
     cfg["spark"]["world"] = ""
-    cfg["roles"] = ["spark", "world"]
-    assert f":{hbp.WORLD_SHARE_PORT} ssl;" not in hbp.door_conf(cfg, [])    # its world beside it: no relay
+    cfg["roles"] = ["spark"]
+    assert f":{hbp.WORLD_SHARE_PORT} ssl;" not in hbp.door_conf(cfg, [])    # no world it reaches: no relay
+    cfg.update(roles=["all"], _home=str(tmp_path))                           # its world beside it, on one machine
+    assert f"proxy_pass http://{hbp.world_life_ip(cfg)}:8800;" in hbp.door_conf(cfg, [])
     console = (Path(__file__).resolve().parents[1] / "brain" / "console" / "static")
     assert 'id="share-link"' in (console / "index.html").read_text()
     assert f"WORLD_SHARE_PORT = {hbp.WORLD_SHARE_PORT};" in (console / "console.js").read_text()
