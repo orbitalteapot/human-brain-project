@@ -181,7 +181,11 @@ def test_each_part_has_its_inputs_and_outputs(tiny_map):
         assert out[name].shape == (batch,) and float(out[name].abs().max()) <= 1.0
     carried = {k for k in out["sources"] if k.startswith("anatomy.")}
     assert carried == {"anatomy.choice", "anatomy.control", "anatomy.self",
-                       "anatomy.place", "anatomy.place_seen"}                     # cerebellum's place
+                       "anatomy.place", "anatomy.place_seen",                      # cerebellum's place
+                       "anatomy.compass"}                                         # the inner compass
+    from brain.regions.compass import STATE
+
+    assert out["sources"]["anatomy.compass"].shape == (batch, len(STATE))
     assert out["sources"]["anatomy.place"].shape == (batch, dim)
     assert out["sources"]["anatomy.place_seen"].shape == (batch, 1)
     assert out["sources"]["anatomy.self"].shape == out["self_tokens"].shape
