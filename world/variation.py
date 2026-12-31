@@ -197,7 +197,7 @@ def spots_of(house, config) -> List[Dict[str, object]]:
     """The points the variation keeps clear (or, with ``on``, keeps on their furniture):
     a research scenario's spots, where bodies appear, the home's own named spots."""
     out: List[Dict[str, object]] = []
-    if str(house.get("name", "designed")) == "designed":
+    if str(house.get("name", "designed")) in ("designed", "small"):
         out.extend(dict(s) for s in config.get("designed_spots", []))
     for value in house.get("spawn", {}).values():
         out.append({"at": [float(value[0]), float(value[1])]})

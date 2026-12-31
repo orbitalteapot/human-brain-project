@@ -23,6 +23,7 @@ const Eyes = preload("res://scripts/eyes.gd")
 const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
 const Activities = preload("res://scripts/activities.gd")
+const Pastimes = preload("res://scripts/pastimes.gd")
 const Skills = preload("res://scripts/skills.gd")
 const Sensors = preload("res://scripts/sensors.gd")     # API 3: a robot's senses
 const House = preload("res://scripts/house.gd")
@@ -82,6 +83,7 @@ var driven = false              # the net server is the clock
 var _ray = PhysicsRayQueryParameters3D.new()
 var _things_root: Node3D
 var _bodies_root: Node3D
+var pastimes = null             # the large house's instruments and its exploring (pastimes.gd)
 var activities = null            # API 2: scripts/activities.gd (the television, books, radio, games, stove)
 var skills = null                # API 3: scripts/skills.gd (a being's body and its skills)
 var body_spec: Dictionary = {}   # the body a being joins in unless it asks for another (--body)
@@ -154,6 +156,8 @@ func setup(options: Dictionary) -> void:
 		_make_thing(spec)
 	for id in things:
 		_settle_thing(things[id])
+	pastimes = Pastimes.new()
+	pastimes.setup(self)
 	activities = Activities.new()
 	add_child(activities)
 	activities.setup(self, str(opts.get("library", "")))
@@ -775,6 +779,7 @@ func _step() -> void:
 	_ambient()
 	if activities != null:
 		activities.tick()                # API 2: films, pages, the ball, the stove
+	pastimes.tick()                      # a being's first time in a room
 	_deliver()
 	for person in people.values():
 		person.after_tick()
@@ -1528,6 +1533,8 @@ func _open_close(a, target, opening: bool) -> void:
 		_reach_anim(a, Vector3(obj["center"].x, obj["center"].y, 1.0))
 		set_opened(str(obj["id"]), opening)
 		_event(a, "you %s the %s" % ["opened" if opening else "closed", obj["kind"]])
+		if opening:
+			pastimes.opened(a, obj, false)       # what it found there
 		_noise("door", obj["center"].x, obj["center"].y, 0.3, "")
 		return
 	if kind == "door":
@@ -1573,6 +1580,8 @@ func _open_close(a, target, opening: bool) -> void:
 		_event(a, "you %s the %s" % ["opened" if opening else "closed", obj.kind])
 		if opening and activities != null:
 			activities.opened(a, obj)
+		if opening:
+			pastimes.opened(a, obj, true)
 		_noise("lid", obj.x, obj.y, 0.15, "")
 		return
 	if kind == null:
@@ -1852,6 +1861,8 @@ func _do_read(a, target) -> void:
 
 
 func _do_play(a, target) -> void:
+	if pastimes.play(a, target):         # an instrument (pastimes.gd)
+		return
 	_activity("play", a, target)
 
 
@@ -1932,6 +1943,8 @@ func _do_touch(a, target) -> void:
 		return
 	if activities != null and activities.touch(a, kind, obj):
 		return                           # API 2: the television, the radio, the stove
+	if pastimes.touch(a, kind, obj):
+		return                           # an instrument: it sounds
 	if kind == "light":                  # a room's lamp, at its switch
 		_reach_anim(a, Vector3(obj["switch"].x, obj["switch"].y, C.SWITCH_HEIGHT))
 		set_light(str(obj["id"]), not bool(obj["lit"]))
@@ -3161,4 +3174,4 @@ func snapshot() -> Dictionary:
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
 		"raining": raining()}.merged(year).merged({"agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
 		"fires": fires, "lights": lamps, "opened": opened, "speech": speech, "lockstep": lockstep, "house": House.key(self),
-		"activities": activities.snapshot() if activities != null else null})
+		"activities": activities.snapshot() if activities != null else null, "pastimes": pastimes.snapshot()})

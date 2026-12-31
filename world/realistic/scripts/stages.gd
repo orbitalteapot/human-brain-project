@@ -55,7 +55,7 @@ static func designed(name: String) -> Dictionary:
 ## The positions scenario name uses in world's house; {"error": why} if the house lacks
 ## what it needs.
 static func stage(world, name: String) -> Dictionary:
-	if str(world.layout.name) == "designed":
+	if str(world.layout.name) in ["designed", "small"]:     # the small one is its first rooms
 		return designed(name)
 	var grid := Floor.new(world)
 	match name:

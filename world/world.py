@@ -435,6 +435,8 @@ class World(WorldClient):
         if activities:
             from .activities import Activities
             self.activities = Activities(self, library, media_frames)
+        from .pastimes import Pastimes
+        self.pastimes = Pastimes(self)             # the large house's instruments, its exploring
         self.agents: Dict[str, Agent] = {}
         self.names: Dict[str, str] = {}
         self.unnamed: set = set()        # beings with no name yet (joined by a handle)
@@ -885,6 +887,7 @@ class World(WorldClient):
         self._ambient()
         if self.activities is not None:
             self.activities.tick()                   # API 2: films, pages, the ball, the stove
+        self.pastimes.tick()                         # a being's first time in a room
         self._deliver()
         self._voice()
         for person in self.people.values():
@@ -1486,6 +1489,8 @@ class World(WorldClient):
             obj.open = opening
             self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
             self._noises.append(Noise("door", *obj.center, 0.3, ""))
+            if opening:
+                self.pastimes.opened(agent, obj)        # what it found there
             return
         if kind == "door":
             if self._refuse_reach(agent, kind, obj):
@@ -1526,6 +1531,8 @@ class World(WorldClient):
             self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
             if opening and self.activities is not None:
                 self.activities.opened(agent, obj)
+            if opening:
+                self.pastimes.opened(agent, obj)
             self._noises.append(Noise("lid", obj.x, obj.y, 0.15, ""))
             return
         if kind is None:
@@ -1724,6 +1731,8 @@ class World(WorldClient):
         self._activity("read", agent, target)
 
     def _do_play(self, agent: Agent, target: Optional[str]) -> None:
+        if self.pastimes.play(agent, target):        # an instrument (world/pastimes.py)
+            return
         self._activity("play", agent, target)
 
     def _do_listen(self, agent: Agent, target: Optional[str]) -> None:
@@ -1783,6 +1792,8 @@ class World(WorldClient):
             return
         if self.activities is not None and self.activities.touch(agent, kind, obj):
             return                                   # API 2: the television, the radio, the stove
+        if self.pastimes.touch(agent, kind, obj):
+            return                                   # an instrument: it sounds
         if kind == "light":                          # a room's lamp, at its switch
             self.set_light(obj.id, not obj.lit)
             self._event(agent, f"the {obj.kind} turned {'on' if obj.lit else 'off'}")
@@ -2604,6 +2615,7 @@ class World(WorldClient):
             "opened": {f.id: f.open for f in self.furniture.values() if f.opens},
             "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
             "activities": self.activities.snapshot() if self.activities is not None else None,
+            "pastimes": self.pastimes.snapshot(),
         }
 
 

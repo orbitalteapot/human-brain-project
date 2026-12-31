@@ -50,7 +50,7 @@ GAP = 0.55                                     # how far apart two spots of one 
 
 def stage(world, name: str) -> Dict[str, object]:
     """The positions scenario ``name`` uses in ``world``'s house (see the module)."""
-    if getattr(world.place, "name", "designed") == "designed":
+    if getattr(world.place, "name", "designed") in ("designed", "small"):     # the small one is its first rooms
         return dict(DESIGNED.get(name, {}))
     builder = {"false_belief": _false_belief, "true_belief": _false_belief,
                "unexpected_contents": _unexpected_contents, "second_order": _second_order,

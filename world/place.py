@@ -351,7 +351,23 @@ def _split(id_prefix: str, a: Tuple[float, float], b: Tuple[float, float],
 
 
 def default_place() -> Place:
-    """The house and garden every being starts in (original; drawn for this project)."""
+    """The house and garden every being starts in: the large designed house of
+    ``world/realistic/data/house.json`` (original; drawn for this project), read once and
+    handed out as a fresh copy (``Place.own``) each time. Its first five rooms are
+    ``small_place``'s, with the same ids and spots (``docs/houses.md``, "The large house")."""
+    global _DESIGNED_PLACE
+    if _DESIGNED_PLACE is None:
+        _DESIGNED_PLACE = place_from_house(json.loads(DESIGNED_HOUSE.read_text()))
+    return _DESIGNED_PLACE.own()
+
+
+_DESIGNED_PLACE: Optional["Place"] = None
+
+
+def small_place() -> Place:
+    """The old designed house, five rooms and the front garden (original; drawn for this
+    project), kept as the named house ``small`` (``world/realistic/data/houses/small.json``,
+    ``load_place("small")``) for tests and small PCs."""
     walls: List[Wall] = []
     doors: List[Door] = []
     outer = (0.86, 0.82, 0.74)
@@ -503,7 +519,7 @@ def default_place() -> Place:
         Light("kitchen_light", "ceiling lamp", "kitchen", (9.4, 5.5), switch=(7.12, 5.25)),
     ]
     return Place(walls, doors, mirrors, furniture, zones, things, waypoints, edges,
-                 zone_waypoints, spawn, gate=(6.0, -8.0), away=(6.0, -9.0), lights=lights)
+                 zone_waypoints, spawn, gate=(6.0, -8.0), away=(6.0, -9.0), lights=lights, name="small")
 
 
 # ------------------------------------------------------------ a house as data --
@@ -513,6 +529,8 @@ def default_place() -> Place:
 # same description here, so the fast world and the realistic world are one house.
 DESIGNED_HOUSE = Path(__file__).resolve().parent / "realistic" / "data" / "house.json"
 HOMES = Path(__file__).resolve().parent / "realistic" / "homes"
+#: The project's own named houses (``small``: the old designed house), beside the designed one.
+HOUSES = Path(__file__).resolve().parent / "realistic" / "data" / "houses"
 WALL_COLORS = {"exterior": (0.86, 0.82, 0.74), "interior": (0.9, 0.87, 0.8), "fence": (0.55, 0.45, 0.32)}
 HIDDEN_WAYPOINTS = ("gate", "away", "front_door")
 
@@ -536,6 +554,8 @@ def house_file(home: Optional[str] = None) -> Path:
     world/realistic/homes/, or a path to a home's folder or its house.json)."""
     if not home or home == "designed":
         return DESIGNED_HOUSE
+    if (HOUSES / f"{home}.json").exists():
+        return HOUSES / f"{home}.json"
     path = Path(home)
     if path.suffix == ".json" and path.exists():
         return path
@@ -558,7 +578,7 @@ def load_place(home: Optional[str] = None) -> "Place":
     """The reference world's Place for the designed house or an imported home."""
     data = read_house(home)
     place = place_from_house(data)
-    if home and home != "designed":
+    if home and home != "designed" and not (HOUSES / f"{home}.json").exists():
         place.name = str(data.get("name") or Path(str(home)).name)
         place.info["home"] = str(house_file(home).parent)    # where it was read from (a fork finds it)
     return place

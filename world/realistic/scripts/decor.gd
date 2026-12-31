@@ -16,7 +16,7 @@ var root: Node3D
 
 ## Draws the furnishings of data/decor.json into ``parent`` for the designed house; returns how many.
 func dress(parent: Node3D, the_layout, the_assets, hung: Dictionary) -> int:
-	if the_layout.name != "designed" or the_layout.data.has("scan_mesh"):
+	if not (the_layout.name in ["designed", "small"]) or the_layout.data.has("scan_mesh"):
 		return 0
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(FILE))
 	if typeof(parsed) != TYPE_DICTIONARY:

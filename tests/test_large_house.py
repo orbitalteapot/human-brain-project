@@ -1,0 +1,265 @@
+"""The large designed house (docs/houses.md, "The large house"): a one-storey Norwegian house
+of fourteen rooms and an outbuilding in a garden all round, the old house kept by its name.
+
+* both worlds read the same house, and the old one is the named house ``small``;
+* every room is reachable on foot and every door opens;
+* containers hold and reveal their contents, and what a being finds is logged with the rooms
+  it explores (``world/pastimes.py``);
+* the piano and the drum sound, heard through the walls as any sound is;
+* the household uses the new rooms (Marit fetches the post, Tobias drums in the playroom);
+* the old house still works: the scenarios play in it and the household lives a day there;
+* the realistic world (Godot) does the same (``tests/godot_house_checks.gd``), and what
+  drawing each house costs is measured.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from world import World, household_life
+from world.api import Action
+from world.place import default_place, load_place, place_from_house, read_house, small_place
+
+from test_realistic_world import GODOT, PROJECT, ROOT, needs_godot
+
+NEW_ROOMS = {"dining room", "pantry", "back hall", "playroom", "bathroom", "sauna", "Nora's room", "laundry",
+             "library", "workshop", "shed"}
+OLD_ROOMS = {"living room", "bedroom", "hall", "study", "kitchen", "garden"}
+
+
+def _area(place, indoor=True):
+    return sum((z.rect[2] - z.rect[0]) * (z.rect[3] - z.rect[1]) for z in place.zones if z.indoor == indoor)
+
+
+def test_the_designed_house_is_large_and_keeps_the_old_one_inside_it():
+    big, small = default_place(), load_place("small")
+    rooms = {z.name for z in big.zones}
+    assert rooms == OLD_ROOMS | NEW_ROOMS
+    assert 200 <= _area(big) - 4 * 3.6 - 4 * 1.9 and _area(small) == 96.0        # the house alone, then the old
+    assert big.name == "designed" and small.name == "small"
+    # The old house's rooms, furniture, things and spots are where they were.
+    old = {f.id: f.boxes for f in small.furniture}
+    assert {fid: f.boxes for fid, f in big.furniture_by_id().items() if fid in old} == old
+    assert {t.id: (t.on, t.at) for t in big.things if t.id in {s.id for s in small.things}} == \
+        {t.id: (t.on, t.at) for t in small.things}
+    assert {k: v for k, v in big.waypoints.items() if k in small.waypoints} == small.waypoints
+    assert big.spawn == small.spawn and big.gate == small.gate
+    # Every room has its lamp, and every room of the house a window or a door to the garden.
+    assert {light.room for light in big.lights} == {z.name for z in big.zones if z.indoor}
+    windows = [w for w in big.walls if w.kind == "window"]
+    for room in rooms - {"garden", "hall", "back hall"}:
+        assert any(big.zone_at(*_beside(w, 0.3)) == room or big.zone_at(*_beside(w, -0.3)) == room
+                   for w in windows), room
+    # The named small house is the old hand-drawn one.
+    a, b = small_place(), small
+    assert [(w.id, w.a, w.b, w.kind) for w in a.walls] == [(w.id, w.a, w.b, w.kind) for w in b.walls]
+    assert a.things == b.things and a.waypoints == b.waypoints and a.edges == b.edges
+
+
+def _beside(wall, d):
+    (ax, ay), (bx, by) = wall.a, wall.b
+    mx, my = (ax + bx) / 2, (ay + by) / 2
+    length = ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+    return mx - d * (by - ay) / length, my + d * (bx - ax) / length
+
+
+def _reached(world, start, goal):
+    """Whether a body walking from ``start`` reaches ``goal`` (the being's own planner)."""
+    from world.skills import Goal
+
+    plan = world.skills.floor_plan(world.agent("Ada"))
+    route, met = plan.plan(start, Goal("point", goal[0], goal[1], stand_off=0.2), closed=set())
+    return route is not None and met
+
+
+def test_every_room_is_reached_on_foot_and_every_door_opens():
+    world = World(people=False)
+    world.join("Ada")
+    start = world.place.spawn["being"][:2]
+    for room, names in world.place.zone_waypoints.items():
+        assert names, room
+        for name in names:                           # every room's every waypoint, from its bed
+            assert _reached(world, start, world.place.waypoints[name]), (room, name)
+    for furn in world.place.furniture:               # and every piece of furniture's place to stand
+        if furn.approach:
+            assert _reached(world, start, furn.approach), furn.id
+    assert {room for room in world.place.zone_waypoints} == {z.name for z in world.place.zones}
+    # Every door opens for a body beside it, on the side it does not swing to.
+    world = World(people=False)
+    world.join("Ada")
+    data = read_house()
+    for door in world.doors.values():
+        (ax, ay), (bx, by) = door.a, door.b
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        tx, ty = data["doors"][door.id]["opens_to"]
+        dx, dy = mx - tx, my - ty
+        n = (dx * dx + dy * dy) ** 0.5
+        x, y = mx + 0.6 * dx / n, my + 0.6 * dy / n
+        world.place_agent("Ada", x, y)
+        world.agent("Ada").heading = __import__("math").atan2(my - y, mx - x)
+        obs = world.act("Ada", Action(verb="open", target=door.id))
+        for _ in range(20):
+            if door.open:
+                break
+            obs = world.act("Ada", Action())
+        assert door.open, (door.id, obs.events)
+
+
+def test_containers_hold_and_reveal_what_is_in_them_and_the_exploring_is_logged():
+    world = World(people=False)
+    world.join("Ada")
+    opened = {}
+    for furn in world.place.furniture:
+        if not furn.opens:
+            continue
+        inside = sorted(t.id for t in world.things.values() if t.on == furn.id)
+        assert inside, furn.id                                      # each holds something
+        assert all(world.shut_away(world.things[t]) for t in inside)
+        world.place_agent("Ada", *furn.approach)
+        world.agent("Ada").heading = __import__("math").atan2(furn.center[1] - furn.approach[1],
+                                                              furn.center[0] - furn.approach[0])
+        obs = world.act("Ada", Action(verb="open", target=furn.id))
+        for _ in range(20):
+            if furn.open:
+                break
+            obs = world.act("Ada", Action())
+        assert furn.open, (furn.id, obs.events)
+        assert not any(world.shut_away(world.things[t]) for t in inside)
+        opened[furn.id] = inside
+    assert {"toy_chest", "dresser", "wardrobe", "sideboard", "mailbox", "tool_cupboard"} <= set(opened)
+    found = [e for e in household_life.summary(world)["events"] if e["kind"] == "found"]
+    assert {e["container"] for e in found} == set(opened)
+    chest = next(e for e in found if e["container"] == "toy_chest")
+    assert chest["things"] == ["blocks", "doll", "toy car"] and chest["room"] == "playroom" and chest["first"]
+    explored = {e["room"] for e in household_life.summary(world)["events"] if e["kind"] == "explored"}
+    assert {"playroom", "garden", "workshop", "Nora's room"} <= explored
+    # The cookie jar in the pantry: a lid, and cookies to find.
+    jar = world.things["cookie_jar"]
+    assert jar.lid and not jar.open and world.shut_away(world.things["cookies"])
+
+
+def test_the_piano_and_the_drum_sound_through_the_house():
+    world = World(people=False)
+    world.join("Ada")
+    world.join("Bo")
+    world.place_agent("Ada", 8.15, 16.45, 1.5708)
+    world.place_agent("Bo", 6.2, 13.5, 0.0)                     # in the back hall, behind a wall
+    assert world.act("Ada", Action(verb="play", target="piano")).events == ["you played C4 on the piano"]
+    assert world.act("Ada", Action(verb="play", target="piano:G4")).events == ["you played G4 on the piano"]
+    obs = world.act("Ada", Action(verb="touch", target="piano"))
+    assert obs.events == ["you played D4 on the piano"] and "piano" in [s.kind for s in obs.sounds]
+    heard = [s for s in world.observe("Bo").sounds if s.kind == "piano"]
+    assert heard and 0 < heard[0].loudness < 0.6
+    world.place_agent("Ada", 8.15, 14.0, 1.5708)                # too far
+    assert world.act("Ada", Action(verb="play", target="piano")).events == ["it is too far to reach"]
+    world.place_agent("Ada", 4.65, 10.35, 1.5708)
+    obs = world.act("Ada", Action(verb="play", target="drum"))
+    assert obs.events == ["you beat the drum: boom"]
+    snap = world.snapshot()["pastimes"]
+    assert [p["note"] for p in snap["played"]] == ["C4", "G4", "D4", ""]
+
+
+def test_the_household_uses_the_new_rooms():
+    world = World(seed=1, start="13:10")
+    world.join("Ada")
+    world.run(25 * 60)
+    put = [entry for entry in world.log if entry[2] in ("open", "put") and entry[3] in ("mailbox", "dining_table")]
+    assert [(e[2], e[3]) for e in put] == [("open", "mailbox"), ("put", "dining_table")]
+    assert world.things["letter"].on == "dining_table"
+    world = World(seed=1, start="16:20")
+    world.join("Ada")
+    rooms = set()
+    for _ in range(600):
+        world.step()
+        tobias = world.person("Tobias").agent
+        rooms.add(world.place.zone_at(tobias.x, tobias.y))
+    assert rooms == {"playroom"}
+    assert [e[4] for e in world.log if e[2] == "play" and e[3] == "drum"][:1] == ["you beat the drum: boom"]
+    plans = json.loads((ROOT / "world" / "household.json").read_text())["plans"]
+    assert plans["nora_late"]["steps"][3] == ["sit", "armchair"]
+
+
+def test_the_old_house_still_works_by_its_name():
+    from world.scenarios import SCENARIOS
+    from test_houses import _in
+
+    place = load_place("small")
+    result = _in(SCENARIOS["false_belief"](), place)
+    assert result.truth["ball"] == "in the box" and result.answers["Tobias looked first"] == "basket"
+    # The household lives an afternoon there: no post to fetch, no drum, and nothing said of them.
+    world = World(seed=1, start="13:10", place=load_place("small"))
+    world.join("Ada")
+    world.run(30 * 60)
+    assert not [e for e in world.log if e[3] in ("mailbox", "drum", "dining_table")]
+    assert all("post" not in line for _, _, line in world.transcript)
+    assert place_from_house(read_house("small")).name == "small"
+
+
+def _godot_checks(*args, timeout=600, render=False):
+    command = [GODOT, "--path", str(PROJECT), "--script", str(ROOT / "tests" / "godot_house_checks.gd"), "--",
+               *args]
+    if render:
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *command]
+    else:
+        command.insert(1, "--headless")
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    return json.loads(line[len("CHECKS "):])
+
+
+@needs_godot
+def test_godot_loads_the_same_large_house_and_the_old_one_by_name():
+    for home, place in (("", default_place()), ("small", load_place("small"))):
+        out = _godot_checks("plan", home)
+        assert out["name"] == place.name
+        assert set(out["rooms"]) == {z.name for z in place.zones}
+        assert sorted(out["doors"]) == sorted(d.id for d in place.doors)
+        assert sorted(out["furniture"]) == sorted(f.id for f in place.furniture)
+        assert sorted(out["things"]) == sorted(t.id for t in place.things)
+        assert sorted(out["lights"]) == sorted(light.id for light in place.lights)
+        assert out["zone_of"] == {k: place.zone_at(*v) for k, v in place.waypoints.items()}
+
+
+@needs_godot
+def test_godot_opens_every_door_and_finds_what_the_containers_hold():
+    out = _godot_checks("doors")
+    assert len(out) == len(default_place().doors)
+    assert all(events == ["you opened the door"] and is_open for events, is_open in out.values()), out
+    out = _godot_checks("things")
+    assert out["blocks_hidden"] and out["blocks_shown"] and out["grab_blocks"] == ["you picked up the blocks"]
+    assert out["play_piano"] == ["you played C4 on the piano"] and out["play_note"] == ["you played G4 on the piano"]
+    assert out["touch_piano"] == ["you played D4 on the piano"] and "piano" in out["bo_heard"]
+    assert out["drum"] == ["you beat the drum: boom"]
+    assert ["found", "playroom", "toy_chest", ["blocks", "doll", "toy car"]] in out["events"]
+    assert ["explored", "library", "", []] in out["events"]
+    assert out["snapshot"]["visited"]["Ada"]["containers"] == ["toy_chest"]
+
+
+@needs_godot
+def test_godot_the_household_uses_the_new_rooms():
+    out = _godot_checks("household")
+    assert ["open", "mailbox", "you opened the mailbox"] in out["verbs"]
+    assert ["put", "dining_table", "you put the letter on the table"] in out["verbs"]
+    assert "playroom" in out["rooms"]["Tobias"]
+    assert ["play", "drum", "you beat the drum: boom"] in out["verbs"]
+
+
+renders = pytest.mark.skipif(GODOT is None or shutil.which("xvfb-run") is None,
+                             reason="needs Godot and xvfb-run to draw")
+
+
+@renders
+def test_godot_measures_what_drawing_each_house_costs(capsys):
+    costs = {home or "designed": _godot_checks("cost", home, render=True) for home in ("", "small")}
+    with capsys.disabled():
+        print("\nhouse cost:", json.dumps(costs))
+    assert costs["designed"]["rooms"] > costs["small"]["rooms"]
+    for cost in costs.values():
+        assert cost["frame_ms_median"] > 0 and cost["static_mb"] > 0

@@ -193,7 +193,7 @@ static func _clearance_rect(gap: Array, along_x: bool, reach: float) -> Array:
 ## where bodies appear, and the spots the house names.
 static func spots_of(house: Dictionary, config: Dictionary) -> Array:
 	var out = []
-	if str(house.get("name", "designed")) == "designed":
+	if str(house.get("name", "designed")) in ["designed", "small"]:
 		for s in config.get("designed_spots", []):
 			out.append(s.duplicate())
 	for value in house.get("spawn", {}).values():
