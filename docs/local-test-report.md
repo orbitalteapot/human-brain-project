@@ -206,7 +206,7 @@ ports and networks could not clash with other stacks.
 | With the reflex | 2.5 | 0.40 | 1% | 20.6 |
 
 - **Result in the realistic world:** 5 knocks in 2.4 minutes (2.1 a minute, against 3.0 before), mean pain 0.17 against 0.38, and no time at 0.6 or more. This is a short sample.
-- **Since, instincts from birth** (`brain/regions/instincts.py`, [brain-anatomy.md](brain-anatomy.md#instincts-from-birth)): the reflex is now the brainstem's withdrawal, one of four innate circuits (with orienting, startle and seeking) that push on the motor cortex's choice from birth and fade with age. Its strength is its gain at the body's age: full in infancy, 0.3 of it in adulthood, tuned by day and kept or let go at night; its step back is added to what the body was about to do rather than replacing it. In the reference world a newborn with it is knocked 4 times in 600 ticks, 15 without (`tests/test_instincts.py`). Not yet measured in the realistic world.
+- **Since, instincts from birth** (`brain/regions/instincts.py`, [brain-anatomy.md](brain-anatomy.md#instincts-from-birth)): the reflex is now the brainstem's withdrawal, one of four innate circuits (with orienting, startle and seeking) that push on the motor cortex's choice from birth and fade with age. Its strength is its gain at the body's age: full in infancy, 0.3 of it in adulthood, tuned by day and kept or let go at night; its step back is added to what the body was about to do rather than replacing it. In the reference world a newborn with it is knocked 6 times in 600 ticks, 25 without (`tests/test_instincts.py`). Not yet measured in the realistic world.
 
 ### 21. The caregiver's hand walks blindly into walls
 

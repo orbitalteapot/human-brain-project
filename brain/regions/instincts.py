@@ -44,6 +44,12 @@ brainstem's plasticity at its age (``sensitive_periods``: the body's kind). One 
 moments: **kept** (folded into the gain) where they agree with the day's direction on at least
 ``LEAST`` moments, **let go** otherwise; either way a new day starts with none.
 
+**Asleep, they rest**, as a sleeping baby's do: nothing it sees or hears turns it or draws it, hunger
+and cold do not move it; only a sound as loud as wakes a sleeper startles it, and its pain wakes it as
+its world says (a body in pain does not stay asleep), after which the withdrawal reflex acts again. A
+thing coming at it is judged against its own walk towards it (the optic flow of its own movement),
+so walking up to a table is not a looming thing.
+
 **Configurable at birth** (``cfg.instincts``, ``--born-with instincts=...``): ``all`` (the default),
 ``off``, or the ones it is born with, ``orienting,startle``. A lesion switches one off for a while
 (``silence``), as the lesion study does to a part.
@@ -58,7 +64,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import torch
 import torch.nn as nn
 
-from ..embodiment.senses import FEATURES, LOCOMOTION, NEEDS, TYPES
+from world.api import TICK_SECONDS
+
+from ..embodiment.senses import FEATURES, LOCOMOTION, NEEDS, PROPRIOCEPTION, TYPES
 from .neuromodulators import Float32Scales
 
 #: The circuits, in their order in ``gain`` and ``trace``.
@@ -69,10 +77,19 @@ KINDS: Tuple[str, ...] = ("withdrawal", "orienting", "startle", "seeking")
 ORIENT_TURN, ORIENT_LOOK, ORIENT_AIM = 1.0, 1.5, 2.0
 FLINCH = 1.5
 SEEK_TURN, SEEK_GO, SEEK_AIM = 1.0, 1.2, 3.0
+#: Seeking walks up to what it seeks, not into it: food until a hand would reach it (metres: the
+#: world's reach is about 1.1 from the body's centre), a fire until it is a metre off, where it warms;
+#: the push forward fades over the last ``APPROACH`` metres before that.
+REACH, WARM_ENOUGH, APPROACH = 1.0, 1.0, 0.6
 #: A sound that begins startles from this loudness at its ears up (the feature, ``senses._spatial``: half
 #: the loudness), fully ``LOUD_SPAN`` above it: a crash a metre away fully, its own fall's thud mostly, a
 #: door or footsteps never; a voice only from ``SHOUT`` up, a shout close by, never one talking to it.
 LOUD, SHOUT, LOUD_SPAN = 0.15, 0.5, 0.2
+#: Asleep, only a sound as loud as wakes a sleeper startles it (the world's ``WAKE_LOUDNESS``, 0.5 at
+#: its ears: this feature); nothing it sees does.
+ROUSE = 0.25
+#: The ``speed`` proprioception's scale back to metres a second (``senses.proprioception``: speed / 3).
+SPEED_SCALE = 3.0
 #: A thing comes at it fast: its nearness rose by this much in a tick (about 1.5 m/s at 1 m), fully at
 #: ``LOOM + LOOM_SPAN``, when it is nearer than ``LOOM_NEAR`` (nearness, about 3 m).
 LOOM, LOOM_SPAN, LOOM_NEAR = 0.05, 0.08, 0.25
@@ -212,6 +229,15 @@ class Instincts(Float32Scales, nn.Module):
         seen = thing * (1.0 - features[..., _F["reflection"]]) * (1.0 - mine)
         parts = torch.zeros(batch, len(KINDS), len(LOCOMOTION), device=device)
         aim = torch.zeros(batch, count, device=device)
+        # Asleep, they rest: nothing it sees or hears turns it or draws it, and only a sound loud enough
+        # to wake it startles it (``ROUSE``). The withdrawal reflex leaves a body that is not standing
+        # alone (``reflex.py``); its pain wakes it, as its world says.
+        body = world.get("body")
+        asleep = (torch.zeros(batch, device=device) if body is None
+                  else body.to(device).float()[:, PROPRIOCEPTION.index("asleep")].clamp(0.0, 1.0))
+        awake = (1.0 - asleep).unsqueeze(-1)
+        speed = (torch.zeros(batch, device=device) if body is None
+                 else body.to(device).float()[:, PROPRIOCEPTION.index("speed")] * SPEED_SCALE)
 
         # Orienting (superior colliculus): a voice, a sudden sound, a face turned to it, a thing that moves.
         loud = features[..., _F["loudness"]]
@@ -220,9 +246,9 @@ class Instincts(Float32Scales, nn.Module):
         faces = torch.zeros_like(loud) if faces is None else faces.to(device).float()
         moving = torch.clamp(features[..., _F["moving"]] + features[..., _F["waving"]]
                              + features[..., _F["pointing"]], 0.0, 1.0)
-        salience = (voice * torch.clamp(2.0 * loud, 0.0, 1.0)
-                    + sound * new * torch.clamp(4.0 * loud, 0.0, 1.0)
-                    + seen * torch.clamp(faces + 0.5 * moving, 0.0, 1.0))
+        salience = awake * (voice * torch.clamp(2.0 * loud, 0.0, 1.0)
+                            + sound * new * torch.clamp(4.0 * loud, 0.0, 1.0)
+                            + seen * torch.clamp(faces + 0.5 * moving, 0.0, 1.0))
         if power["orienting"] > 0.0:
             push = torch.tanh(2.0 * (salience * turn_of).sum(-1))
             parts[:, 1, _M["turn"]] = power["orienting"] * ORIENT_TURN * push
@@ -230,10 +256,17 @@ class Instincts(Float32Scales, nn.Module):
             aim = aim + power["orienting"] * ORIENT_AIM * salience * thing
 
         # Startle (pontine reticular formation): a sudden loud sound, or a thing coming at it fast.
-        onset = new * (sound * torch.clamp((loud - LOUD) / LOUD_SPAN, 0.0, 1.0)
-                       + voice * torch.clamp((loud - SHOUT) / LOUD_SPAN, 0.0, 1.0))
-        looming = seen * (features[..., _F["nearness"]] > LOOM_NEAR).float() * torch.clamp(
-            (features[..., _F["d_nearness"]] - LOOM) / LOOM_SPAN, 0.0, 1.0)
+        heard = (asleep.unsqueeze(-1) * ROUSE + (1.0 - asleep.unsqueeze(-1)) * LOUD)
+        onset = new * (sound * torch.clamp((loud - heard) / LOUD_SPAN, 0.0, 1.0)
+                       + voice * torch.clamp((loud - torch.maximum(heard, torch.full_like(heard, SHOUT)))
+                                             / LOUD_SPAN, 0.0, 1.0))
+        # A thing comes at it: its nearness rose more than its own walk towards it would raise it (the
+        # optic flow of its own movement, discounted as the colliculus discounts it with the motor
+        # command's copy: ``speed`` along the bearing, a tick's worth).
+        nearness = features[..., _F["nearness"]]
+        own = nearness * nearness * speed.unsqueeze(-1) * TICK_SECONDS * cos.clamp(min=0.0)
+        looming = awake * seen * (nearness > LOOM_NEAR).float() * torch.clamp(
+            (features[..., _F["d_nearness"]] - own - LOOM) / LOOM_SPAN, 0.0, 1.0)
         sudden = torch.clamp(torch.maximum(onset, looming).amax(-1), 0.0, 1.0)
         startle = sudden * min(power["startle"], 1.0)
         parts[:, 2, _M["forward"]] = -FLINCH * power["startle"] * sudden
@@ -257,9 +290,16 @@ class Instincts(Float32Scales, nn.Module):
             ripe = torch.clamp(0.5 + red - blue, 0.0, 1.0)
             food = seen * small * saturated * ripe
             glowing = seen * features[..., _F["lit"]] * torch.clamp(0.2 + 2.4 * size, 0.0, 1.0)
-            pull = hunger.unsqueeze(-1) * food + cold.unsqueeze(-1) * glowing
+            pull = awake * (hunger.unsqueeze(-1) * food + cold.unsqueeze(-1) * glowing)
             parts[:, 3, _M["turn"]] = power["seeking"] * SEEK_TURN * torch.tanh(2.0 * (pull * turn_of).sum(-1))
-            parts[:, 3, _M["forward"]] = power["seeking"] * SEEK_GO * (pull * cos.clamp(min=0.0)).amax(-1)
+            # Walking up to it, not into it: the push forward ends where a hand reaches food (``REACH``),
+            # and where a fire is warm but does not burn (``WARM_ENOUGH``): beyond that the body only
+            # bumps into the table, or burns.
+            distance = features[..., _F["distance"]] * 10.0
+            stop = (hunger.unsqueeze(-1) * food * REACH + cold.unsqueeze(-1) * glowing * WARM_ENOUGH) / (
+                (hunger.unsqueeze(-1) * food + cold.unsqueeze(-1) * glowing).clamp(min=1e-6))
+            far = torch.clamp((distance - stop) / APPROACH, 0.0, 1.0)
+            parts[:, 3, _M["forward"]] = power["seeking"] * SEEK_GO * (pull * far * cos.clamp(min=0.0)).amax(-1)
             aim = aim + power["seeking"] * SEEK_AIM * pull
         prefix = torch.zeros(batch, 2, device=device)
         return {"instinct_move": parts.sum(1), "instinct_aim": torch.cat([prefix, aim], dim=1),

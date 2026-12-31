@@ -347,6 +347,10 @@ def unsure(heard) -> bool:
     return getattr(heard, "source", "") == "speech" and confidence is not None and float(confidence) < UNSURE
 
 
+#: Metres a body cannot go in one tick by itself (a run is about a third of one): farther, its world
+#: moved it (``Perceiver._moved``).
+MOVED = 1.0
+
 #: The things whose last measured distance a ``Perceiver`` keeps (for a thing in view whose
 #: depth cannot be read this moment): past this many the newest half. A world's ids are never
 #: given twice (a robot's tracker names a thing anew when it is seen again after a while), so
@@ -373,6 +377,8 @@ class Perceiver:
         self._spoken: Optional[Tuple[str, int]] = None
         #: The sounds and voices it heard last moment (``_onsets``): one not among them is new.
         self._sounding: set = set()
+        #: Where its body was last moment (``_moved``).
+        self._at: Optional[Tuple[float, float]] = None
 
     def reset(self) -> None:
         """Forget the last observation (a new room, a new episode): every thing is new again."""
@@ -380,6 +386,7 @@ class Perceiver:
         self._measured = {}
         self._spoken = None
         self._sounding = set()
+        self._at = None
 
     def _measure(self, obs: Observation) -> List[Seen]:
         """``obs.seen`` with each thing's distance from the depth image, if there is one."""
@@ -415,6 +422,7 @@ class Perceiver:
         copy of its last action, its needs and drive, and what it heard as text. Remembers the
         things seen, for the next moment's motion."""
         me = obs.agent
+        self._moved(obs)
         measured = self._measure(obs)
         voices = [Token("voice", "voice", h.speaker or "someone",
                         self._voice(h)) for h in obs.heard][:3]
@@ -454,6 +462,19 @@ class Perceiver:
         from world.api import TICK_SECONDS
 
         return SpeechCopy(text, elapsed, words * WORD_SECONDS * float(self.pace) / TICK_SECONDS)
+
+    def _moved(self, obs: Observation) -> None:
+        """A body its world moved (put somewhere else: farther in a tick than any body walks,
+        ``MOVED`` metres) sees a new place: every thing in it is new, none moved by how far it was from
+        the place it left. Without this a thing seen before the move and after it seemed to rush at it
+        (its instincts' looming, ``regions/instincts.py``)."""
+        position = tuple(obs.body.position)[:2] if obs.body is not None else ()
+        if len(position) < 2:
+            return
+        here = (float(position[0]), float(position[1]))
+        if self._at is not None and math.hypot(here[0] - self._at[0], here[1] - self._at[1]) > MOVED:
+            self._last = {}
+        self._at = here
 
     def _onsets(self, obs: Observation, voices: List[Token], sounds: List[Token]) -> None:
         """Mark each voice and sound that began this moment as ``new`` (as a thing first seen is): a

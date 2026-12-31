@@ -794,8 +794,19 @@ tests: `tests/test_instincts.py`, `tests/test_reflex.py`.
 |---|---|---|---|
 | withdrawal | spinal cord and brainstem: the withdrawal reflex | a knock it is told of, pain | steps back from where it was stopped, is held back from walking on into it for 30 s, slows in pain (`reflex.py`, on the motor output) |
 | orienting | superior colliculus (newborns orient to faces subcortically: Johnson & Morton 1991) | a voice, a sudden sound, a face turned to it, a thing that moves | turns eyes and body towards it; the motor cortex's aim leans to it |
-| startle | pontine reticular formation, to the locus coeruleus and the amygdala (Davis 1984; LeDoux 1996) | a sound that begins loud (a crash, its own fall, a shout close by), a thing coming at it fast | flinches back; noradrenaline's level and the amygdala's salience rise at once |
-| seeking | the hypothalamus's need, through the colliculus's approach | hunger and a small, ripe-coloured thing in view; cold and a glowing thing in view, the larger the warmer | turns and walks towards it; the aim leans to it |
+| startle | pontine reticular formation, to the locus coeruleus and the amygdala (Davis 1984; LeDoux 1996) | a sound that begins loud (a crash, its own fall, a shout close by), a thing coming at it faster than its own walk brings it | flinches back; noradrenaline's level and the amygdala's salience rise at once |
+| seeking | the hypothalamus's need, through the colliculus's approach | hunger and a small, ripe-coloured thing in view; cold and a glowing thing in view, the larger the warmer | turns and walks towards it, up to it and not into it (food until a hand reaches it, a fire to a metre off); the aim leans to it |
+
+**Asleep, they rest**, as a sleeping baby's do: nothing it sees or hears turns it or draws it, and hunger
+and cold do not move it; only a sound as loud as wakes a sleeper (the world's waking loudness) startles
+it. Its pain wakes it as its world says (a body in pain does not stay asleep), and awake, the
+withdrawal reflex acts again (it leaves a body that is not standing alone). A thing coming at it is
+judged against its own walk towards it (the optic flow of its own movement, from its felt speed), and
+a body its world moved somewhere else (farther in a tick than a body goes: `senses.MOVED`) sees a new
+place, every thing in it new, so neither walking up to a table nor being put in another room is a
+looming thing. A test puts a newborn to bed at one in the morning in the reference house as the Godot
+life's test does: it falls asleep, sleeps on with its instincts quiet, and a crash beside it wakes and
+startles it.
 
 **What they read.** The scene's tensors (`senses.stack`): each token's bearing, nearness, size, colour,
 state flags and motion, whether it is a voice, a sound or a thing, a face turned to it (`faces`: the
@@ -846,13 +857,16 @@ strength) against the same newborn with one instinct switched off, same seed:
 
 | Measure (reference world) | All on | Withdrawal off | Orienting off | Startle off | Seeking off |
 |---|---|---|---|---|---|
-| knocks into walls, 600 ticks | 4 | **15** | 4 | 4 | 2 |
-| looking towards someone talking to it (within 45 degrees), 600 ticks | 0.49 | 0.47 | **0.19** | 0.46 | 0.44 |
-| moving forward the tick after a crash beside it | -0.76 | -0.82 | -0.76 | **+0.03** | -0.82 |
-| hungry in the kitchen, within 1 m of the apple at an episode's end | 0.58 | 0.58 | 0.58 | 0.58 | **0.08** |
-| cold across the room from the lit hearth, within 2 m of it at an episode's end | 0.67 | | 0.50 | | **0.33** |
+| knocks into walls, 600 ticks | 6 | **25** | 5 | 6 | 2 |
+| looking towards someone talking to it (within 45 degrees), 600 ticks | 0.49 | 0.43 | **0.18** | 0.46 | 0.44 |
+| moving forward the tick after a crash beside it | -0.77 | -0.82 | -0.76 | **+0.03** | -0.82 |
+| hungry in the kitchen, within 1 m of the apple at an episode's end | 0.50 | 0.58 | 0.50 | 0.50 | **0.08** |
+| cold across the room from the lit hearth, within 2 m of it at an episode's end | 0.58 | 0.67 | 0.50 | 0.58 | **0.33** |
 
-Each lesion changes its own measure, and switching off any other leaves it near where it was. In the
+Each lesion changes its own measure, and switching off any other leaves it near where it was. Seeking
+costs some knocks (6 with it, 2 without): walking up to what it seeks, its random steps take it into the
+furniture that thing stands on now and then, though it stops short of it (within reach of food, a metre
+from a fire); the withdrawal reflex keeps it from the same place again. In the
 brain itself, a tiny newborn's motor cortex's mean and aim shift by exactly the pushes, a silenced
 circuit takes its push away, and a startle raises noradrenaline and the amygdala's salience.
 

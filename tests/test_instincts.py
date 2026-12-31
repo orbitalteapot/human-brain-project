@@ -390,3 +390,87 @@ def _near_the_fire(off):
 def test_a_cold_newborn_gets_near_a_fire_it_sees_more_often_with_its_seeking():
     intact, lesioned = _near_the_fire(()), _near_the_fire(("seeking",))
     assert intact > lesioned + 0.2, (intact, lesioned)
+
+
+
+# ------------------------------------------------------------------ asleep, they rest
+def test_asleep_they_rest_and_only_a_sound_loud_enough_to_wake_it_startles_it():
+    hungry_cold = dict(energy=0.2, warmth=0.1)
+    scene = dict(seen=[Seen(bearing=0.5, **APPLE), Seen(bearing=-0.4, **FIRE),
+                       Seen(id="p1", kind="person", bearing=0.6, distance=2.0, size=1.7, state={"facing": 0.1})],
+                 heard=[Heard(speaker="ada", text="hi", bearing=1.0)])
+    awake, asleep = _push(_world(_obs(**scene, **hungry_cold))), _push(_world(_obs(**scene, asleep=True,
+                                                                                   posture="lying", **hungry_cold)))
+    assert float(awake["instinct_parts"][0, 1].abs().sum()) > 0 and float(awake["instinct_parts"][0, 3].abs().sum()) > 0
+    assert float(asleep["instinct_move"].abs().sum()) == 0.0 and float(asleep["instinct_aim"].abs().sum()) == 0.0
+    door = Sound("door", bearing=0.3, distance=1.0, loudness=0.4)             # startles it awake, not asleep
+    crash = Sound("crash", bearing=0.3, distance=0.5, loudness=1.5)           # as loud as wakes a sleeper
+    assert float(_push(_world(_obs(sounds=[door])))["startle"][0]) > 0.0
+    assert float(_push(_world(_obs(sounds=[door], asleep=True, posture="lying")))["startle"][0]) == 0.0
+    assert float(_push(_world(_obs(sounds=[crash], asleep=True, posture="lying")))["startle"][0]) > 0.5
+
+
+def test_its_own_walk_and_a_move_its_world_made_are_not_a_thing_coming_at_it():
+    table = Seen(id="t1", kind="table", bearing=0.0, distance=1.2, size=1.0, color=(0.6, 0.4, 0.2))
+    perceiver = Perceiver(CFG.scene_objects)
+    _world(_obs(0, seen=[table], position=(0.0, 0.0, 0.0)), perceiver=perceiver)
+    walked = _world(_obs(1, seen=[dataclasses.replace(table, distance=0.92)], position=(0.28, 0.0, 0.0),
+                         speed=1.4), perceiver=perceiver)
+    assert float(_push(walked)["startle"][0]) == 0.0                         # it walked up to it
+    perceiver = Perceiver(CFG.scene_objects)
+    _world(_obs(0, seen=[table], position=(0.0, 0.0, 0.0)), perceiver=perceiver)
+    moved = _world(_obs(1, seen=[dataclasses.replace(table, distance=0.6)], position=(4.0, 2.0, 0.0)),
+                   perceiver=perceiver)
+    assert float(moved["features"][0, 0, FEATURES.index("new")]) == 1.0     # a new place: new to it
+    assert float(_push(moved)["startle"][0]) == 0.0
+    coming = _world(_obs(2, seen=[dataclasses.replace(table, distance=0.3)], position=(4.0, 2.0, 0.0)),
+                    perceiver=perceiver)
+    assert float(_push(coming)["startle"][0]) > 0.5                          # it came at it, still as it stood
+
+
+def test_put_to_bed_at_night_in_the_reference_house_a_newborn_sleeps_and_its_instincts_let_it():
+    """As ``tests/test_life_in_godot.py`` puts its life to bed: a newborn that lived a little in the
+    kitchen, put in the bedroom at one in the morning, lives two moments of its own, then goes to bed
+    by the night's routine (``night.Bedtime``) and falls asleep within 300 ticks. Asleep, its instincts
+    are quiet and it sleeps on through the quiet house; a crash beside it wakes it, and startles it."""
+    from brain.embodiment.night import Bedtime
+    from world.world import World
+
+    world = World(seed=3, start="00:55", eyes=False)
+    world.join("b")
+    world.place_agent("b", 7.8, 5.5, 0.0)
+    world.agent("b").needs.rest = 0.8
+    circuits, perceiver, reflex = Instincts(CFG), Perceiver(CFG.scene_objects), Withdrawal()
+    generator = torch.Generator().manual_seed(0)
+
+    def own(obs):
+        """The newborn's own moment: its random choice with its instincts' pushes, the reflex on it."""
+        out = circuits(stack([perceiver.moment(obs)], TOKENS, CFG), torch.zeros(1, 1))
+        raw = 0.6 * torch.randn(5, generator=generator) + out["instinct_move"][0]
+        sent, _ = reflex(obs, action_of(raw, 0, None, None), circuits.strength("withdrawal", 0.0))
+        return world.act("b", sent), out
+
+    obs = world.observe("b")
+    for _ in range(20):                                       # a little of its day, in the kitchen
+        obs, _ = own(obs)
+    world.place_agent("b", 3.4, 6.2, math.pi)                 # the bedroom, at one in the morning
+    obs = world.act("b", Action(verb="wake"))
+    for _ in range(2):
+        obs, out = own(obs)
+        assert float(out["startle"][0]) == 0.0                # the move was its world's, not a thing's
+    bedtime = Bedtime()
+    for _ in range(300):
+        obs = world.act("b", bedtime.action(obs))
+        if obs.body.asleep:
+            break
+    assert obs.body.asleep and obs.body.posture == "lying", (obs.body, obs.events)
+    for _ in range(50):                                       # asleep: its instincts rest, it sleeps on
+        obs, out = own(obs)
+        assert float(out["instinct_move"].abs().sum()) == 0.0
+        assert obs.body.asleep, obs.events
+    me = world.agent("b")
+    world.noise("crash", me.x, me.y, 1.5)
+    obs, _ = own(obs)
+    assert not obs.body.asleep and any(e.startswith("you woke up") for e in obs.events), obs.events
+    obs, out = own(obs)
+    assert float(out["startle"][0]) > 0.5

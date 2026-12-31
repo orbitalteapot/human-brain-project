@@ -152,6 +152,8 @@ EMBODIED_EDGES: List[List[str]] = [
     # its own voice, expected (round eight): the cerebellum's forward model of its speech, taken
     # from what the ear hands the relay and the workspace
     ["cerebellum", "thalamus"], ["cerebellum", "prefrontal_cortex"],
+    # the brainstem's instincts (regions/instincts.py): their push on acting, and a startle's arousal
+    ["brainstem", "motor_cortex"], ["brainstem", "locus_coeruleus"], ["brainstem", "amygdala"],
 ]
 WORLD_CHANNELS = ("energy", "rest", "warmth", "pain", "health")
 

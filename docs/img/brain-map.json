@@ -8015,6 +8015,31 @@
    ]
   },
   {
+   "from": "world",
+   "to": "brainstem",
+   "via": "Instincts (instincts)",
+   "arg": "world.body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17
+   ],
+   "shapes": {
+    "1": [
+     17
+    ],
+    "2": [
+     17
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "hypothalamus",
    "to": "entorhinal",
    "via": "Compass.forward",
@@ -15080,6 +15105,9 @@
    ],
    "world->brainstem|Instincts (instincts)|world.types|0|0": [
     9
+   ],
+   "world->brainstem|Instincts (instincts)|world.body|0|0": [
+    17
    ],
    "hypothalamus->entorhinal|Compass.forward|needs|0|0": [
     5
