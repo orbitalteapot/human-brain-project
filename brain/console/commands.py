@@ -342,6 +342,8 @@ def unit_text(H, cfg: dict, home: Path, docker, agent: bool = False) -> str:
 
     not_home = ",".join(H.not_home(cfg, H.docker_subnets(docker)))
     names = (cfg.get("spark") or {}).get("home_names") or ""
+    # The pages' ports (hbp.json ports): in the unit, so a change of them starts the manager again with them.
+    ports = ",".join(str(v) for v in page_ports(H, cfg).values())
     python = psk_python() or sys.executable
     what = "its machine agent" if agent else "its manager"
     # Without TLS-PSK in this Python, the link's relay runs beside it (link.py): stopped with it, however it stops.
@@ -357,6 +359,7 @@ ExecStart={python} {H.REPO / 'hbp'} {'agent' if agent else 'console'} serve
 {relay}Environment=HBP_HOME={home}
 Environment=HBP_NOT_HOME={not_home}
 Environment=HBP_HOME_NAMES={names}
+Environment=HBP_PAGE_PORTS={ports}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
@@ -470,22 +473,32 @@ def retire_console(agent: bool = False) -> bool:
     return _systemctl("disable", "--now", name).returncode == 0
 
 
+def page_ports(H, cfg: dict) -> Dict[str, int]:
+    """The pages' ports this machine's door listens on (``./hbp``'s ``page_ports``: hbp.json ``ports``, else the
+    console's 8070, the life's 8080, the research page's 8090)."""
+    return H.page_ports(cfg) if hasattr(H, "page_ports") else {"console": M.PORT, "life": M.LIFE_PORT,
+                                                                "research": M.RESEARCH_PORT}
+
+
 def url(H, cfg: dict) -> str:
-    """Where the console's page is on the home network (over TLS: the door's certificate)."""
+    """Where the console's page is on the home network (over TLS: the door's certificate), at its port here."""
     import socket
 
     name = (cfg.get("spark") or {}).get("address") or socket.gethostname()
-    return f"https://{name}:{M.PORT}/"
+    return f"https://{name}:{page_ports(H, cfg)['console']}/"
 
 
 def console(H, args) -> int:
     """``./hbp console serve | install | token | url``."""
     home = H.hbp_home()
     if args.action == "serve":
+        ports = {"console": M.PORT, "life": M.LIFE_PORT, "research": M.RESEARCH_PORT}
         if (home / "hbp.json").exists():
             cfg = H.load(home)
             os.environ.setdefault("HBP_HOME_NAMES", (cfg.get("spark") or {}).get("home_names") or "")
-        return M.main(["--home", str(home)])
+            ports = page_ports(H, cfg)
+        return M.main(["--home", str(home), "--console-port", str(ports["console"]), "--life-port", str(ports["life"]),
+                       "--research-port", str(ports["research"])])
     cfg, home, docker = H.prepared(args)
     if args.action == "install":
         return 0 if install(H, cfg, home, docker) else 1
@@ -675,8 +688,9 @@ def door_stream(listen: str, rules: str) -> str:
     proxy_pass 127.0.0.1:{DOOR}; }}"""
 
 
-def door_rule(listen: str, rules: str, tls: str = "") -> str:
-    """The door's server for the console: ``manager.PORT`` on the home network (``rules``: the
+def door_rule(listen: str, rules: str, tls: str = "", port: int = M.PORT) -> str:
+    """The door's server for the console: ``port`` (``manager.PORT`` unless hbp.json's ``ports`` names another)
+    on the home network (``rules``: the
     door's allow and deny lines), over TLS (``tls``: the door's certificate lines, ``./hbp``'s
     ``tls_lines``; the console token never crosses the home network in the clear), to the manager on
     the host's loopback (the door is on the host's network), the client's own address in
@@ -685,7 +699,7 @@ def door_rule(listen: str, rules: str, tls: str = "") -> str:
   # The owner's console (brain/console): its page and its manager's JSON, as the owner, behind the
   # console token, over TLS; the manager listens on the host's loopback only.
   server {{
-    listen {listen}:{M.PORT}{' ssl' if tls else ''};
+    listen {listen}:{int(port)}{' ssl' if tls else ''};
 {tls}
 {rules}
     location / {{

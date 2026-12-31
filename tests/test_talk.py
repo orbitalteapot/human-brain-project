@@ -3,24 +3,28 @@
 from types import SimpleNamespace
 
 from brain.agency import talk
-from world.api import Body, Heard, Observation, Seen
-
-
-def _obs(**body):
-    return Observation(agent="nova", tick=1, clock=9.0, day=1, body=Body(**body),
-                       seen=[Seen(id="a1", kind="apple", distance=2.0), Seen(id="p", kind="person", name="Marit", distance=1.0),
-                             Seen(id="m", kind="lamp", distance=0.5, reflection=True)])
-
-
-def test_the_situation_says_only_what_it_perceives():
-    said = talk.situation(_obs(pain=0.5), "Nova")
-    assert "sees Marit and an apple" in said and "feels hurt" in said and "lamp" not in said
-    assert "feels well" in talk.situation(_obs())
+from world.api import Heard, Observation
 
 
 def test_the_frame_ends_with_its_turn_and_holds_what_was_said():
-    text = talk.frame("Nova is at home.", "Nova", "Hello\nthere", "Ada", [("Ada", "Hi", "Hi Ada!")])
-    assert text.endswith("Ada: Hello there\nNova:") and "Nova: Hi Ada!" in text
+    text = talk.frame("Hello\nthere", "Ada", [("Ada", "Hi", "Hi Ada!")])
+    assert text.endswith("Ada: Hello there\nChild:") and "Child: Hi Ada!" in text
+
+
+def test_the_frame_is_a_neutral_transcript_that_never_names_it_nor_puts_words_in_its_mouth():
+    """Speaker labels and lines only: no narrator line about it, no instruction to its speech, no
+    words for what it sees or feels (its state reaches its speech through the prefix), never its
+    given name (the world calls it Nova: the frame does not), and the only lines of its own are ones
+    it said: no example exchange."""
+    text = talk.frame("Nova, good morning!", "Ada")
+    assert text == "Ada: Nova, good morning!\nChild:"
+    assert talk.frame() == "Child:"                                    # nobody spoke: its turn alone
+    assert talk.frame(thought="a cup", thinking=False) == "(Child thinks: a cup)\nChild:"
+    assert talk.frame("hi", "Ada", thinking=True) == "Ada: hi\n(Child thinks:"
+    for words in ("small child", "learning about the world", "short, simple", "sees", "feels",
+                  "says one short thing", "It is nice to see you", "spoon"):
+        assert words not in talk.frame("hi", "Ada", [("Ada", "Hello", "hello")]), words
+    assert not hasattr(talk, "situation")
 
 
 def _session():

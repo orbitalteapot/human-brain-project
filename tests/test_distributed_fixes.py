@@ -115,3 +115,37 @@ def test_the_region_port_bounds_handshakes_in_progress(tmp_path):
         for raw in stalled:
             raw.close()
         server.stop()
+
+
+def test_a_host_paired_with_another_life_is_told_how_to_pair_again_and_the_life_says_so(tmp_path):
+    """docs/local-test-report.md, issue 26: after a new life replaced the old one on kept settings, the feature
+    host kept the old join code and failed its handshake (SSLV3_ALERT_HANDSHAKE_FAILURE) for ever, and the life
+    paused its training with no hint. Now the host's error says the life does not know its code and how to pair
+    it again, and the life's region port says once which device it refused and the same."""
+    from brain.distributed import transport
+    from brain.distributed.devices import JoinCode, Registry
+    from brain.regionparallel.server import RegionServer
+
+    old = Registry(tmp_path / "old" / "devices.json")
+    join = JoinCode.decode(old.join_code(old.add("gpu-pc"), "127.0.0.1:1"))
+    new = Registry(tmp_path / "new" / "devices.json")              # the new life's own registry
+    said = []
+    server = RegionServer(new, host="127.0.0.1", port=0, hello_timeout=4.0, log=said.append).start()
+    try:
+        for _ in range(2):
+            with pytest.raises(transport.NotPaired) as refused:
+                transport.connect(server.address, join.device_id, join.secret, timeout=5)
+            assert "does not know this device's join code" in str(refused.value)
+            assert "./hbp pair hosts" in str(refused.value) and "./hbp up" in str(refused.value)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not said:
+            time.sleep(0.05)
+        assert len(said) == 1, said                                 # once, however often it tries
+        assert join.device_id in said[0] and "not paired with this life" in said[0]
+        assert "./hbp pair hosts" in said[0] and server.refused >= 2
+        # A device the life knows is not refused, and nothing more is said.
+        known = JoinCode.decode(new.join_code(new.add("gpu-pc"), "127.0.0.1:1"))
+        transport.connect(server.address, known.device_id, known.secret, timeout=5).close()
+        assert len(said) == 1
+    finally:
+        server.stop()

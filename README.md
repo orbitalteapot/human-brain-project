@@ -69,7 +69,8 @@ log shows them speaking, by name. Rendered by Godot's full renderer (on a CPU he
 **The being.** Fair skin, blond hair and blue eyes, as its owner chose
 ([`world/being.json`](world/being.json)); it speaks English. It has a body in its world:
 it walks, looks, picks things up, eats, sits at its computer and sleeps in its bed. It
-has **no name** until its owner gives it one there: "your name is …".
+has **no name** until its owner gives it one there: "your name is …". The house then calls
+it by that name; nothing tells its brain the name, and it learns it by being called it.
 
 **Its home.** A red wooden house in Oslo: a living room with a wood-burning stove, the
 hall and its mirror, a kitchen, a study with its own computer on the desk, a bedroom,

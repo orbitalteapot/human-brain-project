@@ -111,7 +111,10 @@ the motor cortex's aim was worse. A weight changed only where the audit showed o
 the covariance term's, by what a step can decorrelate; the new objectives' are settings
 (`readout_senses_weight` 1.0 then, 0.5 since round two; `world_contrast_weight` 0.25,
 `striatum_weight` 0.5, `confidence_ranking_weight` 0.10 then, `confidence_brier_weight` 0.10
-since; `drive_forecast_weight` 0.05; `self_report_weight` 1.0).
+since; `drive_forecast_weight` 0.05; `self_report_weight` 1.0, since removed: no objective
+teaches its speech fixed sentences about how it is — `brain/selfhood/report.py` is a probe only,
+and the lesion study's `selfreport` probe and report validity now read whatever it learns to say
+by itself, at chance until it does).
 
 **A life that gains them.** Every new objective is a loss term with its own gradient, applied
 from the next night. Every new parameter (the readout's heads, the striatum's option values, the

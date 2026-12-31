@@ -559,6 +559,7 @@
 <rect x="153.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#ffffff" stroke="#818b98" stroke-width="1"/>
 <rect x="183.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="213.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2142.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="243.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="273.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="303.0" y="2136.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
@@ -579,8 +580,10 @@
 <rect x="153.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="183.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="213.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2202.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="243.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="273.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="279.0" y="2202.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="303.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="333.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="363.0" y="2196.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
@@ -588,6 +591,7 @@
 <text x="142.0" y="2242.0" font-size="11.5" fill="#1f2328" text-anchor="end">workspace 2048</text>
 <rect x="153.0" y="2226.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="183.0" y="2226.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="189.0" y="2232.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="213.0" y="2226.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="243.0" y="2226.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="273.0" y="2226.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
@@ -603,6 +607,7 @@
 <rect x="273.0" y="2256.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="303.0" y="2256.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="333.0" y="2256.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="339.0" y="2262.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="363.0" y="2256.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="393.0" y="2256.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <text x="142.0" y="2302.0" font-size="11.5" fill="#1f2328" text-anchor="end">narrative 2048</text>
@@ -629,12 +634,15 @@
 <rect x="153.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="183.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="213.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2352.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="243.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="273.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="303.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="333.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#ffffff" stroke="#818b98" stroke-width="1"/>
 <rect x="363.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="369.0" y="2352.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="393.0" y="2346.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="399.0" y="2352.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <text x="142.0" y="2392.0" font-size="11.5" fill="#1f2328" text-anchor="end">choice 9</text>
 <rect x="153.0" y="2376.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="183.0" y="2376.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
@@ -659,6 +667,7 @@
 <rect x="153.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="183.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#818b98" stroke="#818b98" stroke-width="1" fill-opacity="0.55"/>
 <rect x="213.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2442.0" width="12.0" height="12.0" rx="3" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
 <rect x="243.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="273.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
 <rect x="303.0" y="2436.0" width="24.0" height="24.0" rx="4" fill="#257de0" stroke="#257de0" stroke-width="1" fill-opacity="0.18"/>
@@ -681,17 +690,21 @@
 <text x="484.0" y="2165.0" font-size="12" fill="#1f2328" text-anchor="start">wired already (the anatomy): never a candidate</text>
 <rect x="460.0" y="2176.0" width="16.0" height="16.0" rx="4" fill="#ffffff" stroke="#818b98" stroke-width="1"/>
 <text x="484.0" y="2189.0" font-size="12" fill="#1f2328" text-anchor="start">within one region: never a candidate</text>
-<text x="460.0" y="2225.0" font-size="12" font-weight="700" fill="#1f2328" text-anchor="start">One pathway, e.g. vision → hippocampus:</text>
-<text x="460.0" y="2243.0" font-size="12" fill="#1f2328" text-anchor="start">  norm.weight  2048</text>
-<text x="460.0" y="2261.0" font-size="12" fill="#1f2328" text-anchor="start">  norm.bias  2048</text>
-<text x="460.0" y="2279.0" font-size="12" fill="#1f2328" text-anchor="start">  down.weight  64 × 2048</text>
-<text x="460.0" y="2297.0" font-size="12" fill="#1f2328" text-anchor="start">  up.weight  2048 × 64</text>
-<text x="460.0" y="2315.0" font-size="12" fill="#1f2328" text-anchor="start">  = 266,240 parameters (the largest 315,392)</text>
-<text x="460.0" y="2333.0" font-size="12" fill="#59636e" text-anchor="start">LayerNorm(source) → down to rank 64 → up to the target's width;</text>
-<text x="460.0" y="2351.0" font-size="12" fill="#59636e" text-anchor="start">up starts at zero: born silent, it changes nothing until it learns a use.</text>
-<text x="460.0" y="2369.0" font-size="12" fill="#59636e" text-anchor="start">It carries the source's last moment into the target's input now.</text>
-<text x="460.0" y="2387.0" font-size="12" fill="#59636e" text-anchor="start">Formed at night (01:00-05:00) where the gradient evidence is several times</text>
-<text x="460.0" y="2405.0" font-size="12" fill="#59636e" text-anchor="start">above chance; pruned when it never comes to matter (brain/connectome_training.py).</text>
+<rect x="464.0" y="2204.0" width="8.0" height="8.0" rx="2" fill="#008a17" stroke="#008a17" stroke-width="1" fill-opacity="0.7"/>
+<text x="484.0" y="2213.0" font-size="12" fill="#1f2328" text-anchor="start">a fast connection by day: kept at night where it helped</text>
+<text x="460.0" y="2249.0" font-size="12" font-weight="700" fill="#1f2328" text-anchor="start">One pathway, e.g. vision → hippocampus:</text>
+<text x="460.0" y="2267.0" font-size="12" fill="#1f2328" text-anchor="start">  norm.weight  2048</text>
+<text x="460.0" y="2285.0" font-size="12" fill="#1f2328" text-anchor="start">  norm.bias  2048</text>
+<text x="460.0" y="2303.0" font-size="12" fill="#1f2328" text-anchor="start">  down.weight  64 × 2048</text>
+<text x="460.0" y="2321.0" font-size="12" fill="#1f2328" text-anchor="start">  up.weight  2048 × 64</text>
+<text x="460.0" y="2339.0" font-size="12" fill="#1f2328" text-anchor="start">  = 266,240 parameters (the largest 315,392)</text>
+<text x="460.0" y="2357.0" font-size="12" fill="#59636e" text-anchor="start">LayerNorm(source) → down to rank 64 → up to the target's width;</text>
+<text x="460.0" y="2375.0" font-size="12" fill="#59636e" text-anchor="start">up starts at zero: born silent, it changes nothing until it learns a use.</text>
+<text x="460.0" y="2393.0" font-size="12" fill="#59636e" text-anchor="start">It carries the source's last moment into the target's input now.</text>
+<text x="460.0" y="2411.0" font-size="12" fill="#59636e" text-anchor="start">Formed at night (01:00-05:00) where the gradient evidence is several times</text>
+<text x="460.0" y="2429.0" font-size="12" fill="#59636e" text-anchor="start">above chance; pruned when it never comes to matter (brain/connectome_training.py).</text>
+<text x="460.0" y="2447.0" font-size="12" fill="#59636e" text-anchor="start">By day the same frame carries fast connections: low-rank traces written every</text>
+<text x="460.0" y="2465.0" font-size="12" fill="#59636e" text-anchor="start">moment, decaying in hours, kept at night where they helped (brain/plasticity.py).</text>
 </g>
 <text x="1256.0" y="131.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">WORKSPACE (PICTURE 1)</text>
 <text x="1256.0" y="255.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">MEMORY</text>
@@ -720,7 +733,7 @@
 <text x="1256.0" y="1384.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S REGIONS</text>
 <text x="1256.0" y="1632.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S CORTEX</text>
 <text x="1256.0" y="1859.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">NEUROMODULATORS: A BROADCAST, READ FROM THE FELT STATE</text>
-<text x="1256.0" y="2046.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">AT NIGHT: THE PATHWAYS IT MAY FORM (CONNECTOME)</text>
+<text x="1256.0" y="2046.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">BY DAY FAST, KEPT AT NIGHT: THE PATHWAYS IT MAY FORM (CONNECTOME)</text>
 <text transform="rotate(-50 169.0 2123.0)" x="169.0" y="2123.0" font-size="11" fill="#1f2328" text-anchor="start">senses</text>
 <text transform="rotate(-50 199.0 2123.0)" x="199.0" y="2123.0" font-size="11" fill="#1f2328" text-anchor="start">thalamus</text>
 <text transform="rotate(-50 229.0 2123.0)" x="229.0" y="2123.0" font-size="11" fill="#1f2328" text-anchor="start">memory</text>

@@ -21,7 +21,7 @@ taking work and says why in its heartbeat. A task already running is finished.
                 a model may use the GPU only if ``gpu`` is also allowed.
 ``aux``         names of the aux brains this worker's owner declared (``--aux
                 NAME=...``: a small model served on the device by llama.cpp or Ollama,
-                ``aux.py``). A ``complete`` task runs only for a name listed here; the
+                ``auxbrain.py``). A ``complete`` task runs only for a name listed here; the
                 worker fills this in from the aux brains it was started with.
 ``max_tasks``   tasks run at once.
 """

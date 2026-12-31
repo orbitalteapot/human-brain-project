@@ -701,6 +701,11 @@ def _mirrored(trainer) -> Optional[int]:
     return int(sum(p.numel() for p in target.parameters())) or None
 
 
+#: The meta brain's counts by config (``measure_config``): trainable parameters, those the slow target copies,
+#: the workspace's shape.
+_META_COUNTS: Dict[str, Tuple[int, int, dict]] = {}
+
+
 def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
                    life_copy: bool = False, cap_gb: Optional[float] = None,
                    optimizer: Optional[str] = None, teacher_gb: float = 0.0,
@@ -722,15 +727,23 @@ def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: i
     optimizer = optimizer or predicted_optimizer(cfg)
     # Countable where its donor and tokenizer are not (the life's plan's ``sized``).
     with sized(cfg) as (counted, notes):
-        with torch.device("meta"), torch.random.fork_rng(devices=[]):
-            brain = Brain(counted)
-            narrative = NarrativeCortex(counted)
-        unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
-        trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
-        # What the slow target copies (``hardware.meta_counts``' ``mirrored``).
-        mirrored = sum(p.numel() for name in TARGET_MODULES if getattr(brain, name, None) is not None
-                       for p in {id(q): q for q in getattr(brain, name).parameters()}.values())
-        found = workspace_shape(brain)
+        # The meta brain's counts depend on its config alone: built once a config (``./hbp fit`` counts each
+        # preset many times, with what is moved beside it: docs/local-test-report.md, issue 10).
+        key = repr(sorted(asdict(counted).items()))
+        if key not in _META_COUNTS:
+            with torch.device("meta"), torch.random.fork_rng(devices=[]):
+                brain = Brain(counted)
+                narrative = NarrativeCortex(counted)
+            unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
+            # What the slow target copies (``hardware.meta_counts``' ``mirrored``).
+            _META_COUNTS[key] = (sum(p.numel() for p in unique.values() if p.requires_grad),
+                                 sum(p.numel() for name in TARGET_MODULES if getattr(brain, name, None) is not None
+                                     for p in {id(q): q for q in getattr(brain, name).parameters()}.values()),
+                                 workspace_shape(brain))
+            while len(_META_COUNTS) > 64:
+                _META_COUNTS.pop(next(iter(_META_COUNTS)))
+        trainable, mirrored, found = _META_COUNTS[key]
+        found = dict(found)
         if shape is not None:
             shape.update(found)               # for the caller: the workspace it counted
         windows = int(batch or NIGHT_BATCH) * int(counted.sequence_length)

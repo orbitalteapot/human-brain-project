@@ -596,7 +596,8 @@ hours. The log prints the real seconds per step; `--day-steps` scales it.
   world. With the inherited language (`spark-donor`) its speech is Qwen3.5-2B's decoder
   speaking from a prefix of its own state that two days have only begun to train: fluent
   words, loosely about what is in front of it — not yet a coherent self;
-* **its name** — none until you give it one ("your name is …"); it keeps it;
+* **its name** — none until you give it one ("your name is …"); the house keeps it and
+  calls it so, and it learns its name by being called it (nothing tells its brain);
 * **watch, read, listen and play with you** — the films, books and music of your library
   (above) are on the television, the study shelf and the radio; it can watch, read,
   listen, cook and play beside you (`watch`, `read`, `listen`, `play`, `cook`), and what

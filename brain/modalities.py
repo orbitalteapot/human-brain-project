@@ -21,7 +21,7 @@ sense's row is never read; it is a slot in a lookup table, not a pathway.
 **Absent is not unavailable.** A borrowed sense whose feature host dropped out is
 *unavailable* — blank tokens, and the being is told its sight is dark for now. A sense
 the brain was made without is *absent*: it has no tokens at all, the workspace runs on
-the streams it has, and its body says "I do not see; I was made without sight"
+the streams it has, and its body says "Made without sight." (data, not its words)
 (``brain/selfhood/body.py``).
 
 **Changing them.** A brain trained without vision can gain it later (``--modalities
@@ -49,7 +49,6 @@ PART = {"depth": "the scene cortex's depth encoder"}
 PART_REGION = {"depth": "scene_cortex"}
 #: Each sense in the words the self uses for it.
 WORD = {"vision": "sight", "hearing": "hearing"}
-VERB = {"vision": "see", "hearing": "hear"}
 
 
 def present(cfg) -> Tuple[str, ...]:
@@ -101,12 +100,12 @@ def text(modalities: Iterable[str]) -> str:
 
 
 def made_without(names: Iterable[str]) -> List[str]:
-    """First-person sentences for senses the being was made without."""
+    """Plain lines of data for senses the being was made without ("Made without sight."): never
+    first-person sentences written for it."""
     out = []
     for name in names:
         key = name if name in WORD else next((k for k, v in WORD.items() if v == name), name)
-        out.append(f"I do not {VERB.get(key, 'have ' + key)}; I was made without "
-                   f"{WORD.get(key, key)}.")
+        out.append(f"Made without {WORD.get(key, key)}.")
     return out
 
 
@@ -362,23 +361,40 @@ def _flops_at(cfg, width: int) -> Dict[str, float]:
     return counted
 
 
-@functools.lru_cache(maxsize=16)
-def _measure(cfg_json: str) -> Tuple[Tuple[str, float], ...]:
-    """``forward_flops`` for the config serialized as ``cfg_json`` (cached, since measuring builds
-    two brains): FLOPs per part counted at widths 128 and 256, fitted to ``a d^2 + b d`` and read
-    at the config's width."""
+@functools.lru_cache(maxsize=64)
+def _fitted(cfg_json: str) -> Tuple[Tuple[str, float, float], ...]:
+    """Each part's ``(a, b)`` of ``a d^2 + b d`` for the config serialized as ``cfg_json`` (cached, since
+    measuring builds two brains): FLOPs per part counted at widths 128 and 256."""
     from .config import Config
 
     cfg = Config(**json.loads(cfg_json))
     low, high = _flops_at(cfg, 128), _flops_at(cfg, 256)
-    width = float(cfg.model_dim)
-    out = {}
+    out = []
     for key in low:
         # f(d) = a d^2 + b d through the two measurements, as placement.py fits it.
         a = (high[key] / 256.0 - low[key] / 128.0) / 128.0
         b = low[key] / 128.0 - a * 128.0
-        out[key] = max(a * width * width + b * width, 0.0)
-    return tuple(sorted(out.items()))
+        out.append((key, a, b))
+    return tuple(sorted(out))
+
+
+def _measure(cfg_json: str) -> Tuple[Tuple[str, float], ...]:
+    """``forward_flops`` for the config serialized as ``cfg_json``: ``_fitted``'s curves read at the
+    config's width."""
+    width = float(json.loads(cfg_json)["model_dim"])
+    return tuple((key, max(a * width * width + b * width, 0.0)) for key, a, b in _fitted(_counted_as(cfg_json)))
+
+
+def _counted_as(cfg_json: str) -> str:
+    """The config ``_flops_at`` counts for ``cfg_json``, serialized: what it sets at each width (the width, the
+    heads, fp32, no dropout or recompute, the byte tokenizer, no teacher) set once, and the optimizer (no part
+    of a forward pass), so one measurement serves every config that differs only there (a brain in RAM in fp32
+    with plain AdamW and the same on a card in bf16, its widths: ./hbp fit counts each preset both ways;
+    docs/local-test-report.md, issue 10)."""
+    data = json.loads(cfg_json)
+    data.update(model_dim=128, memory_dim=160, transformer_heads=2, kv_heads=None, dropout=0.0, param_dtype="fp32",
+                gradient_checkpointing=False, tokenizer="byte", teacher="", use_8bit_optimizer=False)
+    return json.dumps(data, sort_keys=True)
 
 
 def forward_flops(cfg) -> Dict[str, float]:

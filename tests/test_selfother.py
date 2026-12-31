@@ -217,7 +217,8 @@ def test_a_word_preference_cannot_pass_false_belief_by_pooling():
 
 def test_any_family_answered_by_position_is_not_above_chance():
     material = rich()
-    items = [i for i in P.held_out_items(material, 30, random.Random(5)) if i.family == "told"]
+    # (60 a structure: every source structure is held out now and draws from the same stream first)
+    items = [i for i in P.held_out_items(material, 60, random.Random(5)) if i.family == "told"]
     items = [i for i in items if i.answer == 0]
     assert len(items) >= 8
     entry = battery(items, lambda item: 0, draws=20)["families"]["told"]

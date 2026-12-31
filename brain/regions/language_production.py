@@ -337,6 +337,26 @@ class LanguageProductionCortex(nn.Module):
         context: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """Autoregressive sampling with a key/value cache."""
+        steps = self.generate_steps(state, max_len=max_len, greedy=greedy, temperature=temperature,
+                                    context=context)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    @torch.no_grad()
+    def generate_steps(
+        self,
+        state: torch.Tensor,
+        max_len: int = 64,
+        greedy: bool = True,
+        temperature: float = 1.0,
+        context: Optional[torch.Tensor] = None,
+    ):
+        """``generate`` one token at a time: a generator that yields after each token and returns
+        the ids, so that a caller short of time (a slow machine's tick: ``live_in_world.py``) can
+        speak across several ticks. Driven to its end it is ``generate``, token for token."""
         batch = state.shape[0]
         device = state.device
         finished = torch.zeros(batch, dtype=torch.bool, device=device)
@@ -366,6 +386,7 @@ class LanguageProductionCortex(nn.Module):
             if bool(finished.all()):
                 break
             hidden = self.embedding(nxt).unsqueeze(1)
+            yield len(emitted)
 
         if not emitted:
             return torch.zeros(batch, 0, dtype=torch.long, device=device)

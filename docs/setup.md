@@ -204,6 +204,15 @@ where the pages are:
 - `https://spark:8090`: the research page, with the research token.
 - `https://spark:8070`: the owner's console, with the console token (below, "The owner's console").
 
+**The pages' ports.** These are the defaults. Where another program on the machine has one of them,
+choose others: `./hbp setup spark --console-port 18070 --life-port 18080 --research-port 18090`
+(any of the three; kept in `hbp.json` as `ports`), then `./hbp up`. The door listens there, its
+plain-HTTP answer sends a browser to the https address on the port it came to, and every link
+follows: the console's (to the life's and the research page), `./hbp console url`, what `./hbp up`
+says, `./hbp check`, a researcher's handover line, and `./hbp visit --research NAME`, which takes the
+life's page's port from these settings. While the life grows up (its accelerated days), the door
+shows a progress page in place of its "502 Bad Gateway" (the service `progress`).
+
 All three are served over TLS with a certificate `./hbp up` makes on this machine (yours, in
 `~/.config/hbp/door-tls`, never sent anywhere): the browser warns on the first visit, and you
 accept it only once it shows the SHA-256 fingerprint `./hbp up` printed (`./hbp console url` says
@@ -651,6 +660,24 @@ computed on a card (`brain/compute.py`, `brain/offload.py`), and each part on it
 `./hbp setup all` writes that placement plan by itself; [first-deployment.md](first-deployment.md)
 is the whole first day on such a machine.
 
+### A new life
+
+A new life on the same settings (its home, the `life-home` volume, made anew: a fresh start, or a
+life restored from a backup) keeps a registry of its own devices, and the feature and teacher hosts
+still hold the join code of the life before it. The life refuses that code at every handshake:
+its training waits for its senses, "no connected host serves vision, hearing", for ever. Pair
+them again, then start them with the new code:
+
+```bash
+./hbp pair hosts      # one machine: the hosts beside the life, paired anew (their old device revoked)
+./hbp up
+```
+
+On a Spark whose hosts are on a GPU PC: `./hbp pair NAME` there prints the line to run on that
+PC (`./hbp setup gpu --join CODE`), then `./hbp up` on it. The host's own log says so when the
+life refuses it ("does not know this device's join code ... pair it again"), the life's log names
+the device it refused, and `./hbp check` is red with the command ("feature hosts: paired").
+
 ## The placement plan
 
 Where each part runs is kept in one file on the main machine, `~/.config/hbp/placement.json`:
@@ -713,15 +740,19 @@ the tiny brain and stand-ins for what needs a GPU or the models. As a fresh owne
 ```bash
 ./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in \
     --life-args "--accelerated-days 2 --day-steps 2 --beings 1 --accelerated-night-minutes 0.2 --self-change propose"
-./hbp enrol --voice me.wav      # no ./hbp fetch: the tiny brain needs no model
+./hbp fetch --books small --only-books   # a few public-domain books (~4 MB): what its nights read
+./hbp enrol --voice me.wav
 ./hbp up
 ```
 
 What differs from the real machines: CPU images (chosen where Docker has no NVIDIA runtime)
 take PyTorch from PyTorch's CPU index (`--torch-index pypi` where that cannot be reached: a
 larger image); the tiny brain (`--preset cpu`, 17M: the plumbing, not learning) needs no
-donor and no teacher, so `./hbp fetch` is skipped (on `all` it would download the GPU PC's
-models, about 20 GB, that nothing here uses); the ASR host is a stand-in (typed words reach
+donor and no teacher, so `./hbp fetch` takes the books alone (`--only-books`: on `all` it
+would otherwise download the GPU PC's models that nothing here uses), and few of them
+(`--books small`: nine of Project Gutenberg's, one file each from its own site, in place of
+its whole collection's ~15 GB). Its nights need them: consolidation, practice and tuning
+replay ordinary text and stop without any ("no ordinary text under corpora"); the ASR host is a stand-in (typed words reach
 the life, spoken ones are not understood); an accelerated day is two steps of one being,
 not 200 of four; the self-change gate proposes rather than testing a change itself (its
 whole test suite in the sandbox would hold the CPU for long). Everything else, the record,

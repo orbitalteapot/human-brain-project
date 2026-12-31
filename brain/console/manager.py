@@ -399,7 +399,7 @@ class Manager:
     """The API (the module docstring) over a ``Backend``: reads, proposals, confirmations, jobs."""
 
     def __init__(self, backend: Backend, token: str, log: A.Log, life_port: int = LIFE_PORT,
-                 research_port: int = RESEARCH_PORT):
+                 research_port: int = RESEARCH_PORT, console_port: int = PORT):
         self.backend = backend
         self.token = token
         self.log = log
@@ -410,6 +410,8 @@ class Manager:
         self.job: Optional[Job] = None
         self._run_lock = threading.Lock()
         self.life_port, self.research_port = life_port, research_port
+        # Its own page's port on the door (hbp.json ports): the main machine's console is named at it too.
+        self.console_port = console_port
         self._unable: Optional[Dict[str, str]] = None
 
     # -------------------------------------------------------------- reads
@@ -435,7 +437,7 @@ class Manager:
         if known.get("here") is False:
             address = str(known.get("address") or known.get("name") or "")
             host = f"[{address}]" if ":" in address else address
-            return dict(known, console=f"https://{host}:{PORT}/")
+            return dict(known, console=f"https://{host}:{self.console_port}/")
         return known
 
     def stepped_down(self) -> str:
@@ -553,7 +555,7 @@ class Manager:
         stays = [P.WORDS[r] for r, e in P.entries(planned).items() if e.get("machine") == here.get("name")]
         follow = [m["name"] for m in view.get("machines") or [] if not m.get("here") and m["name"] != machine]
         return dict(out, main={"to": machine, "from": here.get("name"), "stays": stays, "follow": follow,
-                               "notes": notes, "console": f"https://{machine}:{PORT}/"})
+                               "notes": notes, "console": f"https://{machine}:{self.console_port}/"})
 
     def remove_preview(self, given: object) -> Dict[str, object]:
         """What removing a machine would do: the parts it runs (placed again, as fit would or nowhere); refused for
@@ -1150,6 +1152,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--port", type=int, default=UPSTREAM)
     parser.add_argument("--life-port", type=int, default=LIFE_PORT)
     parser.add_argument("--research-port", type=int, default=RESEARCH_PORT)
+    parser.add_argument("--console-port", type=int, default=PORT, help="its own page's port on the door")
     args = parser.parse_args(argv)
     if hasattr(os, "getuid") and os.getuid() == 0:
         raise SystemExit("the console's manager runs as the owner, never as root")
@@ -1158,12 +1161,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("[console] Docker is not here: the console shows what ./hbp can say without it", file=sys.stderr)
     backend = Backend(home)
     log = A.Log(home / "console")
-    manager = Manager(backend, ensure_token(home), log, args.life_port, args.research_port)
+    manager = Manager(backend, ensure_token(home), log, args.life_port, args.research_port, args.console_port)
     door, relayed = start_door(home, backend)
     Moves(home, backend, door, log).serve(home / CONTROL)
     threading.Thread(target=record_arrival, args=(backend, log), daemon=True).start()
     server = serve(manager, port=args.port)
-    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: https://<this machine>:{PORT}/)",
+    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: https://<this machine>:"
+          f"{args.console_port}/)",
           flush=True)
     try:
         server.serve_forever()

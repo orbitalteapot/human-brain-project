@@ -573,7 +573,7 @@ def test_status_json_says_the_tick_and_the_console_shows_it_on_its_machine(tmp_p
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        monkeypatch.setattr(hbp, "LIFE_PAGE_PORT", server.server_address[1])
+        cfg["ports"] = {"life": server.server_address[1]}          # the life's page's port is a setting
         hbp.write_private(home / "page-token", "t" * 48 + "\n")
         said = hbp.life_now(cfg, home, hbp.Docker(dry=False))
     finally:

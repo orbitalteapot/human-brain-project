@@ -19,7 +19,9 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
 * ``who_said``     — "Who said: '…'?" from its conversation transcript: you / me / a
                      consultant it asked;
 * ``source``       — "How do you know that …?" from where its memories came from: told by
-                     someone, read it, saw it, or does not know;
+                     someone, read it, saw it, or does not know. **Measured only**, never
+                     practised: its answers are first-person sentences, and training them
+                     would put fixed words in its mouth;
 * ``told``         — questions it asked and the answers it was told: its journal, and what
                      it asked the people it lives with ("Where do I live?" — "You live
                      here with us in Oslo, Norway."), put to it as they would ask it; and
@@ -39,8 +41,8 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
 
 **Held-out structures.** Every family has structures it practises and structures it never
 practises (``PracticeConfig.held_out``): second-order belief and deception for
-false belief, quotes cut to a fragment for who-said, things the person said in
-conversation for source, the reverse direction for told facts, continuing a passage for
+false belief, quotes cut to a fragment for who-said, every structure of source (its
+answers are first-person sentences), the reverse direction for told facts, continuing a passage for
 reading, and "will I ask for help?" for self-prediction. Practice and the night never
 generate them — :func:`practice_items` refuses — and ``brain/eval/selfother.py`` measures
 only on them. What it practised is reported too, and labelled as practised.
@@ -98,10 +100,13 @@ STRUCTURES: Dict[str, Tuple[str, ...]] = {
 }
 FAMILIES: Tuple[str, ...] = tuple(STRUCTURES)
 
-#: Never practised; only measured (``brain/eval/selfother.py``).
+#: Never practised; only measured (``brain/eval/selfother.py``). ``source`` is measured only, every
+#: structure of it: its answers are first-person sentences ("I read it", "I saw it", "I do not
+#: know", "you told me"), and a night that trained them would put those words in its mouth. As a
+#: probe it is asked and never answered for it.
 HELD_OUT: Dict[str, Tuple[str, ...]] = {
     "who_said": ("fragment",),
-    "source": ("said_live",),
+    "source": STRUCTURES["source"],
     "told": ("answer_to_question",),
     "reading": ("continuation",),
     "false_belief": ("second_order", "deception"),
@@ -970,12 +975,16 @@ class SessionSnapshot:
 @contextlib.contextmanager
 def quiet(session):
     """Practice is a game, not an episode of its life: nothing it hears while practising
-    is written to episodic memory (or the source family would learn its own quizzes)."""
+    is written to episodic memory (or the source family would learn its own quizzes), and no
+    fast connection forms from it (``brain/plasticity.py``: its traces still act)."""
     episodic = session.episodic
     original = episodic.__dict__.get("write")
     episodic.write = lambda *args, **kwargs: None
+    fast = getattr(session, "fast", None)                              # fast connections
+    held = fast.held() if fast is not None else contextlib.nullcontext()
     try:
-        yield
+        with held:
+            yield
     finally:
         if original is None:
             del episodic.write
@@ -1279,10 +1288,18 @@ def pack(texts: Sequence[str], cfg, sequence_length: int = 1) -> str:
     rest of the window is newlines); an item longer than a window keeps its end — the
     question, options and answer. Under a subword vocabulary a window holds about four
     times the text and items are simply concatenated.
+
+    **It ends with a blank line**, as every whole passage of a journal does (``sleep.passage_end``):
+    the file it is written to is new, so sleep cannot tell it from a journal still being written
+    and reads only up to its last blank line. Without one, a subword vocabulary's material (the
+    donor's: items one line after another) read as nothing at all, and every practice and improve
+    night of an inherited language said "nothing new in the journal since the last sleep"
+    (docs/local-test-report.md, issue 30).
     """
     width = sequence_length * int(cfg.text_tokens)
     if not isinstance(tokenizer_for(cfg), ByteTokenizer):
-        return "".join(t if t.endswith("\n") else t + "\n" for t in texts)
+        joined = "".join(t if t.endswith("\n") else t + "\n" for t in texts)
+        return joined + "\n" if joined else joined
     out: List[str] = []
     fill = 0
     for text in texts:
@@ -1300,7 +1317,8 @@ def pack(texts: Sequence[str], cfg, sequence_length: int = 1) -> str:
         fill += len(data)
     if fill:
         out.append("\n" * (width - fill))
-    return "".join(out)
+    packed = "".join(out)
+    return packed if not packed or packed.endswith("\n\n") else packed + "\n"
 
 
 #: Bytes of the ordinary corpus copied (``corpus_without``) where neither a symbolic nor a

@@ -5,8 +5,10 @@
 * the reference world: a being with no name yet is greeted without one; once named,
   the people use the name and it joins again as it — in process and over the socket;
 * a life (``live_in_world.Living``) in the reference world served over the socket: its
-  owner names it, and it keeps the name — file, autobiography, journal, world — through
-  a restart.
+  owner names it, and the household keeps the name — file, world — through a restart,
+  while nothing hands it to its brain (no autobiography line, no journal text, nothing
+  in what its speech is given);
+* it learns the name it answers to by being called it (``Addressee.own_name``).
 """
 
 from __future__ import annotations
@@ -133,12 +135,44 @@ def test_a_life_is_named_by_its_owner_and_keeps_the_name(tmp_path):
         living.close()
         kept = json.loads(Path(f"{args.checkpoint}.identity.json").read_text())
         assert kept["name"] == "Nova"
+        # Bookkeeping only: nothing tells its brain the name.
         self_file = json.loads(Path(f"{args.checkpoint}.self.json").read_text())
-        assert any(e["kind"] == "name" and "Nova" in e["text"] for e in self_file["autobiography"])
-        assert "My name is Nova." in args.journal.read_text()
+        assert not any(e["kind"] == "name" or "Nova" in e["text"] for e in self_file["autobiography"])
+        assert "Nova" not in (args.journal.read_text() if args.journal.exists() else "")
+        assert "Nova" not in str(living.session.__dict__.get("situation") or "")
+        assert "called" not in living.session.__dict__
         # It wakes up the next day as itself: it joins the world as Nova.
         again = live_in_world.Living(args, cfg, torch.device("cpu"))
         assert again.identity.name == "Nova" and again.being.name == "Nova"
         again.run(2)
         assert again.session.embodied["name"] == "Nova"
         again.close()
+
+
+def test_it_learns_the_name_it_answers_to_by_being_called_it():
+    """No one hands it its name: lines it answers that call it by a word, written as a name, that is
+    no one else's it knows, teach it that word; then a line calling it by name is for it, and one
+    calling someone else is not."""
+    from brain.embodiment.addressee import NAME_EVIDENCE, Addressee
+    from world.api import Body, Heard, Observation, Seen
+
+    def obs(tick, *said, seen=()):
+        return Observation(agent="Nova", tick=tick, clock=9.0, day=1, body=Body(),
+                           seen=list(seen), heard=[Heard(text=t, speaker=w, distance=1.0) for w, t in said])
+
+    owner = Seen(id="o", kind="person", name="Owner", distance=1.0, state={"facing": 0.0})
+    listening = Addressee()
+    assert listening.own_name is None
+    for i in range(NAME_EVIDENCE):
+        assert listening.choose(obs(100 * i, ("Owner", "Nova, look at this!"), seen=[owner]),
+                                owner="Owner") is not None
+    assert listening.own_name == "nova" and "nova" not in listening.names
+    kept = Addressee()
+    kept.load_state(listening.state())
+    assert kept.own_name == "nova"                                  # across a restart
+    far = Seen(id="m", kind="person", name="Marit", distance=5.0, state={"facing": 3.1})
+    tobias = Seen(id="t", kind="person", name="Tobias", distance=3.0)
+    chosen = listening.choose(obs(1000, ("Marit", "Tobias, where is the cup?"), ("Marit", "Nova, where is the cup?"),
+                                  seen=[far, tobias]))
+    assert chosen is not None and chosen.text.startswith("Nova")
+    assert listening.last[0].cues["names_other"] > 0 and listening.last[1].cues["names_it"] == 1.0

@@ -115,6 +115,32 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
 * **In the donor's format.** A thinking donor's convention is used: with Qwen3.5's
   tokens the question is a user turn and the thought fills `<think> … </think>` in the
   answer. A brain without them thinks in plain text.
+* **In a talk, in the talk's own words.** Inherited speech is given the talk as text
+  (`talk.py`: a neutral transcript of the talk so far and what was said). It thinks there too:
+  the same talk, then a line of its own, `(Child thinks: …)`, which a line break ends
+  (`talk.thinking`; `Thought.format` is `talk`). Its answer then continues from **both**: the
+  talk, its thought's line, then its turn (`talk.frame(thought=…)`). Before, inherited speech
+  answered from the talk alone and the thought it had just had was dropped (the owner's
+  deployment, issue 17), so thinking changed nothing it said. A borrowed voice, where there is
+  one, is given the thought as the self's own content too.
+* **Across ticks on a slow machine.** A turn is a generator of steps (`Mind.turn_steps`): each
+  token its speech writes, thinking or answering, and each moment it perceives is one step. The
+  life (`live_in_world.py`) takes the steps that fit what a tick has to spare and goes on the next
+  tick, so the house never waits for it: answering someone it stops to think (it stands, says
+  nothing of its own), its mind wandering it goes on doing what it does. A line said to it while it
+  is answering waits for that turn. Measured on the tiny life with a token made to take 80 ms
+  (24 tokens of thought, 24 of answer): all at once the turn held one tick for 4.1 s; across ticks
+  it took 17 ticks, none longer than 0.28 s (a tick is 0.2 s; at least one token a tick, so it
+  moves on however slow the machine). `Living.thinking_cost()` says what turns cost lately.
+* **Its mind wanders.** With nothing asked of it, an opening comes now and then (`Wander`: at most
+  every 30 s, never within 10 s of anyone speaking or of its own words, at most 20 an hour), and
+  its policy chooses between `think` and nothing (`Mind.wander_steps`). A thought had this way is
+  never said aloud (the owner once heard 235 lines in 13 minutes; `talk.Pace` still spaces out what
+  it says), is re-perceived and so forms connections like any moment (`brain/plasticity.py`), and
+  is learned from as every choice is: the decision is logged with what the thought did to its
+  confidence and `improve` trains on it, so how often its mind wanders is learned. This is the
+  default mode network's thought, the region the brain already has (`regions/default_mode.py`,
+  which reads when it is thinking). `--mind-wandering off` turns it off.
 * **Its own act.** It is licensed by its own choice and logged as inner speech
   (`<checkpoint>.thoughts.jsonl`), never as an instrument call: `who_decides` finds a
   turn in which `think` was chosen and no knowledge entered.
@@ -130,7 +156,50 @@ forward by name and `think` starts neutral). Code: `brain/agency/thinking.py`.
   teacher this is skipped and said.
 * **Where.** Conversation (`talk.py` prints `[thought] …` in the trace), practice, and
   the world: `thinking.think(session, question, where="world")` is the whole act. The
-  current thought is on `/mind`.
+  current thought is on `/mind`; a thought its mind wandered to is a `said` row of kind
+  `thought` in the research record, and every thought is a row of `<checkpoint>.thoughts.jsonl`
+  (`where`: conversation, practice, world or idle).
+
+## Its name, and words in its mouth
+
+The text its inherited speech continues is a **neutral transcript**: speaker labels and lines —
+what people said, what it said itself, its own thought of the turn, its turn. No narrator line
+describes it, no instruction tells its speech how to talk, and nothing it sees or feels is
+written in words for it: its state reaches its speech through the prefix (`donor.py`). Its own
+lines carry a neutral label (`talk.NAMELESS`), never the name the household gave it; it hears
+people call it by its name, as words they say, and learns the name it answers to by being called
+it (`embodiment/addressee.py`: `own_name`). Nothing it says is preprogrammed: no fixed reasons for
+declining a request, no ready-made question when it chooses to ask, no word a caregiver's hand
+says for it, no objective that teaches it fixed sentences about how it is (`selfhood/report.py`
+is a probe only), no night item whose answer is a first-person sentence (practice's `source` is
+measured only).
+
+## The borrowed voice
+
+An optional instrument (`--voice`, off unless the life is given one). The brain decides whether
+and when to speak, and what: the voice is asked only when its inherited speech wrote a draft,
+and renders only the brain's own content, never what was said to it nor what an advisor or a
+tool brought in. A choice about a request is never rendered.
+
+* **A local voice** (`open:` and `scratch:` specs, `brain/core/backend.py`'s `Core`) is wired by
+  a learned connection of the brain's own (`brain/regions/voice_bridge.py`): the state its speech
+  speaks from, projected to four prefix vectors in the voice's embedding space (`inputs_embeds`),
+  with a gain that starts at 0. The voice is given those vectors and the brain's draft — no
+  instruction prompt. Its objective trains only the bridge (the voice frozen): given the state,
+  the voice should find the brain's own words likely. By day each rendering is a small step of
+  the bridge (one in four held out); at night (`voice` phase) the day's change is kept where it
+  lowered the held-out loss and undone where not. The bridge is part of the brain: in every
+  checkpoint (`checkpoint.load_compatible` makes it before its weights load), under the night's
+  guard, and its linear layer carries the day's fast trace as every layer does.
+* **A text-only voice** (`remote:`, `advisor:`) has no embeddings to give vectors to: it is given
+  the brain's content as a prompt (draft, thought, measured state and confidence, goal), with no
+  instruction to say anything of its own. Proper wiring needs local weights.
+
+What the voice rendered goes back into the brain (`Mind._heard_itself`): perceived as its own
+words, and written into the journal after what it answered, so its own inherited speech learns
+from the rendering at night. The night's text training updates the inherited speech's own
+weights, not only its prefix: the donor's layers are copied, never frozen, and every trainable
+parameter of speech (its decoder stack, head and prefix) takes the night's text step.
 
 ## What only real weights can show
 

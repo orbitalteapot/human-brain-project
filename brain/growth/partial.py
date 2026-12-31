@@ -17,11 +17,14 @@ across      the brain fits this Spark and the core shards that came: it trains a
 partial     only k of its L workspace layers can train beside the rest of the brain: those
             k train tonight, and the others are frozen for the whole night — their weights
             are there for every forward pass, but they get no gradients and their optimizer
-            moments are not on the device (``frozen.py`` keeps them, on disk). Where not one
-            fits beside its whole language, the language's layers take turns too
-rest        not one workspace or language layer can train beside what must stay resident,
-            even at one row a step (``frozen.fewer_rows``): nothing trains tonight, and it
-            says why
+            moments are not on the device (``frozen.py`` keeps them, on disk). Where that
+            trains every layer sooner, the language's layers take turns too (``Costs.best``);
+            where not one layer fits beside the rest of the brain training, even at one row a
+            step, only the smallest useful part trains: the rest of the brain is frozen too
+            (``core_frozen``; ``plan_night``'s ``smallest``, which ``frozen.plan_tonight`` asks for
+            once fewer rows did not help)
+rest        not one workspace or language layer can train, even with everything else frozen,
+            at one row a step (``frozen.fewer_rows``): nothing trains tonight, and it says why
 ==========  ==============================================================================
 
 **What each part costs** (``Costs``, read from a ``budget.Budget``: the cost model growth
@@ -37,18 +40,25 @@ uses, at the bytes per parameter of the optimizer the trainer builds)::
        + L-k layers that are frozen     weights and slow copy only
 
 **What trains besides the workspace.** The rest of the brain — the readers, speech, memory,
-self, choosing, drives and the pathways between them — trains in full whenever the machine
-holds it beside one workspace layer. The night's text phases (consolidate, practice) train
-exactly those parts (a text step never passes through the workspace), so a night that froze
-them would train less. But a brain must always train on the machine it lives on: where not
-one workspace layer fits beside the whole language (a grown workspace on one Spark, where its
-inherited speech and reading are most of what trains), the language's stacks of layers —
-speech's decoder, reading's encoder, the stacks of like layers outside the workspace
-(``budget.language_layers``) — take turns as the workspace's do, in a rotation of their own
-(``Costs.turns``: a workspace layer and a language layer in turn while they fit); the
-vocabulary, the heads and every region still train every night. Where even that does not fit
-at the night's rows a step, fewer rows are planned (``frozen.fewer_rows``). Only when not one
-layer fits at one row a step does the night rest.
+self, choosing, drives and the pathways between them — trains on every partial night that
+can hold it: the night's text phases (consolidate, practice) train those parts (a text step
+never passes through the workspace). The language's stacks of layers — speech's decoder,
+reading's encoder, the stacks of like layers outside the workspace (``budget.language_layers``)
+— may take turns as the workspace's do, in a rotation of their own; the vocabulary, the heads
+and every region still train every night.
+
+**Every layer trains within the fewest nights, so more room never trains less**
+(``Costs.best``). Of every split between workspace layers and language layers that fits, a
+night takes the one under which the stack that trains least tonight trains the largest share
+of its layers, then the most of both: its whole language where that is best, its language's
+layers in turn otherwise. Every split that fits in less room fits in more, so more room never
+chooses a worse one. (Before, the language took turns only where not one workspace layer fitted
+beside it: small-donor on a 17 GB card trained 1 of its 12 workspace layers with nothing beside
+it, and 4 of 12 and 5 of its 28 language layers with 1.5 GB taken: docs/local-test-report.md,
+issue 5.) ``trained`` compares two plans the same way. Where nothing fits at the night's rows a
+step, fewer rows are planned (``frozen.fewer_rows``); where nothing fits at one row, the
+smallest useful part (above). Only when not one layer fits, with everything else frozen, at one
+row a step does the night rest.
 
 **Which layers.** By rotation (``rotation``): tonight's k layers follow on from where the
 last partial night stopped, wrapping round past the last layer, so over ``ceil(L / k)``
@@ -114,6 +124,10 @@ class Costs:
     language: int = 0
     language_trained: float = 0.0
     language_frozen: float = 0.0
+    #: The rest of the brain outside the workspace's and the language's layers frozen too: its
+    #: weights and slow copy only (``core``'s parameters without gradients or moments), for the
+    #: smallest useful part (``best(core_trains=False)``); 0: not known, never frozen.
+    core_frozen: float = 0.0
 
     def need(self, trained: int) -> float:
         """Bytes of training state when ``trained`` of the workspace's layers train and the
@@ -145,6 +159,49 @@ class Costs:
         spoken = max(0, min(int(spoken), self.language))
         return (self.core + trained * self.trained_layer + (self.layers - trained) * self.frozen_layer
                 + spoken * self.language_trained + (self.language - spoken) * self.language_frozen)
+
+    def need_parts(self, trained: int, spoken: int, core_trains: bool = True) -> float:
+        """``need_turns``, with the rest of the brain frozen too when not ``core_trains``."""
+        need = self.need_turns(trained, spoken)
+        return need if core_trains else need - self.core + self.core_frozen
+
+    def coverage(self, trained: int, spoken: int) -> Tuple[float, float]:
+        """How much of each stack ``trained`` workspace layers and ``spoken`` language layers are:
+        ``(the least covered stack's share, both shares together)`` — a stack without layers counts
+        as whole. ``1 / the first`` is how many nights it takes every layer to have trained."""
+        shares = [min(int(trained), self.layers) / self.layers if self.layers > 0 else 1.0,
+                  min(int(spoken), self.language) / self.language if self.language > 0 else 1.0]
+        return min(shares), sum(shares)
+
+    def best(self, core_trains: bool = True) -> Tuple[int, int]:
+        """The workspace and language layers to train tonight beside the rest of the brain (frozen
+        too when not ``core_trains``): of every split that fits, the one under which every layer has
+        trained soonest — the largest share of the least covered stack (``coverage``) — then the
+        most of both, then the most workspace layers. ``(0, 0)`` when not one layer fits. The
+        language's layers all train (``spoken == language``) where that is best. Every split that
+        fits in less room fits in more, so more room never trains less."""
+        if self.layers <= 0 and self.language <= 0:
+            return (0, 0)
+        if not core_trains and self.core_frozen <= 0:
+            return (0, 0)
+        extra = self.language_trained - self.language_frozen
+        chosen, score = (0, 0), None
+        for trained in range(self.layers + 1):
+            base = self.need_parts(trained, 0, core_trains)
+            if base > self.holds:
+                break
+            if self.language <= 0:
+                spoken = 0
+            elif extra <= 0:
+                spoken = self.language
+            else:
+                spoken = max(0, min(int((self.holds - base) // extra), self.language))
+            if trained + spoken < 1:
+                continue
+            ranked = (*self.coverage(trained, spoken), trained)
+            if score is None or ranked > score:
+                chosen, score = (trained, spoken), ranked
+        return chosen
 
     def turns(self) -> Tuple[int, int]:
         """When not one workspace layer can train beside the whole language: how many workspace
@@ -205,6 +262,18 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
     language_trained = (mirrored * grown + plain * (grown - weight)) * slack / spoken if spoken else 0.0
     language_frozen = (mirrored * 2.0 * weight + plain * weight) * slack / spoken if spoken else 0.0
     rest = max(float(budget.state) - layers * trained, 0.0)
+    # The rest of the brain outside the stacks, frozen too: its parameters at their weights and slow
+    # copy (the share the slow copy mirrors, from the budget's own bytes a parameter), not trained.
+    core = max(rest - spoken * language_trained, 0.0)
+    per_parameter = float(getattr(budget, "bytes_per_parameter", 0.0) or 0.0)
+    core_frozen = 0.0
+    if per_parameter > 0:
+        from ..hardware import optimizer_state_bytes
+
+        unmirrored = optimizer_state_bytes("8bit" in str(getattr(budget, "optimizer", "")).lower(),
+                                           "bf16" if weight == 2.0 else "fp32", 0.0)
+        mirrored_share = min(max((per_parameter - unmirrored) / weight, 0.0), 1.0)
+        core_frozen = core * weight * (1.0 + mirrored_share) / per_parameter
     holds = float(budget.for_state)
     own = getattr(budget, "cap", None)
     limits = [c for c in (own, cap) if c is not None]
@@ -218,7 +287,8 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
     return Costs(holds=max(holds, 0.0), rest=rest, trained_layer=trained, frozen_layer=frozen,
                  layers=layers, device=str(getattr(budget, "device", "")),
                  optimizer=str(getattr(budget, "optimizer", "")), limited=limited,
-                 language=spoken, language_trained=language_trained, language_frozen=language_frozen)
+                 language=spoken, language_trained=language_trained, language_frozen=language_frozen,
+                 core_frozen=core_frozen)
 
 
 # ------------------------------------------------------------------ which layers
@@ -287,6 +357,10 @@ class NightPlan:
     #: The advisor yields its memory tonight (``frozen.plan_tonight``, ``brain/night_teacher.py``):
     #: with it resident the night would rest, or train less than it can.
     advisor_yields: bool = False
+    #: Only the smallest useful part trains: tonight's layers, and the rest of the brain is frozen
+    #: too (``Costs.best(core_trains=False)``; ``frozen.freeze``), where even every layer frozen
+    #: leaves no room for the rest of it to train.
+    core_frozen: bool = False
 
     @property
     def trains(self) -> bool:
@@ -328,8 +402,9 @@ class NightPlan:
         return (int(self.language_start) + len(self.language)) % self.language_total
 
     def _language_words(self) -> str:
-        return (f" and {len(self.language)} of its {self.language_total} language layers"
-                if self.language_total else "")
+        spoken = (f" and {len(self.language)} of its {self.language_total} language layers"
+                  if self.language_total else "")
+        return spoken + (", the rest of the brain frozen too" if self.core_frozen else "")
 
     def trains_words(self) -> str:
         """What trains tonight, in a few words: ``trains 3 of 8 workspace layers (layers
@@ -376,16 +451,23 @@ def _is_core(budget) -> bool:
 
 
 def trained(plan: NightPlan) -> float:
-    """How much of the brain ``plan`` trains, to compare two plans: the whole brain most, then the
-    layers it trains, a rest least."""
+    """How much of the brain ``plan`` trains, to compare two plans: the whole brain most, a rest
+    least; between them, as ``Costs.best`` chooses, the share of the least covered stack (its
+    workspace, its language, the rest of the brain) that trains tonight — every layer has trained
+    within ``1 /`` that many nights — then the shares together. Only the smallest useful part (the
+    rest of the brain frozen: ``core_frozen``) is less than any night that trains the rest."""
     if plan.mode in (WHOLE, ACROSS):
         return float("inf")
     if plan.mode == REST:
         return -1.0
-    return float(len(plan.layers) + len(plan.language) + (plan.language_total == 0) * 0.5)
+    shares = [len(plan.layers) / plan.total if plan.total else 1.0,
+              len(plan.language) / plan.language_total if plan.language_total else 1.0]
+    least = 0.0 if plan.core_frozen else min(shares)
+    return least + 1e-3 * sum(shares)
 
 
-def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", language_start: int = 0) -> NightPlan:
+def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", language_start: int = 0,
+               smallest: bool = False) -> NightPlan:
     """How tonight trains, decided from ``budget`` measured at its start.
 
     ``budget`` is one of:
@@ -402,7 +484,10 @@ def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", lan
     and slow copy — as many as fit, chosen by ``rotation`` from ``start`` (``Rotation.start``
     reads it beside the checkpoint); else **partial** with the language's layers taking turns
     too (``Costs.turns``: tonight's from ``language_start``, ``Rotation.language_next``), when
-    some workspace or language layers fit beside the rest; **rest** only when not one does. ``absent`` says, in words,
+    some workspace or language layers fit beside the rest; with ``smallest`` (``frozen.plan_tonight``, once
+    fewer rows a step did not help), **partial** with the rest of the brain frozen too
+    (``NightPlan.core_frozen``) when the layers that fit then train the smallest useful part; **rest**
+    only when not one does. ``absent`` says, in words,
     what did not come tonight (``spark2 did not come``) and is told in the reason; ``where``
     names the machine in it (``this Spark`` across machines, ``this machine`` otherwise).
 
@@ -431,37 +516,48 @@ def plan_night(budget, *, start: int = 0, absent: str = "", where: str = "", lan
         costs = costs_of(budget)
     where = where or "this machine"
     total = int(total_layers if total_layers is not None else costs.layers)
-    count = costs.trainable_layers()
     limit = " (your limit)" if costs.limited else ""
     shards = f"; {absent}" if absent else ""
     common = dict(need=costs.whole, holds=costs.holds, start=int(start) % total if total else 0,
                   device=costs.device)
-    if count >= costs.layers and costs.whole <= costs.holds:
+    if costs.whole <= costs.holds:
         if absent:
             reason = f"{absent}: tonight it trains on {where} alone, which holds it"
         else:
             reason = (f"its whole training state ({_gb(costs.whole)}) fits {where} "
                       f"({_gb(costs.holds)}{limit}): every part trains")
         return NightPlan(WHOLE, tuple(range(total)), total, reason, **common)
-    if count >= 1:
-        layers = rotation(start, count, total)
+    # The layers that train tonight, so that every layer has trained within the fewest nights
+    # (``Costs.best``): more room never trains less (docs/local-test-report.md, issue 5).
+    trained, spoken = costs.best()
+    if trained + spoken >= 1 and (costs.language <= 0 or spoken >= costs.language):
+        layers = rotation(start, trained, total)
         reason = (f"its whole training state needs {_gb(costs.whole)} and {where} holds "
-                  f"{_gb(costs.holds)}{limit}{shards}: tonight {count} of its {total} workspace "
+                  f"{_gb(costs.holds)}{limit}{shards}: tonight {trained} of its {total} workspace "
                   f"layers train ({layer_words(layers)}) beside the rest of the brain, and the "
-                  f"other {total - count} stay as they are, frozen; they train on the next nights")
+                  f"other {total - trained} stay as they are, frozen; they train on the next nights")
         return NightPlan(PARTIAL, layers, total, reason, **common)
-    trained, spoken = costs.turns()
+    core_trains = trained + spoken >= 1
+    if not core_trains and smallest:
+        trained, spoken = costs.best(core_trains=False)
     if trained + spoken >= 1:
         layers = rotation(start, trained, total)
         speaking = rotation(language_start, spoken, costs.language)
-        reason = (f"its whole training state needs {_gb(costs.whole)} and {where} holds "
-                  f"{_gb(costs.holds)}{limit}{shards}; beside its whole language not one workspace layer "
-                  f"can train, so its language's layers take turns too: tonight {trained} of its {total} "
-                  f"workspace layers ({layer_words(layers)}) and {spoken} of its {costs.language} language "
-                  f"layers ({layer_words(speaking)}) train beside the rest of the brain, the others frozen; "
-                  f"they train on the next nights")
+        tonight = (f"tonight {trained} of its {total} workspace layers ({layer_words(layers)}) and {spoken} of "
+                   f"its {costs.language} language layers ({layer_words(speaking)}) train")
+        if core_trains:
+            reason = (f"its whole training state needs {_gb(costs.whole)} and {where} holds "
+                      f"{_gb(costs.holds)}{limit}{shards}; its language's layers take turns too, so that "
+                      f"every layer has trained within the fewest nights: {tonight} beside the rest of the "
+                      f"brain, the others frozen; they train on the next nights")
+        else:
+            reason = (f"its whole training state needs {_gb(costs.whole)} and {where} holds "
+                      f"{_gb(costs.holds)}{limit}{shards}; not one layer can train beside the rest of the brain "
+                      f"training ({_gb(costs.core)} of it), so only the smallest useful part trains: {tonight}, "
+                      f"and the rest of the brain is frozen too; the others take their turns on the next nights")
         return NightPlan(PARTIAL, layers, total, reason, language=speaking, language_total=costs.language,
-                         language_start=int(language_start) % costs.language, **common)
+                         language_start=int(language_start) % costs.language if costs.language else 0,
+                         core_frozen=not core_trains, **common)
     if costs.resident > costs.holds:
         inside = (f"the rest of the brain training and every workspace layer's weights and slow "
                   f"copy alone need {_gb(costs.resident)}")

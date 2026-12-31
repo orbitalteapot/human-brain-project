@@ -66,6 +66,56 @@ from typing import Optional, Sequence
 
 import live_in_world
 
+#: Fewest learning steps in an accelerated day that teach much (a step is one stretch lived by
+#: every being, then learned from): a day with fewer is said to teach little.
+FEW_DAY_STEPS = 50
+
+
+def planned_warmup(cfg, schedule, overrides: Sequence[str] = (), log=print):
+    """``cfg`` with its learning rate's warm-up planned from its infancy: a tenth of the learning
+    steps its accelerated days have (``schedule``'s days times their steps; one day's for a life with
+    none, whose first nights then warm up), never longer than ``Config.warmup_steps``, which is a long
+    training run's (``brain.schedule.planned``). Two days of 200 steps then reach the full rate after
+    40 steps, where the 2,000 of a training run left them at a fifth of it, and 20 steps at 1%
+    (docs/local-test-report.md, issue 22). ``Config`` itself is not changed (the lesion study and the
+    tests read it): the life's own config carries the plan, and its sidecar keeps it. A warm-up the
+    owner chose is kept (``--set warmup_steps=``, ``overrides``, now or when it was born). Warns when
+    ``--day-steps`` is so low that its days teach little."""
+    from brain.schedule import planned
+
+    days, per_day = int(schedule.accelerated_days), int(schedule.day_steps)
+    steps = days * per_day if days > 0 else per_day
+    if schedule.growing and per_day < FEW_DAY_STEPS:
+        log(f"[grow] --day-steps {per_day}: an accelerated day of {per_day} learning step"
+            f"{'s' if per_day != 1 else ''} teaches little (a step is one stretch lived by every being, then "
+            f"learned from; {FEW_DAY_STEPS} at least, 200 by default); its infancy has {days * per_day} in all")
+    whose = f"its infancy's {steps}" if days > 0 else f"a day's {steps}, its first nights"
+    return planned(cfg, steps, overrides, what=whose, log=log)
+
+
+def release_infancy(log=print) -> None:
+    """Growing up's memory let go before real time: the infancy's trainer, its optimizer's
+    moments, its reference worlds and its night's phases are no longer referenced once
+    ``grow_now`` returns, but PyTorch's modules hold one another in cycles, so they are collected
+    now, and on a card the blocks its caching allocator kept for them are given back to the
+    driver (``torch.cuda.empty_cache``). Before this, a PC's card stayed at 16.0 of 16.3 GB while
+    it lived, and at 13.2 after a restart (docs/local-test-report.md, issue 18). Says what the card
+    holds before and after."""
+    import gc
+
+    import torch
+
+    on_card = torch.cuda.is_available() and torch.cuda.is_initialized()
+    before = torch.cuda.memory_reserved() if on_card else 0
+    gc.collect()
+    if not on_card:
+        return
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    after = torch.cuda.memory_reserved()
+    log(f"[grow] its infancy's trainer let go: the card holds {after / 1e9:.1f} GB for it, "
+        f"{before / 1e9:.1f} GB before")
+
 
 def growing_parser() -> argparse.ArgumentParser:
     """The options of its growing up, without a --help of their own: ``main`` adds them to
@@ -92,8 +142,8 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     from brain.agency.build import load_tuner, self_model_path
     from brain.agency.tuning import Tuner
     from brain.curriculum import Curriculum
-    from brain.embodiment.growing import (compressed_night, end_of_day, live_day, night_phases,
-                                          reference_worlds, save_everything)
+    from brain.embodiment.growing import (DayWords, compressed_night, end_of_day, live_day, night_phases,
+                                          reference_worlds, save_everything, words_to_journal)
     from brain.embodiment.identity import Identity
     from brain.embodiment.life import Life
     from brain.selfhood import SelfModel
@@ -132,6 +182,10 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
+    sizes = getattr(args, "memory_sizes", None)        # small PCs: brain/memory_budget.py
+    text_rows = sizes.text_batch if sizes is not None else 4
+    if sizes is not None:
+        trainer.feature_depth = min(int(trainer.feature_depth), sizes.feature_depth)
     if offload is not None:
         # Once loaded (a load may make its slow copy anew); what it grows goes to the card at once.
         offload.attach_trainer(trainer)
@@ -162,6 +216,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     day = day_learner(trainer, args, research=research, log=log)       # day learning
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
                 guidance=guidance, body=getattr(args, "body", None), day=day)
+    words = DayWords.of(life, called)            # what was said to it: its night's journal (issue 30)
     voice = None                                 # improve: --voice, loaded once for its nights
     if getattr(args, "voice", "") and args.corpora.exists():
         from brain.agency.build import load_instrument
@@ -196,8 +251,10 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
             from brain.embodiment.growing import day_at_night
 
             day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
+        # What was said to it today, in the journal its night consolidates, practises and tunes on.
+        words_to_journal(words, args.journal, log=log, day=schedule.days_done + 1)
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
-                              state=args.state, measure=budget,
+                              state=args.state, measure=budget, batch_size=text_rows,
                               record=(lambda row: research.night("growth", accelerated=True, **row))
                               if research is not None else None)
         if phases:                               # >>> improve: as night.py wires it
@@ -205,7 +262,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
 
             phases["improve"] = live_in_world.improve_night(
                 args, trainer, args.journal, text_root(args.corpora), tuner, voice=voice,
-                log=log, batch_size=4, max_forgetting=0.02, research=research)
+                log=log, batch_size=text_rows, max_forgetting=0.02, research=research)
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
         if getattr(report, "lost", ""):
@@ -259,10 +316,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.device = "cpu"                      # the brain lives in RAM (its layers may compute on a card)
     choice, _ = choose_device(args.device, args.checkpoint.parent)
     device = resolve_device(choice)
+    from brain import memory_budget                  # its sizes from this machine's memory, said
+
+    memory_budget.for_life(args, cfg, device)
     schedule = LifeSchedule.load(args.checkpoint, own.accelerated_days, own.day_steps,
                                  own.grow_when)
     schedule.save()
     print(schedule.describe())
+    cfg = planned_warmup(cfg, schedule, args.set)    # warm early in its infancy (issue 22)
     locked = device.type == "cuda"
     if locked:                                   # night.py and train.py see that it lives
         acquire(args.checkpoint.parent, stage="life", device=str(device),
@@ -276,11 +337,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                     preset=args.preset, modalities=cfg.modalities,
                                     stage="growing", days=schedule.days_done)
             grown = grow_now(args, own, cfg, device, schedule, research=research)
+            memory_budget.release("after its infancy")    # its trainer's memory, back to the system
             if research is not None:
                 research.life_stop(stage="growing", reason="grown" if grown else "failed",
                                    days=schedule.days_done)
             if not grown:
                 return 1
+            release_infancy()                  # its trainer's memory let go before real time
             print(schedule.describe())         # "living in real time (...)": the line the docs name
         if own.only_grow:
             if not schedule.days_done or schedule.growing:

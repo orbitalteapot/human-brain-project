@@ -199,14 +199,14 @@ class SelfModel:
         """
         entries = [c for c in self.competence.values() if c.attempts >= 20]
         if not entries:
-            return "I have not done enough of anything yet to say what I am good at."
+            return "Not enough attempts yet at anything to say what it is good at."
         entries.sort(key=lambda c: c.accuracy)
         lines = []
         for entry in entries:
             drift = entry.overconfidence
             note = (
-                " (I overrate myself here)" if drift > 0.1
-                else " (I underrate myself here)" if drift < -0.1
+                " (overconfident here)" if drift > 0.1
+                else " (underconfident here)" if drift < -0.1
                 else ""
             )
             lines.append(
@@ -257,7 +257,8 @@ class SelfModel:
 
     # -------------------------------------------------------------- self-report
     def describe(self, state: Optional[InteroceptiveState] = None) -> str:
-        """A first-person account of how it is and who it has been.
+        """An account of how it is and who it has been, as measured data (third person, never
+        first-person sentences written for it).
 
         This is a *rendering of measured values*, not a generated introspection. That
         distinction is the whole design: the string produced here is ground truth, and
@@ -270,8 +271,8 @@ class SelfModel:
             parts.append(f"Right now: {state.describe()}.")
         days = self.age_seconds / 86_400
         parts.append(
-            f"I have been running for {days:.1f} days across {self.sessions} sessions, "
-            f"and I remember {len(self.autobiography)} things about myself."
+            f"Running for {days:.1f} days across {self.sessions} sessions; "
+            f"{len(self.autobiography)} episodes in its autobiography."
         )
         if self.competence:
             parts.append(self.capability_report() + ".")

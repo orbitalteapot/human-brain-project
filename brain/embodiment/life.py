@@ -167,11 +167,9 @@ def words(model, outputs, tokenizer, max_len: int = 24, moment: Optional[Moment]
     text = ""
     if moment is not None:
         obs = moment.observation
-        name = str(obs.agent or "")
-        name = name[:1].upper() + name[1:] if name.isalpha() and name != "newborn" else None
+        # Never its name (the world's handle for it): it learns what it is called by being called it.
         heard = next((h for h in obs.heard if h.text and not h.own), None)
-        text = talk.frame(talk.situation(obs, name), name, heard.text if heard else "",
-                          (heard.speaker or "") if heard else "")
+        text = talk.frame(heard.text if heard else "", (heard.speaker or "") if heard else "")
     with talk.opened(model.language_production, tokenizer, text) as talking:
         ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
                           greedy=False, temperature=0.7 if talking else 1.0,
@@ -891,6 +889,9 @@ class Life:
         self.night = night
         self.lived = 0
         self.day = day                                    # day learning (brain/day_learning.py)
+        #: Given each moment's perceptions as they are lived (``growing.DayWords``: what was said
+        #: to it, for its night's journal), or None.
+        self.heard: Optional[Callable[[Sequence[Moment]], None]] = None
 
     # ------------------------------------------------------------------ acting
     def guidance_now(self) -> float:
@@ -974,6 +975,8 @@ class Life:
         # <<< epistemic
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
+            if self.heard is not None:                  # what was said to it, for its night
+                self.heard(moments)
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
             # >>> epistemic: a page read, advice asked for, an episode replayed, in its words now;
             # and the situation this moment brings, if any, as it hears it
@@ -1003,13 +1006,8 @@ class Life:
             chose = epistemic.choose(outputs, mind_rng)
             previous = epistemic.carry(previous, chose)
             world["epistemic"] = chose.clone()
-            # What meeting this moment's situation earned (``epistemic.paid``), its own reward beside
-            # the body's: the policy over its mind learns from it, the body's aim from what the body
-            # did. Judged by the moment it was met in, before anything moves: paid after the
-            # moment's actions were sent, a question asked of someone who then stepped out of view
-            # was paid nothing (8% of the questions met in the lesion study's life).
-            world["epistemic_reward"] = torch.tensor(epistemic.paid(situations, chose, self.beings,
-                                                                    getattr(trainer, "episodic", None)))
+            # No response to what a person said is rewarded as the right one: its choice of mind is
+            # credited with the moment's own reward (``LifespanTrainer._policy_loss``).
             # <<< epistemic
             # >>> day learning: this moment's errors kept, and a small step of the two day
             # groups when one is due (brain/day_learning.py); accelerated, nothing waits for it
@@ -1020,7 +1018,7 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
-            actions = epistemic.ask(actions, chose)            # epistemic: a question, aloud
+            actions = epistemic.ask(actions)                   # epistemic: its own words, if any
             # The frames are kept only when the step needs them: with the features it
             # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
             # of frames were 1.2 GB for 4 beings, twice over once collated.

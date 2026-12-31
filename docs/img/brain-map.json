@@ -13283,7 +13283,42 @@
    "parameters": 266240,
    "how": "LayerNorm(source) \u2192 down [rank \u00d7 source] \u2192 up [target \u00d7 rank], up starts at zero (born silent); last moment's source, added to the target's input"
   },
-  "when": "at night (01:00-05:00), where the day's gradient evidence is several times above chance; pruned when it never comes to matter (brain/connectome_training.py)"
+  "fast": {
+   "pathways": [
+    "memory->self",
+    "self->hippocampus",
+    "reading->hippocampus",
+    "scene->hippocampus",
+    "vision->hippocampus",
+    "workspace->thalamus",
+    "self->production",
+    "reading->basal_ganglia",
+    "self->motor"
+   ],
+   "rank": 8,
+   "gate": 0.25,
+   "tentative": 8,
+   "tentative_gate": 0.1,
+   "half_life_hours": 3.0,
+   "bytes": {
+    "memory->self": 131104,
+    "self->hippocampus": 131104,
+    "reading->hippocampus": 131104,
+    "scene->hippocampus": 131104,
+    "vision->hippocampus": 131104,
+    "workspace->thalamus": 131104,
+    "self->production": 131104,
+    "reading->basal_ganglia": 155680,
+    "self->motor": 131104
+   },
+   "how": "a low-rank delta-rule trace, written every moment by day and added to the night's weights (never changing them); kept at night as a pathway where it helped on the day's held-out moments, let go where it did not (brain/plasticity.py)",
+   "layers": {
+    "scope": "all",
+    "rank": 8,
+    "how": "every weight matrix of every part, the language layers included, carries a low-rank Hebbian trace by day, gated by the neuromodulators' importance and signed by the reward error; made permanent at night where it helped, removed where it did not, then turned down (brain/plasticity_layers.py)"
+   }
+  },
+  "when": "at night (01:00-05:00), where the day's gradient evidence is several times above chance, or where a fast connection of the day helped; pruned when it never comes to matter (brain/connectome_training.py, brain/plasticity.py)"
  },
  "workspace_sequence": [
   {

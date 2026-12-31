@@ -254,9 +254,9 @@ def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
     # with four rows, from the row its sight came from: still not its own)
     assert all(not torch.equal(source[s], rows) for s in source)
     assert len({tuple(source[s].tolist()) for s in ("slots", "audio", "text")}) == 3
-    # what it says of how it is in that moment is said from the felt state it was given
-    # (two prefix tokens: the default mode's write, its read of the felt state's channels apart)
-    assert outputs["self_report"].shape == (4, 2, cfg.model_dim) and "self_report" in terms
+    # the default mode still writes into speech (two prefix tokens: its write, its read of the felt
+    # state's channels apart), and no objective teaches it fixed sentences about how it is
+    assert outputs["self_report"].shape == (4, 2, cfg.model_dim) and "self_report" not in terms
     from brain.selfhood.interoception import CHANNEL_INDEX
     lived = life.beings
     assert felt.shape[0] == 4 and float(felt[:, CHANNEL_INDEX["energy"]].min()) >= 0.0 and len(lived) == 4
@@ -673,39 +673,32 @@ def test_what_an_option_is_worth_scales_with_the_need_it_meets():
 
 
 # ------------------------------------------------------------------ saying how it is
-def test_it_says_how_it_is_from_its_self_model_and_report_validity_reads_it():
+def test_no_objective_teaches_it_fixed_sentences_about_how_it_is_and_the_probe_still_reads():
+    """Nothing trains its speech toward "i am hungry", "i am tired", ...: a lived step has no
+    ``self_report`` term and the report module has no loss. The probe still asks (``preference``,
+    report validity) and measures whatever it comes to say by itself."""
     from brain.data.tokenizer import tokenizer_for
     from brain.eval.selfhood import report_validity
     from brain.selfhood import InteroceptiveState
-    from brain.selfhood.report import (ATTRIBUTES, REPORTED_CHANNELS, preference, report_loss,
-                                       report_probes, truths)
+    from brain.selfhood import report
+    from brain.selfhood.report import ATTRIBUTES, REPORTED_CHANNELS, preference, report_probes
 
     cfg = tiny()
     trainer = trainer_for(cfg)
     seen = watched(trainer)
     life_for(trainer).step()
-    assert "self_report" in seen[-1][0]                            # trained in a lived step
+    assert "self_report" not in seen[-1][0]
+    assert not hasattr(report, "report_loss") and not hasattr(trainer, "report_shares")
+    assert not hasattr(cfg, "self_report_weight")
     speech, tokenizer = trainer.model.language_production, tokenizer_for(cfg)
     felt = torch.cat([InteroceptiveState(energy=e, rest=r, confidence=c, valence=v).to_tensor(1)
                       for e, r, c, v in [(0.1, 0.9, 0.2, 0.5), (0.9, 0.1, 0.8, -0.5)] * 5])
-    truth = truths(felt)
-    assert truth[0, ATTRIBUTES.index("hunger")] and not truth[1, ATTRIBUTES.index("hunger")]
-    # Its report is spoken from the self-model's state alone: learning to say the truth there
-    # makes it prefer the true statement.
     state = torch.randn(len(felt), cfg.model_dim, generator=torch.Generator().manual_seed(0))
-    state[1::2] = -state[0::2]
-    optimizer = torch.optim.Adam(speech.parameters(), lr=3e-3)
-    for _ in range(150):
-        optimizer.zero_grad()
-        report_loss(speech, state, truth, tokenizer, available=("hunger",)).backward()
-        optimizer.step()
     with torch.no_grad():
         prefer = preference(speech, state, tokenizer)
-    hunger = ATTRIBUTES.index("hunger")
-    assert torch.equal(prefer[:, hunger] > 0, truth[:, hunger])
+    assert prefer.shape == (len(felt), len(ATTRIBUTES)) and torch.isfinite(prefer).all()
     validity = report_validity(report_probes(speech, state, felt, tokenizer), channels=REPORTED_CHANNELS)
-    assert validity["sufficient"] and set(validity["channels"]) == set(REPORTED_CHANNELS)
-    assert validity["channels"]["energy"]["correlation"] > 0.5
+    assert set(validity["channels"]) <= set(REPORTED_CHANNELS)
 
 
 def test_each_thing_it_says_of_itself_begins_with_a_letter_of_its_own():
@@ -725,56 +718,6 @@ def test_each_thing_it_says_of_itself_begins_with_a_letter_of_its_own():
         assert torch.equal(tokens[: len(stem)], stem), statement
         first.append(int(tokens[len(stem)]))
     assert len(set(first)) == len(said)
-
-
-def test_its_report_hears_how_it_feels_however_the_moment_varies():
-    """What it says of how it is is spoken from the default mode's write with its read of the felt
-    state's own channels on a token of its own. Summed into one token, how hungry it was moved the
-    write by a hundredth of its length beside the moment's readout and the insula's feeling, and
-    a report trained on it stayed at chance (docs/training.md, round six); here, with the moment
-    varying as a lived one does, it learns to say it is hungry when it is."""
-    from brain.data.tokenizer import tokenizer_for
-    from brain.regions.default_mode import DefaultMode
-    from brain.regions.language_production import LanguageProductionCortex
-    from brain.selfhood import InteroceptiveState
-    from brain.selfhood.interoception import CHANNELS
-    from brain.selfhood.report import ATTRIBUTES, preference, report_loss, truths
-
-    cfg = tiny()
-    torch.manual_seed(0)
-    mode, speech = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS)), LanguageProductionCortex(cfg)
-    tokenizer = tokenizer_for(cfg)
-    draw = torch.Generator().manual_seed(1)
-
-    def moments(n):
-        """``n`` moments: the self cortex's readout and the insula's feeling large and varying, the
-        felt state any energy and any valence."""
-        felt = torch.cat([InteroceptiveState(energy=float(e), valence=float(v)).to_tensor(1)
-                          for e, v in zip(torch.rand(n, generator=draw), torch.rand(n, generator=draw) * 2 - 1)])
-        cortex = {"tokens": torch.randn(n, 2, cfg.model_dim, generator=draw),
-                  "readout": 3.0 * torch.randn(n, cfg.model_dim, generator=draw)}
-        written = mode(cortex, torch.ones(n), felt=3.0 * torch.randn(n, cfg.model_dim, generator=draw), state=felt)
-        return written["report"], felt
-
-    said, felt = moments(4)
-    assert said.shape == (4, 2, cfg.model_dim)
-    # its read of the felt state is the second token: the moment and the feeling do not move it
-    again = mode({"tokens": torch.randn(4, 2, cfg.model_dim), "readout": torch.randn(4, cfg.model_dim)},
-                 torch.ones(4), felt=torch.randn(4, cfg.model_dim), state=felt)["report"]
-    assert torch.allclose(again[:, 1], said[:, 1]) and not torch.allclose(again[:, 0], said[:, 0])
-    hunger = ATTRIBUTES.index("hunger")
-    optimizer = torch.optim.Adam(list(mode.parameters()) + list(speech.parameters()), lr=3e-3)
-    for _ in range(150):
-        said, felt = moments(32)
-        optimizer.zero_grad()
-        report_loss(speech, said, truths(felt), tokenizer, available=("hunger",)).backward()
-        optimizer.step()
-    with torch.no_grad():
-        said, felt = moments(64)
-        ready = preference(speech, said, tokenizer)[:, hunger]
-    hungry = truths(felt)[:, hunger]
-    concordance = (ready[hungry][:, None] > ready[~hungry][None, :]).float().mean()
-    assert float(concordance) > 0.9
 
 
 def test_unsure_is_less_sure_than_it_usually_is_where_it_says_so():
@@ -809,43 +752,21 @@ def test_unsure_is_less_sure_than_it_usually_is_where_it_says_so():
 
 
 def test_how_sure_it_usually_is_is_learnt_where_it_lives_and_not_in_a_film():
-    """Unsure is less sure than it usually is where it says how it is in its life. A film's step says
-    how it is too (unsure or certain, glad or sad), and there its felt confidence was 1.00 where in
-    the rooms it was 0.30 to 0.45: taken into the running median, half of what it took in was a
-    film's, the median wandered between the two, and unsure was true in 84-100% of a stretch's lived
-    reports (docs/training.md, round six: the felt body). A film's report is told against the usual
-    of its life, and leaves it as it was."""
+    """Unsure is less sure than it usually is where it lives. A film's step felt a confidence of 1.00
+    where in the rooms it was 0.30 to 0.45: taken into the running median, the median wandered
+    (docs/training.md, round six: the felt body). A film's step (no world) keeps nothing; a lived
+    step tells it."""
     from brain.selfhood import InteroceptiveState
 
     cfg = tiny()
     trainer = trainer_for(cfg)
     monitor = trainer.model.self_system.monitor
-    rows = 2
-    said = [{"self_report": torch.zeros(rows, 2, cfg.model_dim)}]
-    certain = InteroceptiveState(confidence=1.0).to_tensor(rows)
+    certain = InteroceptiveState(confidence=1.0).to_tensor(2)
     for _ in range(3):
-        assert trainer._self_report(said, [certain], {}) is not None     # a film's step, said all the same
+        trainer._keep_felt([certain], {})                                  # a film's step
     assert monitor._seen.get("confidence", 0) == 0 and monitor.usual("confidence") is None
     life_for(trainer, count=3).step()                                    # a lived step tells it
     assert trainer.model.self_system.monitor._seen["confidence"] == 1
-
-
-def test_a_rare_answer_counts_as_much_over_a_life():
-    """Each row of the report counts by how rare its answer has been, so a life where hunger is
-    true a fifth of the time weighs saying so as much as saying it is not."""
-    from brain.selfhood.report import ATTRIBUTES, RAREST, ReportShares, balanced
-
-    true = torch.tensor([True, False, False, False, False])
-    weights = balanced(true, 0.2)
-    assert weights.tolist() == pytest.approx([2.5, 0.625, 0.625, 0.625, 0.625])
-    assert float(weights[true].sum()) == pytest.approx(float(weights[~true].sum()))
-    assert float(balanced(true, 0.0)[0]) == pytest.approx(0.5 / RAREST)
-    shares = ReportShares(momentum=0.5)
-    truth = torch.zeros(4, len(ATTRIBUTES), dtype=torch.bool)
-    truth[0, ATTRIBUTES.index("hunger")] = True
-    before = shares.update(truth)
-    assert before["hunger"] == 0.5                         # a step is not weighed by itself
-    assert shares.update(truth)["hunger"] == pytest.approx(0.5 * 0.5 + 0.5 * 0.25)
 
 
 # ------------------------------------------------------------------ what its choices bring
@@ -861,15 +782,16 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     batch = life.rollout()
     taken = batch["world"]["epistemic"]
     assert taken.shape == (3, cfg.sequence_length) and not (taken == ACTIONS.index("use_tool")).any()
-    # Reading brings a page, consulting advice; asking is said aloud; what it chose is carried.
+    # Reading brings a page, consulting advice; asking is in its own words only (none put in its
+    # mouth); what it chose is carried.
     tokenizer = tokenizer_for(cfg)
     chose = torch.tensor([ACTIONS.index("read"), ACTIONS.index("consult"), ACTIONS.index("report")])
     said = epistemic.words(chose, life.beings, None, __import__("random").Random(0))
     assert said[0] in epistemic.PAGES and said[1].startswith("you are") and 2 not in said
     tokens = epistemic.rewrite(torch.zeros(3, cfg.text_tokens, dtype=torch.long), said, tokenizer)
     assert torch.equal(tokens[0], tokenizer.encode(said[0])[: cfg.text_tokens])
-    asked = epistemic.ask([Action(), Action(say="hi")], torch.tensor([ACTIONS.index("ask")] * 2))
-    assert asked[0].say == epistemic.QUESTION and asked[1].say == "hi"
+    asked = epistemic.ask([Action(), Action(say="hi")])
+    assert not asked[0].say and asked[1].say == "hi"
     carried = epistemic.carry({"anatomy.choice": torch.full((3, len(ACTIONS)), 1 / len(ACTIONS))}, chose)
     assert torch.equal(carried["anatomy.choice"].argmax(-1), chose) and float(carried["anatomy.choice"].sum()) == 3
     # The policy is credited with what it did, by the stretch's own reward.
@@ -893,7 +815,7 @@ def test_a_lived_choice_is_scored_under_the_distribution_it_was_drawn_from():
     value = torch.rand(rows, ticks, generator=generator) * 0.3
     taken = torch.stack([epistemic.choose({"policy": {"probabilities": logits[:, t].softmax(-1)}}, generator)
                          for t in range(ticks)], dim=1)
-    reward = torch.where(taken == ACTIONS.index("think"), epistemic.PAID, 0.0)
+    reward = torch.where(taken == ACTIONS.index("think"), 0.5, 0.0)
     states = [{"action_logits": logits[:, t], "value": value[:, t]} for t in range(ticks)]
     # Affect far from neutral: a temperature of 0.31, its floor.
     felt = [{"temperature": torch.full((rows,), 0.31)} for _ in range(ticks)]
@@ -918,7 +840,6 @@ def test_an_action_of_mind_not_chosen_keeps_its_worth():
     error on what it earned; the choice follows the values, never less than nothing, and neither the
     policy gradient nor a film's step, where nothing is carried out, moves one; where the values
     choose, the head's policy gradient is left out (docs/training.md, round six continued)."""
-    from brain.embodiment import epistemic
     from brain.regions.basal_ganglia import ACTIONS, VALUE_GAIN, policy_loss
 
     trainer = trainer_for(tiny())
@@ -936,7 +857,7 @@ def test_an_action_of_mind_not_chosen_keeps_its_worth():
     optimizer = torch.optim.SGD(values, lr=0.1)
     before = striatum.worth(state, heard).detach()
     logits, value = striatum(state, heard)
-    terms = policy_loss(logits, value, torch.full((4,), read), torch.full((4,), epistemic.PAID),
+    terms = policy_loss(logits, value, torch.full((4,), read), torch.full((4,), 0.5),
                         values=striatum.worth(state, heard))
     assert all(g is None for g in torch.autograd.grad(terms["policy"], values, retain_graph=True,
                                                       allow_unused=True))
@@ -967,7 +888,7 @@ def test_an_action_of_mind_not_chosen_keeps_its_worth():
     states = [{"action_logits": striatum(state, heard)[0], "value": striatum(state, heard)[1],
                "action_values": striatum.worth(state, heard)} for _ in range(ticks)]
     taken = torch.full((4, ticks), read)
-    reward = torch.full((4, ticks), epistemic.PAID)
+    reward = torch.full((4, ticks), 0.5)
     lived = trainer._policy_loss(states, None, {"world": {"epistemic": taken, "epistemic_reward": reward,
                                                           "reward": reward}})
     film = trainer._policy_loss(states, None, {})
@@ -983,37 +904,23 @@ def test_an_action_of_mind_not_chosen_keeps_its_worth():
     assert torch.allclose(film["policy"], -(chosen * (float(trainer._learning_progress) - critic)).mean(), atol=1e-5)
 
 
-def test_a_question_met_is_paid_by_who_was_there_when_it_was_asked(monkeypatch):
-    """A question comes only with someone in view, and asking it pays when someone is there to answer.
-    It was judged after the moment's actions were sent, so a question asked of someone who then
-    stepped out of view, or whom it turned from, was paid nothing: 5 of 60 questions met on the lesion
-    study's life (docs/training.md, round six continued)."""
+def test_no_response_to_what_a_person_says_is_paid_as_the_right_one(monkeypatch):
+    """People in the rooms may ask what a thing is called, hold out a page, ask where it left
+    something or put a puzzle: none of its responses is rewarded as the right one (an earlier version
+    paid 0.5 when it met each with a fixed action). Its choice of mind is credited with the moment's
+    own reward."""
     from brain.embodiment import epistemic
-    from brain.embodiment.life import Life
     from brain.regions.basal_ganglia import ACTIONS
 
+    assert not hasattr(epistemic, "paid") and not hasattr(epistemic, "PAID")
+    assert all(isinstance(text, str) for text in epistemic.SITUATIONS.values())
     cfg = tiny()
     life = life_for(trainer_for(cfg), count=2)
-    gone = {"now": False}
-    live = Life._live
-
-    def leaving(self, *args, **kwargs):
-        """The moment's actions sent, and everyone it could have asked out of view."""
-        gone["now"] = True
-        return live(self, *args, **kwargs)
-
-    def words(*args, **kwargs):
-        gone["now"] = False                             # a new moment: they are back in view
-        return {}
-
-    monkeypatch.setattr(Life, "_live", leaving)
-    monkeypatch.setattr(epistemic, "words", words)
-    monkeypatch.setattr(epistemic, "_someone", lambda being: not gone["now"])
     monkeypatch.setattr(epistemic, "situation", lambda rng, beings, silent=None: ["question"] * len(beings))
     monkeypatch.setattr(epistemic, "choose", lambda outputs, generator: torch.full(
         (outputs["policy"]["probabilities"].shape[0],), ACTIONS.index("ask")))
     batch = life.rollout()
-    assert torch.all(batch["world"]["epistemic_reward"] == epistemic.PAID)
+    assert "epistemic_reward" not in batch["world"] and "reward" in batch["world"]
 
 
 def test_a_film_reads_which_words_it_heard_without_teaching_them():

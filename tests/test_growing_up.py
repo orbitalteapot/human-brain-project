@@ -162,3 +162,164 @@ def test_the_log_says_it_lives_in_real_time_when_its_infancy_ends(tmp_path, monk
     assert code == 0 and lived
     assert "growing up: accelerated day 1 of 1" in out
     assert "living in real time (1 accelerated day(s) behind it)" in out
+
+
+class Talking:
+    """A copy of the reference house in which Nora tells the being something new every tick."""
+
+    def __init__(self, world):
+        self._world = world
+
+    def __getattr__(self, name):
+        return getattr(self._world, name)
+
+    def act(self, name, action):
+        """The world's next observation, with Nora's line in what it heard."""
+        from world.api import Heard
+
+        observation = self._world.act(name, action)
+        observation.heard.append(Heard("Nora", f"Cup number {observation.tick} is on the kitchen table, {name}."))
+        return observation
+
+
+def test_a_night_after_an_accelerated_day_trains_on_that_days_journal(tmp_path, monkeypatch):
+    """docs/local-test-report.md, issue 30: an accelerated day wrote nothing to the journal its night
+    learns from, so its consolidate and tune said "nothing new in the journal since the last sleep".
+    What was said to it that day goes to the journal before its night (as itself, not as the copy of
+    the house it lived in), and the night trains on it."""
+    import run_life
+    from brain.agency.sleep import consolidated_offset
+    from brain.embodiment import growing
+    from brain.embodiment.identity import Identity
+
+    made = growing.reference_worlds
+    monkeypatch.setattr(growing, "reference_worlds", lambda *a, **k: [Talking(w) for w in made(*a, **k)])
+    cfg = tiny("text,scene")
+    args = _args(tmp_path)
+    schedule = LifeSchedule.load(args.checkpoint, accelerated_days=1, day_steps=2)
+    torch.manual_seed(0)
+    said = []
+    assert run_life.grow_now(args, SimpleNamespace(accelerated_night_minutes=0.3), cfg, torch.device("cpu"),
+                             schedule, log=said.append)
+    called = Identity.load(args.checkpoint, None).world_name
+    journal = args.journal.read_text(encoding="utf-8")
+    assert "Nora: Cup number" in journal and f"{called}-1" not in journal and f", {called}." in journal
+    log = "\n".join(said)
+    consolidated = next(line for line in said if line.startswith("[night] consolidate: ")
+                        and "min (until" not in line)
+    assert consolidated.startswith("[night] consolidate: Slept"), log
+    assert f"on {len(journal.encode())} new bytes of the journal" in consolidated
+    tuned = next(line for line in said if line.startswith("[night] tune: ") and "min (until" not in line)
+    assert "nothing new in the journal" not in tuned and "did not run" not in tuned, tuned
+    assert consolidated_offset(args.journal) in (0, len(journal.encode()))   # kept: to its end
+
+
+def _life_main(tmp_path, monkeypatch, *words):
+    """``run_life.main`` on a new life with ``words``, its growing up and real time stood in for:
+    returns what the infancy, the release and real time were given."""
+    import run_life
+
+    seen = {}
+
+    def grown(args, own, cfg, device, schedule, research=None, log=print):
+        seen["infancy"] = cfg.warmup_steps
+        while schedule.growing:
+            schedule.days_done += 1
+            schedule.save()
+        return True
+
+    monkeypatch.setattr(run_life, "grow_now", grown)
+    monkeypatch.setattr(run_life, "release_infancy", lambda log=print: seen.setdefault("released", "live" not in seen))
+    monkeypatch.setattr(run_life, "live", lambda args, cfg, device, research=None: seen.update(live=cfg.warmup_steps) or 0)
+    assert run_life.main(["--checkpoint", str(tmp_path / "life.pt"), "--preset", "cpu", "--no-research",
+                          "--world", "reference", *words]) == 0
+    return seen
+
+
+def test_its_learning_rate_is_at_full_rate_early_in_its_infancy(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 22: the warm-up was a long training run's 2,000 steps, so
+    the default infancy (two days of 200) ended at a fifth of the full rate and one of 20 steps at
+    1%. It is planned from the steps its infancy has (a tenth of them), for its days and its nights
+    after; the owner's own is kept; Config's is not changed (the lesion study reads it); and a
+    --day-steps too low to learn much is said."""
+    from brain.config import Config
+    from brain.schedule import warmup_for
+
+    assert Config().warmup_steps == 2_000
+    assert warmup_for(400, 2_000) == 40 and warmup_for(20, 2_000) == 2 and warmup_for(0, 2_000) == 2_000
+    assert warmup_for(100_000, 2_000) == 2_000
+    seen = _life_main(tmp_path / "a", monkeypatch, "--accelerated-days", "2", "--day-steps", "200")
+    assert seen == {"infancy": 40, "released": True, "live": 40}
+    out = capsys.readouterr().out
+    assert "warms up over its first 40 learning steps" in out and "teaches little" not in out
+    seen = _life_main(tmp_path / "b", monkeypatch, "--accelerated-days", "2", "--day-steps", "10")
+    assert seen["infancy"] == 2 and "--day-steps 10: an accelerated day of 10 learning steps teaches little" \
+        in capsys.readouterr().out
+    seen = _life_main(tmp_path / "c", monkeypatch, "--accelerated-days", "2", "--set", "warmup_steps=300")
+    assert seen["infancy"] == 300 and seen["live"] == 300
+
+
+def test_a_warm_up_planned_anew_takes_effect_from_the_first_step(tmp_path):
+    """A checkpoint keeps the rates its schedule had set: a life whose warm-up was planned anew (an
+    infancy begun before issue 22 was fixed, 20 steps into 2,000) would take its next step at 1% of
+    the full rate. Loaded, its rates are the new schedule's at the step it has reached."""
+    import dataclasses
+
+    from test_embodiment import trainer_for
+
+    slow = tiny("text,scene", warmup_steps=2_000)
+    trainer = trainer_for(slow, total_steps=10_000)
+    trainer.begin_life()
+    for _ in range(3):
+        trainer.optimizer.step()
+        trainer.scheduler.step()
+    trainer.steps = 3
+    assert trainer.optimizer.param_groups[0]["lr"] == pytest.approx(slow.learning_rate * 4 / 2_000)
+    trainer.save(tmp_path / "life.pt")
+    planned = dataclasses.replace(slow, warmup_steps=2)
+    again = trainer_for(planned, total_steps=10_000)
+    again.load(tmp_path / "life.pt")
+    full = planned.learning_rate * again.scheduler.lr_lambdas[0](3)
+    assert full > 0.99 * planned.learning_rate
+    assert [group["lr"] for group in again.optimizer.param_groups] == pytest.approx([full] * len(
+        again.optimizer.param_groups))
+
+
+def test_growing_up_lets_go_of_its_trainer_before_real_time(tmp_path, monkeypatch):
+    """docs/local-test-report.md, issue 18: after the accelerated days a PC's card stayed at 16.0 of
+    16.3 GB while it lived (13.2 after a restart): the infancy's trainer was gone, but PyTorch's
+    caching allocator kept its blocks. Once its infancy is lived its trainer and the optimizer's
+    moments are let go, and the card's cached blocks given back to the driver
+    (``run_life.release_infancy``), before real time starts (``run_life.main``:
+    ``test_its_learning_rate_is_at_full_rate_early_in_its_infancy``)."""
+    import weakref
+
+    import run_life
+    from brain import training
+
+    made = []
+
+    class Watched(training.LifespanTrainer):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.extend([weakref.ref(self), weakref.ref(self.optimizer)])
+
+    monkeypatch.setattr(training, "LifespanTrainer", Watched)
+    cfg = tiny("text,scene")
+    args = _args(tmp_path)
+    schedule = LifeSchedule.load(args.checkpoint, accelerated_days=1, day_steps=1)
+    torch.manual_seed(0)
+    assert run_life.grow_now(args, SimpleNamespace(accelerated_night_minutes=0.1), cfg, torch.device("cpu"),
+                             schedule, log=lambda line: None)
+    # A card, as the PC's: 3 GB of blocks still cached for the infancy, given back.
+    reserved, emptied = [3e9], []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda *a: None)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda *a: reserved[-1])
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: emptied.append(True) or reserved.append(0.4e9))
+    said = []
+    run_life.release_infancy(log=said.append)
+    assert made and all(ref() is None for ref in made)
+    assert emptied == [True]
+    assert said == ["[grow] its infancy's trainer let go: the card holds 0.4 GB for it, 3.0 GB before"]

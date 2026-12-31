@@ -223,6 +223,94 @@ def end_of_day(schedule: LifeSchedule, metrics: Dict[str, float], seconds: float
     schedule.save()
 
 
+# ------------------------------------------------------------------ the day's words
+#: At most this many bytes of an accelerated day's words go to the journal (the first said,
+#: each once): a day of a few hundred stretches holds far less, and a night's phases share it.
+DAY_WORDS_BYTES = 64 * 1024
+
+
+class DayWords:
+    """What an accelerated day's beings heard said to them, for the night's journal.
+
+    A real day's night learns from what that day lived: its stretches relived, and the journal
+    of what it was told consolidated, practised, tuned on and connected (``brain/agency/night.py``).
+    An accelerated day learns from each stretch as it lives it, but its words reached no journal:
+    there is no Mind in its house to write one, so its night's consolidate, practice and tune each
+    said "nothing new in the journal since the last sleep" (docs/local-test-report.md, issue 30).
+
+    ``Life.heard`` gives this every moment's perceptions; it keeps each line a person in the house
+    said (not its own voice heard back, not a film's), as ``Speaker: words``, the first time it is
+    said that day, up to ``DAY_WORDS_BYTES``. A being's copy-name (``Nova-2``: one copy of the house
+    each) is its own name in the journal, as the people said it to it. ``write`` appends the day's
+    lines to the journal at the day's end, before its night, a passage each (each ends with a blank
+    line, ``sleep.passage_end``), and starts the next day empty."""
+
+    def __init__(self, names: Optional[Dict[str, str]] = None, limit: int = DAY_WORDS_BYTES):
+        #: Each being's copy-name and the name it goes by, longest first (``Nova-12`` before ``Nova-1``).
+        self.names = sorted((dict(names or {})).items(), key=lambda item: -len(item[0]))
+        self.limit = int(limit)
+        self.lines: List[str] = []
+        self.size = 0
+        self._seen: set = set()
+
+    @classmethod
+    def of(cls, life, called: str, limit: int = DAY_WORDS_BYTES) -> "DayWords":
+        """The day's words of ``life``'s beings, each copy-name read as ``called``; set as its hook."""
+        words = cls({being.name: called for being in life.beings}, limit=limit)
+        life.heard = words
+        return words
+
+    def __call__(self, moments) -> None:
+        """Keep the lines people said this moment (``Moment.observation.heard``)."""
+        from world.api import MEDIA_SPEAKERS
+
+        for moment in moments:
+            observation = getattr(moment, "observation", None)
+            for heard in getattr(observation, "heard", None) or ():
+                text = " ".join(str(heard.text or "").split())
+                if not text or heard.own or heard.speaker in MEDIA_SPEAKERS:
+                    continue
+                for copy, name in self.names:
+                    text = text.replace(copy, name)
+                line = f"{heard.speaker or 'Someone'}: {text}"
+                if line in self._seen:
+                    continue
+                cost = len(line.encode("utf-8")) + 2
+                if self.size + cost > self.limit:
+                    return
+                self._seen.add(line)
+                self.lines.append(line)
+                self.size += cost
+
+    def write(self, journal) -> int:
+        """Append the day's lines to ``journal``, a passage each, and start the next day empty.
+        Returns the bytes written (none when nothing was said)."""
+        lines, self.lines, self.size, self._seen = self.lines, [], 0, set()
+        if not lines or journal is None:
+            return 0
+        text = "".join(f"{line}\n\n" for line in lines)
+        journal = Path(journal)
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        with journal.open("a", encoding="utf-8") as handle:
+            handle.write(text)
+        return len(text.encode("utf-8"))
+
+
+def words_to_journal(words: Optional[DayWords], journal, log: Callable[[str], None] = print,
+                     day: Optional[int] = None) -> int:
+    """The day's words (``DayWords``) into ``journal`` before its night, said in the log. Returns
+    the bytes written."""
+    if words is None:
+        return 0
+    lines = len(words.lines)
+    written = words.write(journal)
+    which = f"day {day}" if day is not None else "the day"
+    log(f"[grow] {which}: {lines} line{'s' if lines != 1 else ''} said to it went to the journal its night "
+        f"learns from ({written} bytes)" if written else
+        f"[grow] {which}: nobody said anything to it; its night has no new words to learn from")
+    return written
+
+
 # ------------------------------------------------------------------ day learning
 def day_learner(trainer, args=None, research=None, log: Callable[[str], None] = print):
     """Its day learning in the accelerated days (``brain/day_learning.py``): a ``DayLearner`` on
@@ -314,11 +402,12 @@ def save_everything(trainer, checkpoint: Path, tuner=None) -> bool:
 
 def grow_phase(trainer, schedule: LifeSchedule, make_worlds: Callable[[], list],
                guidance, names: Optional[List[str]] = None,
-               log: Callable[[str], None] = print, day=None, research=None):
+               log: Callable[[str], None] = print, day=None, research=None, journal=None):
     """A phase of its real nights (``grow_when="night"``): accelerated days in the
     reference world, within the phase's budget, until the schedule's days are lived. ``day``: its
     day learning in them (``day_learner``), checked at each accelerated day's end (``day_at_night``)
-    before the phases after it train."""
+    before the phases after it train. ``journal``: where what was said to it in them goes
+    (``DayWords``), at each day's end and the phase's, for the phases after it to learn from."""
 
     def run(minutes: float) -> Dict[str, object]:
         if not schedule.growing:
@@ -328,16 +417,23 @@ def grow_phase(trainer, schedule: LifeSchedule, make_worlds: Callable[[], list],
         deadline = time.monotonic() + minutes * 60.0
         worlds = make_worlds()
         life = Life(trainer, worlds, names=names, guidance=guidance, day=day)
+        words = None
+        if journal is not None:                      # what was said to it, for the phases after this
+            words = DayWords({b.name: b.name.rsplit("-", 1)[0] for b in life.beings})
+            life.heard = words
         began, days, metrics = time.monotonic(), 0, {}
         while schedule.growing and time.monotonic() < deadline:
             metrics = live_day(life, schedule, deadline=deadline, log=log)
             if schedule.steps_today >= schedule.day_steps:
                 if day is not None:                  # day learning: kept or dropped at the day's end
                     day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
+                words_to_journal(words, journal, log=log, day=schedule.days_done + 1)
                 end_of_day(schedule, metrics, time.monotonic() - began)
                 days += 1
         if day is not None and day.steps:            # the phase's end inside a day: checked as well
             day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
+        if words is not None and words.lines:        # and its words so far
+            words_to_journal(words, journal, log=log, day=schedule.days_done + 1)
         schedule.save()
         return {"summary": f"lived {days} accelerated day(s) in the reference house "
                            f"({schedule.days_done}/{schedule.accelerated_days} done; "

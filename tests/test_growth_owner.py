@@ -135,7 +135,7 @@ def test_the_nights_grow_it_in_steps_as_it_was_asked(grown_up, journal, text_dir
     assert done.status == "reached" and len(done.done) == len(rows) == len(shapes)
     assert all(row["by"] == "the owner" for row in rows)
     told = [e for e in trainer.self_model.autobiography if e.kind == "growth"]
-    assert len(told) == len(rows) and all("as my owner asked" in e.text for e in told)
+    assert len(told) == len(rows) and all("as the owner asked" in e.text for e in told)
     # Saved and loaded at its new size.
     trainer.save(path)
     from brain.config import read_config_sidecar

@@ -354,7 +354,7 @@ def test_a_conversation_is_told_when_a_sense_is_unavailable(tmp_path):
     assert body.senses() == {"sight": False, "hearing": False}
     events = [e for e in body.recent_events() if e.kind == "unavailable"]
     assert {e.part for e in events} == {"sight", "hearing"}
-    assert "My sight is unavailable" in body.describe()
+    assert "Sense sight unavailable" in body.describe()
     reply = session.respond("what do you see")
     assert isinstance(reply.get("reply", ""), str)
 

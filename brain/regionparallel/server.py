@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from ..distributed.transport import DEFAULT_MAX_BODY, ProtocolError, accept, require_psk
+from ..distributed.transport import DEFAULT_MAX_BODY, ProtocolError, UnknownDevice, accept, require_psk
 from .handles import PROTOCOL, HostSession
 
 DEFAULT_REGION_PORT = 47476
@@ -51,6 +51,7 @@ class RegionServer:
         self.log = log
         self.sessions: Dict[str, HostSession] = {}
         self.refused = 0
+        self._not_paired: set = set()           # devices refused as not this life's: said once each
         self._cond = threading.Condition()
         self._handshakes = threading.BoundedSemaphore(max_handshakes)
         self._stop = threading.Event()
@@ -128,9 +129,14 @@ class RegionServer:
             try:
                 connection, identity = accept(raw, self.registry.key_for,
                                               timeout=self.hello_timeout, max_body=self.max_body)
-            except (OSError, ssl.SSLError):
+            except (OSError, ssl.SSLError) as error:
                 with self._cond:
                     self.refused += 1
+                    first = isinstance(error, UnknownDevice) and error.identity not in self._not_paired
+                    if first:
+                        self._not_paired.add(error.identity)
+                if first:                       # a host paired with another life: say how to pair it again
+                    self.log(f"!! A host was refused at its handshake: {error}")
                 return
             try:
                 header, _ = connection.recv(timeout=self.hello_timeout)

@@ -287,6 +287,34 @@ def test_packing_keeps_every_item_inside_one_window(tiny):
         assert sum(marker in w for w in windows) == 1
 
 
+def test_practice_material_is_read_whole_under_a_subword_vocabulary(tiny, tmp_path, text_dir):
+    """docs/local-test-report.md, issue 30: the material file is new, so sleep reads it only to its
+    last blank line (a journal may be in the middle of a passage); under a subword vocabulary (an
+    inherited language's) the items came one line after another with none, so practice and improve
+    trained on nothing and said "nothing new in the journal since the last sleep"."""
+    from brain.agency.sleep import passage_end, sleep
+    from brain.core.tokenizer import BPETokenizer
+    from brain.data.tokenizer import _CACHE
+    from brain.selfhood import SelfModel
+
+    path = tmp_path / "tokenizer.json"
+    BPETokenizer.train(sorted(text_dir.glob("*.txt")), vocab_size=300, save_to=path)
+    _CACHE.clear()
+    subword = dataclasses.replace(tiny, tokenizer=f"bpe:{path}")
+    texts = ["Sally put the ball in the basket.\nWhere is the ball?\nAnswer: in the basket\n",
+             "Here is a box of sweets. It really holds pencils.\nWhat is in the box?\nAnswer: pencils"]
+    for cfg in (tiny, subword):
+        packed = P.pack(texts, cfg).encode()
+        assert packed.endswith(b"\n\n") and passage_end(packed, 0, settled=False) == len(packed), cfg.tokenizer
+    material = tmp_path / "practice.txt"
+    material.write_text(P.pack(texts * 8, subword), encoding="utf-8")
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(subword), subword, torch.device("cpu"), total_steps=200,
+                              curriculum=Curriculum(subword))
+    learned = sleep(trainer, material, text_dir, None, SelfModel(), max_steps=1, since=0, eval_windows=2)
+    assert learned["slept"] and learned["steps"] == 1, learned.get("reason")
+
+
 @pytest.fixture
 def night(sleepy, tmp_path):
     torch.manual_seed(0)

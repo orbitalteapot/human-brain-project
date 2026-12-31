@@ -339,7 +339,7 @@ class InteroceptiveMonitor:
         """Take ``value`` into channel ``name``'s usual value (``usual``): a running median, moved
         ``USUAL_STEP`` toward each value (a mean would sit above most of a skewed channel's values:
         its felt confidence was below its mean in two moments of three). The trainer gives it the
-        felt confidence of each lived moment it says how it is in (``LifespanTrainer._self_report``),
+        felt confidence of each lived moment (``LifespanTrainer._keep_felt``),
         so unsure is less sure than it usually is there; what it feels reading a book is another
         matter."""
         usual = self._usual.get(name)

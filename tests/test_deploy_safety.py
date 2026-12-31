@@ -242,6 +242,50 @@ def test_the_door_serves_every_page_with_a_token_over_tls_and_sends_plain_http_t
     assert 'user: "101:101"' in door, "the door's own account, in the owner's group only to read the key"
 
 
+def test_the_pages_ports_are_settings_carried_to_every_link(tmp_path, monkeypatch, capsys):
+    """docs/local-test-report.md, issue 12: the door always listened on 8070, 8080 and 8090 and could not start
+    where another program had one. ./hbp setup --console-port, --life-port and --research-port set them in
+    hbp.json; the door, its http-to-https redirect (the request's own host and port), the life's frame policy,
+    the console's manager and its links, ./hbp console url and ./hbp visit follow them."""
+    from brain.console import commands as C
+    from brain.console import manager as M
+
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "has_nvidia", lambda docker: False)
+    common = ["setup", "all", "--yes", "--no-build", "--cpu", "--owner-uid", "1000", "--owner-name", "Kari",
+              "--anchors", "", "--address", "pc"]
+    with pytest.raises(SystemExit, match="8800: that port is the world's"):
+        hbp.main([*common, "--life-port", "8800"])
+    with pytest.raises(SystemExit, match="must differ"):
+        hbp.main([*common, "--life-port", "18080", "--research-port", "18080"])
+    assert not (tmp_path / "hbp" / "hbp.json").exists()                       # nothing saved
+    assert hbp.main([*common, "--console-port", "18070", "--life-port", "18080", "--research-port", "18090"]) == 0
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["ports"] == {"console": 18070, "life": 18080, "research": 18090}
+    conf = hbp.door_conf(cfg)
+    for port in (18070, 18080, 18090):
+        server = conf[conf.index(f"listen 0.0.0.0:{port} ssl;"):]
+        assert "error_page 497 =307 https://$http_host$request_uri;" in server[:server.index("location")]
+    assert not any(f":{port} ssl;" in conf for port in (8070, 8080, 8090))
+    assert "proxy_pass http://" in conf and ":8080;" in conf                    # the life's own port inside: as it was
+    assert hbp.life_env(cfg)["HBP_CONSOLE_PORT"] == "18070"                   # its pages may be framed by it
+    assert C.url(hbp, cfg) == "https://pc:18070/"
+    assert "Environment=HBP_PAGE_PORTS=18070,18080,18090" in C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True))
+    served = []
+    monkeypatch.setattr(M, "main", lambda argv: served.append(argv) or 0)
+    assert C.console(hbp, SimpleNamespace(action="serve")) == 0
+    assert served[-1][2:] == ["--console-port", "18070", "--life-port", "18080", "--research-port", "18090"]
+    manager = M.Manager(SimpleNamespace(main_info=lambda: {"here": False, "address": "spark2"}), "t",
+                        SimpleNamespace(folder=tmp_path / "log"), 18080, 18090, 18070)
+    assert manager.main()["console"] == "https://spark2:18070/"
+    hbp.say_after_up(cfg, tmp_path / "hbp")
+    said = capsys.readouterr().out
+    assert "https://pc:18080/mind" in said and "https://pc:18090" in said
+    assert hbp.research_address(cfg, "spark") == "https://spark:18080"
+    assert hbp.research_address(cfg, "https://spark:8080") == "https://spark:8080"     # as given
+    assert hbp.research_address(hbp.defaults(), "spark") == "https://spark:8080"
+
+
 def test_up_makes_the_doors_certificate_once_the_owners_and_says_its_fingerprint(tmp_path, monkeypatch, capsys):
     cfg = _spark_cfg()
     home = tmp_path / "hbp"

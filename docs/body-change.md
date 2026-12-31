@@ -9,7 +9,7 @@ must **learn the new body quickly**. This page is how that is done and what was 
 ```bash
 python -m brain.embodiment.change_body --checkpoint checkpoints/life.pt \
     --from human_adult --to optimus_like --adapt 200 --measure --points 10,25,50,100 \
-    --journal workspace/journal.txt --memory workspace/memory
+    --memory workspace/memory
 ```
 
 It writes the changed brain (in place — the old file is kept as a checkpoint generation —
@@ -21,7 +21,8 @@ In containers, `./hbp body robot` (or `./hbp setup spark --world robot`) and `./
 house` run it for you on the life's checkpoint, as the life with it stopped, when the life
 moves between the house and the robot role ([robot.md](robot.md), "The robot role"): to the
 robot's body file, or back to the house's (`human_adult`, or your `--body`), with its memory
-checked and its journal told. If the checks do not pass, the life stays where it was.
+checked (its journal is not told anything: see "Remembered" below). If the checks do not
+pass, the life stays where it was.
 
 | Piece | Where |
 |---|---|
@@ -151,14 +152,14 @@ learned is never overwritten.
 **Remembered.** The checkpoint keeps `body` (the body it is in) and `body_history`
 (every change: from, to, when, the step, both descriptors, the differences, what carried,
 adapted and reset, senses, interoception, and the adaptation curve once it has run). The
-trainer carries both through every later save. Its autobiography gets a `body` episode,
-and the journal the night consolidates is told, so the night puts it into the weights:
-
-> What body do you have? — I have a new body: a humanoid robot body like Tesla's Optimus
-> (eyes at 1.60 m, a reach of 0.85 m, walking 0.6 m/s, turning 57 degrees a second, 2
-> hands, skills that take about 2 s and sometimes fail, a battery; senses: vision, depth,
-> hearing, touch, battery, temperature). Before, I lived in a human adult body. I am the
-> same; my body is different, and I am learning how it moves.
+trainer carries both through every later save. Its autobiography gets a `body` episode
+**as data** — `body change: a human adult body -> a humanoid robot body (...)` — so its
+record shows when and how the body changed. **No ready-made thought goes with it.** Nothing
+first-person is written into its autobiography or into the journal its nights learn from:
+an earlier version told it, in the journal, "I have a new body ... I am the same; my body is
+different, and I am learning how it moves", which was a thought put in its mouth. What it
+makes of its new body it learns by living in it (`--journal` is still accepted, and left
+untouched).
 
 `save_changed` writes the checkpoint with what lives beside it: the config it loads with
 (`config_after`), its name and episodes when written elsewhere, and the body episode in

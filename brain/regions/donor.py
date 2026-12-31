@@ -381,8 +381,9 @@ class GraftedSpeech(_speech_base()):
         """Which tokens hold a line break: in a talk, the end of its turn."""
         breaks = self.__dict__.get("_breaks")
         if breaks is None or breaks.device != device:
-            breaks = torch.tensor([t is not None and "\u010a" in t for t in _token_strings(self.cfg)[0]],
-                                  dtype=torch.bool, device=device)
+            strings = _strings_if_any(self.cfg)
+            breaks = (torch.zeros(self.embedding.weight.shape[0], dtype=torch.bool, device=device) if strings is None
+                      else torch.tensor([t is not None and "\u010a" in t for t in strings], dtype=torch.bool, device=device))
             self.__dict__["_breaks"] = breaks
         return breaks
 
@@ -402,8 +403,12 @@ class GraftedSpeech(_speech_base()):
             return step
         barred = self.__dict__.get("_barred")
         if barred is None or barred.device != step.device:
-            barred = torch.tensor([not in_english_letters(t) for t in _token_strings(self.cfg)[0]],
-                                  dtype=torch.bool, device=step.device)
+            strings = _strings_if_any(self.cfg)
+            # A brain whose ids are not the donor's tokens (bytes, or a stand-in tokenizer) has no
+            # scripts to bar: nothing is ruled out.
+            barred = (torch.zeros(step.shape[-1], dtype=torch.bool, device=step.device) if strings is None
+                      else torch.tensor([not in_english_letters(t) for t in strings], dtype=torch.bool,
+                                        device=step.device))
             self.__dict__["_barred"] = barred
         return step.masked_fill(barred, float("-inf"))
 
@@ -551,6 +556,15 @@ def in_english_letters(token: Optional[str]) -> bool:
     """Whether a token string (byte-level: a space is ``Ġ``, a new line ``Ċ``) is plain ASCII, as
     English is written. Tokens the brain added (``None``) and markers such as ``<|im_end|>`` are."""
     return token is None or all(" " <= c <= "~" or c in "\u0120\u010a\u0109\u010d" for c in token)
+
+
+def _strings_if_any(cfg) -> Optional[List[Optional[str]]]:
+    """The brain's ids as token strings (``_token_strings``), or None where it has none to give: a brain
+    that reads bytes, or one whose tokenizer cannot name its tokens (a stand-in's)."""
+    try:
+        return _token_strings(cfg)[0]
+    except (DonorError, AttributeError, OSError, ValueError):
+        return None
 
 
 def _token_strings(cfg) -> Tuple[List[Optional[str]], str]:

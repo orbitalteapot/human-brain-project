@@ -43,9 +43,12 @@ its untrained columns start as a copy of the old channel's.
 
 **Remembered.** The checkpoint keeps ``body`` (the body it is in now) and
 ``body_history`` (every change: from, to, when, what carried, adapted and reset, and the
-adaptation's curve once it has run); its autobiography gets a ``body`` episode ("I have
-a new body: ..."), and the journal the night consolidates says it in words, so the
-night puts it into the weights.
+adaptation's curve once it has run); its autobiography gets a ``body`` episode as data
+(``body change: <old> -> <new> (...)``), so its record shows when and how its body changed.
+**No ready-made thought** goes with it: nothing first-person is written into its
+autobiography or into the journal its nights learn from ("I am the same; my body is
+different..." would be a thought put in its mouth). What it makes of its new body it
+learns by living in it.
 
 Command line::
 
@@ -366,7 +369,7 @@ def change_body(payload: dict, old_spec=None, new_spec=None, *, log: Callable[[s
     out["body"] = new.as_dict()
     out["body_history"] = history
 
-    # Its autobiography: what happened to it, in its own words.
+    # Its autobiography: what happened to it, as data (no words put in its mouth).
     self_state = out.get("self_model")
     if isinstance(self_state, dict):
         from ..selfhood.self_model import SelfModel
@@ -390,30 +393,23 @@ def change_body(payload: dict, old_spec=None, new_spec=None, *, log: Callable[[s
     if meanings:
         log("INTEROCEPTION by meaning: " + "; ".join(f"{k}: {v}" for k, v in meanings.items())
             + ".")
-    log(f"It is told: \"{told(old, new)}\"")
+    log(f"Its record: {change_line(old, new)}")
     return out
 
 
-def told(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
-    """What it is told, and what its autobiography says, of the change."""
-    return (f"I have a new body: {new.describe()}. Before, I lived in {old.title}. "
-            f"I am the same; my body is different, and I am learning how it moves.")
+def change_line(old: bodies.BodyDescriptor, new: bodies.BodyDescriptor) -> str:
+    """The change as data for its record (its autobiography's ``body`` episode, the owner's
+    log): from which body to which. Not a thought: nothing first-person, nothing it is told."""
+    return f"body change: {old.title} -> {new.title} ({new.describe()})"
 
 
 def remember(self_model, old: bodies.BodyDescriptor, new: bodies.BodyDescriptor,
-             journal: Optional[Path] = None, age_years: Optional[float] = None) -> None:
-    """Its autobiography (a ``body`` episode) and the journal the night consolidates."""
+             age_years: Optional[float] = None) -> None:
+    """Its autobiography keeps a ``body`` episode as data (``change_line``). No ready-made thought
+    about the change goes into the material its nights learn from."""
     if self_model is not None and callable(getattr(self_model, "remember_self", None)):
-        self_model.remember_self(kind="body", text=told(old, new), state=None,
-                                 age_years=float(age_years or 0.0), source="told", salience=1.0)
-    if journal is not None:
-        journal = Path(journal)
-        journal.parent.mkdir(parents=True, exist_ok=True)
-        with journal.open("a", encoding="utf-8") as handle:
-            handle.write(f"What body do you have?\nI have a new body: {new.describe()}.\n\n"
-                         f"What body did you have before?\nBefore, I lived in {old.title}.\n\n"
-                         f"Are you still you?\nYes. I am the same; my body is different, and "
-                         f"I am learning how it moves.\n\n")
+        self_model.remember_self(kind="body", text=change_line(old, new), state=None,
+                                 age_years=float(age_years or 0.0), source="recorded", salience=1.0)
 
 
 # ------------------------------------------------------------------ writing it
@@ -426,12 +422,12 @@ def _siblings(source: Path, target: Path) -> None:
             shutil.copy2(found, target.with_name(target.name + suffix))
 
 
-def save_changed(changed: dict, target, source=None, journal: Optional[Path] = None) -> dict:
+def save_changed(changed: dict, target, source=None) -> dict:
     """Write a changed checkpoint and what lives beside it: the config it loads with
     (``config_after``), its name and episodes (from ``source``, when written elsewhere),
     and the body episode in its autobiography's own file (``<checkpoint>.self.json``,
-    which the trainer reads before the checkpoint's copy). ``journal``: the journal the
-    night consolidates is told too. Returns ``safe_save``'s result."""
+    which the trainer reads before the checkpoint's copy). Nothing ready-made goes into what its
+    nights learn from. Returns ``safe_save``'s result."""
     from ..checkpoint import safe_save
     from ..config import write_config_sidecar
     from ..selfhood.self_model import SelfEpisode, SelfModel
@@ -443,7 +439,6 @@ def save_changed(changed: dict, target, source=None, journal: Optional[Path] = N
     write_config_sidecar(config_after(changed), target)
     if source is not None and Path(source) != target:
         _siblings(Path(source), target)
-    entry = (changed.get("body_history") or [None])[-1]
     episodes = (changed.get("self_model") or {}).get("autobiography") or []
     told_now = episodes[-1] if episodes and episodes[-1].get("kind") == "body" else None
     life = target.with_name(target.name + ".self.json")
@@ -452,9 +447,6 @@ def save_changed(changed: dict, target, source=None, journal: Optional[Path] = N
         if not record.autobiography or record.autobiography[-1].text != told_now["text"]:
             record.autobiography.append(SelfEpisode(**told_now))
             record.save(life)
-    if journal is not None and entry is not None:
-        remember(None, bodies.BodyDescriptor.from_dict(entry["from_body"]),
-                 bodies.BodyDescriptor.from_dict(entry["to_body"]), journal=journal)
     return result
 
 
@@ -480,7 +472,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--out", type=Path, default=None,
                         help="where to write it (default: in place; the old file is kept as a generation)")
     parser.add_argument("--journal", type=Path, default=None,
-                        help="the journal the night consolidates (it is told of its new body)")
+                        help="accepted for older callers and left untouched: nothing ready-made "
+                             "about the change goes into what its nights learn from")
     parser.add_argument("--memory", type=Path, default=None,
                         help="its life memory (people/, lifelog/) to check is untouched")
     parser.add_argument("--seed", type=int, default=0)
@@ -536,7 +529,7 @@ def run(args) -> int:
         changed["body_history"][-1]["adapted_steps"] = int(args.adapt)
 
     target = Path(args.out) if args.out else source
-    result = save_changed(changed, target, source=source, journal=args.journal)
+    result = save_changed(changed, target, source=source)       # --journal: left untouched
     if not result.get("saved"):
         print(f"Not written: {result.get('reason')}")
         return 1
