@@ -1836,12 +1836,12 @@ class Living:
             learn_compass(self.model, self.day, outputs)     # the inner compass learns from the moment
             tokens = session.tokenizer.encode(moment.heard_text)
             if self._learning:              # research: learn:false sessions are not relived
-                from brain.embodiment.activities import shows_shared_screen
+                from brain.embodiment.activities import private_view
 
                 self.recorder.add(record, {k: v[0] for k, v in world.items()}, tokens,
                                   frame=being.views[-1] if "vision" in cfg.modalities
                                   and being.views else None,
-                                  private=shows_shared_screen(obs))     # a shared screen: never archived
+                                  private=private_view(obs))     # a shared screen or a call: never archived
             else:
                 self._unlearned_ticks += 1
             needs = dict(zip(NEEDS, world["needs"][0].tolist()))

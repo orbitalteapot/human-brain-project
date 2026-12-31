@@ -24,6 +24,7 @@ extends Node
 const C = preload("res://scripts/consts.gd")
 const Library = preload("res://scripts/library.gd")
 const Props = preload("res://scripts/props.gd")
+const VideoCall = preload("res://scripts/video_call.gd")
 
 const SCREEN_RANGE := 7.0
 const SHARE_RANGE := 3.0
@@ -79,6 +80,7 @@ var _meals := 0
 var _shelved := false
 var computers: Dictionary = {}    # thing id -> computer dict (its computer: docs/computer.md)
 var shares: Dictionary = {}       # screen id -> a screen shared to it (share_start): never kept
+var calls = VideoCall.new()       # the tablet's calls (video_call.gd, world/video_call.py)
 
 const SHARE_PREFIX := "shared:"
 const SHARE_MAX_FRAME := 240 * 1024  # world/screen_share.py: MAX_FRAME, MAX_SIDE, KEEP_SIDE, IDLE_SECONDS
@@ -101,6 +103,7 @@ static func player(id: String, kind: String) -> Dictionary:
 func setup(the_world, library_url: String) -> void:
 	world = the_world
 	name = "Activities"
+	calls.setup(the_world)
 	library = Library.new()
 	library.name = "Library"
 	add_child(library)
@@ -337,6 +340,7 @@ func tick() -> void:
 				p["playing"] = false
 				_log("", "ended", p["item"], p["title"])
 	_shares_on()
+	calls.tick()
 	_read_on()
 	_computers_on()
 	_fly()
@@ -680,6 +684,11 @@ func media(a, seen: Array) -> Array:
 					in_view = true
 			if in_view:
 				out.append(media_dict("music", "", "", 0.0, 0.0, menu("music"), false))
+	var on_call: Array = calls.media(a, seen, frame_size_of(a))     # a call on the tablet, in view
+	if not on_call.is_empty():
+		out.append(on_call[0])
+		if not on_call[1].is_empty():
+			frames.append(on_call[1])
 	return [out, frames]
 
 
@@ -702,7 +711,7 @@ func furniture_state(fid: String) -> Dictionary:
 
 
 ## What an activity adds to a thing's state: a computer on, a radio playing, the board's
-## token.
+## token, the tablet lit while it rings or a call is on (video_call.gd).
 func thing_state(t) -> Dictionary:
 	if computers.has(t.id):
 		return {"lit": computers[t.id]["on"]}
@@ -710,6 +719,8 @@ func thing_state(t) -> Dictionary:
 		return {"lit": radios[t.id]["playing"], "playing": radios[t.id]["playing"]}
 	if t.kind == "board" and board != null:
 		return {"stones": board["token"]}
+	if t.kind == "tablet":
+		return calls.thing_state(t)
 	return {}
 
 
@@ -747,7 +758,8 @@ func snapshot() -> Dictionary:
 		"board": board_state() if board != null else null, "computers": cm,
 		"hide": hide_score() if hide != null else null,
 		"games": games.slice(maxi(0, games.size() - 10)), "history": history.slice(maxi(0, history.size() - 20)),
-		"library": library.items.size(), "library_url": library.url, "shares": _shares_state()}
+		"library": library.items.size(), "library_url": library.url, "shares": _shares_state(),
+		"call": calls.snapshot()}
 
 
 # ---------------------------------------------------------- watch and listen --
@@ -1474,6 +1486,9 @@ func _cook_on() -> void:
 ## (on or off), the computer (opened), the stove (a burn while it cooks). True when the
 ## touch was the activities'.
 func touch(a, kind, obj) -> bool:
+	if kind == "thing" and obj.kind == "tablet":
+		calls.touched(a)                     # it rings, if nothing is on (video_call.gd)
+		return true
 	if kind == "furniture" and screens.has(str(obj["id"])):
 		var p: Dictionary = screens[str(obj["id"])]
 		if shares.has(p["id"]):

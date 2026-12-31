@@ -120,6 +120,12 @@ no longer answers, or whose licence changed, is skipped and said.
 
 ---
 
+**Face to face instead:** a video call through the house's tablet (the owner's camera and
+microphone to the being, its eyes and voice back, and its own rings) is `docs/calls.md`; it is
+kept no more than a share is.
+
+---
+
 ## Your first film
 
 ```bash

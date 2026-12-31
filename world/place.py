@@ -478,6 +478,10 @@ def small_place() -> Place:
         # look-ups go through the house's read-only web gateway, never through the world.
         ThingSpec("computer", "computer", "desk", (9.85, 3.4), 0.35, (0.16, 0.17, 0.19), movable=False,
                   home="desk"),
+        # The tablet on the kitchen counter: a call through it shows who is on it, and touching it
+        # rings the owner (world/video_call.py, docs/calls.md).
+        ThingSpec("tablet", "tablet", "counter", (9.78, 7.62), 0.25, (0.12, 0.13, 0.15), movable=False,
+                  home="counter"),
         ThingSpec("eggs", "eggs", "counter", (8.15, 7.45), 0.12, (0.95, 0.92, 0.82), home="counter",
                   ingredient=0.25),
         ThingSpec("potatoes", "potatoes", "counter", (8.2, 7.72), 0.15, (0.7, 0.55, 0.35), home="counter",

@@ -134,7 +134,9 @@ the television (`world/screen_share.py`) was before its eyes are named in their 
 description (`unarchived`) and archived black: the segment keeps its length and the index its
 ticks, and nothing of the shared picture is kept (`life.Recorder(private=...)`,
 `activities.shows_shared_screen`). The night may relive them from the spill like the rest of the
-day, before the raw files go.
+day, before the raw files go. **A video call is never archived either** (`docs/calls.md`):
+every tick of a call it is on, and every tick the tablet with a call on it is in view, is
+archived black the same way (`activities.private_view`).
 
 ## The brain's history
 

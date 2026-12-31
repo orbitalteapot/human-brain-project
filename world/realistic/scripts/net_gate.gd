@@ -110,6 +110,7 @@ var _strays: Dictionary = {}         # loopback port -> [StreamPeerTCP, msec]: n
 var refused: Dictionary = {}         # why -> how many (for the owner's status)
 var not_home: Array = []             # HBP_NOT_HOME's ranges (minds.gd parse_range): Docker's own networks
 var own_nets: Array = []             # HBP_HOME_NETS': the networks of the world's own clients
+var api: Callable                    # /api/call's answer (net_server.gd: video_call.gd snapshot)
 
 
 ## Reads which private ranges are not home (HBP_NOT_HOME, and HBP_HOME_NETS' exceptions:
@@ -195,7 +196,9 @@ func poll(room: int = MAX_WAITING) -> Array:
 				still.append(d)
 			continue
 		var page := page_answer(d.head.slice(0, end).get_string_from_utf8())
-		if not page.is_empty():              # the share page: answered, and closed
+		if page.is_empty() and api.is_valid():
+			page = api_answer(d.head.slice(0, end).get_string_from_utf8(), api)
+		if not page.is_empty():              # the share or call page, or /api/call: answered, and closed
 			if d.outside.get_status() == StreamPeerTCP.STATUS_CONNECTED:
 				d.outside.put_data(page)
 			d.outside.disconnect_from_host()
@@ -244,13 +247,15 @@ func poll(room: int = MAX_WAITING) -> Array:
 
 
 const SHARE_FILES := {"/share": ["share.html", "text/html; charset=utf-8"],
-	"/share.js": ["share.js", "text/javascript; charset=utf-8"]}
+	"/share.js": ["share.js", "text/javascript; charset=utf-8"],
+	"/call": ["call.html", "text/html; charset=utf-8"], "/call.js": ["call.js", "text/javascript; charset=utf-8"]}
 const SHARE_HEADERS := "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nPermissions-Policy: display-capture=(self), camera=(), microphone=(), geolocation=()\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n"
+const CALL_HEADERS := "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(self), microphone=(self), display-capture=(), geolocation=()\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n"
 
 
-## The answer to a plain GET of the share page or its script (world/static/, with
-## world/screen_share.py's PAGE_HEADERS), or nothing: any other request, a WebSocket's, or one
-## whose Host is not a home-network name (DNS rebinding).
+## The answer to a plain GET of the share page, the call page or their scripts (world/static/,
+## with world/screen_share.py's and world/video_call.py's PAGE_HEADERS), or nothing: any other
+## request, a WebSocket's, or one whose Host is not a home-network name (DNS rebinding).
 static func page_answer(request: String) -> PackedByteArray:
 	var lines := request.split("\r\n")
 	if lines.is_empty() or not lines[0].begins_with("GET "):
@@ -274,8 +279,31 @@ static func page_answer(request: String) -> PackedByteArray:
 	if body.is_empty():
 		return PackedByteArray()
 	var head := "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n" % [
-		SHARE_FILES[path][1], body.size(), SHARE_HEADERS]
+		SHARE_FILES[path][1], body.size(), CALL_HEADERS if path.begins_with("/call") else SHARE_HEADERS]
 	var out := head.to_utf8_buffer()
+	out.append_array(body)
+	return out
+
+
+## The answer to a plain GET /api/call (whether the being's tablet rings, who is on a call: never
+## a picture or a sound; ``said`` makes it), or nothing: as page_answer, any other request.
+static func api_answer(request: String, said: Callable) -> PackedByteArray:
+	var lines := request.split("\r\n")
+	if lines.is_empty() or not lines[0].begins_with("GET ") or lines[0].get_slice(" ", 1).get_slice("?", 0) != "/api/call":
+		return PackedByteArray()
+	var host := ""
+	for i in range(1, lines.size()):
+		var at := lines[i].find(":")
+		if at > 0:
+			var key := lines[i].substr(0, at).strip_edges().to_lower()
+			if key == "upgrade" or key == "origin":
+				return PackedByteArray()
+			if key == "host":
+				host = lines[i].substr(at + 1).strip_edges()
+	if not trusted_host(host):
+		return PackedByteArray()
+	var body := JSON.stringify(said.call()).to_utf8_buffer()
+	var out := ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % body.size()).to_utf8_buffer()
 	out.append_array(body)
 	return out
 

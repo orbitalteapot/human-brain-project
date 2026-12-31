@@ -1690,6 +1690,17 @@ function show() {
 window.addEventListener("hashchange", show);
 // The world's share page (world/screen_share.py), served over TLS by this machine's door (./hbp door_conf).
 $("share-link").href = `https://${location.hostname}:${WORLD_SHARE_PORT}/share`;
+// The world's call page (world/video_call.py), through the same door; and the being's ring, said here
+// (the manager asks the world's /api/call: who rings and since when, nothing else).
+$("call-link").href = `https://${location.hostname}:${WORLD_SHARE_PORT}/call`;
+$("call-answer").href = `https://${location.hostname}:${WORLD_SHARE_PORT}/call#answer`;
+async function ringing() {
+  try {
+    const call = await api("/api/call");
+    $("call-ring").hidden = !call.ringing;
+  } catch (e) { /* the world is away: nothing rings */ }
+}
+setInterval(ringing, 8000);
 
 (async () => {
   if (!token()) await askToken();

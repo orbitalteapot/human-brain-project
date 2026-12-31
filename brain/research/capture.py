@@ -427,6 +427,7 @@ class Capture:
         self._warned_at: Dict[str, float] = {}           # kind -> when its loss was last said
         self._media: Tuple = ()
         self._shared: Optional[Tuple[str, float, float]] = None   # a shared screen watched: by, first, last second
+        self._call: Dict[str, Any] = {}                  # the call it is on, or the ring it began (obs.call)
         self.closed = False
 
     @property
@@ -545,7 +546,8 @@ class Capture:
 
     def world(self, obs, tick: Optional[int] = None) -> None:
         """What happened in the world this tick: its events, and what it is watching,
-        reading or listening to when that changes."""
+        reading or listening to when that changes; a shared screen it watched and a call it was
+        on, once over (who, when, how long: never what)."""
         for event in getattr(obs, "events", None) or []:
             self.write("world", {"text": str(event), "kind": "event"}, tick=tick)
         media = tuple((m.source, m.title or m.item) for m in getattr(obs, "media", None) or [])
@@ -559,6 +561,24 @@ class Capture:
                                            for s, t in media]},
                        tick=tick)
         self._shared_screen(obs, tick)
+        self._video_call(obs, tick)
+
+    def _video_call(self, obs, tick: Optional[int]) -> None:
+        """A call through the house's tablet (``world/video_call.py``) that it was on, or a ring it
+        began: once it is over, a ``world`` row says with whom (``with``), who began it (``by``:
+        "owner" or "being"), when (``began``, unix time), for how many seconds, and whether it was
+        answered. Never what was seen or said (``Observation.call`` carries nothing else)."""
+        now = dict(getattr(obs, "call", None) or {})
+        before = self._call
+        if before and (not now or now.get("state") != before.get("state") or now.get("began") != before.get("began")):
+            on = before.get("state") == "on"
+            who, by, seconds = str(before.get("with") or ""), str(before.get("by") or ""), _num(before.get("seconds"), 1) or 0.0
+            text = (f"a video call with {who}, begun by the {by}, {seconds:g} s" if on else
+                    f"it rang the tablet ({seconds:g} s){'' if now.get('state') == 'on' else ', not answered'}")
+            self.write("world", {"text": text, "kind": "call", "with": who, "by": by,
+                                 "began": _num(before.get("began"), 3), "seconds": seconds,
+                                 "answered": on or now.get("state") == "on"}, tick=tick)
+        self._call = now
 
     def _shared_screen(self, obs, tick: Optional[int]) -> None:
         """A screen shared to the television (``world/screen_share.py``) that it watched: once it is

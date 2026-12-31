@@ -202,7 +202,8 @@ def defaults() -> dict:
 PAGE_PORTS = {"console": 8070, "life": 8080, "research": 8090}
 #: The ports this machine's door and its parts take otherwise: a page may not take one of them.
 #: The door's port for the world's share page (world/screen_share.py: a screen or YouTube shared to the
-#: television; browsers share a screen from https only), when the world runs on another PC.
+#: television; browsers share a screen from https only) and its call page (world/video_call.py: a video call
+#: through the house's tablet; a camera from https only too), when the world runs on another PC.
 WORLD_SHARE_PORT = 8801
 FIXED_PORTS = {8800: "the world", WORLD_SHARE_PORT: "the world's share page", 18079: "the door's health check", 8071: "the page shown while it grows up",
                47470: "the console's manager", 47474: "the devices' beacon", 47475: "the device links",
@@ -1316,8 +1317,8 @@ http {{
   ssl_session_timeout 1h;
 {page(ports["life"], f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
 {page(ports["research"], f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{page(WORLD_SHARE_PORT, world_target(cfg), "The world's share page (world/screen_share.py), over TLS: browsers share a "
-      "screen from https only.") if world_target(cfg) else ""}
+{page(WORLD_SHARE_PORT, world_target(cfg), "The world's share and call pages (world/screen_share.py, world/video_call.py), "
+      "over TLS: browsers share a screen and lend a camera from https only.") if world_target(cfg) else ""}
 {console_rule}
 
   # The container's own health check.
