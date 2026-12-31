@@ -35,12 +35,14 @@ class _Answer(io.BytesIO):
 def _film_bytes(tmp_path) -> bytes:
     from synthetic_library import write_film
 
+    (tmp_path / "made").mkdir(parents=True, exist_ok=True)
     return write_film(tmp_path / "made" / "film.mp4").read_bytes()
 
 
 def _sources(film: bytes):
     """What the official APIs answer (stubbed): two free items, and four that are not."""
-    archive = lambda ident, url, size=len(film): {                                   # noqa: E731
+    size = len(film)
+    archive = lambda ident, url: {                                                    # noqa: E731
         "metadata": {"title": ident.replace("_", " "), "creator": "A Studio", "licenseurl": url},
         "files": [{"name": f"{ident}.mp4", "format": "MPEG4", "size": str(size)},
                   {"name": f"{ident}_512kb.mp4", "format": "512Kb MPEG4", "size": str(size)},

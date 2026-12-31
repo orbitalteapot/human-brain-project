@@ -185,6 +185,8 @@ class Fetcher:
 
     # -------------------------------------------------------------- each source
     def _archive(self, ident: str) -> Optional[Dict[str, object]]:
+        """An Internet Archive item from its metadata API: its licence, its smallest film the
+        library plays that fits, and a subtitle file it has; ``{"skip": why}`` otherwise."""
         api = f"https://archive.org/metadata/{urllib.parse.quote(ident)}"
         answer = self.json(api)
         licence, licence_url, why = licence_of("archive", answer)
@@ -208,6 +210,8 @@ class Fetcher:
                 "subtitles": subs}
 
     def _commons(self, title: str) -> Optional[Dict[str, object]]:
+        """A Wikimedia Commons file from its API (``imageinfo`` and ``extmetadata``): its licence,
+        its address and size, and its English timed text; ``{"skip": why}`` otherwise."""
         api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo"
                "&iiprop=url|size|mime|extmetadata&titles=" + urllib.parse.quote(title))
         pages = list(((self.json(api).get("query") or {}).get("pages") or {}).values())
@@ -229,6 +233,8 @@ class Fetcher:
                 "subtitles": subs}
 
     def _nasa(self, nasa_id: str) -> Optional[Dict[str, object]]:
+        """A NASA library video from its ``search`` and ``asset`` APIs: refused when it names a
+        copyright or another's courtesy; its smallest MP4 and captions; ``{"skip": why}`` otherwise."""
         api = "https://images-api.nasa.gov/search?media_type=video&nasa_id=" + urllib.parse.quote(nasa_id)
         items = ((self.json(api).get("collection") or {}).get("items") or [])
         data = (items[0].get("data") or [{}])[0] if items else None
