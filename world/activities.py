@@ -96,6 +96,7 @@ from .api import TICK_SECONDS, Heard, Media, Sound
 from .geometry import wrap as _wrap
 from .library import EYES_FIT
 from .screen_share import Share, check_audio
+from .video_call import TABLET, Calls
 
 SCREEN_RANGE = 7.0          # metres from the screen a film can be watched from
 SHARE_RANGE = 3.0           # others watching within this of a watcher are watching with it
@@ -346,6 +347,7 @@ class Activities:
                                                if t.kind == "computer"}
         self.hide: Optional[HideAndFind] = None
         self.shares: Dict[str, Share] = {}                         # screen id -> a screen shared to it
+        self.calls = Calls(world)                                  # the tablet's calls (world/video_call.py)
         self.games: Deque[Dict[str, object]] = deque(maxlen=200)
         self.history: Deque[Tuple[int, str, str, str, str]] = deque(maxlen=2000)
         self._frames: "OrderedDict[Tuple[str, float, int], bytes]" = OrderedDict()
@@ -558,6 +560,7 @@ class Activities:
                     p.position, p.playing = p.duration, False
                     self._log("", "ended", p.item, p.title)
         self._shares_on()
+        self.calls.tick()
         self._read_on()
         self._computers_on()
         self._fly()
@@ -689,6 +692,9 @@ class Activities:
                                  True, None, 0, shared))
             elif self.tracks() and any(s.id == p.id for s in seen) and world._within_reach(agent, "thing", thing):
                 out.append(Media("music", "", "", 0.0, 0.0, self.menu("music"), False))
+        call = self.calls.media(agent, seen)              # a call on the tablet, in view (video_call.py)
+        if call is not None:
+            out.append(call)
         return out
 
     def _watching_with(self, agent, p: Player) -> List[str]:
@@ -817,7 +823,8 @@ class Activities:
 
     def thing_state(self, thing) -> Dict[str, object]:
         """A thing's activity state for ``Seen.state``: a computer lit while it is open, a
-        radio lit and playing, the board's token stone."""
+        radio lit and playing, the board's token stone, the tablet lit while it rings or a call is
+        on (``video_call.Calls.thing_state``)."""
         if thing.id in self.computers:
             return {"lit": self.computers[thing.id].on}
         if thing.id in self.radios:
@@ -825,6 +832,8 @@ class Activities:
             return {"lit": playing, "playing": playing}
         if thing.kind == "board" and self.board is not None:
             return {"stones": self.board.token}
+        if thing.kind == TABLET:
+            return self.calls.thing_state(thing)
         return {}
 
     def forget(self, agent) -> None:
@@ -856,6 +865,8 @@ class Activities:
             # who shares a screen to which television, and for how long (never what is on it)
             "shares": {s.screen: {"by": s.who, "seconds": self._shared_seconds(s), "frames": s.frames}
                        for s in self.shares.values()},
+            # the tablet: who rang, who is on a call, who began it and for how long (never what)
+            "call": self.calls.snapshot(),
         }
 
     # ------------------------------------------------------- watch and listen --
@@ -1477,7 +1488,7 @@ class Activities:
     # ---------------------------------------------------------------- touch --
     def touch(self, agent, kind: str, obj) -> bool:
         """``touch`` on an activity's thing: the television's button, the radio's switch,
-        the stove. True if it was one of them."""
+        the stove, the tablet (``video_call.Calls.touched``). True if it was one of them."""
         world = self.world
         if kind == "furniture" and obj.id in self.screens:
             p = self.screens[obj.id]
@@ -1507,6 +1518,9 @@ class Activities:
                 world._event(agent, "you touched the computer's keys")
             else:
                 self.computer_open(agent, obj, True)
+            return True
+        if kind == "thing" and obj.kind == TABLET:
+            self.calls.touched(agent)                  # it rings, if nothing is on (video_call.py)
             return True
         if kind == "furniture" and obj.stove:
             if obj.id in self.cooking:

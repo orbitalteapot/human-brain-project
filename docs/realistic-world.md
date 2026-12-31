@@ -579,6 +579,11 @@ capsules that slide along what they hit.
 
 ## Differences from the reference world
 
+* **A video call through the tablet** (`docs/calls.md`) is taken by both worlds, the same
+  protocol (`scripts/video_call.gd`, `net_server.gd`, `net_gate.gd`: `/call`, `/call.js`,
+  `/api/call`); the Godot world draws the caller's picture on the tablet's screen, and sends the
+  caller the being's eyes only when it has a view (a rendered world): it makes none for the call.
+
 * **A shared screen** (`world/screen_share.py`, `docs/films.md`: how YouTube is watched
   together) is taken as in the reference world: the door (`net_gate.gd`) answers `GET /share`
   and `/share.js` with the share page (and nothing else that is not a WebSocket), `net_server.gd`

@@ -640,6 +640,25 @@ static func thing(t, assets) -> Node3D:
 			words.position = Vector3(-0.22, 0.44, -0.0405)       # its left edge, the top of the screen
 			root.add_child(words)
 			box(Vector3(0.42, 0.018, 0.14), assets.plain(Color(0.2, 0.21, 0.23), 0.6), Vector3(0, 0.009, 0.12), root)
+		"tablet":
+			# The house's tablet on its stand (world/video_call.py), facing the kitchen (plan south,
+			# Godot +z), tilted back a little. Its picture is "tablet_screen", unshaded: the caller
+			# during a call, a pale glow while it rings, dark otherwise (video_call.gd _show).
+			var tab_case = assets.plain(col, 0.4, 0.2)
+			box(Vector3(0.1, 0.012, 0.09), tab_case, Vector3(0, 0.006, -0.02), root)
+			var tab_slab = Node3D.new()
+			tab_slab.name = "slab"
+			tab_slab.position = Vector3(0, 0.1, -0.02)
+			tab_slab.rotation = Vector3(-0.2, 0, 0)
+			root.add_child(tab_slab)
+			box(Vector3(0.25, 0.18, 0.012), tab_case, Vector3.ZERO, tab_slab)
+			var tab_glass = StandardMaterial3D.new()
+			tab_glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			tab_glass.albedo_color = Color(0.02, 0.02, 0.025)
+			var tab_pane = QuadMesh.new()
+			tab_pane.size = Vector2(0.23, 0.16)
+			var tab_shown = mesh(tab_pane, tab_glass, Vector3(0, 0, 0.0065), tab_slab)
+			tab_shown.name = "tablet_screen"
 		"basket":
 			if model == null:
 				var wicker = assets.plain(col, 0.95)
@@ -746,6 +765,10 @@ static func thing_shape(t) -> Array:
 			var b5 = BoxShape3D.new()
 			b5.size = Vector3(0.52, 0.46, 0.3)
 			return [b5, 0.23]
+		"tablet":
+			var b6 = BoxShape3D.new()
+			b6.size = Vector3(0.26, 0.2, 0.12)
+			return [b6, 0.1]
 		"basket":
 			var c3 = CylinderShape3D.new()
 			c3.radius = 0.22

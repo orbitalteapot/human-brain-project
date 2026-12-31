@@ -1468,7 +1468,8 @@ class World(WorldClient):
         """``open`` or ``close`` ``target`` (default: the nearest door, lid or fridge within
         reach): a fridge's door, a door (not a locked one opened, nor one closed on someone in
         its way), its computer, or a box's lid; each may stick, and each makes its noise.
-        Opening a lid during a game of hide-and-find is a search there."""
+        Opening a lid during a game of hide-and-find is a search there. Opening the tablet is
+        touching it (``video_call.Calls.touched``)."""
         word = "open" if opening else "close"
         if target is None:
             target = self._nearest(agent, lambda k, o: k == "door" or (k == "thing" and o.lid)
@@ -1477,6 +1478,10 @@ class World(WorldClient):
                 self._event(agent, f"there is nothing here to {word}")
                 return
         kind, obj = self.resolve(agent, target)
+        if opening and kind == "thing" and obj.kind == "tablet" and self.activities is not None:
+            if not self._refuse_reach(agent, kind, obj):
+                self.activities.calls.touched(agent)   # opened, as touched: it rings (world/video_call.py)
+            return
         if kind == "furniture" and obj.opens:            # the fridge: its door, like a box's lid
             if self._refuse_reach(agent, kind, obj):
                 return
@@ -1821,7 +1826,8 @@ class World(WorldClient):
         """Words said this tick, from its head: every run of white space one space, at most
         500 characters, louder when they end with "!". They travel at the end of the tick
         (``_deliver``); a person's or a being's are given to their voice too (``voices``:
-        ``_voice``)."""
+        ``_voice``). A being's go to the one it is on a call with too, if the tablet hears them
+        (``video_call.Calls.heard_from``)."""
         text = " ".join(text.split())[:500]
         if not text:
             return
@@ -1832,6 +1838,8 @@ class World(WorldClient):
                                    source or SOURCE_OF_KIND.get(agent.kind, "world")))
         agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
         self.transcript.append((self.tick, agent.name, text))
+        if agent.kind == "being" and self.activities is not None:
+            self.activities.calls.heard_from(agent, text, loudness)   # to a caller, near the tablet
         if self.voices is not None and agent.kind in ("person", "being"):
             person = self.people.get(agent.id)
             spec = (self.being_voice if agent.kind == "being"
@@ -1939,7 +1947,8 @@ class World(WorldClient):
         its own voice through its own ears (``sensing.own_voice``: at its head, or from its
         microphones), unnamed like any voice it does not know: the sound says nothing of
         whose it is. A sleeper hears only what is loud enough to wake it; a line too quiet is
-        not heard. Lines not yet made wait for a later tick: the world never waits for a voice."""
+        not heard. Lines not yet made wait for a later tick: the world never waits for a voice.
+        A being's voice goes to the one it is on a call with too (``video_call.Calls.voice_from``)."""
         waiting = []
         for line, speaker_id, x, y, loudness in self._voicing:
             if not line.done():
@@ -1952,6 +1961,8 @@ class World(WorldClient):
             speaker = self.agents.get(speaker_id)
             if speaker is not None and speaker.present:
                 x, y = speaker.x, speaker.y
+            if speaker is not None and speaker.kind == "being" and self.activities is not None:
+                self.activities.calls.voice_from(speaker, pcm, rate, loudness)   # to a caller (video_call.py)
             for listener in self.agents.values():
                 if not listener.present or listener.kind != "being":
                     continue
@@ -2557,7 +2568,8 @@ class World(WorldClient):
         """What ``name`` senses now (see the module): what it sees, its body (needs, touch,
         hands, the skill under way, its battery and temperatures), everything it heard and
         felt since its last observation, and its view (through its sensors when it has real
-        ones) and the activity it is taking in. What it heard and felt is then cleared."""
+        ones) and the activity it is taking in; for the research record only, the call it is on
+        (``Observation.call``). What it heard and felt is then cleared."""
         agent = self.agent(name)
         fov = sensing.fov(agent)                     # API 3: its camera's field of view
         faces = bool(agent.view_size)                # where faces are in its view, if it has one
@@ -2607,10 +2619,11 @@ class World(WorldClient):
                 view = self.render(agent, agent.view_size)
             size = agent.view_size
         media = self.activities.media(agent, seen) if self.activities is not None else []
+        call = self.activities.calls.note(agent) if self.activities is not None else {}
         obs = Observation(agent=agent.name, tick=self.tick, clock=_r(self.clock), day=self.day, seen=seen,
                           heard=agent.heard, sounds=list(agent.sounds.values()) + sensing.own_sounds(agent),
                           body=body, events=agent.events, view=view, view_size=size, media=media,
-                          depth=depth, depth_size=size if depth is not None else 0, camera=camera)
+                          depth=depth, depth_size=size if depth is not None else 0, camera=camera, call=call)
         agent.heard, agent.sounds, agent.events, agent.felt = [], {}, [], []
         return obs
 

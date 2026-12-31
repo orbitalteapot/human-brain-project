@@ -102,6 +102,22 @@ or a listed visitor's own join token, never a guest's::
 The share ends when they stop, when the connection closes, or when no picture has come for
 ``screen_share.IDLE_SECONDS``. Its bytes have a budget of their own (``screen_share.BUDGET``).
 
+**A video call through the house's tablet** (``world/video_call.py``, ``docs/calls.md``):
+``/call`` is the page (the browser's camera and microphone; a secure context, as for sharing).
+The owner (the admin token) or a listed visitor (their own join token), never a guest::
+
+    -> {"type": "call", "op": "start", "name": "Owner", "token": T, "rate": 16000}
+    <- {"type": "call", "ok": true, "calling": "Owner", "item": "call:Owner", "by": "owner"}
+    -> binary b"F" + a JPEG of their camera | b"A" + PCM16 mono at "rate"   (live; nothing kept)
+    <- binary b"V" + a JPEG of the being's eye view | b"A" + rate (uint32 LE) + PCM16: its voice
+    <- {"type": "call", "said": "..."}      -> {"type": "call", "op": "stop"}
+    -> {"type": "call", "op": "listen" | "answer" | "decline", "name", "token"}   the being rings:
+    <- {"type": "call", "ring": {"by", "since"}} ... {"type": "call", "ring": null, "why": ...}
+
+``GET /api/call`` says whether it rings and who is on a call (never a picture or a sound): the
+console's notice. ``--rings-per-hour`` (4) bounds its rings; ``--call-visitors`` lets it ring
+the listed visitors too.
+
 The page sees the whole house from above (it is the owner's view, not the being's).
 Speech typed there travels like any speech, so a being near the owner's avatar hears it
 as ``Heard(speaker=<owner's name>)``.
@@ -149,7 +165,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import screen_share
+from . import screen_share, video_call
 from .api import TICK_SECONDS, VERBS, Action, checked_size
 from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
@@ -214,15 +230,24 @@ class Hub:
         self.ticks = 0
         self.runner = None                                 # a scenario playing live
         self.acted: Dict[str, tuple] = {}                  # a being's last applied act: (run, seq)
+        # Video calls (world/video_call.py): who calls on which socket, who listens for its rings
+        # (socket -> (name, is the owner)), and each being's newest view (for the caller, in memory).
+        self.callers: Dict[str, WebSocket] = {}
+        self.listeners: Dict[WebSocket, tuple] = {}
+        self.views: Dict[str, tuple] = {}
 
     async def observation(self, name: str, socket: WebSocket, applied: Optional[Action] = None) -> None:
         """Send ``name``'s observation down its socket: the JSON message, then the view, the
         depth and the film frames as binary messages, the depth and the frames only when it
         asked for them at its join. ``applied``: the action the observation answers, recorded
-        by a scenario playing live."""
+        by a scenario playing live. The view of a being on a call is kept (the newest only) for
+        the caller (``call_out``)."""
         obs = self.world.observe(name)
         if applied is not None and self.runner is not None:
             self.runner.record(self.world, name, obs, applied)
+        calls = getattr(getattr(self.world, "activities", None), "calls", None)
+        if obs.view is not None and calls is not None and calls.call is not None and calls.call.being == name:
+            self.views[name] = (obs.view, obs.view_size)   # its eyes, for the one it is on a call with
         frames = [m.frame for m in obs.media if m.frame is not None and m.frame_size]
         if not self.beings.get(name, {}).get("media"):
             frames = []
@@ -251,7 +276,8 @@ class Hub:
         """One tick of the served world, under the lock: each being's waiting action and each
         visitor's next words, walk and verb are set, the world steps, and then each being that
         acted gets its observation, each hosted person due one its perception, and each
-        visitor the world's state and what it heard. A send that fails is passed over. In
+        visitor the world's state and what it heard; the tablet's rings and the call's way back go
+        out (``call_out``). A send that fails is passed over. In
         lockstep, a tick another caller has just taken (no action is waiting) is not taken
         again."""
         async with self.lock:
@@ -300,6 +326,7 @@ class Hub:
                         await host["socket"].send_text(json.dumps(channel.perception()))
                     except Exception:
                         pass
+            await self.call_out()
             if self.visitors:
                 state = world.snapshot()
                 for name, visitor in list(self.visitors.items()):
@@ -313,6 +340,50 @@ class Hub:
                         await visitor["socket"].send_text(json.dumps(message))
                     except Exception:
                         pass
+
+    async def call_out(self) -> None:
+        """What a call through the tablet sends this tick (``world/video_call.py``): its rings to
+        those who listen and may be rung, the end of a call the world ended to its caller, the
+        being's words and voice, and (``EYE_FPS`` at most) a JPEG of the being's eyes, its newest
+        view or, without one, one made for the call. Nothing of it is kept."""
+        calls = getattr(getattr(self.world, "activities", None), "calls", None)
+        if calls is None:
+            return
+        for what, value in calls.take_notices():
+            if what == "ended":
+                message, targets = {"type": "call", "ok": True, "ended": value}, \
+                    [s for w, s in self.callers.items() if w == value["with"]]
+                self.callers.pop(str(value["with"]), None)
+                self.views.clear()                     # the being's eyes are kept for a call only
+            else:
+                ring = value.public() if what == "ring" else None
+                message = {"type": "call", "ring": ring, **({} if ring else {"why": value})}
+                targets = [s for s, (who, owner) in self.listeners.items() if calls.may_ring(who, owner)]
+            for socket in targets:
+                try:
+                    await socket.send_text(json.dumps(message))
+                except Exception:
+                    pass
+        call = calls.call
+        socket = self.callers.get(call.who) if call is not None else None
+        if socket is None:
+            return
+        try:
+            while call.out:
+                what, value = call.out.popleft()
+                if what == "said":
+                    await socket.send_text(json.dumps({"type": "call", "said": value}))
+                else:
+                    await socket.send_bytes(video_call.voice_message(*value))
+            if calls.eye_due():
+                view = self.views.get(call.being)
+                if view is None and call.being in self.world.names and self.world.agent(call.being).present:
+                    view = (self.world.render(self.world.agent(call.being), video_call.EYE_SIDE // 2),
+                            video_call.EYE_SIDE // 2)
+                if view is not None:
+                    await socket.send_bytes(b"V" + video_call.eye_jpeg(*view))
+        except Exception:
+            pass
 
     async def run(self) -> None:
         """The clock, run as a task until the server stops: a tick every ``TICK_SECONDS /
@@ -552,6 +623,26 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         return Response((_STATIC / "share.js").read_text(), media_type="text/javascript",
                         headers=screen_share.PAGE_HEADERS)
 
+    @app.get("/call", response_class=HTMLResponse)
+    async def call_page() -> HTMLResponse:
+        # The page that calls the being through the house's tablet (world/video_call.py): its
+        # script only from here, its socket only to here, the camera and microphone for it alone.
+        return HTMLResponse((_STATIC / "call.html").read_text(), headers=video_call.PAGE_HEADERS)
+
+    @app.get("/call.js")
+    async def call_script():
+        from fastapi.responses import Response
+
+        return Response((_STATIC / "call.js").read_text(), media_type="text/javascript",
+                        headers=video_call.PAGE_HEADERS)
+
+    @app.get("/api/call")
+    async def call_state() -> JSONResponse:
+        # Whether the tablet rings and who is on a call (the console's notice): never what.
+        calls = getattr(getattr(world, "activities", None), "calls", None)
+        async with hub.lock:
+            return JSONResponse(calls.snapshot() if calls is not None else {"ringing": None, "on": None})
+
     @app.get("/api/map")
     async def plan() -> JSONResponse:
         return JSONResponse(world.place.to_dict())
@@ -578,6 +669,52 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         finally:
             app.state.connections -= 1
 
+    async def call_message(ws: WebSocket, message: Dict[str, Any], calling: Dict[str, Optional[str]],
+                           sharing: Optional[str]) -> tuple:
+        """A ``call`` message (``world/video_call.py``): ``(reply, refused tokens)``. ``listen``,
+        ``start``, ``answer`` and ``decline`` want the owner's admin token or a listed visitor's own
+        join token, never a guest's; the being's ring reaches the owner, and listed visitors only
+        when the owner allows it. ``calling``: who calls on this connection (changed here);
+        ``sharing``: whose screen it shares (a connection does one or the other)."""
+        calls = getattr(getattr(world, "activities", None), "calls", None)
+        op = str(message.get("op") or "start")
+        if calls is None:
+            return {"type": "call", "ok": False, "error": "no tablet here"}, 0
+        if op == "stop":
+            async with hub.lock:
+                ended = calls.stop(calling["who"], "stopped") if calling["who"] else None
+            hub.callers.pop(str(calling["who"]), None)
+            calling["who"] = None
+            return {"type": "call", "ok": True, "ended": ended}, 0
+        if op not in ("listen", "start", "answer", "decline"):
+            return {"type": "call", "ok": False, "error": f"unknown call op {op}"}, 0
+        token = str(message.get("token") or "")
+        ok, who, why = video_call.admit(rules, str(message.get("name") or ""), token)
+        if not ok:
+            return {**token_refusal(why), "type": "call", "ok": False}, 1
+        owner = rules.is_admin(token)
+        if op == "listen":
+            if not calls.may_ring(who, owner):
+                return {"type": "call", "ok": False, "error": "the owner has not let the being ring visitors"}, 0
+            hub.listeners[ws] = (who, owner)
+            async with hub.lock:
+                return {"type": "call", "ok": True, "listening": who, **calls.snapshot()}, 0
+        if op in ("answer", "decline") or calls.ring is not None:
+            if not calls.may_ring(who, owner):
+                return {"type": "call", "ok": False, "error": "the tablet rings the owner"}, 0
+        if op == "decline":
+            async with hub.lock:
+                return {"type": "call", **calls.decline(who)}, 0
+        if sharing is not None:
+            return {"type": "call", "ok": False, "error": "this connection shares a screen: call from another"}, 0
+        async with hub.lock:
+            reply = (calls.answer(who, message.get("rate", 16000)) if op == "answer" else
+                     calls.start(who, message.get("rate", 16000), str(message.get("being") or "")))
+        if reply.get("ok"):
+            calling["who"] = who
+            hub.callers[who] = ws
+        return {"type": "call", **reply}, 0
+
     async def serve_socket(ws: WebSocket) -> None:
         name: Optional[str] = None
         kind = "being"
@@ -586,6 +723,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         admitted_as_owner = False
         sharing: Optional[str] = None                  # whose screen this connection shares (screen_share)
         share_bytes = screen_share.Budget()
+        calling: Dict[str, Optional[str]] = {"who": None}   # who calls on this connection (video_call)
         try:
             while True:
                 received = await ws.receive()
@@ -594,6 +732,17 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 raw = received.get("text")
                 if raw is None:                        # a binary message: a shared screen's picture or sound
                     data = received.get("bytes") or b""
+                    if calling["who"] is not None and getattr(world, "activities", None) is not None:
+                        if not budget.spend() or not share_bytes.spend(len(data)):
+                            await ws.close(code=1008, reason="too much at once")
+                            return
+                        async with hub.lock:                # the caller's camera and microphone
+                            why = (world.activities.calls.frame(calling["who"], data[1:]) if data[:1] == b"F" else
+                                   world.activities.calls.audio(calling["who"], data[1:]) if data[:1] == b"A" else
+                                   "a call's message is b'F' + a picture or b'A' + its sound")
+                        if why:
+                            await ws.send_text(json.dumps({"type": "call", "ok": False, "error": why}))
+                        continue
                     if sharing is None or getattr(world, "activities", None) is None:
                         await ws.send_text(json.dumps({"type": "error", "error": "messages here are JSON text"}))
                         continue
@@ -713,6 +862,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                             reply = {"type": "share", "ok": True, "ended": ended}
                         else:
                             reply = {"type": "share", "ok": False, "error": f"unknown share op {op}"}
+                        await ws.send_text(json.dumps(reply))
+                    elif kind_of == "call":
+                        reply, refused = await call_message(ws, message, calling, sharing)
+                        failures += refused
                         await ws.send_text(json.dumps(reply))
                     elif kind_of == "household_mode":
                         # Household modes for experiments (world/household_control.py): the owner's only.
@@ -854,6 +1007,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
             if sharing is not None and getattr(world, "activities", None) is not None:
                 async with hub.lock:
                     world.activities.share_stop(sharing, "left")     # the share ends with its connection
+            hub.listeners.pop(ws, None)
+            if calling["who"] is not None and getattr(world, "activities", None) is not None:
+                if hub.callers.get(calling["who"]) is ws:
+                    hub.callers.pop(calling["who"], None)
+                async with hub.lock:
+                    world.activities.calls.stop(calling["who"], "left")   # a call ends with its connection
             if kind == "host" and name is not None:
                 host = hub.hosts.get(name)
                 if host is not None and host["socket"] is ws:
@@ -931,6 +1090,11 @@ def main() -> None:
                              "python -m brain.research.participants; default %(default)s)")
     parser.add_argument("--allow-guests", action="store_true",
                         help="let visitors without a join token in, as 'guest 1', 'guest 2', ...")
+    parser.add_argument("--rings-per-hour", type=int, default=video_call.RINGS_PER_HOUR,
+                        help="the being's tablet rings the owner at most this many times an hour (default %(default)s; "
+                             "world/video_call.py)")
+    parser.add_argument("--call-visitors", action="store_true",
+                        help="the being's tablet rings the listed visitors too (who listen on the call page)")
     parser.add_argument("--max-sessions", type=int, default=MAX_SESSIONS,
                         help="sockets served at once (default %(default)s)")
     parser.add_argument("--lockstep-patience", type=float, default=LOCKSTEP_PATIENCE,
@@ -954,6 +1118,8 @@ def main() -> None:
                   people=not args.no_people and household_for(args.home),
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
                   library=library, household=args.household, body=args.body, place=place, look=args.being)
+    if world.activities is not None:
+        world.activities.calls.configure(args.rings_per_hour, args.call_visitors)
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter

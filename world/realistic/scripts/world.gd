@@ -1565,6 +1565,10 @@ func _open_close(a, target, opening: bool) -> void:
 	if kind == "thing" and activities != null and activities.is_computer(obj):
 		activities.computer_open(a, obj, opening)     # its computer (docs/computer.md)
 		return
+	if kind == "thing" and activities != null and obj.kind == "tablet" and opening:
+		if not _refuse_reach(a, kind, obj):
+			activities.calls.touched(a)                # opened, as touched: it rings (video_call.gd)
+		return
 	if kind == "thing" and obj.lid:
 		if _refuse_reach(a, kind, obj):
 			return
@@ -1988,7 +1992,7 @@ const SOURCE_OF_KIND := {"visitor": "typed", "person": "household"}
 ## the reference world's " ".join(text.split())), at most 500 characters, louder when they
 ## end with "!". They travel to every listener at the end of the tick (``_deliver``), from its
 ## head. Where the words came from is kept (typed, speech, household, world); its mouth moves
-## for about as long as the words take to say.
+## for about as long as the words take to say. A being's go to a caller too, if the tablet hears.
 func _say(a, text: String, source: String = "", confidence = null) -> void:
 	var printable = ""
 	for ch in text:
@@ -2005,6 +2009,8 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	if said["source"] == "speech" and typeof(confidence) in [TYPE_INT, TYPE_FLOAT]:
 		said["confidence"] = snappedf(clampf(float(confidence), 0.0, 1.0), 0.001)
 	_speech.append(said)
+	if a.kind == "being" and activities != null:
+		activities.calls.heard_from(a, cleaned, float(origin[1]))     # to a caller, near the tablet
 	if voices != null and (a.kind == "person" or a.kind == "being"):
 		voices.speak(a, cleaned, float(origin[1]))     # its sound comes when it is made
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
@@ -2180,11 +2186,13 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 ## A voice as sound (scripts/voices.gd: a person's or a being's line, made), from where they
 ## stand now, as loud as the line was said ("!" is louder): heard as the owner's voice is, and
 ## by the speaker itself when it is a being, through its own ears. A speaker who has left is
-## heard no more.
+## heard no more. A being's voice goes to the one it is on a call with too (video_call.gd).
 func deliver_voice(speaker_id: String, pcm: PackedByteArray, rate: int, source: float) -> void:
 	var s = agents.get(speaker_id, null)
 	if s != null and s.present:
 		_sound_from(s, pcm, rate, source)
+		if s.kind == "being" and activities != null:
+			activities.calls.voice_from(s, pcm, rate, source)     # to the one it is on a call with
 
 
 ## A voice's sound from ``s`` to every being in earshot: attenuated by distance and walls
@@ -2944,7 +2952,8 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 ## is emptied (it was kept until now, ``_keep_newest``). It says what it sees (through its
 ## camera's field of view with real sensors), hears and feels, its body (position, posture,
 ## needs, what it holds and touches, and in a body file its hands, load and skill), the
-## time, and what it perceives of the activities (with the film frames to send beside it).
+## time, and what it perceives of the activities (with the film frames to send beside it);
+## for the research record only, the call it is on ("call": video_call.gd note).
 func observe(name_: String) -> Dictionary:
 	var a = agent(name_)
 	if a == null:
@@ -2999,6 +3008,9 @@ func observe(name_: String) -> Dictionary:
 		var taken: Array = activities.media(a, seen)
 		obs["media"] = taken[0]
 		obs["_frames"] = taken[1]          # film frames, sent as bytes beside the JSON (net_server)
+		var on_call: Dictionary = activities.calls.note(a)
+		if not on_call.is_empty():
+			obs["call"] = on_call              # for the research record only: never perceived
 	a.heard = []
 	a.sounds = {}
 	a.events = []

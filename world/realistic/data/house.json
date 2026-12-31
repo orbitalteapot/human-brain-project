@@ -147,6 +147,7 @@
     {"id": "radio", "kind": "radio", "on": "counter", "at": [10.15, 7.55], "size": 0.2, "color": [0.55, 0.32, 0.2], "home": "counter", "model": ""},
     {"id": "board", "kind": "board", "on": "desk", "at": [10.25, 3.25], "size": 0.3, "color": [0.78, 0.62, 0.36], "home": "desk", "model": ""},
     {"id": "computer", "kind": "computer", "on": "desk", "at": [9.85, 3.4], "size": 0.35, "color": [0.16, 0.17, 0.19], "movable": false, "home": "desk", "model": ""},
+    {"id": "tablet", "kind": "tablet", "on": "counter", "at": [9.78, 7.62], "size": 0.25, "color": [0.12, 0.13, 0.15], "movable": false, "home": "counter", "model": ""},
     {"id": "eggs", "kind": "eggs", "on": "counter", "at": [8.15, 7.45], "size": 0.12, "color": [0.95, 0.92, 0.82], "home": "counter", "ingredient": 0.25, "model": ""},
     {"id": "potatoes", "kind": "potatoes", "on": "counter", "at": [8.2, 7.72], "size": 0.15, "color": [0.7, 0.55, 0.35], "home": "counter", "ingredient": 0.2, "model": ""},
     {"id": "teddy", "kind": "teddy", "on": "dresser", "at": [4.7, 4.4], "size": 0.25, "color": [0.6, 0.42, 0.25], "home": "dresser", "model": ""},

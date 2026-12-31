@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call the being</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 980px; padding: 1rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
+  h2 { font-size: 1.05rem; margin: 1.2rem 0 .4rem; }
+  section { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin: .8rem 0; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .4rem 0; }
+  input[type=text], input[type=password] { flex: 1 1 14rem; padding: .4rem; font: inherit; }
+  button { padding: .45rem .9rem; font: inherit; cursor: pointer; }
+  #status { font-weight: 600; }
+  #status.on { color: #2a8; }
+  #status.bad { color: #c44; }
+  #ring { display: none; border: 2px solid #2a8; background: #2a81; }
+  #ring.on { display: block; }
+  .faces { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+  #eyes { width: 320px; height: 320px; background: #000; border-radius: 6px; object-fit: contain; }
+  #me { width: 200px; background: #000; border-radius: 6px; }
+  #said { min-height: 3rem; max-height: 10rem; overflow-y: auto; }
+  small, .note { opacity: .8; }
+</style>
+</head>
+<body>
+<h1>A video call with the being</h1>
+<p class="note">Your camera and your voice reach the house's tablet, live, and the being sees and
+hears you there; you see what its eyes see and hear what it says. Nothing of the call's picture
+or sound is kept, in the house or here; the research record keeps only who called, when, for how
+long, and who began it.</p>
+
+<section aria-labelledby="who-h">
+  <h2 id="who-h">You</h2>
+  <div class="row">
+    <input id="name" type="text" autocomplete="off" placeholder="your name (the owner, or your name as a visitor)" aria-label="Your name">
+    <input id="token" type="password" autocomplete="off" placeholder="your join token" aria-label="Your join token">
+    <button id="listen" type="button">Be told when it rings</button>
+  </div>
+  <small>Only the owner and people with a join token can call. The token is sent to the house over
+  this page's own connection, never in an address.</small>
+</section>
+
+<section id="ring" role="alert" aria-live="assertive">
+  <div class="row"><strong id="ring-text">The being is ringing you.</strong></div>
+  <div class="row">
+    <button id="answer" type="button">Answer</button>
+    <button id="decline" type="button">Decline</button>
+  </div>
+</section>
+
+<section aria-labelledby="call-h">
+  <h2 id="call-h">The call</h2>
+  <div class="row">
+    <button id="call" type="button">Call the being</button>
+    <button id="hangup" type="button" disabled>Hang up</button>
+    <span id="status">Not on a call.</span>
+  </div>
+  <div class="faces">
+    <figure><img id="eyes" alt="What the being's eyes see"><figcaption>Its eyes</figcaption></figure>
+    <figure><video id="me" muted playsinline></video><figcaption>You, on its tablet</figcaption></figure>
+  </div>
+  <div id="said" aria-live="polite"></div>
+</section>
+<script src="/call.js"></script>
+</body>
+</html>
