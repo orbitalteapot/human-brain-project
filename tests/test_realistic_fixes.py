@@ -126,7 +126,11 @@ def _pieces(out: dict, name: str) -> list:
 
 
 def test_the_designed_house_roof_is_where_it_always_was():
-    out = godot_checks("roof")
+    """The old house's roof (the named house ``small``) is where it always was; the large
+    designed house's lies over its 12 x 18 m footprint, its ridge along the long side."""
+    roof = DESIGNED["scenery"]["roof"]
+    _check_roof(godot_checks("roof"), roof["footprint"], float(roof["ridge_height"]), float(roof["overhang"]))
+    out = godot_checks("roof", "small")
     roof = DESIGNED["scenery"]["roof"]
     ridge, over, wall = float(roof["ridge_height"]), float(roof["overhang"]), float(out["wall_height"])
     run = 4.0 + over                                   # the footprint 0..12 x 0..8, ridge along x at y = 4

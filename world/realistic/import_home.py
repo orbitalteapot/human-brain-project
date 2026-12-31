@@ -44,6 +44,10 @@ else:
 
 HERE = Path(__file__).resolve().parent
 DESIGNED = HERE / "data" / "house.json"
+#: The household's own small things a home is given (the cup, the bread, the ball, the tea tin...):
+#: the old designed house's, the named house ``small``; the large house's toys, books and garden
+#: tools stay in the large house.
+HOUSEHOLD_THINGS = HERE / "data" / "houses" / "small.json"
 CELL = 0.05                                          # the room-finding grid, metres
 WALL_HALF = 0.06                                     # how thick a wall is drawn on it (each side)
 ROOM_MIN_AREA = 0.6                                  # m²: smaller enclosed spaces are scan gaps
@@ -1138,10 +1142,10 @@ class Importer:
 
     # ------------------------------------------------------- small things --
     def _things(self) -> None:
-        """Put the designed house's small things into this home: each on the first piece its
+        """Put the household's small things (``HOUSEHOLD_THINGS``) into this home: each on the first piece its
         ``THING_HOMES`` entry names that has room on its surface, else on the floor of a room named
         there (or of the largest room); the buttons go in the box. Every stand-in is noted."""
-        designed = json.loads(DESIGNED.read_text())
+        designed = json.loads(HOUSEHOLD_THINGS.read_text())
         by_id = {f["id"]: f for f in self.furniture}
         self.things: List[Dict[str, object]] = []
         used: Dict[str, List[Tuple[float, float]]] = {}

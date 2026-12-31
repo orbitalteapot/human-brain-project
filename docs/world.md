@@ -81,7 +81,8 @@ and takes it back by joining with the same name.
 | living room | the hearth (**fire**, lit in the evening: warm, and it burns), the sofa (seats three), the **television** (`tv`), the **basket**, the **ball** |
 | kitchen (API 2) | the **stove**, the **radio**, the **eggs** and **potatoes** on the counter |
 | study | the desk with a tin, the **box**, labelled *tea* and full of **buttons**, and the **board** (*Lantern Path*); the shelf with the **book** (*Notes on Clouds*) and the owner's books |
-| garden | a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road |
+| garden | all round the house: a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road; the terrace, swing, sandbox, vegetable patch, flower beds, bird feeder, rain barrel and watering can, the mailbox by the gate |
+| north wing and outbuilding | the dining room and pantry, the back hall, the playroom (toy chest, drum, paper and crayons, puzzle, cards), the bathroom and sauna, Nora's room, the laundry, the library with the **piano**; the workshop and the shed in the garden (`docs/houses.md`, "The large house": what there is in each and what to do with it; the old five rooms alone are the named house `small`) |
 | every room | its own **ceiling lamp** (`living_light`, `bedroom_light`, `hall_light`, `study_light`, `kitchen_light`; kind `ceiling lamp`), switched by `touch` within reach of its switch on the wall by the room's way in (the hall's by the front door) |
 
 Food eaten is brought back by Marit each morning. Day and night follow the sun; with

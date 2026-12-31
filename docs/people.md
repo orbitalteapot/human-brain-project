@@ -66,10 +66,10 @@ The world walks them where they decide to go and handles the physics.
 
 | | Who | Their day (± up to 6 min a day) |
 |---|---|---|
-| **Marit** | a gardener in her forties who keeps the house | 07:30 lets herself in with bread · garden · lunch · reads on the sofa · 16:45 lights the fire · kitchen · 20:45 puts the fire out, leaves, locks the door |
-| **Tobias** | a curious nine-year-old | 15:30 home from school, plays ball in the garden · 17:15 a film on the sofa · 18:45 goes home |
+| **Marit** | a gardener in her forties who keeps the house | 07:30 lets herself in with bread · garden: fills the watering can at the rain barrel and waters the vegetable patch · lunch · 13:15 fetches the post from the mailbox to the dining table · reads on the sofa · 16:45 lights the fire · kitchen · 20:45 puts the fire out, leaves, locks the door |
+| **Tobias** | a curious nine-year-old | 15:30 home from school, plays ball in the garden · 16:15 plays the drum in the playroom · 17:15 a film on the sofa · 18:45 goes home |
 | **Ingrid** | an elderly neighbour, kind and tidy | 11:00 visits and tidies · 12:15 leaves · 16:30–18:15 coffee in the kitchen |
-| **Nora** | the housemate, in her late twenties, fixes bicycles in town | 01:00 sleeps on the sofa bed · 05:00 up, tea in the kitchen · 06:15 reads in the study · 08:30 off to work · 17:30 home, cooks dinner (a meal on the stove for everyone) · 19:30 a film on the sofa · 22:30 reads before bed |
+| **Nora** | the housemate, in her late twenties, fixes bicycles in town | 01:00 sleeps on the sofa bed · 05:00 up, tea in the kitchen · 06:15 reads in the study · 08:30 off to work · 17:30 home, cooks dinner (a meal on the stove for everyone) · 19:30 a film on the sofa · 22:30 reads before bed in the library's armchair |
 
 Nora sleeps on the living-room sofa, which is a sofa bed in both worlds (it always had a
 place to lie: `bed` in `world/place.py` and `world/realistic/data/house.json`), so the

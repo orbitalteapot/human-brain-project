@@ -126,7 +126,7 @@ def _nora(world):
 
 
 def test_the_housemate_lives_here_day_and_night():
-    for start, present, zone in (("23:30", True, "living room"), ("02:00", True, "living room"),
+    for start, present, zone in (("23:30", True, "library"), ("02:00", True, "living room"),     # reads in the library
                                  ("05:30", True, "kitchen"), ("06:45", True, "study"), ("10:00", False, "away"),
                                  ("18:00", True, "kitchen"), ("20:00", True, "living room")):
         world = World(start=start, seed=0)

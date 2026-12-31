@@ -8,15 +8,19 @@ extends RefCounted
 const C = preload("res://scripts/consts.gd")
 const Props = preload("res://scripts/props.gd")
 const FILE := "res://data/decor.json"
+const NEAR := 12.0                # metres: decor is drawn within this of the eye
 
 var layout
 var assets
 var root: Node3D
 
 
-## Draws the furnishings of data/decor.json into ``parent`` for the designed house; returns how many.
-func dress(parent: Node3D, the_layout, the_assets, hung: Dictionary) -> int:
-	if the_layout.name != "designed" or the_layout.data.has("scan_mesh"):
+## Draws the furnishings of data/decor.json into ``parent`` for the designed house (and the small
+## one, its first rooms: an item in a room the house has not is left out); returns how many. At a
+## low quality (``fine`` false) the pictures, plants and wall shelves are left out, and every item
+## is drawn only within ``NEAR`` metres of the eye that looks.
+func dress(parent: Node3D, the_layout, the_assets, hung: Dictionary, fine: bool = true) -> int:
+	if not (the_layout.name in ["designed", "small"]) or the_layout.data.has("scan_mesh"):
 		return 0
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(FILE))
 	if typeof(parsed) != TYPE_DICTIONARY:
@@ -28,12 +32,18 @@ func dress(parent: Node3D, the_layout, the_assets, hung: Dictionary) -> int:
 	parent.add_child(root)
 	var n := 0
 	for item in parsed.get("items", []):
-		match str(item.get("kind", "")):
+		var inside: Vector2 = C.v2(item["at"]) + C.v2(item.get("into", [0.0, 0.0])) * 0.3
+		if layout.zone_at(inside) == "away":
+			continue                                  # a room this house has not
+		var kind := str(item.get("kind", ""))
+		if not fine and kind in ["picture", "plant", "shelf"]:
+			continue
+		match kind:
 			"rug": _rug(item)
 			"picture": _picture(item)
 			"curtains":
-				if hung.has(str(item["window"])):         # the day's own curtains hang there
-					continue
+				if hung.has(str(item["window"])) or not layout.windows.has(str(item["window"])):
+					continue                          # the day's own curtains hang there, or no such window
 				_curtains(item)
 			"cupboards": _cupboards(item)
 			"tiles": _tiles(item)
@@ -42,6 +52,9 @@ func dress(parent: Node3D, the_layout, the_assets, hung: Dictionary) -> int:
 			"plant": _plant(item)
 			_: continue
 		n += 1
+	for mi in root.find_children("*", "GeometryInstance3D", true, false):
+		mi.visibility_range_end = NEAR                # drawn only near the eye that looks
+		mi.visibility_range_end_margin = 1.0
 	return n
 
 

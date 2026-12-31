@@ -5,6 +5,7 @@ extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 const Props = preload("res://scripts/props.gd")
+const HouseProps = preload("res://scripts/house_props.gd")
 
 var layout
 var assets
@@ -51,9 +52,10 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 		_furniture(layout.furniture[id])
 	for id in layout.lights:
 		_lamp(layout.lights[id])
-	load("res://scripts/decor.gd").new().dress(root, layout, assets, curtains)     # for the eye only
+	load("res://scripts/decor.gd").new().dress(root, layout, assets, curtains, high_quality)     # for the eye only
 	_roof()
 	_scenery()
+	HouseProps.garden(root, layout, assets, high_quality)   # for the eye only
 	if high_quality:
 		_probes()
 	return root
@@ -173,13 +175,26 @@ func _segment_box(a: Vector2, b: Vector2, z0: float, z1: float, thickness: float
 	return mi
 
 
-## +1 when the outside of the house is on the left normal of a->b, -1 otherwise.
+## +1 when the outside of the house is on the left normal of a->b, -1 otherwise: the side
+## with no room on it when only one side has one (a garden's outbuilding too), else the side
+## away from the house's middle.
 func _outside_sign(a: Vector2, b: Vector2) -> float:
 	var dir = (b - a).normalized()
 	var normal = Vector2(-dir.y, dir.x)
 	var mid = (a + b) * 0.5
+	var left_in := _indoor_at(mid + normal * 0.3)
+	if left_in != _indoor_at(mid - normal * 0.3):
+		return -1.0 if left_in else 1.0
 	var middle: Vector2 = layout.centre()
 	return 1.0 if (mid + normal * 0.3).distance_to(middle) > mid.distance_to(middle) else -1.0
+
+
+## Whether a point of the plan is in an indoor room.
+func _indoor_at(p: Vector2) -> bool:
+	for zone in layout.zones:
+		if layout._rect_has(zone["rect"], p):
+			return bool(zone.get("indoor", false))
+	return false
 
 
 ## Whether the wall piece a..b is the one a mirror hangs on (it is hidden from reflection
@@ -598,6 +613,10 @@ func _furniture_visual(furn: Dictionary) -> void:
 		visual = Props.furniture(furn, assets)
 	root.add_child(visual)
 	furniture_nodes[furn["id"]] = visual
+	if str(furn["kind"]) != "tree" and furn.get("screen", null) == null:
+		# Drawn only near the eye that looks: a piece of furniture past 14 m (more for a large
+		# one) is a few pixels, and the large house's far rooms cost no draws.
+		HouseProps.lod(visual, maxf(14.0, 6.0 * float(furn.get("size", 1.0))))
 	if str(furn["kind"]) == "tree":
 		_trees.append(visual)
 		if not season.is_empty():
@@ -1057,6 +1076,7 @@ func set_season(view: Dictionary) -> void:
 			_snow_ground.visible = cover >= 0.5          # the owner's snow texture: lying or not
 	for slab in _snow_roof:
 		slab.visible = cover > 0.3
+	HouseProps.season(furniture_nodes, layout, str(view.get("date", "")), cover)    # the beds through the year
 	for fall in _snowfall:
 		fall.emitting = bool(view.get("snowing", false))
 		fall.visible = fall.emitting

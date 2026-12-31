@@ -166,7 +166,8 @@ def test_a_world_without_a_date_keeps_the_reference_day_exactly():
         assert world.sun() == seasons.smooth(5.5, 7.0, h) * (1.0 - seasons.smooth(19.5, 21.0, h))
     assert world.season_state() == {} and world.snow_cm() == 0.0 and world.outdoor_c() is None
     assert set(world.snapshot()) == {"tick", "clock", "day", "sun", "raining", "agents", "things", "doors",
-                                     "mirrors", "fire", "lights", "opened", "speech", "activities"}   # no season
+                                     "mirrors", "fire", "lights", "opened", "speech", "activities",
+                                     "pastimes"}   # no season
 
 
 def test_a_world_with_a_date_has_oslos_sun():

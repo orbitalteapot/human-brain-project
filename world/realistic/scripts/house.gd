@@ -23,6 +23,8 @@ const V = preload("res://scripts/variation.gd")
 static func home_file(home: String) -> String:
 	if home == "" or home == "designed":
 		return "res://data/house.json"
+	if FileAccess.file_exists("res://data/houses/%s.json" % home):     # the project's own (small)
+		return "res://data/houses/%s.json" % home
 	if home.ends_with(".json") and FileAccess.file_exists(home):
 		return home
 	if FileAccess.file_exists(home.path_join("house.json")):

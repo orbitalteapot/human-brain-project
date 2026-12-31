@@ -263,9 +263,10 @@ func _walked(energy: float) -> Array:
 
 
 func _falls(rest: float) -> int:
-	# Thirty runs east at 1.05 m/s into the garden fence, one world (its own random stream).
+	# Thirty runs east at 1.05 m/s into the garden fence, one world (its own random stream): the
+	# small house's, whose front garden ends 9 m east.
 	var count := 0
-	var world = await make_world({"start": "12:00", "people": false, "seed": 1})
+	var world = await make_world({"start": "12:00", "people": false, "seed": 1, "home": "small"})
 	world.join("Ada", "being", 0)
 	for _s in 30:
 		world.place_agent("Ada", 6.0, -4.0, 0.0)

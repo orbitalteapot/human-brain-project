@@ -220,21 +220,32 @@ def test_the_benchmark_clock_counts_the_work_and_not_the_wait():
 
 def test_the_world_runs_much_faster_than_real_time():
     """The reference world's cost in CPU time (``cpu_seconds``): a tick with one being and
-    three people costs at most a millisecond (200 times real time: a tick is 0.2 s of its
-    life), and a 224x224 view with the mirror in it at most 150 ms."""
-    world = World(seed=0, start="16:35")                       # Marit, Tobias and Ingrid all at home
-    world.join("Ada")
-    world.place_agent("Ada", 3.6, 2.0, math.pi)
-    world.run(5)
-    assert sum(p.agent.present for p in world.people.values()) == 3
+    three people costs at most 1.1 ms in the old five-room house (the named house ``small``:
+    180 times real time, a tick is 0.2 s of its life; it was 1 ms before the household's
+    afternoon took Tobias to a playroom that house has not, and the pastimes were added) and at
+    most two and a half in the large designed house, with four times as much to see (80 times
+    real time); a 224x224 view with the mirror in it at most 150 ms."""
+    from world.place import load_place
 
-    def ticks() -> None:
-        for _ in range(1000):
-            world.act("Ada", Action(turn=0.2))
-    best = max(1000 / max(cpu_seconds(ticks), 1e-9) for _ in range(3))
-    print(f"\n  {best:.0f} ticks a CPU second with one being and three people "
-          f"({best * TICK_SECONDS:.0f} times real time)")
-    assert best >= 1000
+    def speed(place) -> float:
+        world = World(seed=0, start="16:35", place=place)      # Marit, Tobias and Ingrid all at home
+        world.join("Ada")
+        world.place_agent("Ada", 3.6, 2.0, math.pi)
+        world.run(5)
+        assert sum(p.agent.present for p in world.people.values()) == 3
+
+        def ticks() -> None:
+            for _ in range(1000):
+                world.act("Ada", Action(turn=0.2))
+        return max(1000 / max(cpu_seconds(ticks), 1e-9) for _ in range(3))
+
+    for name, place, least in (("the small house", load_place("small"), 900), ("the large house", None, 400)):
+        best = speed(place)
+        print(f"\n  {best:.0f} ticks a CPU second with one being and three people in {name} "
+              f"({best * TICK_SECONDS:.0f} times real time)")
+        assert best >= least, name
+    world = World(seed=0, start="16:35")
+    world.join("Ada")
     world.set_view("Ada", 224)
     world.place_agent("Ada", 6.0, 6.5, math.pi / 2)            # the mirror: two passes
 
