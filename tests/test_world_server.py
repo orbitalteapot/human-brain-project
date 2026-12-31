@@ -220,10 +220,11 @@ def test_the_benchmark_clock_counts_the_work_and_not_the_wait():
 
 def test_the_world_runs_much_faster_than_real_time():
     """The reference world's cost in CPU time (``cpu_seconds``): a tick with one being and
-    three people costs at most a millisecond in the old five-room house (the named house
-    ``small``: 200 times real time, a tick is 0.2 s of its life) and at most two and a half in
-    the large designed house, with four times as much to see (80 times real time); a 224x224
-    view with the mirror in it at most 150 ms."""
+    three people costs at most 1.1 ms in the old five-room house (the named house ``small``:
+    180 times real time, a tick is 0.2 s of its life; it was 1 ms before the household's
+    afternoon took Tobias to a playroom that house has not, and the pastimes were added) and at
+    most two and a half in the large designed house, with four times as much to see (80 times
+    real time); a 224x224 view with the mirror in it at most 150 ms."""
     from world.place import load_place
 
     def speed(place) -> float:
@@ -238,7 +239,7 @@ def test_the_world_runs_much_faster_than_real_time():
                 world.act("Ada", Action(turn=0.2))
         return max(1000 / max(cpu_seconds(ticks), 1e-9) for _ in range(3))
 
-    for name, place, least in (("the small house", load_place("small"), 1000), ("the large house", None, 400)):
+    for name, place, least in (("the small house", load_place("small"), 900), ("the large house", None, 400)):
         best = speed(place)
         print(f"\n  {best:.0f} ticks a CPU second with one being and three people in {name} "
               f"({best * TICK_SECONDS:.0f} times real time)")

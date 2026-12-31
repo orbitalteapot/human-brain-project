@@ -157,7 +157,7 @@ turning, 24 frames each; and the reference world's ticks with one being and thre
 | draw calls a frame, median (90th centile) | 1,130 (2,166) | 2,646 (5,373) |
 | frame time on the CPU renderer, median (the machine busy with other work) | 1.8 s | 2.4 s |
 | Godot's static memory / video memory | 121 / 105 MB | 155 / 118 MB |
-| reference world, ticks a CPU second (one being, three people) | about 950 | about 600 |
+| reference world, ticks a CPU second (one being, three people) | about 980 | about 600 |
 
 So the large house costs about 2.3 times the draws and 25 % more memory; on a GPU the frame is
 a few milliseconds either way. The reference world looks at more than three times as much in
