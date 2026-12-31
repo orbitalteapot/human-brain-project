@@ -325,6 +325,8 @@ def test_the_call_page_and_its_api_are_served_with_their_policy():
 
 # ------------------------------------------------------------------ never kept --
 def test_its_frames_are_archived_black_and_the_record_says_who_when_how_long_and_who_began_it():
+    from pathlib import Path
+
     from brain.embodiment.activities import private_view
     from brain.research.capture import Capture
 
@@ -358,6 +360,8 @@ def test_its_frames_are_archived_black_and_the_record_says_who_when_how_long_and
     assert call["began"] == pytest.approx(clock.now, abs=1)
     assert set(call) == {"text", "kind", "with", "by", "began", "seconds", "answered"}
     assert "call" not in Observation(agent="Ada", tick=0, clock=1.0, day=1).to_dict()   # the old protocol
+    life = (Path(__file__).resolve().parents[1] / "live_in_world.py").read_text()
+    assert "private=private_view(obs)" in life                       # the life's recorder is told
 
 
 def test_the_console_links_the_call_page_and_says_when_it_rings(tmp_path, monkeypatch):

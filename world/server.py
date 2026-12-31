@@ -354,6 +354,7 @@ class Hub:
                 message, targets = {"type": "call", "ok": True, "ended": value}, \
                     [s for w, s in self.callers.items() if w == value["with"]]
                 self.callers.pop(str(value["with"]), None)
+                self.views.clear()                     # the being's eyes are kept for a call only
             else:
                 ring = value.public() if what == "ring" else None
                 message = {"type": "call", "ring": ring, **({} if ring else {"why": value})}

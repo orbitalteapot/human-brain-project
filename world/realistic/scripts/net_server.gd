@@ -1122,7 +1122,7 @@ func _call(s, m: Dictionary) -> void:
 		_send_text(s, {"type": "call", "ok": false, "error": "the tablet rings the owner"})
 		return
 	if op == "decline":
-		var r: Dictionary = calls.decline(who)
+		var r: Dictionary = calls.decline()
 		r["type"] = "call"
 		_send_text(s, r)
 		return

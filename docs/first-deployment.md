@@ -377,6 +377,15 @@ browser), then *Share this tab* and include the tab's audio. The television in t
 it live, and the being watches with you; *Stop sharing* (or closing the tab) ends it. Nothing of
 it is downloaded or kept; what you share is your responsibility (`docs/films.md`).
 
+### Call the being (a video call through the house's tablet)
+
+The same way, `https://MAIN:8801/call` (or `http://localhost:8800/call` on the world's own PC):
+your name and join token, then *Call the being* and allow your camera and microphone. The tablet
+on the kitchen counter shows you and gives your voice; the page shows what its eyes see and
+plays what it says. *Be told when it rings* keeps the page listening: the being can ring you by
+touching the tablet (at most `--rings-per-hour` times an hour), and the console says so too.
+Nothing of a call is kept (`docs/calls.md`).
+
 More than your own films: `./hbp fetch --videos` (on the world PC, once, with the internet) adds
 a few GB of public-domain and openly licensed films from official sources to the library's
 `free-videos/` (`--small`: about 400 MB); `docs/films.md` says which and how their licences are

@@ -122,8 +122,8 @@ func answer(who: String, rate: int = 16000) -> Dictionary:
 	return start(who, rate)
 
 
-## ``who`` declines the tablet's ring.
-func decline(_who: String) -> Dictionary:
+## The tablet's ring declined (by one it rings: net_server.gd checks who).
+func decline() -> Dictionary:
 	if ring == null:
 		return {"ok": false, "error": "the tablet is not ringing"}
 	_ring_over("declined")

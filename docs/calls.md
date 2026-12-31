@@ -121,6 +121,7 @@ few seconds (`brain/console/manager.py world_call`).
 | `python -m world.server` | `--rings-per-hour N` | rings at most N times an hour (4; 0: never) |
 | | `--call-visitors` | ring the listed visitors too |
 | the Godot world | `--rings-per-hour N`, `--call-visitors` | the same |
+| `./hbp` (the world PC) | `"world": {"args": "--rings-per-hour 2 --call-visitors"}` in `hbp.json` | passed to whichever world runs (`world_args`), then `./hbp up` |
 
 ## Tests
 

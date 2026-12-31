@@ -195,10 +195,13 @@
     };
   }
 
+  // Declined on the listening connection, or on one of its own (opened from the console's notice).
   function decline() {
-    if (!listener || listener.readyState !== WebSocket.OPEN) return;
     const me = who();
-    listener.send(JSON.stringify({type: "call", op: "decline", name: me.name, token: me.token}));
+    if (!me.token) { say("Your join token, please.", "bad"); return; }
+    const tell = out => out.send(JSON.stringify({type: "call", op: "decline", name: me.name, token: me.token}));
+    if (listener && listener.readyState === WebSocket.OPEN) tell(listener);
+    else { const once = socket(); once.onopen = () => { tell(once); setTimeout(() => once.close(), 500); }; }
     ringing(null);
   }
 
@@ -208,4 +211,7 @@
   $("hangup").onclick = () => hangup();
   $("listen").onclick = waitForRings;
   window.addEventListener("pagehide", () => { hangup(true); if (listener) listener.close(); });
+  // Opened from the console's "it is ringing" notice: Answer and Decline are shown at once (your
+  // token first; a ring that has ended is answered "the tablet is not ringing").
+  if (location.hash === "#answer") $("ring").className = "on";
 })();
