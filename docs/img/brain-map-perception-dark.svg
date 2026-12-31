@@ -43,17 +43,17 @@
 <g data-pairs="body_state->thalamus"><path d="M808.9,221.0 L808.9,266.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="body_state->brainstem"><path d="M974.4,221.0 L974.4,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="thalamus->prefrontal_cortex visual_cortex->prefrontal_cortex visual_cortex->thalamus"><path d="M129.0,569.5 L129.0,658.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="thalamus->prefrontal_cortex visual_cortex->prefrontal_cortex visual_cortex->thalamus"><path d="M129.0,727.5 L129.0,757.5 L104.4,757.5 L104.4,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="thalamus->prefrontal_cortex visual_cortex->prefrontal_cortex visual_cortex->thalamus"><path d="M129.0,727.5 L129.0,757.5 L103.7,757.5 L103.7,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="auditory_cortex->prefrontal_cortex auditory_cortex->thalamus thalamus->prefrontal_cortex"><path d="M354.0,553.0 L354.0,658.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="auditory_cortex->prefrontal_cortex auditory_cortex->thalamus thalamus->prefrontal_cortex"><path d="M354.0,727.5 L354.0,768.5 L256.8,768.5 L256.8,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="body_state->prefrontal_cortex language_cortex->prefrontal_cortex"><path d="M1231.0,597.0 L1231.0,812.5 L829.5,812.5 L829.5,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="scene_cortex->prefrontal_cortex"><path d="M646.9,536.5 L646.9,779.5 L412.0,779.5 L412.0,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="social->prefrontal_cortex"><path d="M709.2,536.5 L709.2,784.5 L472.0,784.5 L472.0,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="thalamus->prefrontal_cortex"><path d="M802.3,352.0 L802.3,790.5 L565.1,790.5 L565.1,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="brainstem->prefrontal_cortex"><path d="M899.7,503.5 L899.7,801.5 L622.7,801.5 L622.7,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="auditory_cortex->prefrontal_cortex auditory_cortex->thalamus thalamus->prefrontal_cortex"><path d="M354.0,727.5 L354.0,768.5 L254.6,768.5 L254.6,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="body_state->prefrontal_cortex language_cortex->prefrontal_cortex"><path d="M1231.0,597.0 L1231.0,812.5 L833.3,812.5 L833.3,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="scene_cortex->prefrontal_cortex"><path d="M646.9,536.5 L646.9,779.5 L413.2,779.5 L413.2,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="social->prefrontal_cortex"><path d="M709.2,536.5 L709.2,784.5 L473.2,784.5 L473.2,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="thalamus->prefrontal_cortex"><path d="M802.3,352.0 L802.3,790.5 L570.6,790.5 L570.6,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="brainstem->prefrontal_cortex"><path d="M899.7,503.5 L899.7,801.5 L628.2,801.5 L628.2,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g><path d="M60.0,899.5 L60.0,933.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->prefrontal_cortex narrative->prefrontal_cortex"><path d="M1050.8,956.5 L1050.8,930.5 L1069.2,930.5 L1069.2,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="default_mode->prefrontal_cortex insula->prefrontal_cortex"><path d="M1161.8,956.5 L1161.8,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->prefrontal_cortex narrative->prefrontal_cortex"><path d="M1051.1,956.5 L1051.1,930.5 L1070.4,930.5 L1070.4,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="default_mode->prefrontal_cortex insula->prefrontal_cortex"><path d="M1162.1,956.5 L1162.1,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="anterior_cingulate->prefrontal_cortex locus_coeruleus->prefrontal_cortex"><path d="M324.0,933.5 L324.0,904.5" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5"/></g>
 <g data-node="camera">
 <rect x="24.0" y="136.0" width="210.0" height="68.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -217,22 +217,22 @@
 <text x="655.0" y="746.5" font-size="11.5" fill="#9198a1" text-anchor="start">frames, the relayed state</text>
 </g>
 </g>
-<rect x="40.0" y="864.5" width="128.7" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
-<text x="104.4" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">12 object slots</text>
-<rect x="170.7" y="864.5" width="172.3" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
-<text x="256.8" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">16 audio</text>
-<rect x="345.0" y="864.5" width="194.1" height="34.0" rx="4" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.484"/>
-<text x="442.0" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">18 scene</text>
-<rect x="541.1" y="864.5" width="48.0" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
-<text x="565.1" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">relay</text>
-<rect x="591.1" y="864.5" width="63.2" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
-<text x="622.7" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">brainstem</text>
-<rect x="656.3" y="864.5" width="346.6" height="34.0" rx="4" fill="#9887ef" stroke="#9887ef" stroke-width="1" fill-opacity="0.484"/>
-<text x="829.5" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">32 words</text>
-<rect x="1004.8" y="864.5" width="128.7" height="34.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.484"/>
-<text x="1069.2" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">12 memory</text>
-<rect x="1135.5" y="864.5" width="52.5" height="34.0" rx="4" fill="#d28e05" stroke="#d28e05" stroke-width="1" fill-opacity="0.484"/>
-<text x="1161.8" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">5 self</text>
+<rect x="40.0" y="864.5" width="127.3" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
+<text x="103.7" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">12 object slots</text>
+<rect x="169.3" y="864.5" width="170.5" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
+<text x="254.6" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">16 audio</text>
+<rect x="341.8" y="864.5" width="202.8" height="34.0" rx="4" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.484"/>
+<text x="443.2" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">19 scene</text>
+<rect x="546.6" y="864.5" width="48.0" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
+<text x="570.6" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">relay</text>
+<rect x="596.6" y="864.5" width="63.2" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
+<text x="628.2" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">brainstem</text>
+<rect x="661.8" y="864.5" width="342.9" height="34.0" rx="4" fill="#9887ef" stroke="#9887ef" stroke-width="1" fill-opacity="0.484"/>
+<text x="833.3" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">32 words</text>
+<rect x="1006.8" y="864.5" width="127.3" height="34.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.484"/>
+<text x="1070.4" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">12 memory</text>
+<rect x="1136.1" y="864.5" width="51.9" height="34.0" rx="4" fill="#d28e05" stroke="#d28e05" stroke-width="1" fill-opacity="0.484"/>
+<text x="1162.1" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">5 self</text>
 <rect x="1190.0" y="864.5" width="48.0" height="34.0" rx="4" fill="#9887ef" stroke="#9887ef" stroke-width="1" fill-opacity="0.484"/>
 <text x="1214.0" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">CLS</text>
 <g data-node="prefrontal_cortex">
@@ -250,24 +250,24 @@
 <rect x="591.5" y="1087.5" width="21.5" height="4.0" rx="1.5" fill="#00a888"/>
 </g>
 <g data-node="hippocampus_below">
-<rect x="930.8" y="956.5" width="140.0" height="82.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="930.8" y="956.5" width="140.0" height="82.5" rx="9" fill="#338ced" stroke="#338ced" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="941.8" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Memory</text>
-<text x="941.8" y="996.0" font-size="11.5" fill="#9198a1" text-anchor="start">8 recalled, 3 from its</text>
-<text x="941.8" y="1012.0" font-size="11.5" fill="#9198a1" text-anchor="start">life memory, 1</text>
-<text x="941.8" y="1028.0" font-size="11.5" fill="#9198a1" text-anchor="start">narrative (picture 2)</text>
+<rect x="931.1" y="956.5" width="140.0" height="82.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="931.1" y="956.5" width="140.0" height="82.5" rx="9" fill="#338ced" stroke="#338ced" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="942.1" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Memory</text>
+<text x="942.1" y="996.0" font-size="11.5" fill="#9198a1" text-anchor="start">8 recalled, 3 from its</text>
+<text x="942.1" y="1012.0" font-size="11.5" fill="#9198a1" text-anchor="start">life memory, 1</text>
+<text x="942.1" y="1028.0" font-size="11.5" fill="#9198a1" text-anchor="start">narrative (picture 2)</text>
 </g>
 <g data-node="insula_below">
-<rect x="1086.8" y="956.5" width="150.0" height="148.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="1086.8" y="956.5" width="150.0" height="148.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="1097.8" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula + default</text>
-<text x="1097.8" y="997.5" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">mode</text>
-<text x="1097.8" y="1013.5" font-size="11.5" fill="#9198a1" text-anchor="start">feeling tokens:</text>
-<text x="1097.8" y="1029.5" font-size="11.5" fill="#9198a1" text-anchor="start">certainty, novelty,</text>
-<text x="1097.8" y="1045.5" font-size="11.5" fill="#9198a1" text-anchor="start">progress, affect,</text>
-<text x="1097.8" y="1061.5" font-size="11.5" fill="#9198a1" text-anchor="start">condition; plus what</text>
-<text x="1097.8" y="1077.5" font-size="11.5" fill="#9198a1" text-anchor="start">the self cortex made</text>
-<text x="1097.8" y="1093.5" font-size="11.5" fill="#9198a1" text-anchor="start">of itself (picture 2)</text>
+<rect x="1087.1" y="956.5" width="150.0" height="148.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="1087.1" y="956.5" width="150.0" height="148.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="1098.1" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula + default</text>
+<text x="1098.1" y="997.5" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">mode</text>
+<text x="1098.1" y="1013.5" font-size="11.5" fill="#9198a1" text-anchor="start">feeling tokens:</text>
+<text x="1098.1" y="1029.5" font-size="11.5" fill="#9198a1" text-anchor="start">certainty, novelty,</text>
+<text x="1098.1" y="1045.5" font-size="11.5" fill="#9198a1" text-anchor="start">progress, affect,</text>
+<text x="1098.1" y="1061.5" font-size="11.5" fill="#9198a1" text-anchor="start">condition; plus what</text>
+<text x="1098.1" y="1077.5" font-size="11.5" fill="#9198a1" text-anchor="start">the self cortex made</text>
+<text x="1098.1" y="1093.5" font-size="11.5" fill="#9198a1" text-anchor="start">of itself (picture 2)</text>
 </g>
 <g data-node="first_moment">
 <rect x="638.0" y="956.5" width="156.0" height="98.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -305,7 +305,7 @@
 <text x="360.0" y="582.0" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">(pooled to 16)</text>
 <text x="1225.0" y="647.0" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">256 × 2048 word tokens</text>
 <text x="1225.0" y="661.0" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">× its language gate, pooled to 32</text>
-<text x="640.9" y="551.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">18 × 2048 scene tokens:</text>
+<text x="640.9" y="551.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">19 × 2048 scene tokens:</text>
 <text x="640.9" y="565.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">16 things, its body,</text>
 <text x="640.9" y="579.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">its last action</text>
 <text x="715.2" y="551.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">+ 16 × 2048</text>
@@ -313,9 +313,9 @@
 <text x="715.2" y="579.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">per person</text>
 <text x="808.3" y="533.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">1 × 2048</text>
 <text x="905.7" y="518.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">1 × 2048</text>
-<text x="66.0" y="916.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">98 × 2048 a moment, in this order → the stack</text>
+<text x="66.0" y="916.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">99 × 2048 a moment, in this order → the stack</text>
 <text x="330.0" y="930.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">× noradrenaline per stream, × (1 + g) + s from</text>
 <text x="330.0" y="944.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">the cingulate's control (picture 2)</text>
-<text x="1063.2" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">12 × 2048</text>
-<text x="1167.8" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">5 × 2048</text>
+<text x="1064.4" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">12 × 2048</text>
+<text x="1168.1" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">5 × 2048</text>
 </svg>

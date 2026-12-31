@@ -28,6 +28,7 @@ from ..memory.episodic import familiarity
 from ..memory.recollection import on_heard, on_said                       # life memory
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import _resample, build_ear
+from ..regions.compass import place_tag                                   # the inner compass
 from .continuity import Continuity, Life                         # continuity
 
 
@@ -357,6 +358,7 @@ class InteractionSession:
                 text=text, salience=surprise * felt, age_years=self.state.age_years, source="live",
                 visual=(outputs["identity"][0, -1].mean(dim=0)
                         if "identity" in outputs else None),
+                metadata=place_tag(outputs),
             )
         return outputs
 

@@ -6,7 +6,9 @@ made — parameter for parameter, random draw for random draw — exactly as bef
 
 ``instincts`` runs there too: the brainstem's innate circuits (``regions/instincts.py``), whose
 pushes the motor cortex adds to what it chooses and whose startle raises noradrenaline and the
-amygdala's salience. ``sense`` runs inside ``Brain.encode`` before the workspace: the scene's tokens, the
+amygdala's salience. So does ``compass``: the inner compass (``regions/compass.py``, the entorhinal
+cortex with its head-direction ring and the hippocampus's place memories), whose token joins the
+scene's span of the workspace (``join_compass``) and whose way back the motor cortex adds to its push. ``sense`` runs inside ``Brain.encode`` before the workspace: the scene's tokens, the
 body felt as interoception (its world-body channels set per being, from ``Body``) and
 as drives (sleep pressure from its rest). ``finish`` runs after it: the workspace's
 tokens of the things and of its body, which the motor cortex aims with.
@@ -46,6 +48,10 @@ def build(brain, cfg) -> None:
     # The efference copy goes to the cerebellum: its forward model of the body.
     brain.cerebellum.efference = EfferenceModel(cfg)
     feel_the_body(brain)
+    from ..regions.compass import Compass
+
+    # The inner compass (``regions/compass.py``): drawn on a generator of its own.
+    brain.entorhinal = Compass(cfg)
     if modalities.hears(cfg):
         # And of its own voice: the sound its speech will make, for the hearing pathway to take
         # away from what it hears (``discharge``; round eight). Drawn on a generator of its own.
@@ -130,6 +136,34 @@ def instincts(brain, world: Optional[Dict[str, torch.Tensor]], age_fraction: Opt
     return circuits(world, age_fraction, needs)
 
 
+def compass(brain, world: Optional[Dict[str, torch.Tensor]], needs: Optional[torch.Tensor],
+            carried: Optional[torch.Tensor]) -> Optional[Dict[str, object]]:
+    """This moment's inner compass (``regions/compass.py``): its heading, position, grid code, the places
+    it is at and the way back, from what its body did and senses and what it sees, ``needs`` (the
+    hypothalamus's) pressing on the way back, from the state the last moment ``carried``. None without a
+    body, a world or a compass."""
+    region = getattr(brain, "entorhinal", None)
+    if region is None or world is None:
+        return None
+    return region(world, needs, carried)
+
+
+def join_compass(brain, scene: Optional[Dict[str, torch.Tensor]], found: Optional[Dict[str, object]]
+                 ) -> Optional[Dict[str, torch.Tensor]]:
+    """``scene`` with the compass's token (``Compass.workspace_token``) after its tokens, where the
+    workspace takes them (``extra``), when it has joined (``Compass.joined``: a life that gains a
+    compass computes what it did until a night keeps what it learned). Unchanged otherwise."""
+    region = getattr(brain, "entorhinal", None)
+    if scene is None or found is None or region is None or float(region.joined.reshape(-1)[0]) <= 0.0:
+        return scene
+    token = region.workspace_token(found["compass_code"], scene["workspace"].dtype)
+    scene = dict(scene)
+    scene["workspace"] = torch.cat([scene["workspace"], token.unsqueeze(1)], dim=1)
+    scene["padding"] = torch.cat([scene["padding"], scene["padding"].new_zeros(token.shape[0], 1)], dim=1)
+    scene["compass"] = token
+    return scene
+
+
 def discharge(brain, heard: Optional[Dict[str, torch.Tensor]], world) -> Optional[Dict[str, torch.Tensor]]:
     """What it hears, against what it expected to hear of itself (round eight): the cerebellum's
     forward model of its own voice (``cerebellum.speech``, ``forward.SpeechForward``) reads the
@@ -188,3 +222,6 @@ def finish(output: Dict[str, torch.Tensor], workspace: Dict[str, torch.Tensor],
         "scene_body": span[:, things],
         "scene_build": scene["build"],                  # which body (bodies.DESCRIPTOR)
     })
+    if "compass" in scene:
+        # The inner compass's token, as the workspace holds it (the scene's span's last).
+        output["compass_token"] = span[:, -1]

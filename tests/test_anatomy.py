@@ -72,6 +72,10 @@ NEW += ("amygdala.lateral.",)
 #: And the own voice's (round eight): the cerebellum's forward model of its own voice (live in a new
 #: brain, zero for a life that gains it) and who is speaking into borrowed hearing (zero at first).
 NEW += ("cerebellum.speech.", "auditory_cortex.voice.")
+#: And the inner compass (brain/regions/compass.py): its calibration, places and goals (buffers, zero at
+#: birth) and its token, which joins the workspace only once a night keeps what it learned (``joined``,
+#: zero in a life that gains it).
+NEW += ("entorhinal.",)
 
 
 @pytest.fixture(scope="module")
@@ -177,7 +181,11 @@ def test_each_part_has_its_inputs_and_outputs(tiny_map):
         assert out[name].shape == (batch,) and float(out[name].abs().max()) <= 1.0
     carried = {k for k in out["sources"] if k.startswith("anatomy.")}
     assert carried == {"anatomy.choice", "anatomy.control", "anatomy.self",
-                       "anatomy.place", "anatomy.place_seen"}                     # cerebellum's place
+                       "anatomy.place", "anatomy.place_seen",                      # cerebellum's place
+                       "anatomy.compass"}                                         # the inner compass
+    from brain.regions.compass import STATE
+
+    assert out["sources"]["anatomy.compass"].shape == (batch, len(STATE))
     assert out["sources"]["anatomy.place"].shape == (batch, dim)
     assert out["sources"]["anatomy.place_seen"].shape == (batch, 1)
     assert out["sources"]["anatomy.self"].shape == out["self_tokens"].shape

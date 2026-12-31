@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5072909411,
-  "trainable": 5072909411,
-  "grown": 1131188803,
+  "parameters": 5073032291,
+  "trainable": 5073032291,
+  "grown": 1131311683,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -5739,6 +5739,93 @@
    ]
   },
   {
+   "name": "entorhinal",
+   "class": "Compass",
+   "source": "brain/regions/compass.py",
+   "title": "Compass",
+   "area": "entorhinal and retrosplenial cortex: head direction, grid and place cells (the fly's central complex)",
+   "band": "self",
+   "does": "the inner compass: which way it faces and where it is, from its own moves and what it sees; places it knows; the way back",
+   "uncatalogued": false,
+   "parameters": 122880,
+   "grown": 122880,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 122880,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "token_own",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "token.weight",
+     "shape": [
+      2048,
+      56
+     ],
+     "parameters": 114688,
+     "status": "grown"
+    },
+    {
+     "name": "token.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "token_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "token_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "token",
+     "type": "Linear",
+     "describe": "Linear 56 \u2192 2048",
+     "parameters": 116736,
+     "status": "grown"
+    },
+    {
+     "path": "token_norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "token_own",
+     "type": "Parameter",
+     "shape": [
+      2048
+     ],
+     "describe": "2048",
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ]
+  },
+  {
    "name": "connectome",
    "class": "Connectome",
    "source": "brain/regions/connectome.py",
@@ -7928,6 +8015,155 @@
    ]
   },
   {
+   "from": "hypothalamus",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "needs",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17
+   ],
+   "shapes": {
+    "1": [
+     17
+    ],
+    "2": [
+     17
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.efference",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "1": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.features",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    31
+   ],
+   "shapes": {
+    "1": [
+     16,
+     31
+    ],
+    "2": [
+     16,
+     31
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.mask",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.types",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "body_state",
    "to": "vta",
    "via": "VentralTegmental.level",
@@ -8715,6 +8951,34 @@
    ]
   },
   {
+   "from": "entorhinal",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "extra_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    19,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     19,
+     2048
+    ],
+    "2": [
+     19,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "scene_cortex",
    "to": "prefrontal_cortex",
    "via": "PrefrontalCortex.forward",
@@ -8722,16 +8986,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    18,
+    19,
     2048
    ],
    "shapes": {
     "1": [
-     18,
+     19,
      2048
     ],
     "2": [
-     18,
+     19,
      2048
     ]
    },
@@ -8750,16 +9014,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    18,
+    19,
     2048
    ],
    "shapes": {
     "1": [
-     18,
+     19,
      2048
     ],
     "2": [
-     18,
+     19,
      2048
     ]
    },
@@ -8778,14 +9042,14 @@
    "delayed": false,
    "return": false,
    "shape": [
-    18
+    19
    ],
    "shapes": {
     "1": [
-     18
+     19
     ],
     "2": [
-     18
+     19
     ]
    },
    "batched": true,
@@ -8910,16 +9174,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    98,
+    99,
     2048
    ],
    "shapes": {
     "1": [
-     97,
+     98,
      2048
     ],
     "2": [
-     98,
+     99,
      2048
     ]
    },
@@ -8963,16 +9227,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    98,
+    99,
     2048
    ],
    "shapes": {
     "1": [
-     97,
+     98,
      2048
     ],
     "2": [
-     98,
+     99,
      2048
     ]
    },
@@ -9129,16 +9393,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    98,
+    99,
     2048
    ],
    "shapes": {
     "1": [
-     97,
+     98,
      2048
     ],
     "2": [
-     98,
+     99,
      2048
     ]
    },
@@ -10648,16 +10912,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    98,
+    99,
     2048
    ],
    "shapes": {
     "1": [
-     97,
+     98,
      2048
     ],
     "2": [
-     98,
+     99,
      2048
     ]
    },
@@ -11476,6 +11740,31 @@
    ]
   },
   {
+   "from": "entorhinal",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.compass_move",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "motor_cortex",
    "to": "action",
    "via": "action",
@@ -11771,16 +12060,16 @@
    "delayed": false,
    "return": false,
    "shape": [
-    98,
+    99,
     2048
    ],
    "shapes": {
     "1": [
-     97,
+     98,
      2048
     ],
     "2": [
-     98,
+     99,
      2048
     ]
    },
@@ -12096,6 +12385,48 @@
    "shapes": {
     "2": [
      24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "entorhinal",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "carried",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    8
+   ],
+   "shapes": {
+    "2": [
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "action",
+   "to": "entorhinal",
+   "via": "Compass.forward",
+   "arg": "world.efference",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "2": [
+     33
     ]
    },
    "batched": true,
@@ -13557,36 +13888,36 @@
   {
    "stream": "scene",
    "start": 28,
-   "count": 18
+   "count": 19
   },
   {
    "stream": "sensor",
-   "start": 46,
-   "count": 1
-  },
-  {
-   "stream": "brainstem",
    "start": 47,
    "count": 1
   },
   {
-   "stream": "text",
+   "stream": "brainstem",
    "start": 48,
+   "count": 1
+  },
+  {
+   "stream": "text",
+   "start": 49,
    "count": 32
   },
   {
    "stream": "memory",
-   "start": 80,
+   "start": 81,
    "count": 12
   },
   {
    "stream": "self",
-   "start": 92,
+   "start": 93,
    "count": 5
   },
   {
    "stream": "cls",
-   "start": 97,
+   "start": 98,
    "count": 1
   }
  ],
@@ -13846,6 +14177,83 @@
    }
   },
   {
+   "region": "entorhinal",
+   "via": "Compass.forward",
+   "outputs": {
+    "compass_heading": [
+     2
+    ],
+    "compass_certainty": [],
+    "compass_position": [
+     2
+    ],
+    "compass_ring": [
+     36
+    ],
+    "compass_grid": [
+     18
+    ],
+    "compass_here": [],
+    "compass_move": [
+     5
+    ],
+    "compass_code": [
+     56
+    ],
+    "compass_state": [
+     8
+    ],
+    "compass_evidence.turn": [],
+    "compass_evidence.speed": [],
+    "compass_evidence.ahead": [],
+    "compass_evidence.aside": [],
+    "compass_evidence.gaze_before": [],
+    "compass_evidence.gaze": [],
+    "compass_evidence.bearing": [
+     16
+    ],
+    "compass_evidence.nearness": [
+     16
+    ],
+    "compass_evidence.bearing_before": [
+     16
+    ],
+    "compass_evidence.nearness_before": [
+     16
+    ],
+    "compass_evidence.rise": [
+     16
+    ],
+    "compass_evidence.tracked": [
+     16
+    ],
+    "compass_evidence.seen": [
+     6,
+     36
+    ],
+    "compass_evidence.heading": [],
+    "compass_evidence.position": [
+     2
+    ],
+    "compass_evidence.active": [
+     64
+    ],
+    "compass_evidence.relieved": [
+     3
+    ],
+    "compass_evidence.own": []
+   }
+  },
+  {
+   "region": "entorhinal",
+   "via": "Compass.workspace_token",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
    "region": "vta",
    "via": "VentralTegmental.level",
    "outputs": {
@@ -14023,7 +14431,7 @@
      2048
     ],
     "tokens": [
-     98,
+     99,
      2048
     ]
    }
@@ -14052,7 +14460,7 @@
    "outputs": {
     "salience": [],
     "weights": [
-     78
+     79
     ],
     "token": [
      2048
@@ -14545,8 +14953,8 @@
   }
  ],
  "meta_answers": {
-  "a number read as 1": 32,
-  "a yes/no read as no": 14,
+  "a number read as 1": 38,
+  "a yes/no read as no": 18,
   "the log-mel measured on the CPU from a silent window": 2,
   "unique() of the decoded frames returned as they are": 2
  },
@@ -14673,6 +15081,25 @@
    "world->brainstem|Instincts (instincts)|world.types|0|0": [
     9
    ],
+   "hypothalamus->entorhinal|Compass.forward|needs|0|0": [
+    5
+   ],
+   "world->entorhinal|Compass.forward|world.body|0|0": [
+    17
+   ],
+   "world->entorhinal|Compass.forward|world.efference|0|0": [
+    33
+   ],
+   "world->entorhinal|Compass.forward|world.features|0|0": [
+    9,
+    31
+   ],
+   "world->entorhinal|Compass.forward|world.mask|0|0": [
+    9
+   ],
+   "world->entorhinal|Compass.forward|world.types|0|0": [
+    9
+   ],
    "body_state->vta|VentralTegmental.level|felt|0|0": [
     24
    ],
@@ -14778,16 +15205,20 @@
    "language_cortex->prefrontal_cortex|PrefrontalCortex.forward|text_padding|0|0": [
     24
    ],
+   "entorhinal->prefrontal_cortex|PrefrontalCortex.forward|extra_tokens|0|0": [
+    12,
+    48
+   ],
    "scene_cortex->prefrontal_cortex|PrefrontalCortex.forward|extra_tokens|0|0": [
-    11,
+    12,
     48
    ],
    "social->prefrontal_cortex|PrefrontalCortex.forward|extra_tokens|0|0": [
-    11,
+    12,
     48
    ],
    "scene_cortex->prefrontal_cortex|PrefrontalCortex.forward|extra_padding|0|0": [
-    11
+    12
    ],
    "locus_coeruleus->prefrontal_cortex|PrefrontalCortex.forward|stream_gain|0|0": [
     9
@@ -14799,14 +15230,14 @@
     48
    ],
    "prefrontal_cortex->amygdala|Amygdala.perceive|tokens|0|0": [
-    45,
+    46,
     48
    ],
    "insula->temporoparietal|TemporoparietalJunction.compare|felt|0|0": [
     48
    ],
    "prefrontal_cortex->temporoparietal|TemporoparietalJunction.compare|tokens|0|0": [
-    45,
+    46,
     48
    ],
    "body_state->parietal|Parietal.sense|state|0|0": [
@@ -14828,7 +15259,7 @@
     24
    ],
    "prefrontal_cortex->self_cortex|SelfCortex.forward|workspace|0|0": [
-    45,
+    46,
     48
    ],
    "hippocampus->self_cortex|SelfCortex.forward|memory|0|0": [
@@ -15017,7 +15448,7 @@
     24
    ],
    "prefrontal_cortex->language_production|GraftedSpeech.forward|context|0|0": [
-    45,
+    46,
     48
    ],
    "language_production->lexicon|Embedding (embedding)|input|0|0": [],
@@ -15109,6 +15540,9 @@
    "brainstem->motor_cortex|MotorCortex.act|outputs.instinct_move|0|0": [
     5
    ],
+   "entorhinal->motor_cortex|MotorCortex.act|outputs.compass_move|0|0": [
+    5
+   ],
    "motor_cortex->action|action|choice.raw|0|0": [
     5
    ],
@@ -15142,7 +15576,7 @@
     48
    ],
    "prefrontal_cortex->language_production|GraftedSpeech.generate|context|0|0": [
-    45,
+    46,
     48
    ],
    "hippocampus->episodic_store|episodic_store|episode|0|0": [
@@ -15188,6 +15622,12 @@
    ],
    "insula->hypothalamus|Hypothalamus.needs_of|felt|1|0": [
     24
+   ],
+   "entorhinal->entorhinal|Compass.forward|carried|1|0": [
+    8
+   ],
+   "action->entorhinal|Compass.forward|world.efference|1|0": [
+    33
    ],
    "insula->vta|VentralTegmental.level|felt|1|0": [
     24

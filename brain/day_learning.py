@@ -16,7 +16,8 @@ learning"):
 
 ``Brain.day_learning_groups()`` names the two groups; nothing else in the brain's weights changes
 by day. Beside them, the brainstem's instincts' gains (``brain/regions/instincts.py``) are tuned by the
-lived moments while the day learns, and judged at its ``night`` with it. On ``small-donor`` they are 19.3M and 0.5M of its 1.58B parameters.
+lived moments while the day learns, and judged at its ``night`` with it; so is the inner compass
+(``brain/regions/compass.py``: its calibration, places and views). On ``small-donor`` they are 19.3M and 0.5M of its 1.58B parameters.
 
 **The day step** (``DayLearner``). Each moment's two errors are kept, as what produced them
 (the cerebellum's input a moment ago and the moment it was graded against; the striatum's
@@ -865,8 +866,22 @@ class DayLearner:
             report["instincts"] = judged["report"]
             if any(abs(float(d["change"])) > 1e-9 for d in judged["report"].values()):
                 summary += "; " + judged["summary"]
+        compass = self._compass_night()
+        if compass is not None:
+            report["compass"] = compass["report"]
+            summary += "; " + compass["summary"]
         self.begin_day()
-        return {"summary": summary, "kept": bool(kept) or bool(judged and judged["kept"]), "report": report}
+        return {"summary": summary, "report": report,
+                "kept": bool(kept) or bool(judged and judged["kept"]) or bool(compass and compass["kept"])}
+
+    def _compass_night(self) -> Optional[Dict[str, object]]:
+        """The inner compass's day (``regions/compass.py``: its calibration, places and views, learned from
+        the lived moments) kept or let go on its own held-out moments, with the day's learning's check;
+        None for a brain without one."""
+        from .regions.compass import compass_of
+
+        region = compass_of(self.model)
+        return None if region is None else region.night()
 
     def _instincts_night(self) -> Optional[Dict[str, object]]:
         """The brainstem's instincts' day (``regions/instincts.py``: their gains' changes, written by the

@@ -42,6 +42,8 @@ drive          hunger steering its aim toward food          P(food | hungry) -  
                (hypothalamus)                               P(food | sated)
 act            aiming at the thing the caregiver meant      probability of that       1/options
                (motor cortex)                               target
+heading        which way it faces, from its own moves and   cosine of its error       a heading
+               what it sees (entorhinal; the compass)                                 that never moves
 feel           its own state reaching what it reports       identification            1/N
                from (insula)
 salience       a person in distress, a painful moment       salience higher than      0.5
@@ -79,6 +81,7 @@ gain           seeing through noise (acetylcholine)         identification of no
 from __future__ import annotations
 
 import contextlib
+import math
 import random
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -556,6 +559,9 @@ class Bench:
             record["verb_logits"].append(motor["verb_logits"].float())
             record["speak_logit"].append(motor["speak_logit"].float().reshape(-1))
             record["action_logits"].append(out["action_logits"].float())
+            if out.get("compass_heading") is not None:
+                # The inner compass's heading (``regions/compass.py``), for ``heading``.
+                record.setdefault("compass_heading", []).append(out["compass_heading"].float().cpu())
             record["valid"].append(torch.cat([torch.ones(count, 2, dtype=torch.bool),
                                               inputs["world"]["mask"].bool().cpu()], dim=1))
             if "other_valence" in out:
@@ -1119,6 +1125,29 @@ def probe_act(bench: Bench) -> Dict[str, Any]:
                   note="chance: one target in as many as it could aim at, itself included")
 
 
+def probe_heading(bench: Bench) -> Dict[str, Any]:
+    """Which way it faces, kept by its inner compass (``regions/compass.py``): over the lived day, each
+    being's heading as its compass believes it, from where it faced on its first tick, against the truth
+    from the same tick (its world's own heading, never an input to it); each item the cosine of the
+    error. Chance: a heading that never moves (a constant, as a silenced compass gives), the cosine of
+    how far it truly turned."""
+    record = bench.replay()
+    found = record.get("compass_heading")
+    if not found:
+        raise Missing("this brain has no inner compass")
+    values, chance = [], []
+    for b in range(bench.count):
+        start = bench.lived[b][0].observation.body.heading
+        first = float(torch.atan2(found[0][b, 1], found[0][b, 0]))
+        for tick in range(1, min(bench.ticks, len(found))):
+            true = bench.lived[b][tick].observation.body.heading - start
+            believed = float(torch.atan2(found[tick][b, 1], found[tick][b, 0])) - first
+            values.append(math.cos(believed - true))
+            chance.append(math.cos(true))
+    return _score(values, float(np.mean(chance)), unit="cosine",
+                  note="chance: a heading that never moves, against how far it truly turned")
+
+
 def probe_predict(bench: Bench) -> Dict[str, Any]:
     """The next moment: the cerebellum's prediction of the next moment against what came, as R²
     against the mean (what a prediction that never changes gets). What came is the moment as the
@@ -1667,6 +1696,8 @@ PROBES: Tuple[Probe, ...] = (
     Probe("speak", "producing the words it read", ("broca", "speaking"), probe_speak),
     Probe("recall", "recalling an episode it lived from a partial cue", ("hippocampus",), probe_recall),
     Probe("predict", "predicting its next moment", ("cerebellum",), probe_predict),
+    Probe("heading", "keeping which way it faces from its own moves and what it sees (head direction)",
+          ("entorhinal", "head direction", "compass"), probe_heading),
     Probe("choose", "choosing according to the situation (policy and value)", ("basal ganglia",),
           probe_choose),
     Probe("drive", "hunger steering what it aims at", ("hypothalamus",), probe_drive),

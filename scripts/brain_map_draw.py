@@ -1005,6 +1005,9 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                     *([("in: the brainstem's instincts, a push on how it moves and what it aims at", "in",
                         [pair("brainstem", "motor_cortex")])]
                       if m.has("brainstem", "motor_cortex") else []),
+                    *([("in: the inner compass's way back to a place it remembers", "in",
+                        [pair("entorhinal", "motor_cortex")])]
+                      if m.has("entorhinal", "motor_cortex") else []),
                     m.status_line("motor_cortex")]),
     ]
     inst = {o["name"]: o for o in data["off_spark"]}

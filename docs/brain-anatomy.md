@@ -92,6 +92,7 @@ departure that mattered, and what was done.
 | `default_mode` | mPFC and PCC | the self-model; writes back | the self cortex → its predicted felt state; the self tokens, choice, speech | hubs of the DMN; mPFC ↔ hippocampus, striatum | **missing**; added |
 | `hippocampus` | hippocampus | the trace; recall; the episode at a boundary | the workspace → memory; the store → recalled tokens | entorhinal cortex in and out; ↔ mPFC; amygdala in | fine; the amygdala's tag on what it keeps was there (salience weights the episode written and kept) |
 | `narrative` | (no single structure) a slow timescale | where it is in a longer arc | events → a state → the workspace, the senses' context, the self cortex | DMN and hippocampus over minutes | not anatomical: kept as a timescale |
+| `entorhinal` | entorhinal and retrosplenial cortex (head direction, grid cells) with the hippocampus's place cells; the fly's central complex | the inner compass: which way it faces, where it is, the places it knows, the way back | the efference copy, its sensed speed and eyes' angle, what it sees, the needs → a workspace token, the way back to the motor cortex, the hippocampus's episode tags | postsubiculum and retrosplenial → MEC → hippocampus; to motor and parietal cortex (Taube 2007; Hafting et al. 2005) | **missing**; added ([below](#the-inner-compass)) |
 | `cerebellum` | cerebellum | predicts the next moment; the efference model | the trace of the place (the moment as perceived, carried as the anatomy's state) and memory → prediction (round six: the trace, a correction from memory); surprise → curiosity, boundaries, the LC | cortico-ponto-cerebellar loop, back via the thalamus | its surprise reached the self as a number; now also the locus coeruleus; its prediction read memory alone and missed every room it had not lived in ([training.md](training.md#round-six-the-world-model)) |
 | `hypothalamus` | hypothalamus | drives: curiosity, boredom, sleep pressure; **now** a pull on choosing and acting | memory → drive changes, expected progress; **now** drives and felt needs → the striatum, the motor state | reads the body; LH → VTA → ventral striatum | **its drives steered nothing** (the lesion study: hunger did not steer aim); fixed. It predicts progress, a second critic beside the striatum's: [kept](#what-is-not-made-more-human-like-and-why) |
 | `association` | association cortex | which word is about which object | slots and words → a binding | multimodal association cortex | a training objective; nothing in a moment reads it back (brain-map.md says why) |
@@ -858,6 +859,71 @@ circuit takes its push away, and a startle raises noradrenaline and the amygdala
 **Not yet**: rooting and sucking (feeding is the world's `eat`, chosen by the cortex); habituation of
 the startle beyond a sound that goes on; a learned template of what food and warmth look like (only
 the gains are tuned; the priors are fixed).
+
+## The inner compass
+
+A body that lives in a large house has to know which way it faces and where it is, and find its way
+back to where it ate or slept, with no map given and no words. Insects and mammals do it with the
+same plan (``brain/regions/compass.py``, held by the brain as ``entorhinal``, only in a brain with a body):
+
+| Part | In a brain | In the code |
+|---|---|---|
+| **Head-direction ring** | the fly's ellipsoid-body E-PG ring (Seelig & Jayaraman 2015); the mammal's anterior thalamus, postsubiculum and retrosplenial cortex (Taube 2007) | 36 units, a bump at the heading it believes and its height the certainty; turned each moment by its own last turn (the efference copy) times a gain it learned; pinned by what it sees from a place it knows, at the heading where the far things in view fit what it saw from there (Fisher et al. 2019; Kim et al. 2019: the visual map onto the ring is learned) |
+| **Path integration, grid cells** | medial entorhinal cortex (Hafting et al. 2005; McNaughton et al. 2006) | where it is from where its life began: its sensed speed (proprioception) along the way its last move went, times a stride it learned, turned into its own frame by the ring; read out as three grid modules of three axes 60 degrees apart |
+| **Place memories, goals** | hippocampal place cells (O'Keefe & Nadel 1978) | a place laid where it knows none nearby, holding what it saw from there in its own frame; where a need was relieved (it ate, rested, got warm), one-shot |
+| **The way back** | entorhinal and retrosplenial to motor: vector navigation (Bush et al. 2015) | while a need presses and it remembers where it was relieved, a push on the motor cortex's locomotion towards it, added as the instincts' pushes are |
+
+**Its pathways.** In: the efference copy of its last action (the motor cortex's), the body's sensed speed
+and the angle of its eyes (the scene's proprioception), the things it sees (bearing, nearness, colour,
+size, whether they glow: never a word, a kind or a name), the hypothalamus's needs. It does not read the
+world's own position or heading, which proprioception carries (``x``, ``y``, ``sin_heading``,
+``cos_heading``; a test changes them and nothing it computes changes). Out: a token in the workspace (the
+scene's span's last: the ring, the grid, its certainty, how much it is at a known place); the way back to
+the motor cortex (``compass_move``); and to the hippocampus, every episode written tagged with the heading
+it believed and where it was (``place_tag``: the conversation's store and the lived stretches'). Its state
+(the ring, the position) is carried from moment to moment in the anatomy's state and, in the practice
+life, from stretch to stretch.
+
+**How it learns: by predicting what it will see after moving.** A newborn's turning gain and stride are
+zero: nothing of how far its body turns or steps is given. Each lived moment, from each thing it tracked
+(its bearing and nearness a moment ago), its own turn and step at its gain and stride, where that thing
+should be seen now; the error against where it is seen teaches the two numbers (a recursive Gauss-Newton
+step; a lamp overhead stays as high). The places' views learn what is seen from them at the heading it
+believes. One moment in four is held out; at night the day's calibration, and the day's places and views,
+are each kept where they predict the held-out moments better than the nights' did, and let go otherwise
+(``DayLearner.night``). The goals are kept as laid. Body changes (a body that turns faster) are relearned
+the same way.
+
+**What it does, measured** (``tests/test_compass.py``, the reference world's large house, its doors open):
+
+| | heading error (rad), walking on room to room |
+|---|---|
+| its first day learned, then its night | **0.29** |
+| the same, without its own moves (the ring and grid neither turned nor stepped) | 1.54 |
+| a newborn's compass on the same walk | 1.56 |
+| the same, without what it sees | 0.22 |
+| chance (a quarter turn) | 1.57 |
+
+Its learned gain and stride come within 1% and 1% of the world's (0.40 rad a tick at full turn, 0.60 m a
+tick per unit of sensed speed). **The lesion check:** a body that ate at the kitchen table, walked away
+(into the hall, the dining room), and is hungry again, acting as a newborn does with its compass's way back
+added: back within 1.5 m of the apple in 150 moments on 3 of 6 trips with its compass, 0 of 6 with it
+switched off; the nearest it came, 1.7 m on average against 3.1 m. In the lesion study, a probe
+(``heading``, homed on ``entorhinal`` by the table) scores the heading it keeps over the lived day against
+the truth: a compass that knows its body's turning scores 1.0 (cosine), a silenced one is at chance.
+
+**Not yet.** What it sees does not yet make its heading better in the large house: its doors and lamps
+look alike all round, and a sighting of the door opposite would turn it half round, so only sightings
+near what it believes pin it (the gate), weakly, from far things only; on a long walk they cost it a
+little (0.29 against 0.22 rad). Places are recognised by where path integration says it is, not yet by
+what it sees, so it does not re-find its position after a restart or correct its drift by sight; the
+place memories and goals are one life's (the first being of a practice batch). Its cost: 2.1 ms a moment
+on the CPU and 1.8 ms to learn from one (the tick is 200 ms); 110 KiB of memories and calibration, and the
+token's 360 KiB of weights in the tiny map's width (``test_what_a_moment_of_it_costs``).
+
+**A life that gains it** computes what it did: its token joins the workspace only once a night keeps what
+it learned (``joined``, zero for a life that gains it: ``checkpoint.QUIET_FOR_A_LIFE``); everything else
+it adds is read by nothing that was there before but the motor cortex's push.
 
 ## The regions grow
 

@@ -753,6 +753,13 @@ class Brain(nn.Module):
         # the insula holds it) driving their seeking.
         innate = embodied.instincts(self, world, age_fraction, None if interoception is None else
                                     self.hypothalamus.needs_of(interoception, batch, device, dtype))
+        # The inner compass (regions/compass.py: the entorhinal cortex's head direction and grid, the
+        # hippocampus's places): turned and stepped by what its body did, pinned by what it sees, the
+        # hypothalamus's needs pressing on its way back; its token joins the scene's span.
+        compass = embodied.compass(self, world, None if interoception is None else
+                                   self.hypothalamus.needs_of(interoception, batch, device, dtype),
+                                   carried.get("compass"))
+        scene = embodied.join_compass(self, scene, compass)
         dopamine = self.vta.level(interoception)
         noradrenaline = self.locus_coeruleus.level(interoception)
         if innate is not None:                                            # instincts: a startle's burst
@@ -1030,6 +1037,11 @@ class Brain(nn.Module):
             if selfhood["fast"] is not None:
                 selfhood["fast"]["salience"] = self.amygdala.startled(selfhood["fast"]["salience"],
                                                                       innate["startle"])
+        if compass is not None:
+            # The inner compass: its readings (the hippocampus tags episodes with them), its way back (for
+            # the motor cortex), and its state, carried to the next moment.
+            output.update({k: v for k, v in compass.items() if k != "compass_state"})
+            output["sources"] = {**(output.get("sources") or {}), f"{CARRY}compass": compass["compass_state"]}
         # >>> anatomy: what the moment hands on, and the self's readings
         self._finish_selfhood(output, selfhood, choice_input, action_logits,
                               dopamine, noradrenaline, acetylcholine)
