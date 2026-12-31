@@ -775,8 +775,8 @@ def write_joins(cfg: dict, home: Path) -> List[Path]:
 
 def world_args(cfg: dict) -> str:
     """The world server's extra arguments (HBP_WORLD_ARGS): where it sends speech to be
-    recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none;
-    never for the reference world, which hears typed words only), its library, the household's voices
+    recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none:
+    the Godot world's visitors' voices and either world's callers' words), its library, the household's voices
     (the Godot world), lockstep and medium quality where the placement plan says so, and the owner's
     own ``world.args``."""
     world = cfg["world"]
@@ -784,7 +784,7 @@ def world_args(cfg: dict) -> str:
     asr = (world.get("asr") or "").strip()
     if "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg) and not asr:   # the ASR host here, beside the world
         asr = "http://asr:8300/v1"
-    if asr and world.get("kind") != "reference":           # the reference world hears typed words only
+    if asr:                                                # the reference world's for its callers alone
         if "://" not in asr:
             asr = f"http://{asr}" + ("" if ":" in asr else ":8300") + "/v1"
         words += ["--asr", asr]

@@ -157,7 +157,7 @@
         heard(m.said);
       } else if (m.ended) {
         hangup(true);
-        say("The call ended.", "");
+        say(m.ended.why === "hung_up" ? "The being hung up (it touched the tablet)." : "The call ended.", "");
       } else if (m.ok === false || m.type === "error") {
         say("The house said: " + (m.error || "no"), "bad");
         if (!timer) hangup(true);

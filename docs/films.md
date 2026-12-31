@@ -96,8 +96,9 @@ owner's responsibility** (their account, their choice, the service's terms).
   door, `net_gate.gd`, serves the same page; `net_server.gd` takes the share; `activities.gd`
   draws its picture on the television's screen and gives it to the watchers).
 * **The television** shows it as a source beside films: `Media(source="screen",
-  item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle (no
-  speech recognition of it yet). A film that was playing pauses under it. The remote and the
+  item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle: its
+  sound stays sound only (a call's voice goes through the speech recogniser, `docs/calls.md`; a
+  tab's is a film's dialogue and music, not one person talking). A film that was playing pauses under it. The remote and the
   being cannot change it; it ends when you stop, close the page, or no picture comes for 15 s.
   Its sound is heard as a film's (`world/screen_share.py`, `world/activities.py`).
 * **Nothing of it is kept.** The world holds the newest picture in memory while the share is on;

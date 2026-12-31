@@ -116,7 +116,10 @@ The owner (the admin token) or a listed visitor (their own join token), never a 
 
 ``GET /api/call`` says whether it rings and who is on a call (never a picture or a sound): the
 console's notice. ``--rings-per-hour`` (4) bounds its rings; ``--call-visitors`` lets it ring
-the listed visitors too.
+the listed visitors too. ``--asr URL`` (a speech recogniser on the home network: ``python -m
+world.asr_host``) hears a caller's words: their utterances are recognised and said from the tablet
+as speech, as the Godot world's ``--asr`` does for its visitors' voices; without it a caller's voice
+is sound only. A being hangs up by touching the tablet.
 
 The page sees the whole house from above (it is the owner's view, not the being's).
 Speech typed there travels like any speech, so a being near the owner's avatar hears it
@@ -1095,6 +1098,9 @@ def main() -> None:
                              "world/video_call.py)")
     parser.add_argument("--call-visitors", action="store_true",
                         help="the being's tablet rings the listed visitors too (who listen on the call page)")
+    parser.add_argument("--asr", default="",
+                        help="a speech recogniser on the home network (python -m world.asr_host: http://HOST:8300/v1) "
+                             "for a caller's words; without it a call's voice is sound only")
     parser.add_argument("--max-sessions", type=int, default=MAX_SESSIONS,
                         help="sockets served at once (default %(default)s)")
     parser.add_argument("--lockstep-patience", type=float, default=LOCKSTEP_PATIENCE,
@@ -1120,6 +1126,8 @@ def main() -> None:
                   library=library, household=args.household, body=args.body, place=place, look=args.being)
     if world.activities is not None:
         world.activities.calls.configure(args.rings_per_hour, args.call_visitors)
+        if args.asr:
+            world.activities.calls.hear_with(video_call.recogniser(args.asr))   # a caller's words (docs/calls.md)
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter

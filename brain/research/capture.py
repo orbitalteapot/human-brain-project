@@ -159,16 +159,22 @@ def withhold(obs, consents) -> List[Any]:
     speaking), their voice's sound is dropped (no voice signature or print is made of it),
     and the world's face box of their body is dropped (no face view) with their avatar's
     look marked not to be kept (``withheld`` on the ``Seen``: the people memory keeps no
-    appearance of them). Changes ``obs`` in place. Returns the lines taken out, as copies
-    whose words read ``participants.not_recorded("words")``: the record still says that
-    they spoke, and when, and nothing of what they said."""
+    appearance of them). On a call through the tablet (``obs.call``), the caller's words reach
+    it unnamed, recognised from their voice (``world/video_call.py``): an unnamed line of speech
+    then is taken as the caller's here, so a caller is withheld as a visitor in the room is.
+    Changes ``obs`` in place. Returns the lines taken out, as copies whose words read
+    ``participants.not_recorded("words")``: the record still says that they spoke, and when,
+    and nothing of what they said."""
     from .participants import not_recorded
 
     if obs is None or not consents:
         return []
+    call = getattr(obs, "call", None) or {}
+    caller = str(call.get("with") or "") if isinstance(call, dict) and call.get("state") == "on" else ""
     out, kept = [], []
     for line in list(getattr(obs, "heard", None) or []):
-        scopes = consents.withheld(getattr(line, "speaker", "")) if not getattr(line, "own", False) else frozenset()
+        who = getattr(line, "speaker", "") or (caller if getattr(line, "source", "") == "speech" else "")
+        scopes = consents.withheld(who) if not getattr(line, "own", False) else frozenset()
         if "voice" in scopes and getattr(line, "audio", None) is not None:
             try:
                 line.audio = None

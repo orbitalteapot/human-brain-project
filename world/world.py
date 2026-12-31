@@ -296,7 +296,9 @@ class Agent:
 
 @dataclass
 class Speech:
-    """Words said this tick: who said them, where, how loud, and where they came from."""
+    """Words said this tick: who said them, where, how loud, and where they came from; for words
+    recognised from a voice, how sure the recogniser was; and whether the beings alone hear them (a
+    caller's words from the tablet: the people of the house never hear a call)."""
 
     speaker: str
     text: str
@@ -305,6 +307,8 @@ class Speech:
     z: float
     loudness: float
     source: str = "world"          # world.api.HEARD_SOURCES: where the words came from
+    confidence: Optional[float] = None
+    beings_only: bool = False
 
 
 #: Where words come from, by who says them (``Heard.source``): a visitor types (speech
@@ -1889,8 +1893,9 @@ class World(WorldClient):
         """Let this tick's sounds and speech travel to every body present: each heard at its
         loudness there (walls attenuate it), a sleeper woken by a loud one and deaf to the
         rest. Words loud enough to understand are heard as a line (a name introduced is
-        learned, and a person takes the line in), quieter ones as a voice; a body hears its
-        own words through its own ears. Then they are gone."""
+        learned, and a person takes the line in; recognised words with how sure the recogniser
+        was), quieter ones as a voice; a body hears its own words through its own ears; words
+        for the beings alone (a caller's) reach no one else. Then they are gone."""
         listeners = [a for a in self.agents.values() if a.present]
         for noise in self._noises:
             for listener in listeners:
@@ -1912,6 +1917,8 @@ class World(WorldClient):
         for speech in self._speech:
             speaker = self.agents.get(speech.speaker)
             for listener in listeners:
+                if speech.beings_only and listener.kind != "being":
+                    continue                              # a caller's words: the household never hears a call
                 if listener.id == speech.speaker:
                     listener.heard.append(sensing.own_voice(listener, speech.text, speech.loudness))
                     continue
@@ -1931,7 +1938,7 @@ class World(WorldClient):
                     who = speaker.name if speaker is not None and speaker.id in listener.known else ""
                     listener.heard.append(Heard(who, speech.text, _r(bearing), _r(distance), _r(level),
                                                 delay=sensing.delay(self, listener, speech.x, speech.y),
-                                                source=speech.source))
+                                                source=speech.source, confidence=speech.confidence))
                     if listener.controller is not None and speaker is not None:
                         listener.controller.hear(speaker, speech.text, level)
                 else:

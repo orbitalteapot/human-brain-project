@@ -144,8 +144,9 @@ def test_touching_the_tablet_rings_the_owner_at_most_so_often_an_hour():
     assert calls.ring is not None
     # Answered, it is a call the being began; the answer is the ring's end.
     assert calls.answer("Owner")["by"] == "being" and calls.ring is None
-    obs = world.act("Ada", Action(verb="touch", target="tablet"))
-    assert calls.call is not None and calls.ring is None and obs.call["by"] == "being"   # a touch does not hang up
+    assert world.act("Ada", Action()).call["by"] == "being"
+    obs = world.act("Ada", Action(verb="touch", target="tablet"))   # during a call a touch hangs up, and no ring
+    assert calls.call is None and calls.ring is None and obs.events == ["you touched the tablet"]
 
 
 def test_it_rings_listed_visitors_only_when_the_owner_allows_it():

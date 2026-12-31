@@ -4,8 +4,11 @@
 # The tablet is a thing (kind "tablet", on the kitchen counter). A call shows the caller's newest
 # picture on its screen ("tablet_screen", props.gd) and to a being that has it in view and
 # near (Media source "call", the picture as its frame); the caller's voice is heard from it by the
-# beings in earshot only (never the household's). Touching or opening it while nothing is on
-# rings the owner (and listed visitors when the owner allows it), at most per_hour times an hour.
+# beings in earshot only (never the household's), and cut into utterances (a pause ends one) that
+# net_server.gd sends to the ASR host (--asr), as a visitor's voice: their words are said from the
+# tablet, unnamed, as speech with how sure the host was, heard by the beings in earshot alone.
+# Touching or opening it while nothing is on rings the owner (and listed visitors when the owner
+# allows it), at most per_hour times an hour; touched by a being during a call, it hangs up.
 # net_server.gd takes the call messages and sends the being's eyes, words and voice back. Nothing
 # of it is kept: the snapshots and history say who, when, how long and who began it.
 extends RefCounted
@@ -24,6 +27,11 @@ const MAX_FRAME := 240 * 1024
 const MAX_SIDE := 1920
 const KEEP_SIDE := 640
 const OUT_KEPT := 64
+const VOICE_RMS := 0.02            # world/video_call.py: VOICE_RMS, PAUSE_SECONDS, ... (the caller's utterances)
+const PAUSE_SECONDS := 0.6
+const UTTERANCE_SECONDS := 15.0
+const VOICED_SECONDS := 0.3
+const WORDS_MAX := 300
 
 var world
 var per_hour := RINGS_PER_HOUR
@@ -34,6 +42,8 @@ var rang: Array = []               # unix times of this hour's rings
 var notices: Array = []            # [what, value] for net_server: ring, ring_end, ended
 var history: Array = []
 var last_view = null               # [bytes, size]: the newest view of the being on the call (net_server)
+var hears := false                 # an ASR host hears the caller's words (net_server.gd, --asr)
+var utterances: Array = []         # [who, pcm, rate]: the caller's utterances for the ASR host (net_server)
 
 
 ## Belongs to ``the_world`` (activities.gd makes it).
@@ -110,7 +120,8 @@ func start(who: String, rate: int = 16000, being: String = "", by: String = "own
 		being = str(ring["by"])
 		_ring_over("answered")
 	call = {"who": who, "by": by, "being": _being(being), "started": world.tick, "began": Time.get_unix_time_from_system(),
-		"rate": rate, "image": null, "seen_at": Time.get_ticks_msec(), "frames": 0, "eyes": {}, "out": [], "eye_at": 0}
+		"rate": rate, "image": null, "seen_at": Time.get_ticks_msec(), "frames": 0, "eyes": {}, "out": [], "eye_at": 0,
+		"utterance": PackedByteArray(), "voiced": 0.0, "quiet": 0.0}
 	_show()
 	return {"ok": true, "calling": who, "item": PREFIX + who, "by": by}
 
@@ -179,8 +190,8 @@ func _eyes(size: int) -> PackedByteArray:
 
 
 ## A piece of ``who``'s voice (PCM16 mono, at most a second): heard from the tablet by the beings
-## in earshot only (never the household's), as loud as it is where each one is. Not kept. Why it
-## was refused, or "".
+## in earshot only (never the household's), as loud as it is where each one is; and cut into
+## utterances for the ASR host when one hears (``_utter``). Not kept. Why it was refused, or "".
 func audio(who: String, pcm: PackedByteArray) -> String:
 	if call == null or call["who"] != who:
 		return "you are not on a call (start first)"
@@ -199,10 +210,70 @@ func audio(who: String, pcm: PackedByteArray) -> String:
 			continue
 		world.heard_audio.get_or_add(l.id, []).append({"speaker": "", "rate": int(call["rate"]),
 			"loudness": C.r4(level), "bearing": C.r4(world._bearing(l, at.x, at.y)), "pcm": pcm})
+	if hears:
+		_utter(pcm)
 	return ""
 
 
-## ``who``'s call ends (``why``: stopped, left, idle): the picture let go, the tablet dark.
+## The caller's voice cut into utterances, as world/video_call.py's Utterances: a piece at least
+## VOICE_RMS loud begins one (quiet before it is not kept), quiet after it is kept until
+## PAUSE_SECONDS of it end the utterance, one UTTERANCE_SECONDS long is cut there; an ended one
+## with VOICED_SECONDS of voice at least waits in ``utterances`` for net_server.gd.
+func _utter(pcm: PackedByteArray) -> void:
+	var n := pcm.size() / 2
+	if n == 0:
+		return
+	var total := 0.0
+	for i in n:
+		var v := float(pcm.decode_s16(i * 2)) / 32768.0
+		total += v * v
+	var loud := sqrt(total / n) >= VOICE_RMS
+	var kept: PackedByteArray = call["utterance"]
+	if not loud and kept.is_empty():
+		return                             # quiet, and nothing said yet
+	kept.append_array(pcm.slice(0, n * 2))
+	call["utterance"] = kept
+	var seconds := float(n) / float(call["rate"])
+	if loud:
+		call["voiced"] = float(call["voiced"]) + seconds
+		call["quiet"] = 0.0
+	else:
+		call["quiet"] = float(call["quiet"]) + seconds
+	if float(call["quiet"]) >= PAUSE_SECONDS or kept.size() / 2.0 / float(call["rate"]) >= UTTERANCE_SECONDS:
+		if float(call["voiced"]) >= VOICED_SECONDS:
+			utterances.append([call["who"], kept, int(call["rate"])])
+		call["utterance"] = PackedByteArray()
+		call["voiced"] = 0.0
+		call["quiet"] = 0.0
+
+
+## The caller's utterances waiting for the ASR host (taken: net_server.gd sends them).
+func take_utterances() -> Array:
+	var out := utterances
+	utterances = []
+	return out
+
+
+## ``who``'s recognised words (net_server.gd: the ASR host's {text, confidence?}), while their call
+## is still on: said from the tablet at a call's loudness, unnamed, as speech with how sure the host
+## was, heard by the beings in earshot alone (world.gd _deliver: the household never hears a call).
+func words(who: String, line: Dictionary) -> void:
+	if call == null or call["who"] != who:
+		return
+	var text := " ".join(str(line.get("text", "")).split(" ", false)).strip_edges().left(WORDS_MAX)
+	if text == "":
+		return
+	var t = tablet()
+	var p: Vector3 = world.thing_position(t) if t != null else Vector3(0, -1000, 0)
+	var said := {"speaker": "", "text": text, "x": p.x, "y": p.y, "z": p.z, "loudness": CALL_VOLUME,
+		"source": "speech", "beings_only": true}
+	if typeof(line.get("confidence", null)) in [TYPE_INT, TYPE_FLOAT]:
+		said["confidence"] = snappedf(clampf(float(line["confidence"]), 0.0, 1.0), 0.001)
+	world._speech.append(said)
+
+
+## ``who``'s call ends (``why``: stopped, left, idle, hung_up: the being touched the tablet): the
+## picture and its utterances let go, the tablet dark.
 ## {with, by, began, seconds, frames, why}, or null when none was on.
 func stop(who: String, why: String = "stopped"):
 	if call == null or call["who"] != who:
@@ -210,6 +281,7 @@ func stop(who: String, why: String = "stopped"):
 	var ended := {"with": who, "by": call["by"], "began": snappedf(float(call["began"]), 0.001),
 		"seconds": _seconds(), "frames": call["frames"], "why": why}
 	call = null
+	utterances = []                        # what was not sent yet goes with it
 	last_view = null
 	history.append(ended)
 	if history.size() > 200:
@@ -219,10 +291,14 @@ func stop(who: String, why: String = "stopped"):
 	return ended
 
 
-## ``touch`` (or ``open``) on the tablet: while nothing is on, it rings, if the hour has a ring
-## left; the being is told only that it touched the tablet.
+## ``touch`` (or ``open``) on the tablet: the being is told only that it touched the tablet.
+## During a call a being's touch ends it ("hung_up"); while nothing is on, it rings, if the hour
+## has a ring left.
 func touched(a) -> void:
 	world._event(a, "you touched the tablet")
+	if a.kind == "being" and call != null:
+		stop(call["who"], "hung_up")         # it hangs up: as data, no words
+		return
 	if a.kind != "being" or call != null or ring != null or rings_left() <= 0:
 		return
 	rang.append(Time.get_unix_time_from_system())

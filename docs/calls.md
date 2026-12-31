@@ -47,8 +47,20 @@ began, `duration` 0, and the caller's picture as its frame (letterboxed, as a fi
 it, that picture is what its eyes see (`brain/embodiment/activities.py attend`), and its scene
 has a lit "tablet" thing with the caller's name. Their voice reaches **the beings in earshot
 only**, from the tablet, unnamed (`speaker` ""), as loud as it is where each one is
-(`World.audio`, `heard_audio` in Godot): the people of the house never hear a call. The
-caller's words reach it as sound only (no speech recognition of a call yet).
+(`World.audio`, `heard_audio` in Godot): the people of the house never hear a call.
+
+**Their words** reach it as anyone's voice in earshot does: the voice is cut into utterances (a
+piece at least `VOICE_RMS` loud begins one, 0.6 s of quiet ends it, 15 s at most;
+`video_call.Utterances`, the same in `video_call.gd`), and each goes to the speech recogniser,
+the one the Godot world sends its visitors' voices to (`--asr`; the reference world's `--asr` is
+for its callers alone, its visitors type). The words come back as a heard line said from the
+tablet at the call's loudness: unnamed (`speaker` ""), `source` "speech", with how sure the
+recogniser was (`confidence`: below 0.5 the being hears it marked unclear), heard by the beings in
+earshot alone, never the household. Without a recogniser the voice stays sound only, and so does
+a recogniser that does not answer, or more than 8 utterances waiting. Words that come back after
+the call ended are not said. A shared screen's sound stays sound only (`docs/films.md`): it is a
+film's or a tab's sound, not one person talking, and cut into utterances it would hand the being
+a film's dialogue without its subtitles' timing.
 
 Its own side goes back: its eye view (its newest view; the reference world makes one for the
 call when it has none), its words when the tablet hears them (loud enough there to be
@@ -56,8 +68,10 @@ understood), and its voice once the voices service has made it (`docs/voices.md`
 it is at the tablet. Nothing of anyone else in the house is sent to the caller.
 
 A call ends when the caller hangs up, closes the page or its connection, or no picture has come
-for 15 s. One call at a time; a connection either shares a screen or calls. Touching the tablet
-during a call does not end it.
+for 15 s, or **the being hangs up**: touching (or opening) the tablet during a call ends it. The
+being is told only "you touched the tablet", as for a ring; the caller's page is told the call
+ended (`why` "hung_up"), and the tablet goes dark. One call at a time; a connection either shares
+a screen or calls.
 
 ## The being rings
 
@@ -110,9 +124,18 @@ few seconds (`brain/console/manager.py world_call`).
   token, sent over the page's connection, never in an address; never a guest. The page's
   policy runs its own script only, connects to its own world only, frames nothing, and lends
   the camera and microphone to this page alone. The door serves it over TLS.
-* **The household cannot listen in**: the caller's voice is delivered to beings only, and the
-  people's minds are never given a call's words or sound; nothing of the household's own
-  speech is sent to the caller.
+* **The household cannot listen in**: the caller's voice and words are delivered to beings
+  only, and the people's minds are never given a call's words or sound; nothing of the
+  household's own speech is sent to the caller.
+* **A caller's words are kept as a visitor's are, no more.** An utterance is held in memory
+  until the recogniser answers (or the call ends), sent to the recogniser on the home network
+  alone, which keeps nothing (`world/asr_host.py`), and never written anywhere by the world.
+  The words reach the being as a heard line, and the research record keeps of it what it keeps
+  of a visitor's recognised line: the words, `speaker` "" (never the caller's name: it is in the
+  call's own row), how far and how loud, `source` "speech" and `confidence`. A caller who did not
+  agree that their words may be recorded (`docs/research/consent.md`) is withheld as a visitor in
+  the room is: while a call is on, an unnamed line of speech is taken as the caller's
+  (`brain/research/capture.py withhold`), and the record says only that they spoke.
 * Each call's bytes have the share's budget (2 MB a second, 4 MB at once): past it the
   connection is closed.
 
@@ -122,11 +145,14 @@ few seconds (`brain/console/manager.py world_call`).
 |---|---|---|
 | `python -m world.server` | `--rings-per-hour N` | rings at most N times an hour (4; 0: never) |
 | | `--call-visitors` | ring the listed visitors too |
-| the Godot world | `--rings-per-hour N`, `--call-visitors` | the same |
+| | `--asr URL` | a caller's words through the speech recogniser (`http://HOST:8300/v1`); without it, sound only |
+| the Godot world | `--rings-per-hour N`, `--call-visitors`, `--asr URL` | the same (`--asr` its visitors' voices too) |
 | `./hbp` (the world PC) | `"world": {"args": "--rings-per-hour 2 --call-visitors"}` in `hbp.json` | passed to whichever world runs (`world_args`), then `./hbp up` |
 
 ## Tests
 
 `tests/test_video_call.py` (the reference world, its socket, its page and API, the being's
 senses, the rings and their bound, the archive and the record, the console's link and notice)
-and `tests/test_realistic_call.py` (the Godot world, with `GODOT_BIN`, under xvfb).
+and `tests/test_realistic_call.py` (the Godot world, with `GODOT_BIN`, under xvfb);
+`tests/test_call_words.py` (a caller's words through the recogniser and the record, and the being
+hanging up, in both worlds); `tests/test_one_machine_pages.py` (the door on one machine).
