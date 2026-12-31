@@ -1819,7 +1819,7 @@ class Living:
             self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
                                           if said is not None and said.speaker else None)
             # <<< friendship
-            from brain.embodiment.life import tune_instincts, withdrawal_strength
+            from brain.embodiment.life import learn_compass, tune_instincts, withdrawal_strength
 
             years = self._years()                       # instincts: the reflex at its strength at this age
             sent, reflex = self.reflex(obs, sent, withdrawal_strength(self.model, years))
@@ -1833,6 +1833,7 @@ class Living:
             feel([being], [record])
             # Instincts: their gains tuned by the moment while the day learns (judged at its night).
             tune_instincts(self.model, cfg, self.day, outputs, [sent], [record.reward], [bool(reflex)], years)
+            learn_compass(self.model, self.day, outputs)     # the inner compass learns from the moment
             tokens = session.tokenizer.encode(moment.heard_text)
             if self._learning:              # research: learn:false sessions are not relived
                 from brain.embodiment.activities import shows_shared_screen

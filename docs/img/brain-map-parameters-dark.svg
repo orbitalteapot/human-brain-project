@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1206" viewBox="0 0 1280 1206" role="img" aria-labelledby="t d"><title id="t">The brain's map, 4 of 4: where the parameters are</title><desc id="d">Every region's parameters, counted once each on the meta device: inherited from the donor, grown here, and the frozen models off the Spark.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1230" viewBox="0 0 1280 1230" role="img" aria-labelledby="t d"><title id="t">The brain's map, 4 of 4: where the parameters are</title><desc id="d">Every region's parameters, counted once each on the meta device: inherited from the donor, grown here, and the frozen models off the Spark.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#e76624" stroke-width="1.4" stroke-opacity="0.35"/></pattern><marker id="m7d8590" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="m338ced" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><marker id="me24d8b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e24d8b"/></marker><marker id="me76624" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e76624"/></marker></defs>
-<rect x="0.5" y="0.5" width="1279" height="1205" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="1279" height="1229" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#f0f6fc" text-anchor="start">Where the parameters are</text>
 <text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor and spark-max · each parameter counted once (the shared lexicon under speaking) · picture 4 of 4</text>
 <text x="28.0" y="85.0" font-size="13.5" fill="#9198a1" text-anchor="start">Inherited: copied from the donor when a life begins, trained from then on. Grown: trained here from random.</text>
@@ -43,16 +43,17 @@
 <rect x="16.0" y="732.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
 <rect x="16.0" y="756.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
 <rect x="16.0" y="780.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
-<rect x="16.0" y="826.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
+<rect x="16.0" y="804.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
 <rect x="16.0" y="850.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
-<rect x="16.0" y="896.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
+<rect x="16.0" y="874.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
 <rect x="16.0" y="920.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
-<rect x="16.0" y="966.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
-<rect x="16.0" y="998.0" width="1248.0" height="1.0" rx="0" fill="#3d444d"/>
-<rect x="16.0" y="1056.0" width="1248.0" height="22.0" rx="4" fill="#e76624" fill-opacity="0.08"/>
+<rect x="16.0" y="944.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
+<rect x="16.0" y="990.0" width="1248.0" height="22.0" rx="4" fill="#0d1117" fill-opacity="0.6"/>
+<rect x="16.0" y="1022.0" width="1248.0" height="1.0" rx="0" fill="#3d444d"/>
 <rect x="16.0" y="1080.0" width="1248.0" height="22.0" rx="4" fill="#e76624" fill-opacity="0.08"/>
 <rect x="16.0" y="1104.0" width="1248.0" height="22.0" rx="4" fill="#e76624" fill-opacity="0.08"/>
 <rect x="16.0" y="1128.0" width="1248.0" height="22.0" rx="4" fill="#e76624" fill-opacity="0.08"/>
+<rect x="16.0" y="1152.0" width="1248.0" height="22.0" rx="4" fill="#e76624" fill-opacity="0.08"/>
 <g><path d="M1044.0,26.0 L1074.0,26.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g><path d="M1044.0,44.0 L1074.0,44.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g><path d="M1044.0,62.0 L1074.0,62.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
@@ -353,104 +354,116 @@
 <text x="1011.0" y="796.0" font-size="12" fill="#f0f6fc" text-anchor="start">497.2k</text>
 <rect x="1077.0" y="787.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
-<text x="28.0" y="822.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">CHOOSING</text>
-<g data-node="inquiry">
-<text x="28.0" y="842.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Inquiry</text>
-<text x="220.0" y="842.0" font-size="12" fill="#9198a1" text-anchor="start">no single area: asking</text>
-<text x="470.0" y="842.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">17.8M</text>
-<text x="544.0" y="842.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="842.0" font-size="12" fill="#f0f6fc" text-anchor="start">17.8M</text>
-<rect x="684.0" y="833.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="842.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">27.9M</text>
-<text x="937.0" y="842.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="842.0" font-size="12" fill="#f0f6fc" text-anchor="start">27.9M</text>
-<rect x="1077.0" y="833.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+<g data-node="entorhinal">
+<text x="28.0" y="820.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Compass</text>
+<text x="220.0" y="820.0" font-size="12" fill="#9198a1" text-anchor="start">entorhinal and retrosplenial cortex: he…</text>
+<text x="470.0" y="820.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">122.9k</text>
+<text x="544.0" y="820.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="618.0" y="820.0" font-size="12" fill="#f0f6fc" text-anchor="start">122.9k</text>
+<rect x="684.0" y="811.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+<text x="863.0" y="820.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">153.6k</text>
+<text x="937.0" y="820.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="1011.0" y="820.0" font-size="12" fill="#f0f6fc" text-anchor="start">153.6k</text>
+<rect x="1077.0" y="811.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
-<g data-node="basal_ganglia">
-<text x="28.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Choosing</text>
-<text x="220.0" y="866.0" font-size="12" fill="#9198a1" text-anchor="start">basal ganglia (striatum: the policy and…</text>
-<text x="470.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">13.6M</text>
+<text x="28.0" y="846.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">CHOOSING</text>
+<g data-node="inquiry">
+<text x="28.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Inquiry</text>
+<text x="220.0" y="866.0" font-size="12" fill="#9198a1" text-anchor="start">no single area: asking</text>
+<text x="470.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">17.8M</text>
 <text x="544.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">13.6M</text>
+<text x="618.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">17.8M</text>
 <rect x="684.0" y="857.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">20.2M</text>
+<text x="863.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">27.9M</text>
 <text x="937.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">20.2M</text>
+<text x="1011.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">27.9M</text>
 <rect x="1077.0" y="857.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
-<text x="28.0" y="892.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">OUTPUT</text>
+<g data-node="basal_ganglia">
+<text x="28.0" y="890.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Choosing</text>
+<text x="220.0" y="890.0" font-size="12" fill="#9198a1" text-anchor="start">basal ganglia (striatum: the policy and…</text>
+<text x="470.0" y="890.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">13.6M</text>
+<text x="544.0" y="890.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="618.0" y="890.0" font-size="12" fill="#f0f6fc" text-anchor="start">13.6M</text>
+<rect x="684.0" y="881.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+<text x="863.0" y="890.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">20.2M</text>
+<text x="937.0" y="890.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="1011.0" y="890.0" font-size="12" fill="#f0f6fc" text-anchor="start">20.2M</text>
+<rect x="1077.0" y="881.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+</g>
+<text x="28.0" y="916.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">OUTPUT</text>
 <g data-node="language_production">
-<text x="28.0" y="912.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Speaking</text>
-<text x="220.0" y="912.0" font-size="12" fill="#9198a1" text-anchor="start">Broca's area</text>
-<text x="470.0" y="912.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.89B</text>
-<text x="544.0" y="912.0" font-size="12" fill="#f0f6fc" text-anchor="start">1.88B</text>
-<text x="618.0" y="912.0" font-size="12" fill="#f0f6fc" text-anchor="start">8.6M</text>
-<rect x="684.0" y="903.0" width="70.0" height="10.0" rx="2" fill="#9887ef"/>
-<rect x="754.0" y="903.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="912.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">4.22B</text>
-<text x="937.0" y="912.0" font-size="12" fill="#f0f6fc" text-anchor="start">4.21B</text>
-<text x="1011.0" y="912.0" font-size="12" fill="#f0f6fc" text-anchor="start">13.4M</text>
-<rect x="1077.0" y="903.0" width="156.5" height="10.0" rx="2" fill="#9887ef"/>
-<rect x="1233.5" y="903.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+<text x="28.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Speaking</text>
+<text x="220.0" y="936.0" font-size="12" fill="#9198a1" text-anchor="start">Broca's area</text>
+<text x="470.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.89B</text>
+<text x="544.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">1.88B</text>
+<text x="618.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">8.6M</text>
+<rect x="684.0" y="927.0" width="70.0" height="10.0" rx="2" fill="#9887ef"/>
+<rect x="754.0" y="927.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
+<text x="863.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">4.22B</text>
+<text x="937.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">4.21B</text>
+<text x="1011.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">13.4M</text>
+<rect x="1077.0" y="927.0" width="156.5" height="10.0" rx="2" fill="#9887ef"/>
+<rect x="1233.5" y="927.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
 <g data-node="motor_cortex">
-<text x="28.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
-<text x="220.0" y="936.0" font-size="12" fill="#9198a1" text-anchor="start">motor cortex</text>
-<text x="470.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">31.6M</text>
-<text x="544.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">31.6M</text>
-<rect x="684.0" y="927.0" width="1.2" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="936.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">49.3M</text>
-<text x="937.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="936.0" font-size="12" fill="#f0f6fc" text-anchor="start">49.3M</text>
-<rect x="1077.0" y="927.0" width="1.8" height="10.0" rx="2" fill="#00a888"/>
+<text x="28.0" y="960.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
+<text x="220.0" y="960.0" font-size="12" fill="#9198a1" text-anchor="start">motor cortex</text>
+<text x="470.0" y="960.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">31.6M</text>
+<text x="544.0" y="960.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="618.0" y="960.0" font-size="12" fill="#f0f6fc" text-anchor="start">31.6M</text>
+<rect x="684.0" y="951.0" width="1.2" height="10.0" rx="2" fill="#00a888"/>
+<text x="863.0" y="960.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">49.3M</text>
+<text x="937.0" y="960.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="1011.0" y="960.0" font-size="12" fill="#f0f6fc" text-anchor="start">49.3M</text>
+<rect x="1077.0" y="951.0" width="1.8" height="10.0" rx="2" fill="#00a888"/>
 </g>
-<text x="28.0" y="962.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">AT NIGHT</text>
+<text x="28.0" y="986.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">AT NIGHT</text>
 <g data-node="connectome">
-<text x="28.0" y="982.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Connectome</text>
-<text x="220.0" y="982.0" font-size="12" fill="#9198a1" text-anchor="start">long-range white matter · at night</text>
-<text x="470.0" y="982.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">0</text>
-<text x="544.0" y="982.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="982.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="863.0" y="982.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">0</text>
-<text x="937.0" y="982.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="982.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="28.0" y="1006.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Connectome</text>
+<text x="220.0" y="1006.0" font-size="12" fill="#9198a1" text-anchor="start">long-range white matter · at night</text>
+<text x="470.0" y="1006.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">0</text>
+<text x="544.0" y="1006.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="618.0" y="1006.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="863.0" y="1006.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">0</text>
+<text x="937.0" y="1006.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
+<text x="1011.0" y="1006.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
 </g>
-<text x="28.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">In the brain, on the Spark</text>
-<text x="470.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">5.07B</text>
-<text x="544.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">3.94B</text>
-<text x="618.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.13B</text>
-<text x="684.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 78% inherited</text>
-<text x="863.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.18B</text>
-<text x="937.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.44B</text>
-<text x="1011.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.74B</text>
-<text x="1077.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 79% inherited</text>
-<text x="28.0" y="1050.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">FROZEN, OFF THE SPARK (NEVER TRAINED)</text>
-<text x="28.0" y="1072.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Vision encoder</text>
-<text x="220.0" y="1072.0" font-size="12" fill="#9198a1" text-anchor="start">the vision encoder</text>
-<text x="470.0" y="1072.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">86.6M</text>
-<text x="544.0" y="1072.0" font-size="11.5" fill="#9198a1" text-anchor="start">dinov2-base · GPU PC (12 GB)</text>
-<text x="863.0" y="1072.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">304.4M</text>
-<text x="937.0" y="1072.0" font-size="11.5" fill="#9198a1" text-anchor="start">dinov2-large · GPU PC (32 GB)</text>
-<text x="28.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Hearing encoder</text>
-<text x="220.0" y="1096.0" font-size="12" fill="#9198a1" text-anchor="start">the hearing encoder</text>
-<text x="470.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">635.0M</text>
-<text x="544.0" y="1096.0" font-size="11.5" fill="#9198a1" text-anchor="start">whisper-large-v3-turbo · GPU PC (12 GB)</text>
-<text x="863.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">635.0M</text>
-<text x="937.0" y="1096.0" font-size="11.5" fill="#9198a1" text-anchor="start">whisper-large-v3-turbo · GPU PC (32 GB)</text>
-<text x="28.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Speaker model</text>
-<text x="220.0" y="1120.0" font-size="12" fill="#9198a1" text-anchor="start">voice prints for the people memory (n…</text>
-<text x="470.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">101.1M</text>
-<text x="544.0" y="1120.0" font-size="11.5" fill="#9198a1" text-anchor="start">wavlm-base-plus-sv · GPU PC (12 GB)</text>
-<text x="863.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">101.1M</text>
-<text x="937.0" y="1120.0" font-size="11.5" fill="#9198a1" text-anchor="start">wavlm-base-plus-sv · GPU PC (32 GB)</text>
-<text x="28.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Teacher</text>
-<text x="220.0" y="1144.0" font-size="12" fill="#9198a1" text-anchor="start">distils language in training (its top-k to…</text>
-<text x="470.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">9.00B</text>
-<text x="544.0" y="1144.0" font-size="11.5" fill="#9198a1" text-anchor="start">Qwen3.5-9B · GPU PC (12 GB)</text>
-<text x="863.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">27.00B</text>
-<text x="937.0" y="1144.0" font-size="11.5" fill="#9198a1" text-anchor="start">Qwen3.5-27B · GPU PC (32 GB)</text>
-<text x="28.0" y="1176.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Of everything it runs on (without its teacher)</text>
-<text x="470.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">86% trainable, of 5.90B</text>
-<text x="863.0" y="1176.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">89% trainable, of 9.22B</text>
+<text x="28.0" y="1044.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">In the brain, on the Spark</text>
+<text x="470.0" y="1044.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">5.07B</text>
+<text x="544.0" y="1044.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">3.94B</text>
+<text x="618.0" y="1044.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.13B</text>
+<text x="684.0" y="1044.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 78% inherited</text>
+<text x="863.0" y="1044.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.18B</text>
+<text x="937.0" y="1044.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.44B</text>
+<text x="1011.0" y="1044.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.74B</text>
+<text x="1077.0" y="1044.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 79% inherited</text>
+<text x="28.0" y="1074.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">FROZEN, OFF THE SPARK (NEVER TRAINED)</text>
+<text x="28.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Vision encoder</text>
+<text x="220.0" y="1096.0" font-size="12" fill="#9198a1" text-anchor="start">the vision encoder</text>
+<text x="470.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">86.6M</text>
+<text x="544.0" y="1096.0" font-size="11.5" fill="#9198a1" text-anchor="start">dinov2-base · GPU PC (12 GB)</text>
+<text x="863.0" y="1096.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">304.4M</text>
+<text x="937.0" y="1096.0" font-size="11.5" fill="#9198a1" text-anchor="start">dinov2-large · GPU PC (32 GB)</text>
+<text x="28.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Hearing encoder</text>
+<text x="220.0" y="1120.0" font-size="12" fill="#9198a1" text-anchor="start">the hearing encoder</text>
+<text x="470.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">635.0M</text>
+<text x="544.0" y="1120.0" font-size="11.5" fill="#9198a1" text-anchor="start">whisper-large-v3-turbo · GPU PC (12 GB)</text>
+<text x="863.0" y="1120.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">635.0M</text>
+<text x="937.0" y="1120.0" font-size="11.5" fill="#9198a1" text-anchor="start">whisper-large-v3-turbo · GPU PC (32 GB)</text>
+<text x="28.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Speaker model</text>
+<text x="220.0" y="1144.0" font-size="12" fill="#9198a1" text-anchor="start">voice prints for the people memory (n…</text>
+<text x="470.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">101.1M</text>
+<text x="544.0" y="1144.0" font-size="11.5" fill="#9198a1" text-anchor="start">wavlm-base-plus-sv · GPU PC (12 GB)</text>
+<text x="863.0" y="1144.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">101.1M</text>
+<text x="937.0" y="1144.0" font-size="11.5" fill="#9198a1" text-anchor="start">wavlm-base-plus-sv · GPU PC (32 GB)</text>
+<text x="28.0" y="1168.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Teacher</text>
+<text x="220.0" y="1168.0" font-size="12" fill="#9198a1" text-anchor="start">distils language in training (its top-k to…</text>
+<text x="470.0" y="1168.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">9.00B</text>
+<text x="544.0" y="1168.0" font-size="11.5" fill="#9198a1" text-anchor="start">Qwen3.5-9B · GPU PC (12 GB)</text>
+<text x="863.0" y="1168.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">27.00B</text>
+<text x="937.0" y="1168.0" font-size="11.5" fill="#9198a1" text-anchor="start">Qwen3.5-27B · GPU PC (32 GB)</text>
+<text x="28.0" y="1200.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Of everything it runs on (without its teacher)</text>
+<text x="470.0" y="1200.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">86% trainable, of 5.90B</text>
+<text x="863.0" y="1200.0" font-size="12.5" fill="#f0f6fc" text-anchor="start">89% trainable, of 9.22B</text>
 </svg>

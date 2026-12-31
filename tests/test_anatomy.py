@@ -72,6 +72,10 @@ NEW += ("amygdala.lateral.",)
 #: And the own voice's (round eight): the cerebellum's forward model of its own voice (live in a new
 #: brain, zero for a life that gains it) and who is speaking into borrowed hearing (zero at first).
 NEW += ("cerebellum.speech.", "auditory_cortex.voice.")
+#: And the inner compass (brain/regions/compass.py): its calibration, places and goals (buffers, zero at
+#: birth) and its token, which joins the workspace only once a night keeps what it learned (``joined``,
+#: zero in a life that gains it).
+NEW += ("entorhinal.",)
 
 
 @pytest.fixture(scope="module")

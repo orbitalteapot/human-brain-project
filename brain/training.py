@@ -28,6 +28,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 import torch
 import torch.nn.functional as F
 
+from .regions.compass import place_tag                                  # the inner compass
 from . import connectome_training as connectomics      # connectome
 from .embodiment import objective as embodied           # embodiment
 from .brain import TARGET_MODULES, Brain
@@ -2493,6 +2494,8 @@ class LifespanTrainer:
                 # appearance alone, not from the whole multimodal mixture.
                 visual=(states[column]["identity_summary"][row]
                         if "identity_summary" in states[column] else None),
+                # Where it was and which way it faced, by its inner compass (a lived moment's).
+                metadata=place_tag(states[column], row),
             )
 
     def _trace(self, latent: torch.Tensor) -> torch.Tensor:

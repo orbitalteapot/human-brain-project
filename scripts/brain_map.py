@@ -213,6 +213,10 @@ CATALOGUE: Dict[str, Dict[str, str]] = {
                      "band": "self", "does": "the self-model; writes into the self tokens, choosing and speech"},
     "hippocampus": {"title": "Memory", "area": "hippocampus",
                     "band": "self", "does": "GRU trace; recalls episodes from the store"},
+    "entorhinal": {"title": "Compass", "area": "entorhinal and retrosplenial cortex: head direction, grid "
+                                               "and place cells (the fly's central complex)",
+                   "band": "self", "does": "the inner compass: which way it faces and where it is, from its "
+                                           "own moves and what it sees; places it knows; the way back"},
     "narrative": {"title": "Narrative", "area": "slow timescale (event by event)",
                   "band": "self", "does": "a recurrence over events: where it is in a longer arc"},
     "cerebellum": {"title": "Prediction", "area": "cerebellum",

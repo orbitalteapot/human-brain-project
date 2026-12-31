@@ -875,6 +875,19 @@ def tune_instincts(model, cfg, day, outputs: Dict[str, torch.Tensor], sent: Sequ
                          plasticity=Periods(cfg).rate("brainstem", age))
 
 
+def learn_compass(model, day, outputs: Dict[str, torch.Tensor]) -> int:
+    """The inner compass learns from one lived moment (``Compass.learn``: its calibration from where
+    things are seen after its own move, the life's places and their views, where a need was relieved),
+    only while the day learns (``day``: the ``DayLearner``, whose night judges it; None, frozen or off:
+    nothing). Returns the rows learned from."""
+    from ..regions.compass import compass_of
+
+    region = compass_of(model)
+    if region is None or day is None or not getattr(day, "learning", False):
+        return 0
+    return region.learn(outputs)
+
+
 def fading(start: float = 0.8, years: float = 3.0) -> Callable[[float], float]:
     """Guidance that fades from ``start`` at birth to none at ``years`` of age."""
     return lambda age: max(start * (1.0 - age / max(years, 1e-9)), 0.0)
@@ -928,6 +941,8 @@ class Life:
         self.night = night
         self.lived = 0
         self.day = day                                    # day learning (brain/day_learning.py)
+        #: Each being's inner compass's state between stretches, by name (``_keep_compass``).
+        self.compass_state: Dict[str, torch.Tensor] = {}
         #: Given each moment's perceptions as they are lived (``growing.DayWords``: what was said
         #: to it, for its night's journal), or None.
         self.heard: Optional[Callable[[Sequence[Moment]], None]] = None
@@ -981,14 +996,29 @@ class Life:
 
     def _places(self) -> Optional[Dict[str, torch.Tensor]]:
         """Each being's trace of its place where its life's last stretch left it, as the anatomy's
-        state carries it (``Cerebellum.place``; ``LifespanTrainer._resumed_places``), or None."""
+        state carries it (``Cerebellum.place``; ``LifespanTrainer._resumed_places``), and its inner
+        compass's state (``regions/compass.py``: its heading and where it is, kept by ``_keep_compass``:
+        a body's compass goes on from stretch to stretch, as its body does), or None."""
         from ..brain import CARRY
 
         stretch = {"stream": [b.stream for b in self.beings], "chunk": [b.chunk for b in self.beings]}
         trace, seen = self.trainer._resumed_places(stretch, len(self.beings))
-        if trace is None:
-            return None
-        return {f"{CARRY}place": trace, f"{CARRY}place_seen": seen}
+        out = {} if trace is None else {f"{CARRY}place": trace, f"{CARRY}place_seen": seen}
+        kept = [self.compass_state.get(b.name) for b in self.beings]
+        if kept and all(state is not None for state in kept):
+            out[f"{CARRY}compass"] = torch.stack(kept).to(self.device)
+        return out or None
+
+    def _keep_compass(self, previous: Optional[Dict[str, torch.Tensor]]) -> None:
+        """Each being's inner compass's state where this stretch left it (``previous``: the last moment's
+        sources), for the next stretch to go on from."""
+        from ..brain import CARRY
+
+        state = (previous or {}).get(f"{CARRY}compass")
+        if state is None or state.shape[0] != len(self.beings):
+            return
+        for row, being in enumerate(self.beings):
+            self.compass_state[being.name] = state[row].detach().float().cpu()
 
     @torch.no_grad()
     def rollout(self, length: Optional[int] = None) -> Dict[str, object]:
@@ -1071,6 +1101,7 @@ class Life:
                           "features": None if features is None else {
                               m: {k: v.cpu() for k, v in part.items()}
                               for m, part in features.items()}})
+        self._keep_compass(previous)
         # The critic's value where the stretch ends: the return's bootstrap. Perceived
         # without being remembered as perceived, so the next stretch's first moment
         # still sees how things moved since the last tick.
@@ -1094,8 +1125,8 @@ class Life:
 
     def _live(self, moments, own_actions, chosen, guidance: float, outputs) -> List["TickRecord"]:
         """Send this tick's actions (the caregiver's, where it guides), the withdrawal reflex at its
-        strength at this age, and record; the instincts' gains tuned by the moment while the day
-        learns (``tune_instincts``)."""
+        strength at this age, and record; the instincts' gains tuned by the moment and the inner compass
+        learning from it while the day learns (``tune_instincts``, ``learn_compass``)."""
         plans = []
         age = float(getattr(self.trainer.curriculum, "age_years", 0.0) or 0.0)
         withdrawal = withdrawal_strength(self.trainer.model, age)
@@ -1118,6 +1149,7 @@ class Life:
         feel(self.beings, records)
         tune_instincts(self.trainer.model, self.cfg, self.day, outputs, [p[2] for p in plans],
                        [r.reward for r in records], [p[3] for p in plans], age)
+        learn_compass(self.trainer.model, self.day, outputs)
         return records
 
     def _collate(self, steps, bootstrap: torch.Tensor, guidance: float) -> Dict[str, object]:

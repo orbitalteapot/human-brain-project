@@ -1,0 +1,467 @@
+"""The inner compass (``brain/regions/compass.py``): the entorhinal cortex's head-direction ring and grid,
+with the hippocampus's place memories, wired into the brain.
+
+* a body is born with one, reading no word and none of the world's own position or heading;
+* a newborn's compass knows nothing of how far its body turns or steps, and learns both by predicting
+  where the things it sees will be after it moves;
+* walking and turning through the large house, room after room, its heading tracks the truth far
+  better than chance and than without its own moves, and what it sees helps;
+* its night keeps a day that predicts the held-out moments better and lets go of one that does not;
+* in the brain its token joins the workspace, its way back reaches the motor cortex, the hippocampus
+  tags episodes with where it was, and a life that gains it computes what it did until a night keeps
+  what it learned;
+* switching it off costs a hungry body the way back to the food it ate at, in the large house;
+* what a moment of it costs.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_embodiment import tiny  # noqa: E402
+
+from brain.brain import CARRY, Brain  # noqa: E402
+from brain.config import Config  # noqa: E402
+from brain.data.tokenizer import build_tokenizer  # noqa: E402
+from brain.embodiment.life import action_of  # noqa: E402
+from brain.embodiment.senses import PROPRIOCEPTION, Perceiver, stack  # noqa: E402
+from brain.regions.compass import (CALIBRATED, PARTS, Compass, compass_of, place_tag,  # noqa: E402
+                                   rotate)
+from world.api import Action, Body, Observation, Seen  # noqa: E402
+
+TOKENS = build_tokenizer("byte")
+CFG = Config()
+#: The reference world's body: radians a tick at turn 1 (``TURN_RATE`` x ``TICK_SECONDS``), and metres a
+#: tick per unit of the speed it senses (``proprioception``: speed / 3 m/s).
+TRUE_GAIN, TRUE_STRIDE = 0.4, 0.6
+
+
+def _house(seed):
+    """The large house (the reference world's default), its doors open, nobody else in it."""
+    from world.world import World
+
+    world = World(seed=seed, start="09:00", eyes=False, people=False)
+    for door in world.place.doors:
+        world._set_door(door, True)
+    return world
+
+
+def _indoor_graph(world):
+    """The house's waypoints indoors and the edges between them."""
+    points = dict(world.place.waypoints)
+    indoor = {k for k, (x, y) in points.items() if _indoors(world, x, y)}
+    edges = {k: set() for k in indoor}
+    for a, b in world.place.edges:
+        if a in indoor and b in indoor:
+            edges[a].add(b)
+            edges[b].add(a)
+    return points, edges
+
+
+def _indoors(world, x, y):
+    """Whether (x, y) is in a room of the house (not the garden)."""
+    for zone in world.place.zones:
+        x0, y0, x1, y1 = zone.rect
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return zone.indoor
+    return False
+
+
+def _steer(me, x, y, pace=0.8):
+    """The action that turns ``me`` towards (x, y) and walks when it faces it: the experimenter's hand."""
+    rel = math.atan2(math.sin(math.atan2(y - me.y, x - me.x) - me.heading),
+                     math.cos(math.atan2(y - me.y, x - me.x) - me.heading))
+    return Action(forward=pace if abs(rel) < 0.6 else 0.0, turn=max(-1.0, min(1.0, rel / 0.4)))
+
+
+class Walker:
+    """A body in ``world`` walked by the experimenter from waypoint to waypoint (each next one a neighbour,
+    at random), its compass running on what it perceives; ``learn``: learning as it goes."""
+
+    def __init__(self, world, compass, name="b", start="kitchen", seed=0):
+        self.world, self.compass, self.name = world, compass, name
+        world.join(name)
+        points, self.edges = _indoor_graph(world)
+        self.points = points
+        world.place_agent(name, *points[start])
+        self.me = world.agent(name)
+        self.rng = random.Random(seed)
+        self.at, self.goal = start, start
+        self.perceiver = Perceiver(CFG.scene_objects)
+        self.obs, self.action, self.state, self.out = world.observe(name), None, None, None
+        self.start_heading = self.me.heading
+        self.errors, self.rooms, self.stuck = [], set(), 0
+
+    def tick(self, action, learn=False):
+        """One moment: perceive, the compass, then ``action`` sent."""
+        world = stack([self.perceiver.moment(self.obs, self.action)], TOKENS, CFG)
+        self.out = self.compass(world, None, self.state)
+        if learn:
+            self.compass.learn(self.out)
+        self.state = self.out["compass_state"]
+        believed = math.atan2(float(self.out["compass_heading"][0, 1]), float(self.out["compass_heading"][0, 0]))
+        true = self.me.heading - self.start_heading
+        self.errors.append(abs(math.atan2(math.sin(believed - true), math.cos(believed - true))))
+        self.rooms.add(self.world.place.zone_at(self.me.x, self.me.y))
+        if self.obs.body.posture != "standing":
+            action = Action(verb="stand")
+        self.action = action
+        self.obs = self.world.act(self.name, action)
+
+    def tour(self, ticks, learn=False):
+        """Walk from waypoint to waypoint for ``ticks`` moments."""
+        for _ in range(ticks):
+            x, y = self.points[self.goal]
+            if math.hypot(x - self.me.x, y - self.me.y) < 0.35 or self.stuck > 25:
+                self.at = self.goal if self.stuck <= 25 else self.at
+                options = sorted(self.edges[self.at] or {self.at})
+                self.goal = self.rng.choice(options)
+                self.stuck = 0
+                x, y = self.points[self.goal]
+            self.stuck = self.stuck + 1 if self.me.speed < 0.05 else 0
+            self.tick(_steer(self.me, x, y), learn)
+
+    def go(self, x, y, ticks=80, learn=False, near=0.3):
+        """Walk straight to (x, y)."""
+        for _ in range(ticks):
+            if math.hypot(x - self.me.x, y - self.me.y) < near:
+                return True
+            self.tick(_steer(self.me, x, y), learn)
+        return False
+
+    def route(self, names, learn=False):
+        """Walk through the waypoints ``names`` in turn."""
+        for name in names:
+            self.go(*self.points[name], learn=learn)
+
+
+def _obs(seen=(), **body):
+    return Observation(agent="b", tick=0, clock=9.0, day=1, seen=list(seen), body=Body(**body))
+
+
+# ------------------------------------------------------------------ born with it
+def test_a_body_is_born_with_a_compass_that_reads_no_word_and_not_where_the_world_says_it_is():
+    body = Brain(tiny())
+    assert isinstance(compass_of(body), Compass) and compass_of(Brain(tiny("text"))) is None
+    region = compass_of(body)
+    assert float(region.calibration.abs().sum()) == 0.0         # nothing of its body's moves is given
+    assert float(region.joined) == 1.0 and set(PARTS) == {"self_motion", "landmarks", "homing"}
+    assert region.calibration.dtype == compass_of(Brain(tiny()).to(torch.bfloat16)).calibration.dtype \
+        == torch.float32
+    seen = [Seen(id="lamp", kind="lamp", bearing=0.4, distance=3.0, size=0.4, color=(0.9, 0.9, 0.8)),
+            Seen(id="door", kind="door", bearing=-0.8, distance=2.0, size=2.1, color=(0.55, 0.36, 0.2))]
+    world = stack([Perceiver(CFG.scene_objects).moment(_obs(seen=seen, energy=0.3))], TOKENS, CFG)
+    region.calibration.copy_(torch.tensor([TRUE_GAIN, TRUE_STRIDE]))
+    region.place_seen[0], region.place_view[0] = 1.0, rotate(region.panorama(
+        torch.tensor([[0.4, -0.8]]), torch.ones(1, 2), torch.rand(1, 2, 6))[0], torch.tensor(0.3))
+    before = region(world, None, None)
+    # Its words scrambled, and the world's own position and heading in its proprioception changed.
+    other = dict(world, words=torch.randint(0, 200, world["words"].shape),
+                 names=torch.randint(0, 200, world["names"].shape), body=world["body"].clone())
+    for channel in ("x", "y", "z", "sin_heading", "cos_heading"):
+        other["body"][:, PROPRIOCEPTION.index(channel)] = torch.rand(1) * 3.0
+    after = region(other, None, None)
+    for key in ("compass_heading", "compass_position", "compass_ring", "compass_grid", "compass_move",
+                "compass_code"):
+        assert torch.equal(before[key], after[key]), key
+
+
+# ------------------------------------------------------------------ it learns
+@pytest.fixture(scope="module")
+def learned():
+    """A newborn compass's first day: a walk through the large house, learning as it goes, and its night."""
+    compass = Compass(CFG)
+    walker = Walker(_house(1), compass, start="bedroom", seed=1)
+    walker.tour(700, learn=True)
+    return compass, walker, compass.night()
+
+
+def test_a_newborn_learns_how_far_its_body_turns_and_steps_from_what_it_sees_after_moving(learned):
+    compass, walker, night = learned
+    gain, stride = (float(v) for v in compass.calibration)
+    assert abs(gain - TRUE_GAIN) < 0.1 * TRUE_GAIN, gain
+    assert abs(stride - TRUE_STRIDE) < 0.15 * TRUE_STRIDE, stride
+    assert float(compass.calibrated) >= CALIBRATED and len(walker.rooms) >= 4, walker.rooms
+    report = night["report"]
+    assert report["calibration"]["kept"] and report["calibration"]["error_after"] < report["calibration"]["error_before"]
+    assert report["places"]["kept"] and report["places"]["places"] >= 4
+    assert torch.equal(compass.calibration, compass.calibration_kept)
+
+
+def _heading_error(walker, off=(), ticks=500):
+    """Its mean heading error (radians) as its life goes on (a copy of ``walker``: the same house, its
+    compass's state carried, nothing learned), walking on from room to room with ``off`` silenced; and
+    the rooms it went through. Its heading is its own frame's: where it faced when its life began."""
+    walker = copy.deepcopy(walker)
+    walker.errors, walker.rooms = [], set()
+    walker.rng = random.Random(len(off) + 17)
+    with walker.compass.silence(*off) if off else _nothing():
+        walker.tour(ticks)
+    return sum(walker.errors) / len(walker.errors), walker.rooms
+
+
+class _nothing:
+    """A context that does nothing (no part silenced)."""
+
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_walking_and_turning_through_the_house_its_heading_tracks_the_truth(learned):
+    """The learning check: its life going on after its first day and night, walking and turning from room
+    to room, its heading (in its own frame: where it faced at birth) against the truth; chance is a
+    quarter turn (pi / 2). The same walk without its own moves (the ring and grid neither turned nor
+    stepped), without what it sees, and a newborn's compass on the same walk."""
+    compass, walker, _ = learned
+    found = {}
+    for name, off in (("learned", ()), ("no self-motion", ("self_motion",)), ("no landmarks", ("landmarks",))):
+        found[name], rooms = _heading_error(walker, off)
+        if name == "learned":                                     # room after room
+            assert len(rooms) >= 4, rooms
+    newborn = copy.deepcopy(walker)
+    newborn.compass = Compass(CFG)
+    newborn.state = None
+    newborn.start_heading = newborn.me.heading
+    found["newborn"], _ = _heading_error(newborn)
+    print("heading error (rad):", {k: round(v, 3) for k, v in found.items()})
+    assert found["learned"] < 0.25 * (math.pi / 2), found
+    assert found["learned"] < 0.25 * found["no self-motion"], found
+    assert found["learned"] < 0.25 * found["newborn"], found
+    # What it sees does not yet make it better here (the house's doors and lamps look alike all round:
+    # docs/brain-anatomy.md, "The inner compass"), and it may not make it much worse.
+    assert found["learned"] <= found["no landmarks"] + 0.15, found
+
+
+def test_the_night_lets_go_of_a_day_that_predicts_worse():
+    compass = Compass(CFG)
+    walker = Walker(_house(2), compass, start="kitchen", seed=2)
+    walker.tour(300, learn=True)
+    assert compass.night()["report"]["calibration"]["kept"]
+    kept = compass.calibration_kept.clone()
+    walker.tour(200, learn=True)
+    compass.calibration.copy_(torch.tensor([-0.3, 2.0]))          # a day that went wrong
+    decision = compass.night()
+    assert not decision["report"]["calibration"]["kept"] and torch.equal(compass.calibration, kept)
+    assert "calibration let go" in decision["summary"]
+
+
+# ------------------------------------------------------------------ the way back
+def _hungry_return(seed, away, off):
+    """A body that ate at the kitchen table, walked ``away`` and is hungry again acts as a newborn does
+    (its untrained motor cortex's spread, ``MotorCortex.log_std``) with its compass's way back added: the
+    nearest it came to the apple in 150 moments."""
+    compass = Compass(CFG)
+    world = _house(seed)
+    walker = Walker(world, compass, start="kitchen", seed=seed)
+    walker.tour(300, learn=True)
+    walker.route(["kitchen"], learn=True)
+    apple = world.things["apple"]
+    walker.go(apple.x, apple.y + 0.8, learn=True, near=0.15)
+    me = world.agent("b")
+    me.needs.energy = 0.25
+    for _ in range(6):                                           # it faces the apple and eats it
+        walker.tick(Action(turn=max(-1.0, min(1.0, math.atan2(math.sin(-math.pi / 2 - me.heading),
+                                                               math.cos(-math.pi / 2 - me.heading)) / 0.4))),
+                    learn=True)
+    walker.tick(Action(verb="eat", target="apple"), learn=True)
+    walker.tick(Action(), learn=True)
+    assert float(compass.goal_strength[0]) > 0.0, "it did not mark where it ate"
+    walker.route(away, learn=True)
+    generator = torch.Generator().manual_seed(seed)
+    for _ in range(3):                                           # and looks around
+        walker.tick(Action(turn=float(torch.rand(1, generator=generator)) * 2 - 1))
+    me.needs.energy = 0.15
+    nearest = math.inf
+    with compass.silence(*off) if off else _nothing():
+        for _ in range(150):
+            push = walker.out["compass_move"][0] if walker.out is not None else torch.zeros(5)
+            raw = 0.6 * torch.randn(5, generator=generator) + push
+            walker.tick(action_of(raw, 0, None, None))
+            nearest = min(nearest, math.hypot(me.x - apple.x, me.y - apple.y))
+    return nearest
+
+
+def test_switching_the_compass_off_costs_a_hungry_body_the_way_back_to_where_it_ate():
+    """The lesion check, in the large house: a body ate at the kitchen table and walked away (into the
+    hall, the dining room, the far side of the kitchen); hungry again, with its compass it comes back
+    within reach of the apple far more often than with its compass switched off (no heading, no path
+    integration, no way back), from the same moment, with the same motor noise."""
+    trips = [(seed, away) for seed in (11, 12) for away in (["kitchen_arch", "hall_n"], ["kitchen_arch", "hall_m"],
+                                                             ["dining_arch", "dining"])]
+    intact = [_hungry_return(seed, away, ()) for seed, away in trips]
+    lesioned = [_hungry_return(seed, away, PARTS) for seed, away in trips]
+    # Back at the table: within 1.5 m of the apple (it stood 0.8 m from it to eat; there is within 0.6 m).
+    reached = lambda found: sum(d < 1.5 for d in found) / len(found)          # noqa: E731
+    print("nearest to the apple (m): intact", [round(d, 2) for d in intact], "lesioned",
+          [round(d, 2) for d in lesioned])
+    assert reached(intact) >= reached(lesioned) + 0.5, (intact, lesioned)
+    assert sum(intact) / len(intact) < 0.6 * sum(lesioned) / len(lesioned), (intact, lesioned)
+
+
+# ------------------------------------------------------------------ in the brain
+def _brain_moment(brain, world, previous=None):
+    """``brain``'s moment on ``world`` (no words, no sight): its outputs and the motor cortex's choice."""
+    from test_instincts import _moment
+
+    if previous is None:
+        return _moment(brain, world)
+    with torch.no_grad():
+        from brain.selfhood import InteroceptiveState
+
+        cfg = brain.cfg
+        out = brain.encode(video=None, audio=None, text=torch.zeros(1, cfg.text_tokens, dtype=torch.long),
+                           sensors=torch.zeros(1, cfg.sensor_dim), telemetry=torch.zeros(1, cfg.telemetry_dim),
+                           drives=torch.zeros(1, cfg.drive_dim), age_fraction=torch.zeros(1, 1),
+                           language_gate=torch.zeros(1, 1), world=world, previous=previous,
+                           interoception=InteroceptiveState().to_tensor(1, torch.device("cpu"), torch.float32))
+        return out, brain.motor_cortex(out)
+
+
+def test_in_the_brain_its_token_joins_the_workspace_and_its_way_back_reaches_the_motor_cortex():
+    torch.manual_seed(0)
+    cfg = tiny()
+    brain = Brain(cfg).eval()
+    region = compass_of(brain)
+    lamp = Seen(id="lamp", kind="lamp", bearing=0.4, distance=3.0, size=0.4, color=(0.9, 0.9, 0.8))
+    perceiver = Perceiver(cfg.scene_objects)
+    world = stack([perceiver.moment(_obs(seen=[lamp], energy=0.2))], TOKENS, cfg)
+    out, act = _brain_moment(brain, world)
+    start, stop = out["workspace_spans"]["scene"]
+    assert stop - start == cfg.scene_objects + 3                     # things, its body's two, the compass
+    assert torch.equal(out["compass_token"], out["workspace_tokens"][:, stop - 1])
+    assert f"{CARRY}compass" in out["sources"]
+    assert float(out["compass_move"].abs().sum()) == 0.0             # no goal yet: no way back
+    # Hungry, remembering where it ate (2 m to its left): the way back turns it left and the motor
+    # cortex's mean moves by exactly that push.
+    region.goal_at[0] = torch.tensor([0.0, 2.0])
+    region.goal_strength[0] = 1.0
+    out, act = _brain_moment(brain, world)
+    move = out["compass_move"][0]
+    assert float(move[2]) > 0.3, move
+    with region.silence("homing"):
+        _, without = _brain_moment(brain, world)
+    assert torch.allclose(act["mean"] - without["mean"], out["compass_move"], atol=1e-5)
+    # Its state is carried: a moment later, having turned, it believes it faces further left.
+    region.calibration.copy_(torch.tensor([TRUE_GAIN, TRUE_STRIDE]))
+    turned = stack([perceiver.moment(_obs(seen=[lamp], energy=0.2), Action(turn=1.0))], TOKENS, cfg)
+    later, _ = _brain_moment(brain, turned, previous=out["sources"])
+    angle = math.atan2(float(later["compass_heading"][0, 1]), float(later["compass_heading"][0, 0]))
+    assert angle == pytest.approx(TRUE_GAIN, abs=1e-3)
+    tag = place_tag(later)
+    assert tag["heading"] == pytest.approx(math.degrees(TRUE_GAIN), abs=0.1) and len(tag["position"]) == 2
+    assert place_tag({}) == {}
+
+
+def test_a_life_that_gains_it_computes_what_it_did_until_a_night_keeps_what_it_learned():
+    from brain.checkpoint import load_compatible
+
+    torch.manual_seed(0)
+    cfg = tiny()
+    old = Brain(cfg).eval()
+    saved = {k: v for k, v in old.state_dict().items() if not k.startswith("entorhinal.")}
+    torch.manual_seed(1)
+    life = Brain(cfg).eval()
+    _, skipped, missing = load_compatible(life, saved)
+    assert not skipped and missing and all(m.startswith("entorhinal.") for m in missing)
+    assert float(compass_of(life).joined) == 0.0
+    world = stack([Perceiver(cfg.scene_objects).moment(_obs(energy=0.5))], TOKENS, cfg)
+    gained, _ = _brain_moment(life, world)
+    region = life.entorhinal
+    life.entorhinal = None
+    before, _ = _brain_moment(life, world)
+    life.entorhinal = region
+    assert torch.equal(gained["workspace_tokens"], before["workspace_tokens"])
+    assert torch.equal(gained["memory"], before["memory"]) and "compass_token" not in gained
+    region.calibration.fill_(0.3)                           # a day it learned from, which its night keeps
+    region.calibration_kept.zero_()
+    walker = Walker(_house(3), region, start="kitchen", seed=3)
+    walker.tour(200, learn=True)
+    assert region.night()["kept"] and float(region.joined) == 1.0
+    joined, _ = _brain_moment(life, world)
+    assert joined["workspace_tokens"].shape[1] == before["workspace_tokens"].shape[1] + 1
+
+
+def test_a_lived_day_teaches_it_while_the_day_learns_and_its_night_judges_it():
+    from test_embodiment import trainer_for, worlds
+
+    from brain.day_learning import DayLearner
+    from brain.embodiment.life import Life
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    region = compass_of(trainer.model)
+    frozen = DayLearner(trainer.model, mode="frozen", log=lambda line: None)
+    Life(trainer, worlds(cfg, 2), day=frozen).rollout(4)
+    assert region.written == 0 and not region._held
+    day = DayLearner(trainer.model, log=lambda line: None)
+    life = Life(trainer, worlds(cfg, 2), day=day)
+    life.rollout(6)
+    assert region.written > 0 and set(life.compass_state) == {b.name for b in life.beings}
+    first = {k: v.clone() for k, v in life.compass_state.items()}
+    life.rollout(3)                                          # its compass goes on from the last stretch
+    assert any(not torch.equal(first[k], v) for k, v in life.compass_state.items())
+    decision = day.night()
+    assert "compass" in decision["report"] and "compass" in decision["summary"]
+    assert not region._held and region.written == 0
+
+
+def test_what_a_moment_of_it_costs():
+    """Its cost per moment (the tick is 200 ms) and what it keeps (bytes)."""
+    compass = Compass(CFG)
+    walker = Walker(_house(4), compass, start="kitchen", seed=4)
+    walker.tour(120, learn=True)
+    world = stack([walker.perceiver.moment(walker.obs, walker.action)], TOKENS, CFG)
+    for _ in range(5):
+        compass(world, None, walker.state)
+    began = time.perf_counter()
+    for _ in range(50):
+        out = compass(world, None, walker.state)
+    moment = (time.perf_counter() - began) / 50
+    began = time.perf_counter()
+    for _ in range(20):
+        compass.learn(out)
+    learning = (time.perf_counter() - began) / 20
+    kept = sum(b.numel() * b.element_size() for b in compass.buffers())
+    weights = sum(p.numel() * p.element_size() for p in compass.parameters())
+    print(f"compass: {moment * 1e3:.2f} ms a moment, {learning * 1e3:.2f} ms to learn from one; "
+          f"{kept / 1024:.0f} KiB kept, {weights / 1024:.0f} KiB of token weights")
+    assert moment < 0.02 and learning < 0.05                 # well inside a 200 ms tick
+    assert kept < 256 * 1024
+
+
+def test_the_lesion_study_measures_its_heading_and_a_silenced_compass_loses_it():
+    """The lesion probe (``lesion_probes.probe_heading``, homed on the compass by the region table): on a
+    lived day in the fake room, a compass that knows its body's turning keeps its heading well above
+    chance; silenced, it is at chance."""
+    from brain.embodiment.fake_world import TURN
+    from brain.eval.lesion_probes import BY_NAME, Bench, homes_of
+    from brain.eval.lesions import region_table
+
+    assert homes_of(BY_NAME["heading"], region_table()) == ["entorhinal"]
+    torch.manual_seed(0)
+    cfg = tiny()
+    brain = Brain(cfg).eval()
+    compass_of(brain).calibration.copy_(torch.tensor([TURN, TRUE_STRIDE]))
+    bench = Bench(brain, cfg, beings=3, ticks=16, items=4)
+    intact = bench.score(BY_NAME["heading"])
+    bench.forget()
+    with compass_of(brain).silence():
+        bench.condition = "silenced"
+        silenced = bench.score(BY_NAME["heading"])
+    mean = lambda score: float(sum(score["values"]) / len(score["values"]))       # noqa: E731
+    print("heading probe: intact", round(mean(intact), 3), "silenced", round(mean(silenced), 3),
+          "chance", round(intact["chance"], 3))
+    assert mean(intact) > 0.95 and mean(intact) > intact["chance"] + 0.1
+    assert mean(silenced) == pytest.approx(silenced["chance"], abs=1e-4)

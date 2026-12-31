@@ -290,7 +290,10 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                # of the felt body and the people in view (zero at first); the cerebellum's forward
                # model of its own voice (live in a new brain, zero for a life that gains it); who is
                # speaking, from the frozen speaker model, into borrowed hearing (zero at first)
-               "amygdala.lateral.", "cerebellum.speech.", "auditory_cortex.voice.")
+               "amygdala.lateral.", "cerebellum.speech.", "auditory_cortex.voice.",
+               # the inner compass (brain/regions/compass.py): the entorhinal cortex's head direction,
+               # grid and the hippocampus's places; its token into the workspace
+               "entorhinal.")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
@@ -439,7 +442,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     "cerebellum.place_gain",
                     # round eight: the cerebellum's forward model of its own voice, which the hearing
                     # pathway takes from what it hears: a life that gains it hears what it did
-                    "cerebellum.speech.")
+                    "cerebellum.speech.",
+                    # the inner compass's token joins the workspace only once a night keeps what it
+                    # learned (``Compass.joined``): a life that gains it perceives what it did until then
+                    "entorhinal.joined")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

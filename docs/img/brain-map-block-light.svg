@@ -3,7 +3,7 @@
 <rect x="0.5" y="0.5" width="1279" height="1288" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#1f2328" text-anchor="start">Inside one block</text>
 <text x="28.0" y="66.0" font-size="13.5" fill="#59636e" text-anchor="start">spark-donor · the workspace is 16 blocks: 12 Gated DeltaNet (linear attention) + 4 gated full attention · d 2048 · a</text>
-<text x="28.0" y="85.0" font-size="13.5" fill="#59636e" text-anchor="start">moment is 98 tokens</text>
+<text x="28.0" y="85.0" font-size="13.5" fill="#59636e" text-anchor="start">moment is 99 tokens</text>
 <text x="28.0" y="104.0" font-size="13.5" fill="#59636e" text-anchor="start">A matrix is [out × in], as nn.Linear stores it. Picture 3 of 4.</text>
 <rect x="806.0" y="20.0" width="14.0" height="12.0" rx="3" fill="#00b894" stroke="#00b894" stroke-width="1" fill-opacity="0.55"/>
 <text x="826.0" y="30.0" font-size="12" fill="#59636e" text-anchor="start">grown (trained here)</text>
@@ -306,31 +306,31 @@
 <text x="887.7" y="1125.0" font-size="12" fill="#1f2328" text-anchor="start">down_proj 2048 × 5632</text>
 </g>
 <text x="1256.0" y="131.0" font-size="11.5" font-weight="700" fill="#59636e" stroke="#eef1f4" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE WORKSPACE'S BLOCKS, IN ORDER</text>
-<text x="72.0" y="341.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048</text>
-<text x="72.0" y="415.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, normed</text>
-<text x="72.0" y="490.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">queries 98 × 8 × 256, gates 98 × 8 × 256</text>
-<text x="72.0" y="564.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">keys 98 × 2 × 256</text>
-<text x="72.0" y="639.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">values 98 × 2 × 256</text>
+<text x="72.0" y="341.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048</text>
+<text x="72.0" y="415.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, normed</text>
+<text x="72.0" y="490.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">queries 99 × 8 × 256, gates 99 × 8 × 256</text>
+<text x="72.0" y="564.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">keys 99 × 2 × 256</text>
+<text x="72.0" y="639.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">values 99 × 2 × 256</text>
 <text x="72.0" y="713.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">queries and keys, normed per head</text>
-<text x="72.0" y="788.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">q 98 × 8 × 256; k, v 98 × 2 × 256</text>
-<text x="72.0" y="879.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 8 × 256</text>
-<text x="72.0" y="953.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, + the block's input</text>
-<text x="72.0" y="1028.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, normed</text>
-<text x="72.0" y="1102.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 6144</text>
-<text x="72.0" y="1177.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, + its input: the block's output</text>
-<text x="489.3" y="341.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048</text>
-<text x="489.3" y="415.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, normed</text>
-<text x="489.3" y="490.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 6144</text>
-<text x="489.3" y="564.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">q, k 98 × 16 × 128 (to length 1); v 98 × 16 × 128</text>
-<text x="489.3" y="639.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">z 98 × 16 × 128</text>
-<text x="489.3" y="713.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">β 98 × 16</text>
-<text x="489.3" y="788.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">g 98 × 16</text>
-<text x="489.3" y="879.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 16 × 128</text>
-<text x="489.3" y="953.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048</text>
-<text x="489.3" y="1028.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, + the block's input</text>
-<text x="489.3" y="1102.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, normed</text>
-<text x="489.3" y="1177.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 6144</text>
-<text x="489.3" y="1251.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">98 × 2048, + its input: the block's output</text>
+<text x="72.0" y="788.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">q 99 × 8 × 256; k, v 99 × 2 × 256</text>
+<text x="72.0" y="879.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 8 × 256</text>
+<text x="72.0" y="953.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, + the block's input</text>
+<text x="72.0" y="1028.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, normed</text>
+<text x="72.0" y="1102.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 6144</text>
+<text x="72.0" y="1177.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, + its input: the block's output</text>
+<text x="489.3" y="341.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048</text>
+<text x="489.3" y="415.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, normed</text>
+<text x="489.3" y="490.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 6144</text>
+<text x="489.3" y="564.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">q, k 99 × 16 × 128 (to length 1); v 99 × 16 × 128</text>
+<text x="489.3" y="639.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">z 99 × 16 × 128</text>
+<text x="489.3" y="713.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">β 99 × 16</text>
+<text x="489.3" y="788.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">g 99 × 16</text>
+<text x="489.3" y="879.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 16 × 128</text>
+<text x="489.3" y="953.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048</text>
+<text x="489.3" y="1028.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, + the block's input</text>
+<text x="489.3" y="1102.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, normed</text>
+<text x="489.3" y="1177.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 6144</text>
+<text x="489.3" y="1251.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">99 × 2048, + its input: the block's output</text>
 <text x="906.7" y="374.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">T × 2048</text>
 <text x="906.7" y="448.5" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">T × 2048, normed</text>
 <text x="906.7" y="523.0" font-size="11.5" stroke="#f6f8fa" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#1f2328" text-anchor="start">queries T × 16 × 128</text>

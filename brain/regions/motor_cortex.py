@@ -27,6 +27,9 @@ it imitates; that guidance fades as it grows.
 **Instincts** (``brain/regions/instincts.py``): the brainstem's innate circuits push on the
 locomotion's mean and the aim's logits from birth, added to what it chose, fading with age.
 
+**The way back** (``brain/regions/compass.py``): the inner compass's push towards where a pressing need
+was relieved (``compass_move``), added to the locomotion's mean as the instincts' is.
+
 Every action is copied to the cerebellum (``brain/embodiment/forward.py``) — the
 efference copy its sense of agency is made from.
 
@@ -65,6 +68,20 @@ class Choice:
     verb: torch.Tensor           # [B] index into VERBS
     target: torch.Tensor         # [B] pointer option (0 nothing, 1 self, 2+n thing n)
     speak: torch.Tensor          # [B] 0/1
+
+
+def pushes(outputs: Dict[str, torch.Tensor]) -> Optional[torch.Tensor]:
+    """What pushes on the locomotion's raw mean this moment ``[B, 5]``: the brainstem's instincts
+    (``instinct_move``) and the inner compass's way back (``compass_move``), summed; None when neither
+    pushes."""
+    found = [outputs.get(key) for key in ("instinct_move", "compass_move")]
+    found = [push for push in found if push is not None]
+    if not found:
+        return None
+    total = found[0]
+    for push in found[1:]:
+        total = total + push.to(total.device, total.dtype)
+    return total
 
 
 class MotorCortex(nn.Module):
@@ -123,7 +140,7 @@ class MotorCortex(nn.Module):
         logits = self._pointer(state, options, valid, outputs)
         if target is None:
             target = logits.argmax(dim=-1)
-        return self._heads(state, options, logits, target, outputs.get("instinct_move"))
+        return self._heads(state, options, logits, target, pushes(outputs))
 
     def _pointer(self, state, options, valid, outputs) -> torch.Tensor:
         """The target's logits ``[B, 2 + things]`` in fp32: what its state attends to among the
@@ -177,7 +194,7 @@ class MotorCortex(nn.Module):
         t = max(float(temperature), 1e-3)
         target = (logits.argmax(-1) if greedy else
                   torch.distributions.Categorical(logits=logits / t).sample())
-        out = self._heads(state, options, logits, target, outputs.get("instinct_move"))
+        out = self._heads(state, options, logits, target, pushes(outputs))
         std = out["log_std"].exp() * t
         raw = out["mean"] if greedy else out["mean"] + std * torch.randn_like(out["mean"])
         verb = (out["verb_logits"].argmax(-1) if greedy else
