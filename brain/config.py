@@ -442,6 +442,11 @@ class Config:
     # fully plastic at every age), or ``human,kind=peak/half/floor,...``. A life is born with it
     # (``--born-with sensitive_periods=...``).
     sensitive_periods: str = "human"
+    # Instincts (brain/regions/instincts.py): the brainstem's innate circuits a body acts with from
+    # birth, biases on the motor cortex that fade with age and are tuned by day: ``all``, ``off``, or
+    # the ones it is born with (``withdrawal,orienting,startle,seeking``). A life is born with them
+    # (``--born-with instincts=...``); only a brain with a body has them.
+    instincts: str = "all"
 
     # >>> embodiment (brain/embodiment/, brain/regions/motor_cortex.py): only read by a
     # brain made with the ``scene`` modality.

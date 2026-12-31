@@ -749,8 +749,14 @@ class Brain(nn.Module):
         body_state = interoception
         if interoception is not None:
             interoception = self.insula.carry(interoception)
+        # Instincts: the brainstem's innate circuits, the hypothalamus's needs (of the felt state, as
+        # the insula holds it) driving their seeking.
+        innate = embodied.instincts(self, world, age_fraction, None if interoception is None else
+                                    self.hypothalamus.needs_of(interoception, batch, device, dtype))
         dopamine = self.vta.level(interoception)
         noradrenaline = self.locus_coeruleus.level(interoception)
+        if innate is not None:                                            # instincts: a startle's burst
+            noradrenaline = self.locus_coeruleus.startled(noradrenaline, innate["startle"])
         acetylcholine = self.basal_forebrain.level(interoception, self.basal_forebrain.uncertainty(seen))
         # <<< anatomy
 
@@ -1017,6 +1023,13 @@ class Brain(nn.Module):
                           narrative=narrative, self_tokens=self_tokens, new_memory=new_memory,
                           choice_input=choice_input, unavailable=unavailable)
         # <<< connectome
+        if innate is not None:
+            # Instincts: their pushes, for the motor cortex (``MotorCortex``), and the startle, which
+            # the amygdala's fast route marks as salient.
+            output.update(innate)
+            if selfhood["fast"] is not None:
+                selfhood["fast"]["salience"] = self.amygdala.startled(selfhood["fast"]["salience"],
+                                                                      innate["startle"])
         # >>> anatomy: what the moment hands on, and the self's readings
         self._finish_selfhood(output, selfhood, choice_input, action_logits,
                               dopamine, noradrenaline, acetylcholine)

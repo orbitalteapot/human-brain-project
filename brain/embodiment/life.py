@@ -847,6 +847,34 @@ def day_frames_folder():
 Guidance = Union[float, Callable[[float], float]]
 
 
+def withdrawal_strength(model, age: float) -> float:
+    """How strongly the withdrawal reflex (``reflex.py``) acts now: the brainstem's withdrawal at ``age``
+    years (``regions/instincts.py``: its gain, fading with age); 0 for a brain born without it."""
+    from ..regions.instincts import instincts_of
+
+    circuits = instincts_of(model)
+    return 0.0 if circuits is None else circuits.strength("withdrawal", age)
+
+
+def tune_instincts(model, cfg, day, outputs: Dict[str, torch.Tensor], sent: Sequence[Action],
+                   rewards: Sequence[float], withdrew: Sequence[bool], age: float) -> int:
+    """The instincts' gains tuned by one lived moment (``Instincts.tune``): what each pushed for
+    (``outputs["instinct_parts"]``), what was ``sent``, the ``rewards`` that followed and whether the
+    reflex acted (``withdrew``), at the brainstem's plasticity at ``age`` years
+    (``cfg.sensitive_periods``). Only while the day learns (``day``: the ``DayLearner``, whose night
+    judges them; None, frozen or off: nothing). Returns the rows written."""
+    from ..regions.instincts import instincts_of
+    from ..sensitive_periods import Periods
+
+    circuits = instincts_of(model)
+    parts = outputs.get("instinct_parts")
+    if circuits is None or parts is None or day is None or not getattr(day, "learning", False):
+        return 0
+    raw = torch.tensor([raw_of(action) for action in sent], dtype=torch.float32)
+    return circuits.tune(parts, raw, rewards, age, withdrew=withdrew,
+                         plasticity=Periods(cfg).rate("brainstem", age))
+
+
 def fading(start: float = 0.8, years: float = 3.0) -> Callable[[float], float]:
     """Guidance that fades from ``start`` at birth to none at ``years`` of age."""
     return lambda age: max(start * (1.0 - age / max(years, 1e-9)), 0.0)
@@ -1065,8 +1093,12 @@ class Life:
         return batch
 
     def _live(self, moments, own_actions, chosen, guidance: float, outputs) -> List["TickRecord"]:
-        """Send this tick's actions (the caregiver's, where it guides) and record."""
+        """Send this tick's actions (the caregiver's, where it guides), the withdrawal reflex at its
+        strength at this age, and record; the instincts' gains tuned by the moment while the day
+        learns (``tune_instincts``)."""
         plans = []
+        age = float(getattr(self.trainer.curriculum, "age_years", 0.0) or 0.0)
+        withdrawal = withdrawal_strength(self.trainer.model, age)
         for being, mine in zip(self.beings, own_actions):
             led = None
             if guidance > 0.0:
@@ -1074,16 +1106,18 @@ class Life:
                     being.observation, night=self.night(being.observation), rng=self.rng)
             use_guide = led is not None and self.rng.random() < guidance
             sent, reflex = self.reflexes.setdefault(being.name, Withdrawal())(
-                being.observation, led if use_guide else mine)
+                being.observation, led if use_guide else mine, withdrawal)
             if reflex:                                  # not its own choice; the step back is shown to it
                 led, use_guide = (sent if reflex == "back" else led), True
-            plans.append((led, use_guide, sent))
+            plans.append((led, use_guide, sent, bool(reflex)))
         feel = sent_and_felt(self.trainer.model, outputs, moments, [p[2] for p in plans])
         records = [live_tick(being, moment, sent, {k: v[row] for k, v in chosen.items()},
                              led=led, guided=use_guide)
-                   for row, (being, moment, (led, use_guide, sent))
+                   for row, (being, moment, (led, use_guide, sent, _))
                    in enumerate(zip(self.beings, moments, plans))]
         feel(self.beings, records)
+        tune_instincts(self.trainer.model, self.cfg, self.day, outputs, [p[2] for p in plans],
+                       [r.reward for r in records], [p[3] for p in plans], age)
         return records
 
     def _collate(self, steps, bootstrap: torch.Tensor, guidance: float) -> Dict[str, object]:

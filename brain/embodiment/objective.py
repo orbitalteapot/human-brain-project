@@ -37,7 +37,7 @@ from .forward import efference_loss, realized
 from . import wiring
 
 #: The ``world`` keys the brain perceives (the rest are for learning).
-INPUTS = ("words", "names", "features", "types", "mask", "body", "efference",
+INPUTS = ("words", "names", "features", "types", "mask", "faces", "body", "efference",
           "speech", "speech_timing",                    # round eight: the efference copy of its speech
           "interoception", "needs", "build", "depth",   # depth: API 3, a depth sense only
           "bonds", "said", "cues")      # friendship: brain/selfhood/empathy.INPUTS

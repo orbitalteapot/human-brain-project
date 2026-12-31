@@ -738,3 +738,37 @@ def test_the_plans_count_it_by_its_groups_parameters():
     assert resting == [4.0 * count]
     assert not any(k.startswith("the life's day learner") for k in
                    measure_config(cfg, memory=memory, life_copy=False).resident)
+
+
+def test_a_learner_collected_in_the_middle_of_an_optimizers_step_breaks_nothing():
+    """A day learner that goes while torch runs the optimizers' step hooks (collected in another hook,
+    as the cycle collector may at any allocation) takes nothing out from under them: one global hook,
+    never removed, serves every learner alive."""
+    import gc
+
+    from torch.optim import optimizer as optimizers
+    from torch.optim.optimizer import register_optimizer_step_post_hook
+
+    from brain.day_learning import DayLearner
+
+    held = {}
+
+    def collect(optimizer, args, kwargs):
+        held.clear()
+        gc.collect()
+
+    handle = register_optimizer_step_post_hook(collect)              # runs before any learner's own
+    try:
+        brain = _brain()
+        held["learner"] = DayLearner(brain, log=lambda line: None)
+        held["learner"].cycle = held
+        hooks = len(optimizers._global_optimizer_post_hooks)
+        DayLearner(brain, log=lambda line: None)
+        assert len(optimizers._global_optimizer_post_hooks) == hooks
+        layer = torch.nn.Linear(2, 2)
+        optimizer = torch.optim.SGD(layer.parameters(), lr=0.1)
+        layer(torch.ones(1, 2)).sum().backward()
+        optimizer.step()
+        optimizer.step()
+    finally:
+        handle.remove()

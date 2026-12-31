@@ -202,6 +202,15 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         surprise = _channel(felt, "surprise")
         return None if surprise is None else (2.0 * surprise - 1.0).clamp(-1.0, 1.0)
 
+    def startled(self, level: Optional[torch.Tensor], startle: torch.Tensor) -> Optional[torch.Tensor]:
+        """Noradrenaline's ``level`` ``[B]`` with a startle's burst on it (``startle`` ``[B]`` in [0, 1],
+        the brainstem's: ``regions/instincts.py``): raised by twice it, within [-1, 1]. The startle
+        circuit drives the locus coeruleus at once (Davis 1984; Aston-Jones & Cohen 2005), whatever the
+        surprise felt a moment ago. None without a level."""
+        if level is None:
+            return None
+        return (level + 2.0 * startle.to(level.device, level.dtype)).clamp(-1.0, 1.0)
+
     def explore(self, felt: torch.Tensor) -> torch.Tensor:
         """The policy's exploration temperature from the felt state (the affect's trunk with its
         valence and arousal), centred on 1.0: neutral affect leaves choosing as it was."""

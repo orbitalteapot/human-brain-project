@@ -4,7 +4,9 @@
 cortex and the cerebellum's efference model; any other brain gets none of them and is
 made — parameter for parameter, random draw for random draw — exactly as before.
 
-``sense`` runs inside ``Brain.encode`` before the workspace: the scene's tokens, the
+``instincts`` runs there too: the brainstem's innate circuits (``regions/instincts.py``), whose
+pushes the motor cortex adds to what it chooses and whose startle raises noradrenaline and the
+amygdala's salience. ``sense`` runs inside ``Brain.encode`` before the workspace: the scene's tokens, the
 body felt as interoception (its world-body channels set per being, from ``Body``) and
 as drives (sleep pressure from its rest). ``finish`` runs after it: the workspace's
 tokens of the things and of its body, which the motor cortex aims with.
@@ -36,6 +38,11 @@ def build(brain, cfg) -> None:
 
     brain.scene_cortex = SceneCortex(cfg)
     brain.motor_cortex = MotorCortex(cfg)
+    from ..regions.instincts import Instincts, parse
+
+    if parse(getattr(cfg, "instincts", "all")):
+        # Its instincts, in the brainstem (``regions/instincts.py``): no weights, nothing drawn.
+        brain.brainstem.instincts = Instincts(cfg)
     # The efference copy goes to the cerebellum: its forward model of the body.
     brain.cerebellum.efference = EfferenceModel(cfg)
     feel_the_body(brain)
@@ -109,6 +116,18 @@ def sense(brain, world: Optional[Dict[str, torch.Tensor]], interoception, drives
         drives = torch.cat([drives[:, :SLEEP_PRESSURE], pressure.unsqueeze(1),
                             drives[:, SLEEP_PRESSURE + 1:]], dim=1)
     return scene, interoception, drives
+
+
+def instincts(brain, world: Optional[Dict[str, torch.Tensor]], age_fraction: Optional[torch.Tensor],
+              needs: Optional[torch.Tensor] = None) -> Optional[Dict[str, torch.Tensor]]:
+    """This moment's instincts (``regions/instincts.py``: the brainstem's innate circuits) from what it
+    perceives, at its age, ``needs`` (the hypothalamus's: ``Hypothalamus.needs_of``) driving their
+    seeking: their pushes on the motor cortex and the startle. None without a body, a world, or
+    instincts."""
+    circuits = getattr(getattr(brain, "brainstem", None), "instincts", None)
+    if circuits is None or world is None:
+        return None
+    return circuits(world, age_fraction, needs)
 
 
 def discharge(brain, heard: Optional[Dict[str, torch.Tensor]], world) -> Optional[Dict[str, torch.Tensor]]:

@@ -63,6 +63,9 @@ NEW += ("basal_ganglia.action_values.", "basal_ganglia.word_values.")
 #: And the world model's (round six): how much its prediction stands on the trace of the place (one in
 #: a new brain, zero in a life that gains it) and the usual moment a new place begins from (buffers).
 NEW += ("cerebellum.place_gain", "cerebellum.usual")
+#: And the brainstem's instincts (brain/regions/instincts.py): their gains and the day's change, buffers
+#: a life gains at a gain of one (no weights; nothing it computed changes but the motor cortex's choice).
+NEW += ("brainstem.instincts.",)
 #: And round eight's: the amygdala's lateral nucleus, what it takes in of the felt body and the people
 #: in view (its output zero at first).
 NEW += ("amygdala.lateral.",)

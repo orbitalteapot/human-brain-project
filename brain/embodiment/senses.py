@@ -14,6 +14,9 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
   nearness), its size, colour, state flags, whether it is a reflection, its marks, and
   how it moved since the last tick;
 * ``types``  ``[N]``  thing / voice / sound / event; ``mask`` ``[N]`` real tokens;
+* ``faces``  ``[N]``  a face turned towards it (``face_of``), read only by its instincts
+  (``brain/regions/instincts.py``); a voice or sound that began this moment is ``new``, as a thing
+  first seen is;
 * ``body``  ``[P]``  proprioception: posture, speed, holding, touching, gaze, heading,
   where it stands, asleep, a mark felt;
 * ``efference``  ``[E]``  the action that led here (its own last action, as it sent it);
@@ -166,6 +169,19 @@ def efference(action: Optional[Action], target_kind: str = "none",
             1.0 if action.say else 0.0, float(agency)]
 
 
+def face_of(seen: Seen) -> float:
+    """How much of a face turned towards it ``seen`` shows, 0..1: 1 where its view shows one
+    (``Seen.face``, API 3); without a view, where the world says a body faces it (its ``facing``, the
+    angle between where it faces and the line to the eye: a face is seen within 90 degrees), the
+    cosine of that angle; 0 in a mirror, from behind, or for anything without a face."""
+    if getattr(seen, "face", None):
+        return 1.0
+    facing = (seen.state or {}).get("facing") if isinstance(seen.state, dict) else None
+    if seen.reflection or not isinstance(facing, (int, float)):
+        return 0.0
+    return max(math.cos(float(facing)), 0.0)
+
+
 def _truthy(value) -> float:
     if isinstance(value, (int, float)):
         return 1.0 if value else 0.0
@@ -205,6 +221,8 @@ class Token:
     name: str = ""
     features: List[float] = field(default_factory=lambda: [0.0] * len(FEATURES))
     id: Optional[str] = None             # things only: what a verb can be aimed at
+    #: A face turned towards it (``face_of``), 0..1: what the newborn's orienting turns to.
+    face: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -353,12 +371,15 @@ class Perceiver:
         self.pace = 1.0
         #: The line it said last, with the tick its sound could begin (``SpeechCopy``).
         self._spoken: Optional[Tuple[str, int]] = None
+        #: The sounds and voices it heard last moment (``_onsets``): one not among them is new.
+        self._sounding: set = set()
 
     def reset(self) -> None:
         """Forget the last observation (a new room, a new episode): every thing is new again."""
         self._last = {}
         self._measured = {}
         self._spoken = None
+        self._sounding = set()
 
     def _measure(self, obs: Observation) -> List[Seen]:
         """``obs.seen`` with each thing's distance from the depth image, if there is one."""
@@ -400,6 +421,7 @@ class Perceiver:
         events = [Token("event", *self._event_words(e), features=self._event())
                   for e in obs.events][:3]
         sounds = [Token("sound", s.kind, "", self._sound(s)) for s in obs.sounds][:3]
+        self._onsets(obs, voices, sounds)
         room = max(self.max_tokens - len(voices) - len(events) - len(sounds), 0)
         things = sorted(measured, key=lambda s: s.distance)[:room]
         tokens = [self._thing(s, me) for s in things] + voices + events + sounds
@@ -433,6 +455,17 @@ class Perceiver:
 
         return SpeechCopy(text, elapsed, words * WORD_SECONDS * float(self.pace) / TICK_SECONDS)
 
+    def _onsets(self, obs: Observation, voices: List[Token], sounds: List[Token]) -> None:
+        """Mark each voice and sound that began this moment as ``new`` (as a thing first seen is): a
+        voice by its speaker, a sound by its kind, not heard the moment before. What its startle and its
+        orienting turn to (``regions/instincts.py``): a sudden sound, not one that goes on."""
+        heard = [("voice", h.speaker or "") for h in obs.heard][:len(voices)]
+        made = [("sound", s.kind) for s in obs.sounds][:len(sounds)]
+        index = FEATURES.index("new")
+        for token, key in zip(voices + sounds, heard + made):
+            token.features[index] = 0.0 if key in self._sounding else 1.0
+        self._sounding = set(heard + made)
+
     # ------------------------------------------------------------------ tokens
     def _thing(self, seen: Seen, me: str) -> Token:
         features = _geometry(seen, me) + _flags(seen.state or {})
@@ -443,7 +476,7 @@ class Perceiver:
             features += [0.0, math.sin(seen.bearing) - math.sin(before.bearing),
                          math.cos(seen.bearing) - math.cos(before.bearing),
                          1.0 / (1.0 + seen.distance) - 1.0 / (1.0 + before.distance)]
-        return Token("thing", seen.kind, seen.name or "", features, id=seen.id)
+        return Token("thing", seen.kind, seen.name or "", features, id=seen.id, face=face_of(seen))
 
     @staticmethod
     def _spatial(bearing: float, distance: float, loudness: float, own: bool) -> List[float]:
@@ -534,6 +567,7 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
     words = torch.full((batch, count, width), pad, dtype=torch.long)
     names = torch.full((batch, count, width), pad, dtype=torch.long)
     features = torch.zeros(batch, count, len(FEATURES))
+    faces = torch.zeros(batch, count)
     types = torch.zeros(batch, count, dtype=torch.long)
     mask = torch.zeros(batch, count, dtype=torch.bool)
     # Gathered, then written in one go per tensor (it was a write per token and field). A
@@ -552,6 +586,7 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
     name_rows: List[torch.Tensor] = []
     name_at: Tuple[List[int], List[int]] = ([], [])
     feature_rows: List[List[float]] = []
+    face_rows: List[float] = []
     kinds: List[int] = []
     at: Tuple[List[int], List[int]] = ([], [])
     for row, moment in enumerate(moments):
@@ -564,18 +599,21 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
                 name_at[0].append(row)
                 name_at[1].append(index)
             feature_rows.append(list(token.features[: len(FEATURES)]))
+            face_rows.append(float(getattr(token, "face", 0.0) or 0.0))
             kinds.append(TYPES.index(token.type))
             at[0].append(row)
             at[1].append(index)
     if word_rows:
         words[word_at] = torch.stack(word_rows)
         features[at] = torch.tensor(feature_rows)
+        faces[at] = torch.tensor(face_rows)
         types[at] = torch.tensor(kinds, dtype=torch.long)
         mask[at] = True
     if name_rows:
         names[name_at] = torch.stack(name_rows)
     out = {
         "words": words, "names": names, "features": features, "types": types, "mask": mask,
+        "faces": faces,
         "body": torch.tensor([m.body for m in moments], dtype=torch.float32),
         "efference": torch.tensor([m.efference for m in moments], dtype=torch.float32),
         "interoception": torch.tensor([m.interoception for m in moments], dtype=torch.float32),
