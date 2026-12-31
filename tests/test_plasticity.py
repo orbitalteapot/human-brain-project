@@ -263,6 +263,26 @@ def test_a_pathway_that_formed_before_is_distilled_into(tiny):
     assert float((after - wanted).detach().pow(2).sum() / (wanted - before).detach().pow(2).sum()) < 0.05
 
 
+def test_a_pathway_formed_and_then_distilled_into_by_nights_that_saved_nothing_comes_back_whole(tiny, tmp_path):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    _taught(fast, "reading->hippocampus", related=True)
+    assert fast.night(step=3)["report"]["traces"]["reading->hippocampus"]["consolidated"]["kind"] == "exact"
+    fast.morning(saved=False)
+    _taught(fast, "reading->hippocampus", related=True, moments=96, seed=3)
+    how = fast.night(step=4)["report"]["traces"]["reading->hippocampus"]["consolidated"]
+    assert how["kind"] == "distilled"
+    fast.morning(saved=False)
+    pathway = session.model.connectome.pathways["reading->hippocampus"]
+    living = {k: v.clone() for k, v in pathway.state_dict().items()}
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    restart = _session(tiny)                                  # its checkpoint: from before both nights
+    again = FastConnections(restart.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    assert "formed again" in again.restore(kept)
+    for name, value in restart.model.connectome.pathways["reading->hippocampus"].state_dict().items():
+        assert torch.equal(value, living[name]), name         # the second night's distillation too
+
+
 def test_a_consolidation_the_battery_refuses_is_undone(tiny):
     session = _session(tiny)
     fast = FastConnections(session.model)

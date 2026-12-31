@@ -1324,6 +1324,7 @@ class FastConnections:
         change = torch.linalg.solve(gram, hidden.T @ wanted).T     # [d_t, R]
         before = pathway.up.weight.detach().clone()
         pathway.up.weight.add_(change.to(pathway.up.weight.dtype))
+        self._keep_unsaved(trace.name)
         residual = float((hidden @ change.T - wanted).pow(2).sum() / wanted.pow(2).sum().clamp_min(1e-12))
         return {"how": f"distilled into its pathway ({residual:.1%} of its effect not reproduced), turned down by "
                        f"{1 - kept:.0%}", "kind": "distilled", "pathway": trace.name, "residual": _round(residual),
@@ -1339,6 +1340,14 @@ class FastConnections:
             self.unsaved.pop(name, None)
         elif how.get("kind") == "distilled" and name in connectome.pathways and torch.is_tensor(how.get("before")):
             connectome.pathways[name].up.weight.copy_(how["before"])
+            self._keep_unsaved(name)
+
+    def _keep_unsaved(self, name: str) -> None:
+        """A pathway an earlier night formed and no checkpoint holds yet (``unsaved``), changed tonight
+        (distilled into, or that undone): its weights kept beside the checkpoint are its weights now."""
+        if name in self.unsaved and name in self.connectome.pathways:
+            self.unsaved[name] = {k: v.detach().cpu().clone()
+                                  for k, v in self.connectome.pathways[name].state_dict().items()}
 
     # ------------------------------------------------------------------ beside the checkpoint
     def state(self) -> Dict[str, object]:
