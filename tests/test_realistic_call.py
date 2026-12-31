@@ -76,7 +76,7 @@ def test_the_call_page_and_its_api_are_served_by_the_worlds_door(godot_world):
 
 @needs_godot
 def test_a_call_both_ways_only_for_token_holders(godot_world):
-    world = godot_world.client(timeout=60, view_size=64)
+    world = godot_world.client(timeout=60, view_size=64, audio=True)
     world.join("Ada")
     world.place("Ada", 9.78, 6.9, math.pi / 2)
     with _connect(godot_world) as ws:
@@ -88,6 +88,8 @@ def test_a_call_both_ways_only_for_token_holders(godot_world):
         ws.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": godot_world.token}))
         assert _reply(ws)["item"] == "call:Owner"
         ws.send(b"F" + _jpeg((230, 20, 20)))
+        voice = (np.sin(np.arange(3200) / 4.0) * 8000).astype("<i2").tobytes()
+        ws.send(b"A" + voice)
         time.sleep(0.3)
         world.act("Ada", Action(say="hello"))
         for _ in range(20):
@@ -100,6 +102,8 @@ def test_a_call_both_ways_only_for_token_holders(godot_world):
         middle = call.frame_size // 2
         assert picture[middle, middle, 0] > 180 and picture[2, middle].max() < 10        # letterboxed
         assert obs.call["with"] == "Owner" and obs.call["by"] == "owner"
+        heard = [(meta, pcm) for meta, pcm in world.audio.get("Ada", []) if pcm == voice]
+        assert heard and heard[0][0]["speaker"] == "" and 0.05 < heard[0][0]["loudness"] < 1.0   # its voice, unnamed
         state = world.snapshot()["activities"]["call"]
         assert state["on"]["with"] == "Owner" and state["showing"] is True              # on the tablet's screen
         said, eyes = None, None
