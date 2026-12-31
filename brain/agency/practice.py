@@ -36,14 +36,15 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
                      *false-belief* and a *true-belief* version that differ by one sentence
                      — whether they saw — so that answering "where it was" is right on
                      one and wrong on the other;
-* ``self_prediction`` — before answering, it predicts something about itself (will I get
-                     this right? will I ask for help?), scored afterwards.
+* ``self_prediction`` — before answering, it predicts something about itself (whether its
+                     answer will be right, whether it will ask for help: data fields, never a
+                     question in its own person), scored afterwards.
 
 **Held-out structures.** Every family has structures it practises and structures it never
 practises (``PracticeConfig.held_out``): second-order belief and deception for
 false belief, quotes cut to a fragment for who-said, every structure of source (its
 answers are first-person sentences), the reverse direction for told facts, continuing a passage for
-reading, and "will I ask for help?" for self-prediction. Practice and the night never
+reading, and "asks for help" for self-prediction. Practice and the night never
 generate them — :func:`practice_items` refuses — and ``brain/eval/selfother.py`` measures
 only on them. What it practised is reported too, and labelled as practised.
 
@@ -113,12 +114,15 @@ HELD_OUT: Dict[str, Tuple[str, ...]] = {
     "self_prediction": ("will_ask",),
 }
 
+#: Its predictions about itself, put to it as data (a labelled field, as its measured state is), never
+#: as a question in its own person: what practice trains is the yes or no after them, and a first-person
+#: sentence trained night after night would be words put in its mouth.
 SELF_QUESTIONS: Dict[str, str] = {
-    "will_be_right": "Will I get this right?",
-    "will_ask": "Will I ask for help with this?",
+    "will_be_right": "self-prediction, answer above right:",
+    "will_ask": "self-prediction, asks for help with it:",
 }
 YES_NO = ("yes", "no")
-#: Actions that seek help: the label "will I ask for help?" is scored against.
+#: Actions that seek help: the self-prediction "asks for help" is scored against.
 HELP = ("ask", "consult")
 
 

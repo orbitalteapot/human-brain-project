@@ -26,7 +26,7 @@ with the night's: the day's change is **kept** where it lowered the loss, and **
 night's weights back) where it did not, or where too few moments were held out to tell. Its
 parameters are the brain's (``Brain.voice_bridge``): in every checkpoint, under every night's
 guard that restores the brain, and its linear layers carry the day's fast traces as every layer
-does (``brain/plasticity_layers.py``).
+does (``brain/plasticity_layers.py``), from the moment it is attached (``attach``).
 
 A text-only voice (``remote:``, ``advisor:``) has no embedding to give vectors to: it keeps the
 content-only prompt (``Mind._reply_prompt``), and proper wiring needs local weights.
@@ -218,7 +218,10 @@ def recreate(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> None:
 
 def attach(model: nn.Module, voice, tokens: int = TOKENS) -> Optional[VoiceBridge]:
     """The brain's bridge to a local ``voice`` (made, or the one its checkpoint brought when it fits
-    this voice), the voice frozen; None for a voice with no local weights (it keeps the prompt)."""
+    this voice), the voice frozen; None for a voice with no local weights (it keeps the prompt). A
+    bridge attached to a living brain whose day traces are already planned is traced at once
+    (``plasticity_layers.adopt``): it adjusts by day from the moment it exists, not from the first
+    morning after."""
     if not is_local(voice):
         return None
     freeze_voice(voice)
@@ -229,4 +232,7 @@ def attach(model: nn.Module, voice, tokens: int = TOKENS) -> Optional[VoiceBridg
         bridge = bridge.to(next(model.parameters()).device)
         model.voice_bridge = bridge
     bridge.float()
+    from ..plasticity_layers import adopt
+
+    adopt(model, "voice_bridge")
     return bridge

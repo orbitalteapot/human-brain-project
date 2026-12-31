@@ -16,8 +16,9 @@ measures **only those** — each against controls a shortcut cannot pass:
 * **shuffled options** — each item is asked again with its options in another order
   (they are part of what it hears), and must pass again: an answerer that picks by
   position does not;
-* **self-prediction** — "will I get this right?" (asked on held-out items) and "will I
-  ask for help?" (a held-out question), each scored by AUROC against what happened, and
+* **self-prediction** — whether its answer will be right (asked on held-out items) and whether
+  it will ask for help (a held-out field), each a data field put to it (``practice.SELF_QUESTIONS``),
+  each scored by AUROC against what happened, and
   required to beat two predictors that ignore its self-state: an observer who knows how
   often items of that structure are answered right (leave-one-out), and the same words
   scored with the self taken out (state zeroed, no workspace).

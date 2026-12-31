@@ -16,7 +16,8 @@ layer (a moment, speech, a thought, a game) computes with the day's weight.
 
 **The rule** (``LayerTraces.write``), once a moment, from what the layer saw this moment (the
 mean of its inputs ``x`` and of its slow outputs ``W x + b`` over every call since the last
-moment): the key ``k`` is the input less its running mean, the direction every moment shares
+moment; each layer's rate times its part's plasticity at the life's age, ``brain/sensitive_periods.py``):
+the key ``k`` is the input less its running mean, the direction every moment shares
 projected out, at unit length; the post-activity ``y`` is the slow output less its running
 mean, at unit length. The trace learns the Hebbian association ``k -> s c sigma y`` (``sigma``
 the slow weight's typical gain, ``||W||_F / sqrt(min(d_in, d_out))``; ``c`` the ``strength``; ``s``
@@ -48,14 +49,23 @@ on the CPU) are counted before anything is made. Over the budget (``FastSettings
 rank lower (down to 2), then only a prioritised subset is traced (the parts' own layers first,
 the language layers last, the smallest first), and the log says which and why. Never a crash.
 
+**Fused modules and tables** (``Layer.kind``): a GRU cell's two weights (the hippocampus's memory
+cell among them) and an attention's query, key and value projections compute in fused kernels with
+no point where ``F x`` can be added, so for each call their weight is replaced by ``W + F``, made out
+of place from the slow parameter (never written; a gradient through it reaches the parameter), and
+the parameter is back after the call; what they saw is noted from the call's inputs (their slow
+output's mean is ``W`` times the input's mean, plus the bias). An embedding table's key is which rows
+were read (the call's ids as a mean one-hot over the table) and its trace's rows for them are added to
+what it reads; an embedding tied to a traced head reads the head's trace (one trace for one weight).
+
 **What is left out, and why** (``eligible``): a connectome pathway's own layers (their fast
-connections are the pathway traces of ``brain/plasticity.py``); a projection inside
-``nn.MultiheadAttention``, a GRU cell, a convolution and an embedding table (fused kernels and
-tables read by index have no point where ``W + F`` can be added); a layer that shares its weight
-with one already traced (one trace each weight); a part that runs on another machine
-(``brain/regionparallel``: ``Elsewhere`` holds no weights here). A layer computed on another
-device than its weight (the offload path's units) keeps its trace but reads and writes only
-where its inputs are on that device.
+connections are the pathway traces of ``brain/plasticity.py``); an attention's output projection (its
+input, the heads' mixed values, exists only inside the fused kernel); a convolution (a filter bank);
+a layer that shares its weight with one already traced (one trace each weight); a part that runs on
+another machine (``brain/regionparallel``: ``Elsewhere`` holds no weights here). A layer computed on
+another device than its weight (the offload path's units) keeps its trace but reads and writes only
+where its inputs are on that device. A part attached after the day's plan (a voice's bridge) is traced
+at once (``adopt``).
 
 **Speech is guarded** (``SpeechGuard``): the language layers' traces must not degrade what it
 inherited. The speech's own next-token loss on a small held-out set of plain sentences is
@@ -100,13 +110,13 @@ GUARD_LINES = (
 )
 #: Why a kind of module with a weight matrix has no trace (``eligible``).
 KIND_REASONS = {
-    nn.MultiheadAttention: "nn.MultiheadAttention computes its projections in one fused kernel: "
-                           "no point to add W + F",
-    nn.GRUCell: "a GRU cell computes its gates in one fused kernel: no point to add W + F",
     nn.Conv1d: "a convolution's weight is a filter bank, not one matrix applied to activity",
     nn.Conv2d: "a convolution's weight is a filter bank, not one matrix applied to activity",
-    nn.Embedding: "an embedding is a table read by index (a head tied to it, where a Linear, is traced)",
 }
+#: Why an attention's output projection has no trace: its input (the heads' mixed values) exists only
+#: inside the fused attention, so what it saw cannot be noted.
+OUT_PROJ = ("its input exists only inside the fused kernel (the heads' mixed values): what it saw "
+            "cannot be noted")
 
 
 # ---------------------------------------------------------------------- importance
@@ -180,30 +190,85 @@ def _mean(value) -> float:
 @dataclass
 class Layer:
     """One weight matrix a trace may sit on: its name, widths, whether it is a language layer, and
-    (in a living brain) its module."""
+    (in a living brain) its module. ``kind``: ``linear`` (an ``nn.Linear``: its trace read by a forward
+    hook), ``cell`` (one of a GRU cell's two weights) or ``attention`` (the query, key or value rows of
+    an ``nn.MultiheadAttention``'s input projection): fused kernels, whose weight is replaced by ``W + F``
+    for the call (``_Override``); ``embedding`` (a table read by index: its key is which rows were
+    read). ``attr``: the module's parameter; ``rows``: the rows of it that are this layer's; ``arg``: which
+    of the call's inputs it reads."""
 
     name: str
     d_in: int
     d_out: int
     language: bool
     module: Optional[nn.Module] = None
+    kind: str = "linear"
+    attr: str = "weight"
+    rows: Optional[Tuple[int, int]] = None
+    arg: int = 0
+
+    @property
+    def weight(self) -> torch.Tensor:
+        """Its slow weight (the parameter itself, never a call's ``W + F``; its rows where it has some)."""
+        weight = self.module._parameters[self.attr]
+        return weight if self.rows is None else weight[self.rows[0]:self.rows[1]]
+
+    def bias(self) -> Optional[torch.Tensor]:
+        """Its slow bias (its rows), or None: what its slow output adds after ``W x``."""
+        name = {"weight": "bias", "weight_ih": "bias_ih", "weight_hh": "bias_hh",
+                "in_proj_weight": "in_proj_bias"}.get(self.attr)
+        bias = self.module._parameters.get(name) if name else None
+        if bias is None:
+            return None
+        return bias if self.rows is None else bias[self.rows[0]:self.rows[1]]
 
 
 def eligible(model: nn.Module) -> Tuple[List[Layer], Dict[str, str]]:
-    """Every weight matrix of ``model`` a trace can sit on (``nn.Linear`` whose forward is called),
-    and every other one left out with its reason (see the module's docstring)."""
+    """Every weight matrix of ``model`` a trace can sit on (``nn.Linear`` whose forward is called; a GRU
+    cell's two weights; an attention's query, key and value projections; an embedding table not tied
+    to a traced layer), and every other one left out with its reason (see the module's docstring)."""
     from .regionparallel.regionset import Elsewhere
 
     chosen: List[Layer] = []
     left: Dict[str, str] = {}
     seen: Dict[int, str] = {}
     parents = dict(model.named_modules())
+    linears = {id(m.weight) for m in model.modules() if isinstance(m, nn.Linear) and getattr(m, "weight", None) is not None}
     for name, module in model.named_modules():
         if not name:
             continue
         top = name.split(".")[0]
         if isinstance(module, Elsewhere):
             left[name] = f"runs on another machine ({module.where}, brain/regionparallel): its traces would live there"
+            continue
+        language = top in LANGUAGE_PARTS
+        if isinstance(module, nn.GRUCell):
+            if not torch.is_floating_point(module.weight_ih):
+                left[name] = "its weight is not a floating-point matrix (quantized or absent)"
+                continue
+            h = int(module.hidden_size)
+            chosen.append(Layer(f"{name}.weight_ih", int(module.input_size), 3 * h, language, module, "cell", "weight_ih"))
+            chosen.append(Layer(f"{name}.weight_hh", h, 3 * h, language, module, "cell", "weight_hh", arg=1))
+            continue
+        if isinstance(module, nn.MultiheadAttention):
+            left[f"{name}.out_proj"] = OUT_PROJ
+            if not module._qkv_same_embed_dim or module.in_proj_weight is None:
+                left[name] = "its query, key and value have weights of their own widths: not traced"
+                continue
+            e = int(module.embed_dim)
+            for i, part in enumerate(("q", "k", "v")):
+                chosen.append(Layer(f"{name}.in_proj_weight.{part}", e, e, language, module, "attention",
+                                    "in_proj_weight", (i * e, (i + 1) * e), arg=i))
+            continue
+        if isinstance(module, nn.Embedding):
+            if id(module.weight) in linears:
+                left[name] = "tied to a traced layer: it reads that layer's trace (one trace for one weight)"
+            elif not torch.is_floating_point(module.weight):
+                left[name] = "its weight is not a floating-point matrix (quantized or absent)"
+            else:
+                seen[id(module.weight)] = name
+                chosen.append(Layer(name, int(module.num_embeddings), int(module.embedding_dim), language, module,
+                                    "embedding"))
             continue
         if not isinstance(module, nn.Linear):
             for kind, why in KIND_REASONS.items():
@@ -215,7 +280,7 @@ def eligible(model: nn.Module) -> Tuple[List[Layer], Dict[str, str]]:
             continue
         parent = parents.get(name.rpartition(".")[0])
         if isinstance(parent, nn.MultiheadAttention):
-            continue                               # said once, for the attention itself
+            continue                               # its output projection: said with the attention
         weight = getattr(module, "weight", None)
         if weight is None or not torch.is_floating_point(weight) or weight.dim() != 2:
             left[name] = "its weight is not a floating-point matrix (quantized or absent)"
@@ -224,7 +289,7 @@ def eligible(model: nn.Module) -> Tuple[List[Layer], Dict[str, str]]:
             left[name] = f"shares its weight with {seen[id(weight)]} (one trace for one weight)"
             continue
         seen[id(weight)] = name
-        chosen.append(Layer(name, int(weight.shape[1]), int(weight.shape[0]), top in LANGUAGE_PARTS, module))
+        chosen.append(Layer(name, int(weight.shape[1]), int(weight.shape[0]), language, module))
     return chosen, left
 
 
@@ -365,8 +430,9 @@ class _Group:
         self.noted = [(self.sum_x[i, :a], self.sum_y[i, :b]) for i, (a, b) in enumerate(zip(self.d_in, self.d_out))]
         self.counted = [0] * n                             # calls this moment, by layer (no tensor op a call)
         with torch.no_grad():
-            self.sigma = torch.stack([_typical_gain(layer.module.weight) for layer in layers]).to(device)
+            self.sigma = torch.stack([_typical_gain(layer.weight) for layer in layers]).to(device)
         self.rate = torch.ones(n, device=device)          # the speech guard slows a language layer here
+        self.period = torch.ones(n, device=device)        # each layer's plasticity at its age (sensitive periods)
         self.reading = [1.0] * n                           # 0: the guard stopped it (not read)
         self.language = torch.tensor([layer.language for layer in layers], device=device)
         self.live = False                                  # anything written since the day began
@@ -449,24 +515,17 @@ class LayerTraces:
         settings = owner.settings
         self.model, self.owner, self.settings, self.log = model, owner, settings, log
         layers, left = eligible(model)
-        layers = [layer for layer in layers if layer.module.weight.device.type != "meta"]
+        layers = [layer for layer in layers if layer.weight.device.type != "meta"]
         self.plan = plan_layers(layers, settings.layer_rank, settings.layer_held, settings.least,
                                 budget or default_budget(), left, scope=settings.layers)
         for line in self.plan.lines:
             log(line)
-        by_shape: Dict[Tuple[str, int, int], List[Layer]] = {}
-        for layer in self.plan.layers:
-            size = (str(layer.module.weight.device), bucket(layer.d_in), bucket(layer.d_out))
-            by_shape.setdefault(size, []).append(layer)
         self.groups: List[_Group] = []
         self.where: Dict[str, Tuple[_Group, int]] = {}
         self.hooks = []
-        for index, ((device, _, _), members) in enumerate(sorted(by_shape.items())):
-            group = _Group(members, self.plan.rank, torch.device(device), self.plan.held, seed + 977 * index)
-            self.groups.append(group)
-            for i, layer in enumerate(members):
-                self.where[layer.name] = (group, i)
-                self.hooks.append(layer.module.register_forward_hook(self._hook(group, i)))
+        self._overridden: List[nn.Module] = []
+        self.seed = seed
+        self._install(self.plan.layers)
         previous = _ATTACHED.get(model)
         if previous is not None:
             previous.remove()                     # one day's traces on a brain at once
@@ -477,6 +536,172 @@ class LayerTraces:
         self.guard: Optional[SpeechGuard] = None
         if any(layer.language for layer in self.plan.layers):
             self.guard = SpeechGuard(model, settings, log)
+
+    def _install(self, layers: Sequence[Layer]) -> None:
+        """Groups for ``layers`` (by device and padded widths) and their hooks: a forward hook on each
+        ``nn.Linear`` and embedding; on a fused module (a GRU cell, an attention), one pair of hooks
+        replacing its weight by ``W + F`` for the call (``_override``); an embedding tied to a traced layer
+        reads that layer's trace (``_tie``)."""
+        by_shape: Dict[Tuple[str, int, int], List[Layer]] = {}
+        for layer in layers:
+            size = (str(layer.weight.device), bucket(layer.d_in), bucket(layer.d_out))
+            by_shape.setdefault(size, []).append(layer)
+        fused: Dict[int, List[Tuple[_Group, int, Layer]]] = {}
+        for (device, _, _), members in sorted(by_shape.items()):
+            group = _Group(members, self.plan.rank, torch.device(device), self.plan.held,
+                           self.seed + 977 * len(self.groups))
+            self.groups.append(group)
+            for i, layer in enumerate(members):
+                self.where[layer.name] = (group, i)
+                if layer.kind in ("cell", "attention"):
+                    fused.setdefault(id(layer.module), []).append((group, i, layer))
+                elif layer.kind == "embedding":
+                    self.hooks.append(layer.module.register_forward_hook(self._embedding(group, i)))
+                else:
+                    self.hooks.append(layer.module.register_forward_hook(self._hook(group, i)))
+        for members in fused.values():
+            self._override(members)
+        self._tie(layers)
+
+    def _tie(self, layers: Sequence[Layer]) -> None:
+        """Each embedding whose table is the weight of one of ``layers`` (a head tied to it) reads that
+        layer's trace: the row of ``F`` each id names, so the one weight has one trace, read by both."""
+        by_weight = {id(layer.weight): layer for layer in layers if layer.kind == "linear"}
+        owner = self.owner
+        for module in self.model.modules():
+            layer = by_weight.get(id(getattr(module, "weight", None))) if isinstance(module, nn.Embedding) else None
+            if layer is None:
+                continue
+            group, i = self.where[layer.name]
+
+            def hook(called, args, output, module=module, group=group, i=i):
+                if called is not module or not args or not torch.is_tensor(output) or output.device != group.device:
+                    return None
+                if group.live and group.reading[i] and not owner.silent:
+                    VS, Ut = group.factors(output.dtype)[i]                 # F[id, :] = U[id] (V S)^T
+                    return output + Ut.transpose(0, 1)[args[0]] @ VS.transpose(0, 1)
+                return None
+            self.hooks.append(module.register_forward_hook(hook))
+
+    def _override(self, members: Sequence[Tuple[_Group, int, Layer]]) -> None:
+        """The hooks of one fused module (a GRU cell, an attention): before its call, each traced weight
+        is replaced, for that call only, by ``W + F`` (made out of place from the slow parameter, which is
+        never written; a gradient through it reaches the parameter); after the call the parameter is its
+        weight again, and what each layer saw is noted: the mean of its input, and its slow output's mean
+        from it (``W x + b`` is linear, so the mean's is exact)."""
+        module = members[0][2].module
+        owner = self.owner
+        self._overridden.append(module)
+
+        def before(called, args, kwargs):
+            if called is not module:
+                return None
+            _restore(module)                       # one a failed call left behind
+            if owner.silent:
+                return None
+            by_attr: Dict[str, List[Tuple[_Group, int, Layer]]] = {}
+            for group, i, layer in members:
+                if group.live and group.reading[i]:
+                    by_attr.setdefault(layer.attr, []).append((group, i, layer))
+            for attr, parts in by_attr.items():
+                weight = module._parameters[attr]
+                if weight.device != parts[0][0].device:
+                    continue                       # computed on another device (the offload path)
+                delta = torch.zeros(weight.shape, dtype=torch.float32, device=weight.device)
+                for group, i, layer in parts:
+                    rows = layer.rows or (0, weight.shape[0])
+                    delta[rows[0]:rows[1]] += group.change(i)
+                module.__dict__[attr] = weight + delta.to(weight.dtype)
+            return None
+
+        def after(called, args, kwargs, output):
+            if called is not module:
+                return None
+            _restore(module)
+            if not owner.capturing:
+                return None
+            with torch.no_grad():
+                for group, i, layer in members:
+                    x = _input_of(layer, args, kwargs)
+                    if x is None or x.device != group.device or x.shape[-1] != group.d_in[i]:
+                        continue
+                    weight = layer.weight
+                    mean = x.detach().reshape(-1, x.shape[-1]).float().mean(0, keepdim=True)
+                    y = F.linear(mean.to(weight.dtype), weight.detach()).float()
+                    bias = layer.bias()
+                    if bias is not None:
+                        y = y + bias.detach().float()
+                    group.note(i, mean, y)
+            return None
+        self.hooks.append(module.register_forward_pre_hook(before, with_kwargs=True))
+        self.hooks.append(module.register_forward_hook(after, with_kwargs=True))
+
+    def _embedding(self, group: _Group, index: int):
+        """The forward hook of a traced embedding table: it notes which rows were read (the key: the
+        call's ids as a mean one-hot over the table) and the rows' mean (its post-activity), and adds the
+        trace's rows for those ids (``F`` one-hot: ``(V S)[id] U^T``)."""
+        module = group.modules[index]
+        owner = self.owner
+        d_in, d_out = group.d_in[index], group.d_out[index]
+
+        def hook(called, args, output):
+            if called is not module or not args or not torch.is_tensor(output) or not torch.is_tensor(args[0]):
+                return None
+            ids = args[0]
+            if ids.device != group.device or output.shape[-1] != d_out or ids.numel() == 0:
+                return None
+            if owner.capturing:
+                with torch.no_grad():
+                    flat = ids.reshape(-1).clamp(0, d_in - 1)
+                    x = torch.zeros(1, d_in, device=ids.device)
+                    x[0].index_add_(0, flat, torch.full(flat.shape, 1.0 / flat.numel(), device=ids.device))
+                    group.note(index, x, output)
+            if group.live and group.reading[index] and not owner.silent:
+                VS, Ut = group.factors(output.dtype)[index]
+                return output + VS[ids] @ Ut
+            return None
+        return hook
+
+    def adopt(self, prefix: str) -> List[str]:
+        """The layers of a part attached to the brain after the day's traces were planned (a voice's
+        bridge, ``regions/voice_bridge.py``), traced at once, within what is left of the budget: their
+        groups made and hooked as the rest were. A layer under ``prefix`` traced before on a module the
+        brain no longer has is no longer read. Returns the names traced."""
+        layers, _ = eligible(self.model)
+        fresh = []
+        for layer in layers:
+            if not layer.name.startswith(prefix) or layer.weight.device.type == "meta":
+                continue
+            old = self.where.get(layer.name)
+            if old is not None and old[0].modules[old[1]] is layer.module:
+                continue
+            if old is not None:
+                old[0].reading[old[1]] = 0.0
+                old[0]._cast = {}
+            fresh.append(layer)
+        if self.settings.layers == "parts":
+            fresh = [layer for layer in fresh if not layer.language]
+        room = self.plan.budget - self.plan.bytes
+        cost = sum(trace_bytes(x.d_in, x.d_out, self.plan.rank, self.plan.held) for x in fresh)
+        if not fresh or self.settings.layers == "none" or cost > room:
+            if fresh:
+                self.log(f"[fast] {prefix}: {len(fresh)} layer(s) not traced: the budget has {_mib(room)} left")
+            return []
+        self.plan.bytes += cost
+        self.plan.layers.extend(fresh)
+        self._install(fresh)
+        for group in self.groups[-len({(str(x.weight.device), bucket(x.d_in), bucket(x.d_out)) for x in fresh}):]:
+            self._periods(group)
+        self.log(f"[fast] {prefix}: {len(fresh)} layer(s) traced from now on ({_mib(cost)})")
+        return [layer.name for layer in fresh]
+
+    def _periods(self, group: _Group) -> None:
+        """Each of a group's layers' plasticity at the life's age (``brain/sensitive_periods.py``): its
+        writing rate's factor (1 without an age)."""
+        age = self.owner.years() if hasattr(self.owner, "years") else None
+        periods = getattr(self.owner, "periods", None)
+        values = [1.0 if age is None or periods is None else periods.rate(layer.name, age) for layer in group.layers]
+        group.period = torch.tensor(values, dtype=torch.float32, device=group.device)
 
     # ------------------------------------------------------------------ the hook
     def _hook(self, group: _Group, index: int):
@@ -503,10 +728,14 @@ class LayerTraces:
         return hook
 
     def remove(self) -> None:
-        """Take every hook off the brain (its layers compute with the night's weights alone)."""
+        """Take every hook off the brain (its layers compute with the night's weights alone), and any
+        call's ``W + F`` a failed call left on a fused module."""
         for handle in self.hooks:
             handle.remove()
         self.hooks = []
+        for module in getattr(self, "_overridden", ()):
+            _restore(module)
+        self._overridden = []
 
     @property
     def live(self) -> bool:
@@ -560,7 +789,7 @@ class LayerTraces:
                 group.held.add((k, t, valid.float(), torch.full((1,), float(gate), device=k.device)))
                 done += len(group.layers)
                 continue
-            rate = (min(settings.layer_eta * gate, 1.0) * group.rate * valid.float()).unsqueeze(-1)
+            rate = (min(settings.layer_eta * gate, 1.0) * group.rate * group.period * valid.float()).unsqueeze(-1)
             error = t - torch.einsum("lr,lor->lo", torch.einsum("li,lir->lr", k, group.V) * group.S, group.U)
             updated = _rank_one_batched(group.U, group.S, group.V, error * rate, k)
             if updated is None:
@@ -685,13 +914,18 @@ class LayerTraces:
         done: Dict[str, Dict[str, object]] = {}
         for name in names:
             group, i = self.where[name]
-            weight = group.modules[i].weight
+            layer = group.layers[i]
+            weight = layer.weight
             change = group.change(i)                                    # [out, in] float32
             size, base = float(change.norm()), float(torch.linalg.vector_norm(weight.detach(), dtype=torch.float32))
             if not math.isfinite(size) or size <= 0.0:
                 continue
             scale = (1.0 - float(settings.turn_down)) * min(1.0, float(settings.ceiling) * base / size)
-            delta = (scale * change).to(weight.device)
+            A = (scale * group.U[i, :group.d_out[i]] * group.S[i]).detach()
+            B = group.V[i, :group.d_in[i]].detach()
+            if layer.kind == "embedding":                               # a table is [in, out]: F transposed
+                A, B = B, A
+            delta = (A @ B.T).to(weight.device)
             printed = fingerprint(weight)
             before = weight.detach().float().clone() if weight.dtype != torch.float32 else None
             weight.data.add_(delta.to(weight.dtype))
@@ -700,8 +934,7 @@ class LayerTraces:
                 residual = float((weight.detach().float() - before - delta).norm() / delta.norm().clamp_min(1e-12))
             done[name] = {"lambda": _round(scale), "growth": _round(scale * size / max(base, 1e-12)),
                           "residual": _round(residual), "turned_down": _round(1.0 - scale),
-                          "A": (scale * group.U[i, :group.d_out[i]] * group.S[i]).detach().cpu().clone(),
-                          "B": group.V[i, :group.d_in[i]].detach().cpu().clone(),
+                          "A": A.cpu().clone(), "B": B.cpu().clone(),
                           "fingerprint": fingerprint(weight), "before": printed}
         return done
 
@@ -713,7 +946,7 @@ class LayerTraces:
             if name not in self.where:
                 continue
             group, i = self.where[name]
-            weight = group.modules[i].weight
+            weight = group.layers[i].weight
             delta = (how["A"].to(weight.device) @ how["B"].to(weight.device).T)
             weight.data.copy_((weight.detach().float() - delta).to(weight.dtype))
 
@@ -721,6 +954,7 @@ class LayerTraces:
         """A new day: every trace empty, the speech's baseline measured anew (with no trace)."""
         for group in self.groups:
             group.zero()
+            self._periods(group)
         self.reverted = 0
         self.at = self.owner.clock()
         if self.guard is not None:
@@ -770,6 +1004,31 @@ class LayerTraces:
             group._cast = {}
             restored += len(group.layers)
         return restored
+
+
+def _restore(module: nn.Module) -> None:
+    """A fused module's parameters its own again: any call's ``W + F`` taken off it."""
+    for attr in ("weight_ih", "weight_hh", "in_proj_weight"):
+        module.__dict__.pop(attr, None)
+
+
+def _input_of(layer: Layer, args, kwargs) -> Optional[torch.Tensor]:
+    """What one layer of a fused module read in a call: a GRU cell's input or its hidden state (zeros
+    where none was given), an attention's query, key or value."""
+    names = ("input", "hx") if layer.kind == "cell" else ("query", "key", "value")
+    name = names[layer.arg] if layer.arg < len(names) else ""
+    x = args[layer.arg] if len(args) > layer.arg else kwargs.get(name)
+    if x is None and layer.kind == "cell" and args and torch.is_tensor(args[0]):
+        x = args[0].new_zeros(*args[0].shape[:-1], layer.d_in)
+    return x if torch.is_tensor(x) else None
+
+
+def adopt(model: nn.Module, prefix: str) -> List[str]:
+    """Where the living brain ``model`` has its day's layer traces, the layers of the part under
+    ``prefix`` attached since are traced at once (``LayerTraces.adopt``); else nothing (the next plan
+    finds them). The names traced."""
+    layers = _ATTACHED.get(model)
+    return layers.adopt(prefix) if layers is not None and layers.hooks else []
 
 
 def fingerprint(weight: torch.Tensor) -> float:
@@ -904,14 +1163,20 @@ def _rank_one_batched(U: torch.Tensor, S: torch.Tensor, V: torch.Tensor, a: torc
 
 def _refactor_batched(U: torch.Tensor, S: torch.Tensor, V: torch.Tensor
                       ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The same traces re-factored exactly (batched thin QR of each side, an SVD of the small core):
-    their columns orthonormal again after many updates' rounding."""
+    """The same traces re-factored exactly (batched thin QR of each side, a thin SVD of the small core):
+    their columns orthonormal again after many updates' rounding. A trace narrower than its rank (a
+    source of a few numbers) keeps its rank's columns, the ones past its width zero."""
+    r = S.shape[-1]
     Qu, Ru = torch.linalg.qr(U * S.unsqueeze(-2))
     Qv, Rv = torch.linalg.qr(V)
-    A, sigma, Bt = torch.linalg.svd((Ru @ Rv.transpose(-1, -2)).cpu())
+    A, sigma, Bt = torch.linalg.svd((Ru @ Rv.transpose(-1, -2)).cpu(), full_matrices=False)
     A, sigma, B = A.to(S.device), sigma.to(S.device), Bt.transpose(-1, -2).to(S.device)
     live = sigma > 1e-12 * sigma.max(-1, keepdim=True).values.clamp_min(1e-30)
-    return (Qu @ A) * live.unsqueeze(-2), sigma * live, (Qv @ B) * live.unsqueeze(-2)
+    U2, S2, V2 = (Qu @ A) * live.unsqueeze(-2), sigma * live, (Qv @ B) * live.unsqueeze(-2)
+    if S2.shape[-1] < r:
+        pad = r - S2.shape[-1]
+        U2, S2, V2 = F.pad(U2, (0, pad)), F.pad(S2, (0, pad)), F.pad(V2, (0, pad))
+    return U2, S2, V2
 
 
 def _round(value, digits: int = 6):

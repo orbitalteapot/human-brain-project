@@ -597,13 +597,24 @@ Code: `brain/plasticity_layers.py`; tests: `tests/test_plasticity.py`.
   nearby widths are padded (with zeros: exact) into a few groups so a moment's writes are batched,
   and once a moment's 25 ms for them is spent (`layer_ms`) the groups left are written first the next
   moment.
+* **Fused layers and tables carry traces too** (`Layer.kind`): a GRU cell's two weights (the
+  hippocampus's memory cell, the slot attention's cell) and an attention's query, key and value
+  projections compute in fused kernels with no point where `F x` can be added, so for each call the
+  weight is replaced by `W + F`, made out of place from the slow parameter (which is never written;
+  a gradient through it reaches the parameter), and the parameter is its own again after the call.
+  What they saw is noted from the call's inputs: the input's mean, and the slow output's mean from it
+  (`W x + b` is linear, so it is exact). An embedding table's key is which rows were read (the ids as
+  a mean one-hot over the table) and its trace's rows for them are added to what it reads; at night
+  its consolidation is added in the table's own orientation. An embedding tied to a traced head (the
+  speech's) reads the head's trace: one trace for one weight, read by both.
 * **Left out, with a reason in the log**: the connectome's own pathway layers (their fast connection
-  is the pathway trace), projections inside `nn.MultiheadAttention` and GRU cells (fused kernels),
-  convolutions (filter banks), embedding tables (read by index), a layer sharing its weight with one
+  is the pathway trace), an attention's output projection (its input, the heads' mixed values, exists
+  only inside the fused kernel), convolutions (filter banks), a layer sharing its weight with one
   already traced, and parts that run on another machine (`brain/regionparallel`'s `Elsewhere`). A
   layer on another card keeps its trace on that card; one computed on another device than its weight
   (the offload path) is not read or written there. A region grown at night is planned anew each
-  morning.
+  morning; a part attached to the living brain later (a voice's bridge, `regions/voice_bridge.py`) is
+  traced at once (`plasticity_layers.adopt`), within what is left of the budget.
 * **Speech is guarded** (`SpeechGuard`): the speech's own next-token loss on a few plain held-out
   sentences is measured at the start of the day (no trace read) and every 300 moments. Past 5% worse,
   the language layers write at a quarter of the rate; past 10%, they stop for the day and are no
@@ -639,6 +650,74 @@ the CPU), not arithmetic. On the larger presets a moment's writing is spread ove
 its 25 ms limit, so every group is written every few moments; on the Spark's card the estimate is a
 quarter of the 200 ms tick. **Not yet done:** fusing the hooks' reads (one kernel for a block's
 layers) and the reads of a GPU measured rather than estimated.
+
+### How its wiring forms
+
+The owner's model: a brain wired like a human brain forms its wiring as one does. Code:
+`brain/plasticity.py` (born over-connected), `brain/sensitive_periods.py`, `brain/spontaneous.py`;
+tests: `tests/test_born_wiring.py`.
+
+**Born over-connected.** An infant brain has far more connections than an adult's; through childhood
+the ones that are never used are pruned (Huttenlocher 1979; Huttenlocher & Dabholkar 1997; long-range
+exuberant projections pruned by activity: Innocenti & Price 2005). So a life with an age opens
+**every connectome candidate pathway at once**, weakly, at birth: a fast trace on each pair the anatomy
+does not already wire (64 besides the nine main ones on a body with sight and hearing), at a gate of
+0.05 (a main pathway's is 0.25), so early signals spread widely; each writes by the same rule as the
+others. The nights prune them by the same keep or let-go test ([night.md](night.md#then-what-the-day-connected)):
+what helped becomes a pathway; of the rest, the share its age allows stays open (`born_share`: all at
+birth, half at six years, none from twelve), those closest to helping first, and the others are
+pruned. **The memory budget holds**: their traces may take a quarter of the layers' budget
+(`born_share` of `FastSettings`); past it a prioritised subset opens (the main pathways' targets
+first, binding into memory first, the narrowest first) and the log says how many were left closed and
+why. Their writes are batched by shape (one batched rank-one update a shape) and kept within 10 ms of
+a moment (`born_ms`: the shapes past it written first the next moment). What stays open is kept
+beside the checkpoint. A brain with no age (a trainer, a test) opens none.
+
+**Sensitive periods.** Each kind of part is fully plastic until its peak age, then its plasticity
+halves every `half` years down to its floor (`Period`), in the curriculum's years (`Curriculum.age_years`,
+the life's age):
+
+| Kind | Parts | Peak | Half | Floor | Basis |
+|---|---|---|---|---|---|
+| senses | visual, auditory, scene cortex | 0.5 | 1.5 | 0.15 | critical periods close early (Hubel & Wiesel 1970; Hensch 2005) |
+| body | motor cortex, cerebellum, brainstem | 1 | 3 | 0.25 | motor development in early childhood |
+| language | reading, speech, the lexicon, a voice's bridge | 2 | 5 | 0.25 | phonetic narrowing in year one, grammar to adolescence (Kuhl 2004; Newport 1990) |
+| regulation | thalamus, basal ganglia, hypothalamus, amygdala, VTA, locus coeruleus, basal forebrain | 4 | 8 | 0.35 | subcortical maturation in childhood |
+| association | parietal, temporoparietal, association, social, inquiry | 8 | 10 | 0.4 | association cortex later (Gogtay et al. 2004) |
+| front | workspace (prefrontal), self cortex, insula, anterior cingulate, default mode | 16 | 15 | 0.5 | matures last, plastic longest (Huttenlocher & Dabholkar 1997; Larsen & Luna 2018) |
+| memory | hippocampus, narrative | never | | 1 | adult hippocampal plasticity |
+
+A connectome pathway's plasticity is its target's. It applies to the **day's traces** (a pathway's
+`eta` and every layer's rate times it), the **day's steps** (`DayLearner.at_age`: the cerebellum's as
+the body's, the critic's as the basal ganglia's) and the **night's training** (`install_night`: each
+part's parameters stepped at the night's rate times its plasticity). Configurable at birth:
+`--born-with sensitive_periods=off` (every part fully plastic at every age) or
+`human,front=25/20/0.6` (any kind's peak/half/floor); a living brain keeps what it was born with.
+
+**Spontaneous waves.** Before the senses carry anything of the world, the retina and cochlea fire in
+structured waves of their own (Meister, Wong, Baylor & Shatz 1991; Tritsch et al. 2007), and the
+wiring forms on them first (Katz & Shatz 1996). In its first year (`spontaneous.INFANCY`), at a life's
+start and each morning, a short phase of 64 moments (`--spontaneous-moments`) of **retinal waves**
+(a grey front travelling across a patch of the field in a random direction, a new one every six
+moments) and **cochlear bursts** (a band of neighbouring frequencies sounding together, its centre
+drifting) is perceived as any other moment, with no words and no world. They write its fast
+connections and every layer's trace at the waves' gate (0.5) by co-activity alone, never held out
+(the night judges what they formed on the moments it lived); its working state is put back as it was,
+nothing goes into its memories and the day learning does not see them. `--spontaneous-waves
+infancy+night` adds a phase in the night's quiet moments before it wakes, at every age; `off`, none.
+
+**What it costs** (`python -m brain.plasticity cost --age 0`: a newborn, every candidate open; this
+machine's CPU, one thread, **shared with test runs**, so both figures are inflated alike):
+
+| Preset | Pathway traces | A moment, newborn / adult | Memory, newborn / at most |
+|---|---|---|---|
+| `cpu` (256) | 73 / 9 | 40 to 45 ms / 20 ms | 2.6 / 7.0 MiB |
+| `small-donor` (1024) | 73 / 9 | 41 to 58 ms / 26 ms | 8.3 / 25.3 MiB |
+| `spark-donor` (2048) | 73 / 9 | 49 ms / 22 ms | 15.5 / 50.0 MiB |
+
+The fused layers and tables add 24 layers' traces on `cpu` (263 traced, from 239) and 18 on
+`small-donor` (621, from 603); a fused call adds the making of `W + F` (its `d_out x d_in x rank`
+products) to the call.
 
 ## The regions grow
 

@@ -698,6 +698,8 @@ class Living:
                 self._close_stale(at_start=True)  # unless a night or too long has passed
                 self._learning_changed(self.research.learning())
         self._interrupted_night()                 # a night its last run stopped in the middle of
+        with self.lock:
+            self._spontaneous()                   # an infant's own waves before its day begins
 
     def _replay(self):                                                # research: replay
         """Wire the world's snapshots to the record (``replay.wire``): the reference world
@@ -977,6 +979,9 @@ class Living:
                 # the checkpoint's.)
                 trainer.model.load_state_dict(self.model.state_dict(), strict=False)
                 self._fast_into(trainer)        # fast connections: what the night kept, trained tonight
+            from brain.sensitive_periods import Periods, install_night      # each part at its plasticity
+
+            install_night(trainer, Periods(cfg), self._years())
             phases = {"relive": relive_phase(trainer, self.recorder, rows=rows)}
         # <<< core
         self.trainer = trainer
@@ -1412,7 +1417,7 @@ class Living:
         research = self.research
         record = (lambda row: research.write("fast", row, who="entity")) if research is not None else None
         fast = FastConnections(self.model, settings_of(self.args), record=record,
-                               seed=int(getattr(self.args, "seed", 0) or 0))
+                               seed=int(getattr(self.args, "seed", 0) or 0), age=self._years)
         said = fast.restore(kept)
         if said != "nothing kept":
             print(f"[fast] the connections it made the day it stopped: {said}")
@@ -1534,6 +1539,30 @@ class Living:
         seconds = float(getattr(self.session.state, "experience_seconds", 0.0) or 0.0)
         return min(max(seconds / target, 0.0), 1.0) if target > 0 else 0.0
 
+    def _years(self) -> float:
+        """Its developmental age in years, as its curriculum gives it (``sensitive_periods.age_years``):
+        what its sensitive periods, its born connections and its spontaneous waves go by."""
+        from brain.sensitive_periods import age_years
+
+        return age_years(self.cfg, float(getattr(self.session.state, "experience_seconds", 0.0) or 0.0))
+
+    def _spontaneous(self, night: bool = False) -> None:
+        """(Under the life's lock.) A phase of its own spontaneous waves (``brain/spontaneous.py``,
+        ``--spontaneous-waves``): in infancy at a life's start and each morning, and, where the owner
+        asked, in the night's quiet moments before it wakes; its row in the record."""
+        from brain import spontaneous
+
+        mode = str(getattr(self.args, "spontaneous_waves", "infancy") or "infancy")
+        fast = getattr(self, "fast", None)
+        if fast is None or not (spontaneous.due(mode, self._years()) or (night and spontaneous.due(mode, 0.0, True))):
+            return
+        done = spontaneous.live(self.session, moments=int(getattr(self.args, "spontaneous_moments", 64) or 0),
+                                seed=int(getattr(self.args, "seed", 0) or 0) + len(self.nights))
+        if done.get("moments"):
+            fast._write_row({"event": "spontaneous waves", "moments": done["moments"],
+                             "pathways": len(done["pathways"]), "layers": done["layers"],
+                             "age": round(self._years(), 4), "night": bool(night)})
+
     def _fast_row(self) -> None:
         """The night's ``fast`` row: the decision with its numbers."""
         decision = getattr(self, "_fast_decision", None)
@@ -1561,6 +1590,9 @@ class Living:
         record = (lambda row: research.write("day", row, who="entity")) if research is not None else None
         day = DayLearner(self.model, mode=mode, record=record)
         day.paced = True
+        from brain.sensitive_periods import Periods                     # its sensitive periods
+
+        day.at_age(Periods(self.cfg), self._years())
         said = day.restore(kept)
         if said != "nothing kept":
             print(f"[day] what it learned the day it stopped: {said}")
@@ -1637,11 +1669,15 @@ class Living:
         if fast is not None:
             with self.lock:
                 fast.morning(saved)
+                self._spontaneous(night=True)        # its own waves in the quiet before it wakes
         day = getattr(self, "day", None)
         if day is None:
             return
         with self.lock:
             day.morning(saved)
+            from brain.sensitive_periods import Periods                 # its sensitive periods
+
+            day.at_age(Periods(self.cfg), self._years())
 
     # ------------------------------------------------------------- each tick
     def tick(self) -> None:
@@ -2739,6 +2775,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "helped): all (every part, the inherited language layers included, under the speech "
                              "guard); parts (every part but the language layers); none (only the pathways between "
                              "regions)")
+    parser.add_argument("--spontaneous-waves", choices=("infancy", "infancy+night", "off"), default="infancy",
+                        help="its own spontaneous waves (brain/spontaneous.py: retinal and cochlear, never words) "
+                             "before its senses mean anything: a short phase each morning in infancy (default), "
+                             "also in the night's quiet moments before waking at every age, or none")
+    parser.add_argument("--spontaneous-moments", type=int, default=64,
+                        help="the moments a phase of spontaneous waves lasts (64: some 13 seconds)")
     parser.add_argument("--fast-rank", type=int, default=8,
                         help="each layer trace's rank (lowered, and said, where the machine's memory holds less)")
     parser.add_argument("--fast-tentative", type=int, default=8,

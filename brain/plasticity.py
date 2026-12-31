@@ -42,6 +42,16 @@ is decided later). Differentiable plasticity (Miconi et al. 2018) learns per-con
 by gradient; this does not yet (its gate and rate are fixed): the night training a rate is future
 work.
 
+**Born over-connected, plastic by age** (with the life's age, ``age``). At birth every other
+candidate pathway opens at once, weakly (``born_gate``), so early signals spread widely, as an infant
+brain's exuberant connections do; the nights judge them by the same test, what helped becomes a
+pathway, and of the rest as many as its age allows stay open (``born_share``: all at birth, none from
+``born_until`` years), the others pruned (``_prune_born``); on a small machine a prioritised subset
+opens, said in the log (``born_plan``). Their writes are batched by shape (``_write_many``) within
+``born_ms`` of a moment. Every trace writes at its target's plasticity at the life's age (``plastic``:
+``brain/sensitive_periods.py``), and its own spontaneous waves write at the waves' gate
+(``spontaneous``, ``brain/spontaneous.py``).
+
 **Small** (any PC). A trace is low rank (``rank``, 8): ``F = U diag(S) V^T``, kept by an
 incremental truncated SVD (Brand 2006) after each rank-one write: two thin projections and a
 (rank+1)-square SVD, O((d_s + d_t) rank^2). Its norm is **bounded**: no singular value above
@@ -128,6 +138,14 @@ class FastSettings:
     width of the evidence's random sketches; ``ridge``: the distillation's regularisation; ``refresh``:
     writes between re-orthonormalisations.
 
+    **Born over-connected** (with the life's age, ``FastConnections(age=...)``): ``born_gate``, the small
+    gate every candidate pathway opens with at birth; ``born_until``, the age (years) by which none stay
+    open on that account (``born_share``); ``born_held``, each one's held-out moments; ``born_share``, the
+    share of the layers' budget their traces may hold (a prioritised subset past it, ``BORN_TARGETS``);
+    ``born_ms``, the most of a moment their writing takes (0: no limit; the shapes past it written first
+    the next moment).
+    ``wave_gate``: how much a moment of its own spontaneous activity writes (``spontaneous``).
+
     Tentative pathways **close by day** when they stop mattering: their evidence fell below
     ``close_below`` of the threshold, or their trace faded below ``fade`` of its largest norm, after
     ``min_open`` moments open. Importance (``brain/plasticity_layers.importance``): a moment whose gate is
@@ -178,6 +196,28 @@ class FastSettings:
     guard_bound: float = 0.05
     guard_every: int = 300
     layer_ms: float = 25.0
+    born_gate: float = 0.05
+    born_until: float = 12.0
+    born_held: int = 32
+    born_share: float = 0.25
+    born_ms: float = 10.0
+    wave_gate: float = 0.5
+
+
+#: The targets a pathway open at birth is given room for first when the budget holds only some (the
+#: main pathways' targets, binding into memory first), then the rest; within one, the evidence's
+#: source order, the narrowest first.
+BORN_TARGETS = ("hippocampus", "self", "production", "thalamus", "basal_ganglia", "motor", "senses",
+                "cerebellum", "hypothalamus")
+
+
+def born_share(age: float, until: float) -> float:
+    """The share of the candidate pathways open at ``age`` years in a brain born over-connected: all of
+    them at birth, falling linearly to none at ``until`` years (the exuberant connections of infancy
+    pruned through childhood: Huttenlocher 1979; Innocenti & Price 2005)."""
+    if until <= 0:
+        return 0.0
+    return min(max(1.0 - float(age) / float(until), 0.0), 1.0)
 
 
 def sidecar(checkpoint) -> Path:
@@ -235,7 +275,9 @@ class Trace:
     writes, the salience-weighted writing (``tag``), writes not taken (``reverted``), the time it was
     last decayed to (``at``) and, for a tentative one, when it opened and on what evidence; the importance
     of its writing under a better-than-expected moment (``good``) and a worse one (``bad``) apart; its
-    largest norm (``peak``) and the moment it opened (``born``)."""
+    largest norm (``peak``) and the moment it opened (``born``); how plastic its target is at the life's
+    age (``plastic``, ``brain/sensitive_periods.py``: its rate's factor) and whether it is one of the
+    pathways the brain was born with open (``exuberant``)."""
 
     name: str
     source: str
@@ -257,6 +299,8 @@ class Trace:
     bad: float = 0.0
     peak: float = 0.0
     born: int = 0
+    plastic: float = 1.0
+    exuberant: bool = False
 
     def norm(self) -> float:
         """Its Frobenius norm (its singular values')."""
@@ -365,13 +409,19 @@ class FastConnections:
     consolidates; ``save``/``restore`` keep a day's traces beside the checkpoint across a restart.
 
     ``clock``: wall time (``time.time`` by default; the decay's). ``record``: called with each ``fast``
-    row's fields; ``log``: its lines."""
+    row's fields; ``log``: its lines. ``age``: the life's developmental age in years, when it has one
+    (``sensitive_periods.age_years``): given, every trace writes at its part's plasticity at that age
+    (``brain/sensitive_periods.py``, ``cfg.sensitive_periods``), and a young brain is **born
+    over-connected**: every candidate pathway open at once at a small gate (``born_gate``), the nights
+    pruning those that never come to matter, more of them staying open in infancy (``born_share``)."""
 
     def __init__(self, model, settings: Optional[FastSettings] = None,
                  pathways: Iterable[Tuple[str, str]] = PATHWAYS,
                  clock: Callable[[], float] = time.time, log: Callable[[str], None] = print,
-                 record: Optional[Callable[[Dict[str, object]], None]] = None, seed: int = 0):
+                 record: Optional[Callable[[Dict[str, object]], None]] = None, seed: int = 0,
+                 age: Optional[Callable[[], float]] = None):
         from .regions.connectome import key
+        from .sensitive_periods import Periods
 
         connectome = getattr(model, "connectome", None)
         if connectome is None:
@@ -405,6 +455,12 @@ class FastConnections:
         self.importance: Dict[str, float] = {}             # the last moment's, as the neuromodulators gave it
         self.reward: Dict[str, float] = {}                 # the reward error's running mean and spread
         self.closed: List[Dict[str, object]] = []          # tentative pathways closed today
+        self.age = age
+        self.periods = Periods(getattr(model, "cfg", None)) if age is not None else None
+        #: The pathways it was born with open and still has open (None: not decided yet; ``born_plan``).
+        self.exuberant: Optional[List[str]] = None
+        self._forced: Optional[float] = None               # a moment of its own activity (``spontaneous``)
+        self._born_next, self.born_deferred = 0, 0          # the born pathways' round (``born_ms``)
         self.layers = None
         self.begin_day()
         # >>> every layer (brain/plasticity_layers.py): a trace on every weight matrix it can have
@@ -485,11 +541,99 @@ class FastConnections:
         """While inside, moments write nothing (a measurement on the living session)."""
         return FastConnections._Held(self)
 
+    def years(self) -> Optional[float]:
+        """The life's developmental age in years now (None without one)."""
+        if self.age is None:
+            return None
+        try:
+            return max(float(self.age()), 0.0)
+        except Exception:  # noqa: BLE001 — an age that cannot be read is no age
+            return None
+
+    def plastic(self, target: str) -> float:
+        """How plastic a pathway into ``target`` is at the life's age (1 without an age)."""
+        age = self.years()
+        return 1.0 if age is None or self.periods is None else self.periods.target(target, age)
+
+    def born_plan(self) -> Optional[List[str]]:
+        """The candidate pathways a brain born over-connected opens at its age (``born_share`` of them:
+        all at birth), within the budget (``born_share`` of the layers' budget): every candidate that is no
+        main pathway and no formed one, the main pathways' targets first (``BORN_TARGETS``), the
+        narrowest first; what is left closed is said in the log, with why. None without an age."""
+        from .plasticity_layers import _mib, default_budget
+        from .regions.connectome import unkey
+
+        age = self.years()
+        if age is None:
+            return None
+        settings = self.settings
+        pool = [c for c in self.connectome.candidates if c not in self.main and c not in self.connectome.pathways]
+        share = born_share(age, settings.born_until)
+        wanted = int(round(share * len(pool)))
+        if wanted <= 0:
+            return []
+        order = {t: i for i, t in enumerate(BORN_TARGETS)}
+        sources = {s: i for i, s in enumerate(EVIDENCE_SOURCES)}
+
+        def cost(name: str) -> int:
+            source, target = unkey(name)
+            width = self.connectome.sources[source] + self.connectome.targets[target]
+            return 4 * settings.rank * (width + 1) + 2 * settings.born_held * width
+
+        ranked = sorted(pool, key=lambda c: (order.get(unkey(c)[1], len(order)),
+                                             sources.get(unkey(c)[0], len(sources)), cost(c), c))
+        budget = float(settings.born_share) * (float(settings.budget) or default_budget())
+        chosen, used = [], 0
+        for name in ranked[:wanted]:
+            if used + cost(name) > budget:
+                break
+            chosen.append(name)
+            used += cost(name)
+        line = (f"[fast] born over-connected: {len(chosen)} of {len(pool)} candidate pathways open weakly "
+                f"(gate {settings.born_gate:g}, {_mib(used)}) at {age:.2f} years")
+        if wanted < len(pool):
+            line += f"; {len(pool) - wanted} closed by its age ({share:.0%} stay open at this age)"
+        if len(chosen) < wanted:
+            line += (f"; {wanted - len(chosen)} left closed: the budget of {_mib(budget)} holds no more "
+                     f"(the main pathways' targets first, the narrowest first)")
+        self.log(line)
+        return chosen
+
+    def _open_born(self) -> None:
+        """Each pathway it was born with open and still has, opened for the day (empty, at the small
+        gate); decided first where it was not yet (``born_plan``)."""
+        if self.exuberant is None:
+            self.exuberant = self.born_plan()
+        for name in self.exuberant or ():
+            if name in self.traces or name in self.connectome.pathways or name not in self.connectome._candidate_index:
+                continue
+            self.traces[name] = self._new(name, tentative=True, exuberant=True)
+
+    class _Spontaneous:
+        """``spontaneous()``'s context: the moments inside write at the waves' gate."""
+
+        def __init__(self, owner, gate: float):
+            self.owner, self.gate = owner, gate
+
+        def __enter__(self):
+            self.owner._forced = self.gate
+
+        def __exit__(self, *exc):
+            self.owner._forced = None
+
+    def spontaneous(self, gate: Optional[float] = None) -> "_Spontaneous":
+        """While inside, each moment is its own spontaneous activity (``brain/spontaneous.py``): written
+        at ``gate`` (``wave_gate``), never held out, whatever its neuromodulators say (the waves before
+        the senses mean anything shape wiring by co-activity alone)."""
+        return FastConnections._Spontaneous(self, float(self.settings.wave_gate if gate is None else gate))
+
     def begin_day(self) -> None:
-        """A new day: no traces, the main pathways' empty, every layer's empty, the day's evidence anew."""
+        """A new day: no traces, the main pathways' empty, every layer's empty, the day's evidence anew;
+        the pathways it was born with open, open again (empty)."""
         self.traces = {}
         for name in self.main:
             self.traces[name] = self._new(name, tentative=False)
+        self._open_born()
         self.broken, self.reverted, self.moments = "", 0, 0
         self.events, self.closed, self._pending, self.silent = [], [], None, False
         if self.layers is not None:
@@ -500,21 +644,24 @@ class FastConnections:
                                  lag=self.settings.lag, seed=self.seed + 7).to(self.device)
         self.began = self.clock()
 
-    def _new(self, name: str, tentative: bool, evidence: float = 0.0) -> Trace:
+    def _new(self, name: str, tentative: bool, evidence: float = 0.0, exuberant: bool = False) -> Trace:
         """An empty trace for the pathway ``name`` (nothing written: it reads nothing), on the brain's
-        device, with the gate of a main or a tentative one."""
+        device, with the gate of a main, a tentative or a born-open one (``exuberant``), at its target's
+        plasticity for the life's age."""
         from .regions.connectome import unkey
 
         source, target = unkey(name)
         d_s, d_t, r = self.connectome.sources[source], self.connectome.targets[target], int(self.settings.rank)
         device = self.device
         index = len(self.traces)
+        gate = self.settings.born_gate if exuberant else self.settings.tentative_gate if tentative else self.settings.gate
+        held = self.settings.born_held if exuberant else self.settings.held
         return Trace(name=name, source=source, target=target,
                      U=torch.zeros(d_t, r, device=device), S=torch.zeros(r, device=device),
-                     V=torch.zeros(d_s, r, device=device),
-                     gate=self.settings.tentative_gate if tentative else self.settings.gate,
-                     tentative=tentative, held=_Reservoir(self.settings.held, self.seed + 31 * index),
-                     at=self.clock(), opened=self.clock(), evidence=evidence, born=self.moments)
+                     V=torch.zeros(d_s, r, device=device), gate=gate,
+                     tentative=tentative, held=_Reservoir(held, self.seed + 31 * index),
+                     at=self.clock(), opened=self.clock(), evidence=evidence, born=self.moments,
+                     plastic=self.plastic(target), exuberant=exuberant)
 
     # ------------------------------------------------------------------ keys and values
     def _running(self, name: str, value: torch.Tensor, momentum: float = 0.999) -> torch.Tensor:
@@ -551,17 +698,30 @@ class FastConnections:
         out: Dict[str, torch.Tensor] = {}
         if not previous or self.silent:
             return out
+        keys: Dict[str, torch.Tensor] = {}                 # each source's key, made once a moment
+        reads: Dict[str, List[Tuple[Trace, torch.Tensor]]] = {}
         for trace in self.traces.values():
             if trace.writes == 0 or float(trace.S.max()) <= 0.0:
                 continue
             activity = previous.get(trace.source)
             if activity is None or activity.shape[-1] != trace.V.shape[0]:
                 continue
-            added = trace.gate * trace.read(self.project(trace.source, key_of(activity.to(trace.V.device))))
-            if not _finite(added):
-                trace.reverted += 1
-                continue
-            out[trace.target] = added if trace.target not in out else out[trace.target] + added
+            if trace.source not in keys:
+                keys[trace.source] = self.project(trace.source, key_of(activity.to(trace.V.device)))
+            reads.setdefault(trace.target, []).append((trace, trace.gate * trace.read(keys[trace.source])))
+        for target, added in reads.items():
+            total = torch.stack([value for _, value in added]).sum(0)
+            if not _finite(total):            # found by target, then the traces that were not finite left out
+                kept = []
+                for trace, value in added:
+                    if _finite(value):
+                        kept.append(value)
+                    else:
+                        trace.reverted += 1
+                if not kept:
+                    continue
+                total = torch.stack(kept).sum(0)
+            out[target] = total
         return out
 
     @torch.no_grad()
@@ -620,15 +780,21 @@ class FastConnections:
         if not self.learning:
             return {}
         started = time.perf_counter()
-        found = importance(outputs, model if model is not None else self.model, self.settings.deadzone,
-                           baseline=self.reward)
+        if self._forced is not None:
+            # Its own spontaneous activity (``spontaneous``): co-activity alone writes, never held out.
+            found = {"gate": self._forced, "sign": 1.0, "spontaneous": True}
+            held = False
+        else:
+            found = importance(outputs, model if model is not None else self.model, self.settings.deadzone,
+                               baseline=self.reward)
+            # Held out at random, one moment in ``held_every`` (never in step with a rhythm of the day).
+            held = self.settings.held_every > 0 and self._held_rng.random() < 1.0 / self.settings.held_every
         self.importance = found
         gate, sign = float(found["gate"]), float(found["sign"])
-        # Held out at random, one moment in ``held_every`` (never in step with a rhythm of the day).
-        held = self.settings.held_every > 0 and self._held_rng.random() < 1.0 / self.settings.held_every
         if pending is not None:
             self.moments += 1
             keys, values = pending["keys"], pending["values"]
+            born: List[Trace] = []
             for trace in list(self.traces.values()):
                 if trace.source not in keys or trace.target not in values:
                     continue
@@ -639,8 +805,13 @@ class FastConnections:
                     continue
                 if gate < self.settings.floor:
                     continue
+                if trace.exuberant:
+                    born.append(trace)
+                    continue
                 for k, v in zip(self.project(trace.source, unit), value):
                     self._write(trace, k, v, gate, sign)
+            if born:
+                self._write_many(born, keys, values, gate, sign)
         if self.layers is not None:
             self._layers_moment(gate, sign, held)
         if pending is not None and not held and self.evidence is not None:
@@ -685,7 +856,7 @@ class FastConnections:
         power = float(k.pow(2).sum())
         if power <= 1e-8:
             return
-        rate = min(self.settings.eta * modulation, 1.0)
+        rate = min(self.settings.eta * modulation * trace.plastic, 1.0)
         error = v - trace.read(k.unsqueeze(0))[0]
         a, b = error * (rate / power), k                   # F += a b^T
         updated = _rank_one(trace.U, trace.S, trace.V, a, b)
@@ -711,6 +882,84 @@ class FastConnections:
             trace.good += modulation
         trace.peak = max(trace.peak, float(S.norm()))
 
+    def _write_many(self, traces: List[Trace], keys: Dict[str, torch.Tensor], values: Dict[str, torch.Tensor],
+                    modulation: float, sign: float) -> None:
+        """``_write`` for many traces at once (the pathways it was born with open): those of one shape
+        stacked, their delta-rule writes one batched rank-one update (``plasticity_layers._rank_one_batched``)
+        and one bound, each row taken only where all of it is finite."""
+        from .plasticity_layers import _rank_one_batched, _refactor_batched
+
+        now = self.clock()
+        by_shape: Dict[Tuple[int, int], List[Trace]] = {}
+        for trace in traces:
+            by_shape.setdefault((trace.V.shape[0], trace.U.shape[0]), []).append(trace)
+        projected = {s: self.project(s, keys[s]) for s in {t.source for t in traces}}
+        rows = min(int(k.shape[0]) for k in keys.values())
+        # Within the moment's time for it (``born_ms``): the groups of one shape in turn, those left
+        # written first the next moment (a moment they miss is not written into them).
+        shapes = sorted(by_shape)
+        start = self._born_next % max(len(shapes), 1)
+        started, budget = time.perf_counter(), float(self.settings.born_ms) / 1000.0
+        for turn, shape in enumerate(shapes[start:] + shapes[:start]):
+            if budget > 0 and turn and time.perf_counter() - started > budget:
+                self._born_next = (start + turn) % len(shapes)
+                self.born_deferred += len(shapes) - turn
+                break
+            group = by_shape[shape]
+            for trace in group:
+                self._decay_to(trace, now)
+            for row in range(rows):
+                k = torch.stack([projected[t.source][row] for t in group])               # [L, d_s]
+                v = torch.stack([values[t.target][row] for t in group])                  # [L, d_t]
+                U = torch.stack([t.U for t in group])
+                S = torch.stack([t.S for t in group])
+                V = torch.stack([t.V for t in group])
+                power = k.pow(2).sum(-1)
+                ok = power > 1e-8
+                plastic = torch.tensor([t.plastic for t in group], device=k.device)
+                rate = (self.settings.eta * modulation * plastic).clamp(max=1.0)
+                error = v - torch.einsum("lr,lor->lo", torch.einsum("li,lir->lr", k, V) * S, U)
+                a = error * (rate / power.clamp_min(1e-8) * ok).unsqueeze(-1)
+                updated = _rank_one_batched(U, S, V, a, k) if _finite(a, k) else None
+                if updated is None:
+                    for trace, fine in zip(group, ok.tolist()):
+                        if fine:
+                            self._not_taken(trace, "its write was not finite")
+                    continue
+                U2, S2, V2 = updated
+                cap = torch.tensor([self.settings.bound * math.sqrt(max(self.scales.get(t.target, 0.0), 1e-12))
+                                    for t in group], device=k.device)
+                S2 = torch.minimum(S2, cap.unsqueeze(-1))
+
+                def whole(U_, S_, V_):
+                    return (torch.isfinite(U_).flatten(1).all(1) & torch.isfinite(S_).all(1)
+                            & torch.isfinite(V_).flatten(1).all(1))
+                finite = whole(U2, S2, V2)
+                if max(t.since_refresh for t in group) + 1 >= self.settings.refresh:
+                    U2, S2, V2 = _refactor_batched(U2.nan_to_num(), S2.nan_to_num(), V2.nan_to_num())
+                    finite = finite & whole(U2, S2, V2)
+                    for trace in group:
+                        trace.since_refresh = -1
+                finite = finite.tolist()
+                sizes = (error.norm(dim=-1) * rate).tolist()
+                for i, trace in enumerate(group):
+                    trace.since_refresh += 1
+                    if not ok[i]:
+                        continue
+                    if not finite[i]:
+                        self._not_taken(trace, "its trace was not finite")
+                        continue
+                    trace.U, trace.S, trace.V = U2[i], S2[i], V2[i]
+                    trace.writes += 1
+                    trace.tag += modulation * float(sizes[i])
+                    if sign < 0:
+                        trace.bad += modulation
+                    else:
+                        trace.good += modulation
+                    trace.peak = max(trace.peak, float(S2[i].norm()))
+        else:
+            self._born_next = 0
+
     def _not_taken(self, trace: Trace, why: str) -> None:
         trace.reverted += 1
         self.reverted += 1
@@ -722,7 +971,7 @@ class FastConnections:
     def _open_tentative(self) -> None:
         """Tentative pathways whose evidence crossed the threshold, up to the allowance open at once
         (``tentative``; below zero, no limit): one that closed by day leaves room for another."""
-        opened = sum(1 for t in self.traces.values() if t.tentative)
+        opened = sum(1 for t in self.traces.values() if t.tentative and not t.exuberant)
         cap = int(self.settings.tentative)
         room = len(self.connectome.candidates) if cap < 0 else cap - opened
         if room <= 0 or self.moments % 16:
@@ -744,7 +993,8 @@ class FastConnections:
         written) and its pair may open again on new evidence."""
         if self.moments % 16:
             return
-        tentative = [t for t in self.traces.values() if t.tentative and self.moments - t.born >= self.settings.min_open]
+        tentative = [t for t in self.traces.values() if t.tentative and not t.exuberant
+                     and self.moments - t.born >= self.settings.min_open]
         if not tentative:
             return
         scores = self.evidence.scores(self.settings.min_evidence) if self.evidence is not None else {}
@@ -799,7 +1049,8 @@ class FastConnections:
         under ``layers``)."""
         out = {name: {"norm": round(t.norm(), 6), "writes": t.writes, "tag": round(t.tag, 4),
                       "held_out": len(t.held.rows) if t.held else 0, "tentative": t.tentative,
-                      "gate": t.gate} for name, t in self.traces.items()}
+                      "gate": t.gate, "plastic": round(t.plastic, 4),
+                      **({"born_open": True} if t.exuberant else {})} for name, t in self.traces.items()}
         if self.layers is not None:
             out["layers"] = self.layers.summary()
         return out
@@ -859,7 +1110,8 @@ class FastConnections:
                                          for k, v in (numbers or {}).items()},
                               "norm": _round(trace.norm()), "writes": trace.writes, "tag": _round(trace.tag),
                               "good": _round(trace.good), "bad": _round(trace.bad),
-                              "reverted": trace.reverted, "gate": trace.gate,
+                              "reverted": trace.reverted, "gate": trace.gate, "plastic": _round(trace.plastic),
+                              **({"born_open": True} if trace.exuberant else {}),
                               **({"evidence": _round(trace.evidence)} if trace.tentative else {})}
             if keep_it:
                 kept_names.append(name)
@@ -903,6 +1155,7 @@ class FastConnections:
             self.unsaved_layers[name] = {k: how[k] for k in ("A", "B", "fingerprint", "before")}
         for verdict in layer_verdicts.values():
             verdict["kept"] = bool(verdict["kept"]) and "consolidated" in verdict
+        born = self._prune_born(verdicts)
         let_go = [n for n, v in verdicts.items() if not v["kept"]]
         kept = [n for n, v in verdicts.items() if v["kept"]]
         layers_kept = [n for n, v in layer_verdicts.items() if v["kept"]]
@@ -912,10 +1165,15 @@ class FastConnections:
             said = (f"{numbers['with']:.4g} with it, {numbers['without']:.4g} without, {numbers['chance']:.4g} "
                     f"by chance, on {numbers['moments']} held-out moments" if numbers else "no held-out moments")
             how = verdict.get("consolidated", {}).get("how", "")
+            if verdict.get("born_open") and not verdict["kept"]:
+                continue                                   # said together below
             words.append(f"{name}{' (tentative)' if verdict['tentative'] else ''} "
                          f"{'kept: ' + how if verdict['kept'] else 'let go'} ({verdict['why']}: {said})")
         summary = (f"the day's fast connections ({self.moments} moments): "
                    f"{len(kept)} kept, {len(let_go)} let go" + ("; " + "; ".join(words) if words else ""))
+        if born:
+            summary += (f"; born over-connected: {len(born['formed'])} became pathways, {born['stay']} stay open "
+                        f"(at {born['age']:.2f} years up to {born['allowance']} may), {len(born['pruned'])} pruned")
         layers_report: Dict[str, object] = {}
         if self.layers is not None:
             written = [n for n, v in layer_verdicts.items() if v["writes"]]
@@ -935,6 +1193,7 @@ class FastConnections:
                         f"{len(layers_kept)} made permanent (turned down by {layers_report['turned_down']:.0%}), "
                         f"{len(written) - len(layers_kept)} removed")
         report = {"kept": kept, "let_go": let_go, "traces": verdicts, "moments": self.moments,
+                  **({"born": born} if born else {}),
                   "reverted": self.reverted, "opened": list(self.events), "closed": list(self.closed),
                   "cost": self.cost(), "layers": layers_report,
                   **({"continuity": judged} if judged else {}),
@@ -942,6 +1201,40 @@ class FastConnections:
                   **({"frozen": sorted(self.reasons)} if self.reasons else {})}
         self.begin_day()
         return {"summary": summary, "kept": bool(kept) or bool(layers_kept), "report": report}
+
+    def _prune_born(self, verdicts: Dict[str, Dict[str, object]]) -> Dict[str, object]:
+        """The night's pruning of the pathways it was born with open, by the keep or let-go test: one
+        whose trace was kept became a pathway (consolidated: no longer open on that account); of those
+        let go, as many as its age allows stay open (``born_share`` of the candidates: more in infancy,
+        fewer as it ages), those that came closest to helping (their held-out error with the trace over
+        without it) first; the rest are pruned for good (one may still open by day on its evidence, as
+        any tentative pathway). Each verdict says which. Returns what was done, or nothing when it was
+        not born open."""
+        if not self.exuberant:
+            return {}
+        formed = [n for n in self.exuberant if verdicts.get(n, {}).get("kept") or n in self.connectome.pathways]
+        remaining = [n for n in self.exuberant if n not in formed]
+        age = self.years()
+        pool = len([c for c in self.connectome.candidates if c not in self.main])
+        allowance = (int(round(born_share(age, self.settings.born_until) * pool)) if age is not None
+                     else len(remaining))
+
+        def closeness(name: str) -> float:
+            numbers = verdicts.get(name, {}).get("errors") or {}
+            if numbers.get("without"):
+                return float(numbers["with"]) / float(numbers["without"])
+            return float("inf")
+
+        ranked = sorted(remaining, key=lambda n: (closeness(n), n))
+        stay, pruned = set(ranked[:allowance]), ranked[allowance:]
+        for name in remaining:
+            verdict = verdicts.setdefault(name, {"kept": False, "why": "not opened today", "tentative": True,
+                                                  "errors": {}})
+            verdict["born_open"] = True
+            verdict["stays_open" if name in stay else "pruned"] = True
+        self.exuberant = [n for n in self.exuberant if n in stay]
+        return {"formed": formed, "stay": len(stay), "pruned": pruned, "allowance": allowance,
+                "age": 0.0 if age is None else round(age, 4)}
 
     def _consolidate_layers(self, names: Sequence[str], verdicts: Dict[str, Dict[str, object]],
                             speech: Dict[str, object]) -> Dict[str, Dict[str, object]]:
@@ -1006,7 +1299,9 @@ class FastConnections:
             connectome.add(trace.name, int(step), float(age), score=float(trace.evidence),
                            dtype=brain_dtype(self.model))
             pathway = connectome.pathways[trace.name]
-            r = up.shape[1]
+            r = min(up.shape[1], pathway.down.weight.shape[0])      # a pathway narrower than the trace's rank:
+            order = torch.argsort(trace.S, descending=True)[:r]     # its largest components (the rest are zero)
+            down, up = down[order], up[:, order]
             pathway.down.weight[:r].copy_(down.to(pathway.down.weight.dtype))
             pathway.up.weight.zero_()
             pathway.up.weight[:, :r].copy_(up.to(pathway.up.weight.dtype))
@@ -1050,7 +1345,7 @@ class FastConnections:
         for name, t in self.traces.items():
             traces[name] = {"U": t.U.cpu(), "S": t.S.cpu(), "V": t.V.cpu(), "gate": t.gate,
                             "tentative": t.tentative, "writes": t.writes, "tag": t.tag, "reverted": t.reverted,
-                            "at": t.at, "opened": t.opened, "evidence": t.evidence,
+                            "at": t.at, "opened": t.opened, "evidence": t.evidence, "exuberant": t.exuberant,
                             "held": [tuple(p.cpu() for p in row) for row in (t.held.rows if t.held else [])],
                             "held_seen": t.held.seen if t.held else 0}
         return {"format": "fast-connections", "version": VERSION, "traces": traces,
@@ -1059,6 +1354,7 @@ class FastConnections:
                 "unsaved": {k: dict(v) for k, v in self.unsaved.items()},
                 "layers": self.layers.state() if self.layers is not None else {},
                 "unsaved_layers": {k: dict(v) for k, v in self.unsaved_layers.items()},
+                "exuberant": None if self.exuberant is None else list(self.exuberant),
                 "frame": {"sources": dict(self.connectome.sources), "targets": dict(self.connectome.targets)}}
 
     def save(self, path) -> Optional[Path]:
@@ -1067,7 +1363,7 @@ class FastConnections:
         path = Path(path)
         layers = self.layers is not None and self.layers.live
         if not any(t.writes for t in self.traces.values()) and not self.unsaved and not layers \
-                and not self.unsaved_layers:
+                and not self.unsaved_layers and not self.exuberant:
             if path.exists():
                 path.unlink()
             return None
@@ -1103,11 +1399,17 @@ class FastConnections:
         self.scales = {k: float(v) for k, v in (state.get("scales") or {}).items()}
         self.moments = int(state.get("moments") or 0)
         self.began = float(state.get("began") or self.began)
+        if state.get("exuberant") is not None:          # the pathways it was born with open and still has
+            self.exuberant = [n for n in state["exuberant"] if n in self.connectome._candidate_index]
+            for name in [n for n, t in self.traces.items() if t.exuberant and n not in self.exuberant]:
+                del self.traces[name]
+            self._open_born()
         restored = 0
         for name, kept in (state.get("traces") or {}).items():
             if name not in self.connectome._candidate_index:
                 continue
-            trace = self.traces.get(name) or self._new(name, tentative=bool(kept.get("tentative")))
+            trace = self.traces.get(name) or self._new(name, tentative=bool(kept.get("tentative")),
+                                                       exuberant=bool(kept.get("exuberant")))
             if tuple(kept["U"].shape) != tuple(trace.U.shape) or tuple(kept["V"].shape) != tuple(trace.V.shape):
                 continue
             trace.U, trace.S, trace.V = kept["U"].to(device), kept["S"].to(device), kept["V"].to(device)
@@ -1138,7 +1440,7 @@ class FastConnections:
             if name not in where:
                 continue
             group, i = where[name]
-            weight = group.modules[i].weight
+            weight = group.layers[i].weight
             now = fingerprint(weight)
             close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
             if close(now, float(how.get("before", float("nan")))):
@@ -1278,6 +1580,13 @@ def planned_bytes(cfg, settings: Optional[FastSettings] = None, layers: bool = T
                     + settings.sketch * (sum(sources.values()) + sum(targets.values()))
                     + settings.lag * settings.sketch * len(evidence_sources))
     means = 4 * (sum(sources.values()) + sum(targets.values()))
+    # Born over-connected: at birth every other candidate open (within its share of the layers' budget).
+    born_each = lambda width: 4 * settings.rank * (width + 1) + 2 * settings.born_held * width  # noqa: E731
+    born = sum(born_each(sources[s] + targets[t]) for s, t in pairs if (s, t) not in main)
+    if settings.born_until > 0:
+        from .plasticity_layers import default_budget
+
+        traces += min(born, float(settings.born_share) * (float(settings.budget) or default_budget()))
     total = int(traces + evidence + means)
     if layers and settings.layers != "none":
         total += layer_plan(cfg, settings).bytes
@@ -1295,11 +1604,12 @@ def layer_plan(cfg, settings: Optional[FastSettings] = None):
                        float(settings.budget) or default_budget(), left, scope=settings.layers)
 
 
-def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
+def measure(cfg, moments: int = 64, seed: int = 0, age: Optional[float] = None) -> Dict[str, object]:
     """Its cost on the brain ``cfg`` describes, measured here without building the brain: a
     connectome of that brain's frame (its sources' and targets' widths), its traces written by
     ``moments`` moments of random activity (an association in each, so every trace writes), timed
     as a living moment runs it (``afferent``, ``moment`` then ``conclude``), on this machine's CPU.
+    ``age`` (years): measured at that age, so a newborn's (0) has every candidate pathway open.
     Returns the seconds a moment took (median and longest), the bytes it holds, the traces and the
     widths. Every layer's traces are measured apart (``plasticity_layers.measure_layers``)."""
     from types import SimpleNamespace
@@ -1309,8 +1619,9 @@ def measure(cfg, moments: int = 64, seed: int = 0) -> Dict[str, object]:
     connectome = for_brain(cfg)
     if connectome is None:
         return {"enabled": False}
-    stand_in = SimpleNamespace(connectome=connectome, parameters=lambda: iter([torch.zeros(1)]))
-    fast = FastConnections(stand_in, log=lambda line: None, seed=seed)
+    stand_in = SimpleNamespace(connectome=connectome, parameters=lambda: iter([torch.zeros(1)]), cfg=cfg)
+    fast = FastConnections(stand_in, log=lambda line: None, seed=seed,
+                           age=None if age is None else (lambda: float(age)))
     generator = torch.Generator().manual_seed(seed)
     sources = {s: torch.randn(1, d, generator=generator) for s, d in connectome.sources.items()}
     mixes = {t: torch.randn(d, 32, generator=generator) / 6.0 for t, d in connectome.targets.items()}
@@ -1360,12 +1671,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--layers", choices=SCOPES, default="all")
     parser.add_argument("--budget-mib", type=float, default=0.0)
+    parser.add_argument("--age", type=float, default=None,
+                        help="measure at this age in years (0: a newborn, every candidate pathway open)")
     args = parser.parse_args(argv)
     torch.set_num_threads(max(int(args.threads), 1))
     settings = FastSettings(layers=args.layers, budget=float(args.budget_mib) * 2 ** 20)
     for preset in args.preset or ["cpu", "6gb", "small-donor"]:
         cfg = dataclasses.replace(apply_preset(Config(), preset), modalities=parse_modalities(args.modalities))
-        found = measure(cfg, moments=args.moments)
+        found = measure(cfg, moments=args.moments, age=args.age)
         print(f"{preset:12s} model {found['model_dim']:5d} memory {found['memory_dim']:5d}  "
               f"{len(found['traces'])} pathway traces  {found['bytes'] / 2**20:5.2f} MiB now, "
               f"{planned_bytes(cfg, settings, layers=False) / 2**20:5.2f} MiB at most  a moment "
