@@ -354,8 +354,9 @@ def test_a_practice_night_stays_inside_its_minutes_and_is_recorded(night, tmp_pa
     assert (tmp_path / "brain.pt.practice.jsonl").exists()
     assert (tmp_path / "brain.pt.decisions.jsonl").exists()
     # what it trained on: practised structures only, never the held-out question or stories
-    assert "Will I get this right?" in trained["text"]
-    assert "Will I ask for help" not in trained["text"]
+    assert P.SELF_QUESTIONS["will_be_right"] in trained["text"]
+    assert P.SELF_QUESTIONS["will_ask"] not in trained["text"]
+    assert "Will I" not in trained["text"] and "will I" not in trained["text"]   # data, never its own person
     assert "through the window" not in trained["text"] and "was in the" not in trained["text"]
     # the journal it practises "told" facts from is not also its measure of forgetting
     assert not any("journal" in name for name in trained["corpus"])

@@ -273,6 +273,27 @@ share that would have gone there is spent on hearing instead.
 Age advances on **experience actually consumed**, not step count, so the curriculum fires
 at the same point regardless of batch size or GPU.
 
+### How its wiring forms with age
+
+The same age decides how its wiring forms ([brain-anatomy.md](brain-anatomy.md#how-its-wiring-forms)):
+
+* **Born over-connected.** A newborn life opens every candidate connection between its regions at
+  once, weakly, as an infant brain's exuberant connections spread early signals widely; its nights
+  prune those that never come to matter (the keep or let-go test of its fast connections), all of
+  the rest staying open at birth, half at six, none from twelve. On a small machine a prioritised
+  subset opens, and the log says why.
+* **Sensitive periods.** Each part's plasticity follows its age as in people: the senses are most
+  plastic early and settle first, then the body, language, regulation and association cortex; the
+  front of the brain (the workspace, the self, the anterior cingulate, the default mode) stays
+  plastic longest and the hippocampus for life. The day's traces, the day's small steps and the
+  night's training each take a part at its rate. A life is born with the table
+  (`--born-with sensitive_periods=off` for none, or `human,front=25/20/0.6` to change one kind).
+* **Spontaneous waves.** In its first year, before its senses mean anything, each morning begins
+  with a short phase of its own structured activity: retinal waves sweeping across patches of its
+  field and cochlear bursts of neighbouring frequencies, as a baby's retina and cochlea fire before
+  birth. They are internal patterns, never words, and the wiring forms on them first
+  (`--spontaneous-waves`, `brain/spontaneous.py`).
+
 ---
 
 ## Memory

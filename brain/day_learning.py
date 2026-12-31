@@ -322,8 +322,20 @@ class DayLearner:
         self.times: Dict[str, Deque[float]] = {"grad": deque(maxlen=self.settings.times),
                                                "update": deque(maxlen=self.settings.times)}
         self.ticks: Deque[float] = deque(maxlen=64)       # what its ticks took before the day's work
+        #: Each group's plasticity at the life's age (``at_age``): its step's rate is ``lr`` times it.
+        self.plastic: Dict[str, float] = {}
         self.began = time.time()
         self.begin_day()
+
+    #: The part each group belongs to, for its sensitive period (``brain/sensitive_periods.py``).
+    PARTS = {"cerebellum": "cerebellum", "critic": "basal_ganglia"}
+
+    def at_age(self, periods, age: float) -> Dict[str, float]:
+        """Each group's plasticity at ``age`` years (``periods``: the brain's ``sensitive_periods.Periods``):
+        its day steps then take ``lr`` times it (the cerebellum as the body's part, the critic as the
+        basal ganglia's). Returns them."""
+        self.plastic = {name: periods.rate(self.PARTS.get(name, name), age) for name in self.groups}
+        return dict(self.plastic)
 
     def _bind(self) -> bool:
         """The groups bound to the brain's parameters as they are (``Brain.day_learning_groups``):
@@ -699,6 +711,8 @@ class DayLearner:
             self._adopt(group)
             for delta, value in zip(group.delta, grad):
                 delta.grad = value
+            for options in group.optimizer.param_groups:      # its rate at its part's plasticity
+                options["lr"] = self.settings.lr * self.plastic.get(name, 1.0)
             group.optimizer.step()
             for delta in group.delta:
                 delta.grad = None

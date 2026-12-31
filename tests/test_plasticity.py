@@ -324,7 +324,8 @@ def test_it_is_small_and_says_what_it_costs(tiny):
     assert 0 < cost["bytes"] - cost["layers"] <= planned_bytes(tiny, layers=False) < 2_000_000
     assert 0 < cost["bytes"] <= planned_bytes(tiny) and cost["moment_s"]["median"] > 0
     small = dataclasses.replace(apply_preset(Config(), "small-donor"), modalities=("text", "hearing", "vision", "scene"))
-    assert planned_bytes(small, layers=False) < 16 * 2**20        # a few MiB on a small PC's brain
+    assert planned_bytes(small, FastSettings(born_until=0), layers=False) < 16 * 2**20   # a few MiB on a small PC
+    assert planned_bytes(small, layers=False) < 32 * 2**20        # born over-connected: every candidate, at birth
     budget = 64 * 2**20                                            # every layer's, within what it is given
     assert planned_bytes(small, FastSettings(budget=budget)) <= planned_bytes(small, layers=False) + budget
     found = measure(dataclasses.replace(small, model_dim=128, memory_dim=160), moments=12)
@@ -454,17 +455,22 @@ def test_every_layer_of_every_part_gets_a_trace_on_its_device_and_the_weights_st
     before = {name: tensor.detach().clone() for name, tensor in session.model.state_dict().items()}
     fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log)
     layers, left = eligible(session.model)
-    linear = [n for n, m in session.model.named_modules() if isinstance(m, torch.nn.Linear)
-              and not isinstance(dict(session.model.named_modules()).get(n.rpartition(".")[0]),
-                                 torch.nn.MultiheadAttention)]
-    assert set(fast.layers.where) == {layer.name for layer in layers} == set(linear)
+    modules = dict(session.model.named_modules())
+    linear = [n for n, m in modules.items() if isinstance(m, torch.nn.Linear)
+              and not isinstance(modules.get(n.rpartition(".")[0]), torch.nn.MultiheadAttention)]
+    fused = ([f"{n}.{w}" for n, m in modules.items() if isinstance(m, torch.nn.GRUCell) for w in ("weight_ih", "weight_hh")]
+             + [f"{n}.in_proj_weight.{p}" for n, m in modules.items() if isinstance(m, torch.nn.MultiheadAttention)
+                for p in "qkv"]
+             + [n for n, m in modules.items() if isinstance(m, torch.nn.Embedding)
+                and not any(m.weight is o.weight for o in modules.values() if isinstance(o, torch.nn.Linear))])
+    assert set(fast.layers.where) == {layer.name for layer in layers} == set(linear) | set(fused)
     parts = {name.split(".")[0] for name in fast.layers.where}
     assert {"hippocampus", "prefrontal_cortex", "language_production", "language_cortex", "self_cortex",
             "basal_ganglia", "amygdala", "insula", "cerebellum"} <= parts         # inside and between parts
     assert any(layer.language for layer in fast.layers.plan.layers)          # the language layers too
     assert any("fused kernel" in why for why in left.values()) and any("filter bank" in why for why in left.values())
     for group in fast.layers.groups:
-        assert group.U.device == group.modules[0].weight.device
+        assert group.U.device == group.layers[0].weight.device
         assert not isinstance(group.U, torch.nn.Parameter)
     session.fast = fast
     for line in LINES * 3:

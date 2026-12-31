@@ -122,6 +122,32 @@ that open where co-activity says so ([brain-anatomy.md](brain-anatomy.md#fast-co
 Then the day's traces are gone; the morning begins with none. A night that does not run leaves them
 decaying. `--fast-connections off` (the owner's setting) means none form by day.
 
+**Born over-connected: the nights prune.** A young brain opens every connectome candidate pathway at
+once, weakly (a gate of 0.05), as an infant brain's exuberant connections spread early signals
+widely ([brain-anatomy.md](brain-anatomy.md#how-its-wiring-forms)). The night judges each with the
+same keep or let-go test as any trace: one that helped becomes a pathway (consolidated, as above);
+of those let go, **as many as its age allows stay open** for the next day (all of them at birth,
+half at six years, none from twelve: `plasticity.born_share`), those that came closest to helping
+first, and the rest are **pruned** for good (one may still open again by day on its own evidence).
+The `fast` row's `born` says how many became pathways, stayed open and were pruned, and each pruned
+trace's verdict says so. What stays open is kept beside the checkpoint, so a restart does not reopen
+what a night pruned.
+
+**Each part at its own rate.** The night trains each part at the night's learning rate times its
+plasticity at the life's age (`brain/sensitive_periods.py`, `install_night`): the senses settle
+first, the front of the brain (the workspace, the self, the anterior cingulate, the default mode)
+stays plastic longest, the hippocampus for life. An optimizer has one rate a group, and Adam's step
+does not scale with its gradient, so each step is taken once per distinct plasticity with only that
+class's gradients present (every parameter stepped once, at its own rate, its moments its own). An
+infant's night has every part at full rate and nothing changes; the log says the rates
+(`[periods] the night trains each part at its plasticity (at 20.00 years: senses 0.15, ...)`). A sense
+trained on another machine keeps its own optimizer's rate.
+
+**Its own waves in the quiet before it wakes.** With `--spontaneous-waves infancy+night` the morning
+begins (its fast connections' new day open) with a short phase of its own spontaneous waves
+(`brain/spontaneous.py`: retinal waves and cochlear bursts, never words), at every age; with the
+default (`infancy`) only while it is in its first year, each morning and at a life's start.
+
 ## Ending on time, whatever the brain's size
 
 Every phase looks at its own deadline between the items of its work, never after a

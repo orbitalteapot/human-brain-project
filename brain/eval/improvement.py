@@ -17,7 +17,7 @@ items it never practises where the family has such structures:
   not. They exist so that writing a helper can be tested where a helper is genuinely
   needed. Each has practised structures and a held-out one (three-term sums, days
   *before* a weekday, the middle of a list) that its practice never sees;
-* ``practice:self_prediction`` — whether "will I get this right?" came out right;
+* ``practice:self_prediction`` — whether its self-prediction "answer right" came out right;
 * ``calibration`` — whether its confidence separates its right answers from its wrong
   ones (AUROC over every item above; chance 0.5). Both are about *its own* answers, the
   ones its confidence reads, so a helper that makes answers right does not count as

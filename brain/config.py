@@ -437,6 +437,12 @@ class Config:
     connect_every: int = 0
     # <<< connectome
 
+    # Sensitive periods (brain/sensitive_periods.py): how plastic each part is by its age, as in
+    # people (the senses settle first, the front of the brain last). ``human``, ``off`` (every part
+    # fully plastic at every age), or ``human,kind=peak/half/floor,...``. A life is born with it
+    # (``--born-with sensitive_periods=...``).
+    sensitive_periods: str = "human"
+
     # >>> embodiment (brain/embodiment/, brain/regions/motor_cortex.py): only read by a
     # brain made with the ``scene`` modality.
     scene_objects: int = 16          # things, voices, sounds and events per moment
