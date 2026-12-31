@@ -493,7 +493,7 @@ def connections(brain, cfg, parts: Set[str], weights: Dict[int, Tuple[torch.Tens
 def synapse_map(preset: str) -> Dict[str, Any]:
     """The whole count for ``preset`` at full size on the meta device (see the module's docstring)."""
     state = SynapseTrace()
-    with bm.preset_config(preset) as (cfg, notes), tracing(state):
+    with bm.preset_config(preset) as (cfg, _), tracing(state):
         bm.trace(cfg, "meta", real_encoders=False)
         layers = layers_of(state)
         counted = count(layers, state.parts, state.streams)
@@ -501,7 +501,7 @@ def synapse_map(preset: str) -> Dict[str, Any]:
     return {
         "about": "Neurons and synapses of each part of the brain, and the synapses between parts, counted by "
                  "scripts/synapse_map.py from one lived moment traced on the meta device at full size.",
-        "preset": preset, "notes": list(notes),
+        "preset": preset,
         "rules": {"neuron": "one output unit of a weight matrix (two or more dimensions)",
                   "synapse": "one weight of such a matrix", "setting": "a 1-D value (bias, gain): not a synapse",
                   "stream": "a part's residual sum, once its own layers have added to it, is its own neurons",

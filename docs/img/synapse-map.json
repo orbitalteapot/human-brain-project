@@ -1,10 +1,6 @@
 {
  "about": "Neurons and synapses of each part of the brain, and the synapses between parts, counted by scripts/synapse_map.py from one lived moment traced on the meta device at full size.",
  "preset": "spark-max",
- "notes": [
-  "vocabulary hf:Qwen/Qwen3.5-27B counted at 248,320 tokens (its files are not here)",
-  "donor Qwen/Qwen3.5-4B-Base: its published shape (DONOR_SHAPES; the run reads its config.json)"
- ],
  "rules": {
   "neuron": "one output unit of a weight matrix (two or more dimensions)",
   "synapse": "one weight of such a matrix",

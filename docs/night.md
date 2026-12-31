@@ -305,8 +305,8 @@ measure it.
 ## How much a night's reading changes its speech
 
 `scripts/measure_night_speech.py` grafts a tiny made-up donor into a small brain, as a new life
-inherits one. The donor is a Qwen3.5 decoder at toy widths with random weights, and its tokenizer
-is trained on a paragraph of prose. The script then takes the night's own text steps
+inherits one. The donor is a decoder of the real donor's architecture at toy widths, with random
+weights, and its tokenizer is trained on a paragraph of prose. The script then takes the night's own text steps
 (`trainer.step("text", ...)`, as `consolidate` does) and measures how far each group of speech's
 weights moved: `||W_after - W_before|| / ||W_before||`. It runs on the CPU in under a minute:
 

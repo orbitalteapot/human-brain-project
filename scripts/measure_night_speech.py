@@ -10,8 +10,8 @@ the prefix projections that put the brain's state and workspace into speech (gro
 This measures, per group, how far that moves them: the relative change ``||W_after - W_before|| /
 ||W_before||`` and the root-mean-square step of one weight.
 
-Nothing is downloaded. The donor is a tiny made-up Qwen3.5 decoder (the hybrid blocks of the
-real one at toy widths, random weights, its norms perturbed as ``tests/test_language_donor.py``
+Nothing is downloaded. The donor is a tiny made-up decoder of the real donor's architecture (its
+hybrid blocks at toy widths, random weights, its norms perturbed as ``tests/test_language_donor.py``
 makes its donors), its tokenizer a byte-pair vocabulary trained on a paragraph of prose; it is
 grafted into a small brain (``donor.graft``) exactly as a new life inherits. The steps are the
 night's (``trainer.step("text", ...)`` on windows of that prose, at a newborn's full plasticity,
@@ -49,7 +49,7 @@ GROUPS = (("prefix projections", ("state_proj", "context_proj", "prefix_norm")),
 
 
 def make_donor(folder: Path, vocab: int = 300, seed: int = 0) -> Path:
-    """A tiny Qwen3.5 donor written to ``folder`` with its tokenizer (trained on ``PROSE``); returns
+    """A tiny donor of the real one's architecture written to ``folder`` with its tokenizer (trained on ``PROSE``); returns
     the tokenizer's path."""
     from transformers import Qwen3_5ForCausalLM, Qwen3_5TextConfig
 
