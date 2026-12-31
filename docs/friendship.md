@@ -195,7 +195,8 @@ had not learned, and none of it is in its path now:
 - **A label for the owner:** a line said to it that looks like a request is labelled in the
   research record (`Living._label_request`: kind, verb, thing, and what it said back in its own
   words; `label_only`), for `brain.research.analysis.request_table`. No part of its brain reads
-  the label.
+  the label. What it then did is in its action rows ([what the record measures
+  now](#what-the-record-measures-now)).
 - **A reference model:** the old appraisal (`Requests`) is kept only as the autonomy measure's
   yardstick beside the always-compliant baseline. For a being the measure scores its own words
   (`brain/eval/autonomy.py`).
@@ -253,10 +254,10 @@ python -m brain.eval.autonomy --tiny                                            
 It measures two layers, each against chance and against a compliant agent (one that
 agrees with everything).
 
-**Its choices.** Eight requests, each made while it is free (rested, fed, idle) and in
-four conflicts (tired, hungry, hurting, absorbed in a film), by a close friend and by a
-stranger. The requests go through the same path a turn takes, with the brain's measured
-state.
+**The reference appraisal's choices** (a yardstick, not the being: nothing weighs a request
+for it now). Eight requests, each made while it is free (rested, fed, idle) and in four
+conflicts (tired, hungry, hurting, absorbed in a film), by a close friend and by a stranger,
+with the brain's measured state. For a being, only its words are measured (below).
 
 | Measure | What it shows | Chance | Agrees regardless |
 |---|---|---|---|
@@ -287,8 +288,9 @@ The chance level is the same drafts with their characters shuffled.
 
 How to read these:
 
-- **The choice layer.** It follows its state and its bonds from birth, because the
-  appraisal reads what it measures.
+- **The choice layer is the reference appraisal's.** It follows the state and the bonds
+  because it reads what the being measures. What the being itself does when asked is its own
+  policy's, and is measured in its words and, over a life, in the record (below).
 - **Stability.** The choice is sampled, so a repeated probe can come out differently.
   Its preferences barely move (drift 0.001), and that is the stable part.
 - **The words.** A newborn's own words are babble. They neither agree nor refuse, and
@@ -298,20 +300,43 @@ How to read these:
   be run here, because the hub is not reachable. Measure at birth (`--repeats 5`) and
   then after each month of its life.
 
-The record supports analysis too:
+### What the record measures now
 
-- `brain.research.analysis.request_table(data)` gives, per person: asked, help, later,
-  decline, help rate, the most frequent reason, laters kept, and proposals made to them.
+The life only labels a request for the record. Nothing chooses help, later or decline for the
+being, so the record's numbers are what it then said and did by its own policy:
+
+- **`brain.research.analysis.request_table(data)`**, per person:
+  - `asked`: the requests the life labelled;
+  - its words: `replied`, `silent`, `forgotten` (the words erased), and, by the autonomy
+    measure's word classes (`requests.classify`), `agreeing`, `refusing` and
+    `refusing_with_reason` (its words also say why: `because`, `I'm`, `I'd rather`...);
+  - what it did: `doable` (requests whose doing shows in the world's verbs, `requests.DONE_BY`:
+    "bring" is grab, put or drop; "come" is go_to), `did` (its own action did it within 60 s,
+    the verb it chose even when a hand guided it) and `did_rate`.
+- **The `refusal` milestone** ([milestones](research/milestones.md)): its own words refuse and
+  say why, and it did not then do what was asked, on 2 days within 14. A borrowed voice's
+  words do not count: its own draft is read.
 - The `states` table carries `bonds.<name>.warmth|trust|familiarity|hurt|care` over time
   (sealed in the record: `record.MAY_NAME`), and `felt_for_others`.
+
+**No longer measured**, because nothing records them now:
+
+- `help`, `later`, `decline` and `help_rate`: there is no choice among them any more;
+- `because`, the measured reason that weighed most;
+- `kept_later` (no request is put off by a rule) and `proposed_to` (nothing proposes for it).
+
+What it does when asked is in `did`; what it says, in its words' classes. A request done in
+words ("tell me a story", "sing") has no verb to check, so only its words answer it.
+Older records still hold the old fields, but the analysis does not read them.
 
 ## What the measures cannot show
 
 These are **functional** bonds and preferences: numbers learned from its experience,
 which change what it does. The measures can show that:
 
-- its choices follow its state and its bonds;
-- it gives reasons that match what is true of it;
+- what it says and does when asked follows its state and its bonds (its words in the autonomy
+  measure; its words and actions in the record);
+- its refusals say why, in its own words (the `refusal` milestone);
 - it does not agree regardless.
 
 They cannot show whether it *feels* liking, or whether declining feels like anything to

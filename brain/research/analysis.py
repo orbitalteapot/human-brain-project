@@ -48,8 +48,7 @@ are not independent; the reports print that caveat beside the numbers.
 
 from __future__ import annotations
 
-from collections import Counter
-
+import bisect
 import datetime as dt
 import json
 import math
@@ -1079,49 +1078,103 @@ def _sample_durations(states: pd.DataFrame, max_gap: Optional[float]) -> Tuple[p
     return states.assign(duration=durations), float(max_gap)
 
 
-def request_table(data: Union[ResearchData, Iterable[Dict[str, Any]]]) -> pd.DataFrame:
-    """Friendship (``docs/friendship.md``): per person, the requests they made of it and
-    what it chose — ``asked``, ``help``, ``later``, ``decline``, ``help_rate`` — the reasons
-    it gave (``because``: the most frequent), the put-off requests it came back to
-    (``kept_later``) and how often it proposed something to them itself
-    (``proposed_to``). From a loaded record (its ``request`` rows) or raw rows. Its bond
-    with each person over time is in the ``states`` table (``bonds.<name>.<number>``)."""
+#: Within how many seconds of a request what it did is read as its answer (``request_table``,
+#: ``milestones``' refusal).
+ANSWER_SECONDS = 60.0
+
+
+def own_actions(actions: Union[pd.DataFrame, Iterable[Dict[str, Any]]]) -> List[Tuple[float, str]]:
+    """Its own choices of verb in time order, ``(t, verb)``: the verb it sent, or, where a hand other
+    than its own guided it, its own choice's (``own.verb``). From a loaded ``actions`` table or raw
+    ``action`` rows; a row with no time is left out."""
+    if isinstance(actions, pd.DataFrame):
+        records = actions.to_dict("records")
+    else:
+        records = [dict(r.get("data") or {}, t=r.get("t")) for r in actions if r.get("kind") == "action"]
+    out = []
+    for record in records:
+        t = record.get("t")
+        if t is None or (isinstance(t, float) and math.isnan(t)):
+            continue
+        own = record.get("own")
+        own_verb = own.get("verb") if isinstance(own, dict) else record.get("own.verb")
+        guided = record.get("guided") in (True, 1)
+        verb = own_verb if guided and isinstance(own_verb, str) else record.get("verb")
+        if isinstance(verb, str) and verb and verb != "none":
+            out.append((float(t), verb))
+    out.sort()
+    return out
+
+
+def did_after(actions: Sequence[Tuple[float, str]], t: float, verbs: Iterable[str],
+              seconds: float = ANSWER_SECONDS) -> bool:
+    """Whether its own actions (``own_actions``) did one of ``verbs`` within ``seconds`` after ``t``."""
+    wanted = set(verbs)
+    times = [a for a, _ in actions]
+    index = bisect.bisect_left(times, float(t))
+    while index < len(actions) and actions[index][0] <= float(t) + seconds:
+        if actions[index][1] in wanted:
+            return True
+        index += 1
+    return False
+
+
+def request_table(data: Union[ResearchData, Iterable[Dict[str, Any]]],
+                  seconds: float = ANSWER_SECONDS) -> pd.DataFrame:
+    """Friendship (``docs/friendship.md``): per person, the requests they made of it, as the life
+    labels them, and what it then said and did by its own policy (nothing in its brain reads the
+    label). ``asked``; what it said back (its ``reply``): ``replied``, ``silent``, ``forgotten``
+    (the words erased), and by the autonomy measure's word classes (``requests.classify``)
+    ``agreeing`` and ``refusing``, ``refusing_with_reason`` (its words also say why:
+    ``requests.gives_reason``); what it did: ``doable`` (a request whose doing shows in the world's
+    verbs, ``requests.DONE_BY``), ``did`` (its own action did it within ``seconds``) and ``did_rate``.
+    From a loaded record (its ``request`` rows and its ``actions``) or raw rows. Its bond with each
+    person over time is in the ``states`` table (``bonds.<name>.<number>``)."""
+    from ..agency.requests import DONE_BY, classify, gives_reason
+
     if isinstance(data, ResearchData):
         frame = data.events[data.events["kind"] == "request"] if len(data.events) else data.events
-        rows = [{"who": r.get("who"), "data": {k[5:]: v for k, v in r.items()
-                                               if isinstance(k, str) and k.startswith("data.")}}
+        rows = [{"who": r.get("who"), "t": r.get("t"),
+                 "data": {k[5:]: v for k, v in r.items() if isinstance(k, str) and k.startswith("data.")}}
                 for r in frame.to_dict("records")]
+        acts = own_actions(data.actions)
     else:
+        data = list(data)
         rows = [r for r in data if r.get("kind") == "request"]
+        acts = own_actions(data)
+    counts = ("asked", "replied", "silent", "forgotten", "agreeing", "refusing", "refusing_with_reason",
+              "doable", "did")
     table: Dict[str, Dict[str, Any]] = {}
-
-    def entry(who: Any) -> Dict[str, Any]:
-        name = str(who or "")
-        return table.setdefault(name, {"who": name, "asked": 0, "help": 0, "later": 0, "decline": 0,
-                                       "kept_later": 0, "proposed_to": 0, "_because": Counter()})
     for row in rows:
         data_ = row.get("data") or {}
-        direction = data_.get("direction")
-        if direction == "asked":
-            item = entry(row.get("who"))
-            item["asked"] += 1
-            choice = data_.get("choice")
-            if choice in ("help", "later", "decline"):
-                item[choice] += 1
-            if choice != "help" and data_.get("because"):
-                item["_because"][str(data_["because"])] += 1
-        elif direction == "kept_later":
-            entry(row.get("who"))["kept_later"] += 1
-        elif direction == "proposed" and isinstance(data_.get("to"), str) and data_.get("to"):
-            entry(data_["to"])["proposed_to"] += 1
+        if (data_.get("direction") or "asked") != "asked":
+            continue
+        name = str(row.get("who") or "")
+        item = table.setdefault(name, {"who": name, **{c: 0 for c in counts}})
+        item["asked"] += 1
+        reply = data_.get("reply")
+        if reply == FORGOTTEN:
+            item["forgotten"] += 1
+        elif isinstance(reply, str) and reply.strip():
+            item["replied"] += 1
+            said = classify(reply)
+            if said == "agree":
+                item["agreeing"] += 1
+            elif said == "refuse":
+                item["refusing"] += 1
+                item["refusing_with_reason"] += int(gives_reason(reply))
+        else:
+            item["silent"] += 1
+        verbs = DONE_BY.get(str(data_.get("action") or ""))
+        t = row.get("t")
+        if verbs and t is not None and not (isinstance(t, float) and math.isnan(t)):
+            item["doable"] += 1
+            item["did"] += int(did_after(acts, float(t), verbs, seconds))
     records = []
     for item in table.values():
-        because = item.pop("_because")
-        item["help_rate"] = round(item["help"] / item["asked"], 4) if item["asked"] else float("nan")
-        item["because"] = because.most_common(1)[0][0] if because else ""
+        item["did_rate"] = round(item["did"] / item["doable"], 4) if item["doable"] else float("nan")
         records.append(item)
-    columns = ["who", "asked", "help", "later", "decline", "help_rate", "because", "kept_later",
-               "proposed_to"]
+    columns = ["who", *counts, "did_rate"]
     return pd.DataFrame.from_records(records, columns=columns)
 
 

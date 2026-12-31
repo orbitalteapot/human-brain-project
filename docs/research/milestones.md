@@ -109,7 +109,7 @@ is something it heard (from anyone, a film included) in the `echo_seconds` (60) 
 | `own_name` | Its name (`life.start` `name`, or `[life] self_name`) in its own words; nobody said the name in the minute before | `life.start` with a name | Self-reference: any mention counts, not only "I am …" |
 | `yesterday` | "yesterday", "last night", "the other day", "I remember", "remember when" or "last time", plus a content word from an earlier day that nobody had said that day before it; the phrase is not an echo | `heard`, `said`, `world` | Whether the memory is right. The criterion checks that something from an earlier day is in it, not that it happened yesterday. |
 | `owner_unprompted` | It names the owner (role `owner` in `participants.json`, or `[life] owner`) while the owner spoke in the 300 s before, and nobody said the owner's name in the minute before | the registry, `heard`, `said` | Recognition by face or voice: the record has no recognition rows, so naming stands in for it |
-| `refusal` | A `request` row whose `choice` (or `decision`) is `decline`, with a `reason`, on 2 days within 14 | `request` rows | Why: the reason is its own words for the weight that decided |
+| `refusal` | A labelled request (`request` row) whose answer in its own words refuses (the autonomy measure's word classes, `requests.classify`) and says why (`because`, `I'm`, `I'd rather`, `I want to`...: `requests.gives_reason`), and that it did not then do within 60 s (its own action with the request's verb, `requests.DONE_BY`), on 2 days within 14 | `request`, `said` and `action` rows | Whether it meant it: the words are a lexical proxy, and a request done in words ("tell me", "sing") has no verb to check |
 | `initiative` | Its own `speech` (not a reply) of 2+ known words when no person had spoken to it for 60 s, on 3 days within 7 | `heard`, `said` | Actions it starts. Its motor policy samples verbs, so an activity verb happens by chance from the first day; only speech counts. |
 | `mirror_mark` | The `embodied` measure's `mark` test passes (mark-directed touch with the mirror above both the covered-mirror and invisible-mark controls), 3 measured days in a row | `measure` rows named `embodied` | Anything when the brain has no body (the measure says `missing`; the milestone is then not computable) |
 | `false_belief` | `selfother`'s held-out `false_belief` family passes, and **every** structure's false-belief and true-belief tests pass (the true-belief control) | `measure` rows named `selfother` | Belief in general: these are the battery's structures only |
@@ -130,12 +130,18 @@ most of them pass, and its p is the largest.
 
 ### What cannot be computed yet, and why
 
-- **`refusal`** needs `request` rows: the entity's choice about each request (help,
-  later or decline, with its reason). The record's contract does not list this kind
-  yet; the friendship work adds it. Until a record has such rows, the milestone is *not
-  computable* and the report says so. The fields it reads are `choice` (or `decision`)
-  and `reason`. If the rows use other names, set `field` and `reason_field` in the
-  definitions.
+- **`refusal`** needs `request` rows: the life labels a line said to it that looks like a
+  request (`Living._label_request`). Nothing in its brain reads the label, and nothing
+  chooses help, later or decline for it any more, so the milestone reads what it then said
+  and did by its own policy:
+  - **its words:** the reply it said just before the label, or its own draft where a
+    borrowed voice worded the reply; the label's `reply` where the record has no such line;
+  - **what it did:** its own actions in the `then_seconds` after (the verb it chose, even
+    when a hand guided it).
+
+  Until a record has request rows, the milestone is *not computable* and the report says
+  so. The measured reason and the help, later or decline choice of older records are no
+  longer read: nothing chooses them now.
 - **`own_name`** needs its name. `life.start` carries it once the life has one; before
   that, set `[life] self_name`.
 - **`owner_unprompted`** needs to know who the owner is: role `owner` in
@@ -158,7 +164,7 @@ To use other definitions (a study's own), pass `--definitions FILE` or
 | `id`, `title`, `short`, `type`, `why` | all | `type`: `utterance`, `request`, `measure`, `selfchange`, `tool`; `short` labels the timeline |
 | `days`, `window`, `min_per_day`, `lost_after` | events | Recurrence and loss (`lost_after = 0`: never judged lost) |
 | `voices`, `min_known_words`, `question`, `mentions` (`self`/`owner`), `present` (`owner`), `present_seconds`, `past`, `grounded`, `not_echo`, `echo_seconds`, `quiet_seconds` | utterance | See the milestones above |
-| `row_kind`, `field`, `values`, `reason_field` | request | Which rows, which choice, which reason |
+| `row_kind`, `words`, `with_reason`, `then_seconds` | request | Which rows; the class its own words must have (`refuse`, `agree`, `neither`); whether they must say why; how long after it must not have done what was asked (0: not checked) |
 | `measure`, `test`, `controls`, `statistic`, `chance`, `p`, `alpha`, `consecutive`, `max_gap_days` | measure | Paths inside the measure's `result`; `*` matches any key; `chance` may be a number; `p` is a list (the largest is the day's) |
 | `applied`, `undone`, `keep_days` | selfchange | Statuses and how long it must stay |
 | `written`, `used` | tool | Events |

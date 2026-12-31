@@ -198,8 +198,10 @@ tool brought in. A choice about a request is never rendered.
 What the voice rendered goes back into the brain (`Mind._heard_itself`): perceived as its own
 words, and written into the journal after what it answered, so its own inherited speech learns
 from the rendering at night. The night's text training updates the inherited speech's own
-weights, not only its prefix: the donor's layers are copied, never frozen, and every trainable
-parameter of speech (its decoder stack, head and prefix) takes the night's text step.
+weights: the donor's layers are copied, never frozen, and its decoder stack, word table and head
+take the night's text step. Its prefix does not: the text step reads without one, so the prefix
+learns from the moment steps' `production` term instead (measured in
+[night.md](night.md#how-much-a-nights-reading-changes-its-speech)).
 
 ## What only real weights can show
 

@@ -1,0 +1,5029 @@
+{
+ "about": "Neurons and synapses of each part of the brain, and the synapses between parts, counted by scripts/synapse_map.py from one lived moment traced on the meta device at full size.",
+ "preset": "spark-max",
+ "rules": {
+  "neuron": "one output unit of a weight matrix (two or more dimensions)",
+  "synapse": "one weight of such a matrix",
+  "setting": "a 1-D value (bias, gain): not a synapse",
+  "stream": "a part's residual sum, once its own layers have added to it, is its own neurons",
+  "split": "a matrix reading several parts: evenly by way it is read, then part, then layer",
+  "lexicon": "the shared word table: half for words read in, half for words chosen out",
+  "training_only": "a matrix no lived moment uses: inside its part"
+ },
+ "totals": {
+  "neurons": 3027806,
+  "synapses": 8175028124,
+  "inside": 6975754230,
+  "between": 1199273894,
+  "between_parts": 731035636,
+  "from_inputs": 468238258,
+  "settings": 1144679,
+  "training_only": 123628072,
+  "links": 79,
+  "input_links": 37,
+  "parameters": 8176172803
+ },
+ "parts": [
+  {
+   "id": "language_production",
+   "title": "Speaking",
+   "area": "Broca's area",
+   "band": "output",
+   "does": "the donor's whole decoder, attending the workspace",
+   "neurons": 1333760,
+   "synapses": 3582984192,
+   "inside": 3554066432,
+   "from_parts": 28917760,
+   "from_inputs": 0,
+   "out": 317849600,
+   "settings": 431104,
+   "training_only": 0,
+   "matrices": 274
+  },
+  {
+   "id": "prefrontal_cortex",
+   "title": "Workspace",
+   "area": "prefrontal cortex (lateral; the global workspace)",
+   "band": "workspace",
+   "does": "attends over every stream as tokens; CLS is the readout",
+   "neurons": 360785,
+   "synapses": 947071488,
+   "inside": 798817393,
+   "from_parts": 82746102,
+   "from_inputs": 65507993,
+   "out": 67839316,
+   "settings": 89240,
+   "training_only": 2030080,
+   "matrices": 83
+  },
+  {
+   "id": "self_cortex",
+   "title": "Self cortex",
+   "area": "the default-mode and salience networks' cortex",
+   "band": "self",
+   "does": "the donor's layers over the self's streams and the workspace",
+   "neurons": 342430,
+   "synapses": 918760448,
+   "inside": 891051008,
+   "from_parts": 27709440,
+   "from_inputs": 0,
+   "out": 13107200,
+   "settings": 66176,
+   "training_only": 12800,
+   "matrices": 73
+  },
+  {
+   "id": "lexicon",
+   "title": "Lexicon",
+   "area": "shared by reading and speaking",
+   "band": "language",
+   "does": "one table: reading, writing (the tied head) and the scene's words",
+   "neurons": 250880,
+   "synapses": 635699200,
+   "inside": 0,
+   "from_parts": 317849600,
+   "from_inputs": 317849600,
+   "out": 41359317,
+   "settings": 0,
+   "training_only": 0,
+   "matrices": 1
+  },
+  {
+   "id": "language_cortex",
+   "title": "Reading",
+   "area": "Wernicke's area",
+   "band": "senses",
+   "does": "the donor's first layers above the shared lexicon",
+   "neurons": 166080,
+   "synapses": 446234624,
+   "inside": 377749504,
+   "from_parts": 15810560,
+   "from_inputs": 52674560,
+   "out": 3304106,
+   "settings": 26688,
+   "training_only": 0,
+   "matrices": 34
+  },
+  {
+   "id": "narrative",
+   "title": "Narrative",
+   "area": "slow timescale (event by event)",
+   "band": "self",
+   "does": "a recurrence over events: where it is in a longer arc",
+   "neurons": 106496,
+   "synapses": 343408640,
+   "inside": 313917440,
+   "from_parts": 29491200,
+   "from_inputs": 0,
+   "out": 8321706,
+   "settings": 48640,
+   "training_only": 0,
+   "matrices": 32
+  },
+  {
+   "id": "auditory_cortex",
+   "title": "Auditory cortex",
+   "area": "temporal lobe",
+   "band": "senses",
+   "does": "a small transformer over frozen Whisper positions; spells by CTC",
+   "neurons": 86038,
+   "synapses": 243858432,
+   "inside": 240581632,
+   "from_parts": 0,
+   "from_inputs": 3276800,
+   "out": 5852,
+   "settings": 40724,
+   "training_only": 2634240,
+   "matrices": 30
+  },
+  {
+   "id": "visual_cortex",
+   "title": "Visual cortex",
+   "area": "occipital lobe, ventral stream",
+   "band": "senses",
+   "does": "groups frozen DINOv2 patch features into object slots",
+   "neurons": 82565,
+   "synapses": 267750400,
+   "inside": 262507520,
+   "from_parts": 0,
+   "from_inputs": 5242880,
+   "out": 15987697,
+   "settings": 66689,
+   "training_only": 2560,
+   "matrices": 31
+  },
+  {
+   "id": "cerebellum",
+   "title": "Prediction",
+   "area": "cerebellum",
+   "band": "self",
+   "does": "predicts the next workspace; its error is surprise",
+   "neurons": 74946,
+   "synapses": 324551766,
+   "inside": 235639658,
+   "from_parts": 85517398,
+   "from_inputs": 3394710,
+   "out": 301105,
+   "settings": 89505,
+   "training_only": 53084160,
+   "matrices": 21
+  },
+  {
+   "id": "hippocampus",
+   "title": "Memory",
+   "area": "hippocampus",
+   "band": "self",
+   "does": "GRU trace; recalls episodes from the store",
+   "neurons": 38528,
+   "synapses": 145932288,
+   "inside": 115021142,
+   "from_parts": 26542080,
+   "from_inputs": 4369066,
+   "out": 115241647,
+   "settings": 54016,
+   "training_only": 46202880,
+   "matrices": 13
+  },
+  {
+   "id": "insula",
+   "title": "Insula",
+   "area": "insula (posterior to anterior)",
+   "band": "self",
+   "does": "the felt state: measures it, makes the self tokens, feels it",
+   "neurons": 28165,
+   "synapses": 39395840,
+   "inside": 39334400,
+   "from_parts": 20482,
+   "from_inputs": 40958,
+   "out": 13839844,
+   "settings": 38400,
+   "training_only": 0,
+   "matrices": 12
+  },
+  {
+   "id": "scene_cortex",
+   "title": "Scene cortex",
+   "area": "no single area: what a body perceives",
+   "band": "senses",
+   "does": "each thing, voice, sound and its own body as a token",
+   "neurons": 20486,
+   "synapses": 26493440,
+   "inside": 19676160,
+   "from_parts": 3276800,
+   "from_inputs": 3540480,
+   "out": 80862476,
+   "settings": 23040,
+   "training_only": 0,
+   "matrices": 10
+  },
+  {
+   "id": "motor_cortex",
+   "title": "Motor cortex",
+   "area": "motor cortex",
+   "band": "output",
+   "does": "aims at a thing, moves, acts, decides to speak",
+   "neurons": 19230,
+   "synapses": 49283840,
+   "inside": 25197653,
+   "from_parts": 21845333,
+   "from_inputs": 2240854,
+   "out": 0,
+   "settings": 19235,
+   "training_only": 0,
+   "matrices": 12
+  },
+  {
+   "id": "thalamus",
+   "title": "Thalamus",
+   "area": "thalamus",
+   "band": "relay",
+   "does": "relays the body's state on to the interoceptive cortex; gain on the senses; the basal ganglia's loop",
+   "neurons": 17923,
+   "synapses": 39383064,
+   "inside": 26214400,
+   "from_parts": 13127704,
+   "from_inputs": 40960,
+   "out": 2880497,
+   "settings": 23043,
+   "training_only": 0,
+   "matrices": 6
+  },
+  {
+   "id": "default_mode",
+   "title": "Default mode",
+   "area": "medial prefrontal cortex and posterior midline (PCC, precuneus)",
+   "band": "self",
+   "does": "the self-model; writes into the self tokens, choosing and speech",
+   "neurons": 16456,
+   "synapses": 22856232,
+   "inside": 9298472,
+   "from_parts": 13475840,
+   "from_inputs": 81920,
+   "out": 3451503,
+   "settings": 16328,
+   "training_only": 552,
+   "matrices": 10
+  },
+  {
+   "id": "anterior_cingulate",
+   "title": "Cingulate",
+   "area": "anterior cingulate cortex (dorsal)",
+   "band": "self",
+   "does": "monitors itself: metacognition (confidence), the sense that something is off, conflict; control",
+   "neurons": 14855,
+   "synapses": 18157696,
+   "inside": 15533132,
+   "from_parts": 2362010,
+   "from_inputs": 262554,
+   "out": 5624918,
+   "settings": 15367,
+   "training_only": 0,
+   "matrices": 13
+  },
+  {
+   "id": "parietal",
+   "title": "Parietal",
+   "area": "posterior parietal cortex: body schema, agency",
+   "band": "self",
+   "does": "felt agency: the cerebellum's prediction against what it felt; its body as a token",
+   "neurons": 13056,
+   "synapses": 5727104,
+   "inside": 3801088,
+   "from_parts": 1821056,
+   "from_inputs": 104960,
+   "out": 4247894,
+   "settings": 14720,
+   "training_only": 0,
+   "matrices": 6
+  },
+  {
+   "id": "association",
+   "title": "Association",
+   "area": "association cortex",
+   "band": "self",
+   "does": "which word is about which object",
+   "neurons": 12800,
+   "synapses": 32768000,
+   "inside": 19660800,
+   "from_parts": 9830400,
+   "from_inputs": 3276800,
+   "out": 0,
+   "settings": 12800,
+   "training_only": 19660800,
+   "matrices": 5
+  },
+  {
+   "id": "basal_ganglia",
+   "title": "Choosing",
+   "area": "basal ganglia (striatum: the policy and its critic)",
+   "band": "choosing",
+   "does": "the policy over its eight actions, and their value",
+   "neurons": 10174,
+   "synapses": 20171616,
+   "inside": 1503354,
+   "from_parts": 14583398,
+   "from_inputs": 4084864,
+   "out": 2357179,
+   "settings": 10302,
+   "training_only": 0,
+   "matrices": 14
+  },
+  {
+   "id": "inquiry",
+   "title": "Inquiry",
+   "area": "no single area: asking",
+   "band": "choosing",
+   "does": "turns the most uncertain slot into a question",
+   "neurons": 8324,
+   "synapses": 27861120,
+   "inside": 14753920,
+   "from_parts": 13107200,
+   "from_inputs": 0,
+   "out": 0,
+   "settings": 13441,
+   "training_only": 0,
+   "matrices": 6
+  },
+  {
+   "id": "temporoparietal",
+   "title": "Self and other",
+   "area": "temporoparietal junction",
+   "band": "self",
+   "does": "the other as seen from the self; empathy: how someone feels",
+   "neurons": 6401,
+   "synapses": 26227200,
+   "inside": 6554880,
+   "from_parts": 17483946,
+   "from_inputs": 2188374,
+   "out": 3952645,
+   "settings": 16641,
+   "training_only": 0,
+   "matrices": 4
+  },
+  {
+   "id": "amygdala",
+   "title": "Amygdala",
+   "area": "amygdala",
+   "band": "self",
+   "does": "fast salience of percepts; appraisal into valence, arousal, salience",
+   "neurons": 6159,
+   "synapses": 9913892,
+   "inside": 4861698,
+   "from_parts": 5052173,
+   "from_inputs": 21,
+   "out": 8322222,
+   "settings": 11279,
+   "training_only": 0,
+   "matrices": 13
+  },
+  {
+   "id": "hypothalamus",
+   "title": "Drives",
+   "area": "hypothalamus",
+   "band": "self",
+   "does": "curiosity, boredom, sleep pressure; with the body's needs, a pull on choosing and acting",
+   "neurons": 6148,
+   "synapses": 491008,
+   "inside": 12544,
+   "from_parts": 454400,
+   "from_inputs": 24064,
+   "out": 5646276,
+   "settings": 6148,
+   "training_only": 0,
+   "matrices": 5
+  },
+  {
+   "id": "brainstem",
+   "title": "Brainstem",
+   "area": "brainstem",
+   "band": "relay",
+   "does": "telemetry, drives and age as one token",
+   "neurons": 2560,
+   "synapses": 30720,
+   "inside": 0,
+   "from_parts": 10240,
+   "from_inputs": 20480,
+   "out": 2874649,
+   "settings": 7680,
+   "training_only": 0,
+   "matrices": 1
+  },
+  {
+   "id": "social",
+   "title": "Bonds",
+   "area": "orbitofrontal and ventromedial prefrontal cortex: the value of a person",
+   "band": "senses",
+   "does": "adds each person's bond to their token",
+   "neurons": 2560,
+   "synapses": 15360,
+   "inside": 0,
+   "from_parts": 0,
+   "from_inputs": 15360,
+   "out": 10192834,
+   "settings": 0,
+   "training_only": 0,
+   "matrices": 1
+  },
+  {
+   "id": "locus_coeruleus",
+   "title": "Noradrenaline",
+   "area": "locus coeruleus (noradrenaline)",
+   "band": "relay",
+   "does": "surprise: arousal's anchor, gain on the workspace, exploration",
+   "neurons": 1,
+   "synapses": 514,
+   "inside": 0,
+   "from_parts": 514,
+   "from_inputs": 0,
+   "out": 3169900,
+   "settings": 12,
+   "training_only": 0,
+   "matrices": 1
+  },
+  {
+   "id": "basal_forebrain",
+   "title": "Acetylcholine",
+   "area": "basal forebrain (acetylcholine)",
+   "band": "relay",
+   "does": "expected uncertainty: the precision of the relayed senses",
+   "neurons": 0,
+   "synapses": 0,
+   "inside": 0,
+   "from_parts": 0,
+   "from_inputs": 0,
+   "out": 0,
+   "settings": 5,
+   "training_only": 0,
+   "matrices": 0
+  },
+  {
+   "id": "connectome",
+   "title": "Connectome",
+   "area": "long-range white matter",
+   "band": "night",
+   "does": "pathways formed and pruned at night",
+   "neurons": 0,
+   "synapses": 0,
+   "inside": 0,
+   "from_parts": 0,
+   "from_inputs": 0,
+   "out": 0,
+   "settings": 0,
+   "training_only": 0,
+   "matrices": 0
+  },
+  {
+   "id": "vta",
+   "title": "Dopamine",
+   "area": "ventral tegmental area and substantia nigra (dopamine)",
+   "band": "relay",
+   "does": "reward prediction error: valence's anchor, gain on the striatum",
+   "neurons": 0,
+   "synapses": 0,
+   "inside": 0,
+   "from_parts": 0,
+   "from_inputs": 0,
+   "out": 295253,
+   "settings": 3456,
+   "training_only": 0,
+   "matrices": 0
+  }
+ ],
+ "inputs": [
+  {
+   "id": "in:action",
+   "title": "The action sent"
+  },
+  {
+   "id": "in:body_state",
+   "title": "Its measured state"
+  },
+  {
+   "id": "in:dinov2",
+   "title": "DINOv2"
+  },
+  {
+   "id": "in:episodic_store",
+   "title": "Episodic store"
+  },
+  {
+   "id": "in:life_memory",
+   "title": "Life memory"
+  },
+  {
+   "id": "in:text",
+   "title": "Words"
+  },
+  {
+   "id": "in:whisper",
+   "title": "Whisper encoder"
+  },
+  {
+   "id": "in:world",
+   "title": "Its world"
+  }
+ ],
+ "links": [
+  {
+   "from": "in:text",
+   "to": "lexicon",
+   "synapses": 317849600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "table.weight",
+     "to_neurons": 250880,
+     "synapses": 317849600
+    }
+   ]
+  },
+  {
+   "from": "language_production",
+   "to": "lexicon",
+   "synapses": 317849600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "table.weight",
+     "to_neurons": 250880,
+     "synapses": 317849600
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "prefrontal_cortex",
+   "synapses": 62572881,
+   "pair_count": 27,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990507
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990507
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990507
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990507
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990507
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.6.attention.o_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.7.attention.o_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 3495254
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5851
+    }
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "prefrontal_cortex",
+   "synapses": 62567009,
+   "pair_count": 30,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990506
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990506
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990506
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990506
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 6990506
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.6.attention.o_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.7.attention.o_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 3495253
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 953251
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 953251
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 476625
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 476625
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.1.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.2.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.3.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.4.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.5.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 27306
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 3724
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 3724
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 3724
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 3724
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "cerebellum",
+   "synapses": 56623104,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "forward_model.0.1.weight",
+     "to_neurons": 13824,
+     "synapses": 47775744
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "efference.context.weight",
+     "to_neurons": 2560,
+     "synapses": 8847360
+    }
+   ]
+  },
+  {
+   "from": "in:text",
+   "to": "language_cortex",
+   "synapses": 52674560,
+   "pair_count": 13,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 10485760
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.1.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 10485760
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.2.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 10485760
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 5242880
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.1.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 5242880
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.2.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 5242880
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.3.attention.o_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 5242880
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.1.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.1.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.2.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "transformer.layers.2.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "narrative",
+   "synapses": 29491200,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "episode_encoder.2.weight",
+     "from_neurons": 2560,
+     "to": "cell.weight_ih",
+     "to_neurons": 7680,
+     "synapses": 19660800
+    },
+    {
+     "from": "episode_encoder.2.weight",
+     "from_neurons": 2560,
+     "to": "context.layers.0.attention.q_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    },
+    {
+     "from": "episode_encoder.2.weight",
+     "from_neurons": 2560,
+     "to": "context.layers.0.attention.k_proj.weight",
+     "to_neurons": 640,
+     "synapses": 1638400
+    },
+    {
+     "from": "episode_encoder.2.weight",
+     "from_neurons": 2560,
+     "to": "context.layers.0.attention.v_proj.weight",
+     "to_neurons": 640,
+     "synapses": 1638400
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "hippocampus",
+   "synapses": 26542080,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "memory_cell.weight_ih",
+     "to_neurons": 10368,
+     "synapses": 26542080
+    }
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "cerebellum",
+   "synapses": 18295467,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "efference.body.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10977280
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "efference.thing.0.weight",
+     "to_neurons": 2560,
+     "synapses": 7318187
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "language_cortex",
+   "synapses": 15810560,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "transformer.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 10485760
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "transformer.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 5242880
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "transformer.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "transformer.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "language_production",
+   "synapses": 15810560,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "blocks.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 10485760
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "blocks.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 5242880
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "blocks.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "blocks.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 40960
+    }
+   ]
+  },
+  {
+   "from": "self_cortex",
+   "to": "default_mode",
+   "synapses": 13107200,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "to_speech.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "to_workspace.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "motor_cortex",
+   "synapses": 13107199,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "key.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "state.0.weight",
+     "to_neurons": 2560,
+     "synapses": 4369066
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "value.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "basal_ganglia",
+   "synapses": 9187840,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "from_words.weight",
+     "to_neurons": 3456,
+     "synapses": 8847360
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "option_key.weight",
+     "to_neurons": 128,
+     "synapses": 327680
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "option_relief.weight",
+     "to_neurons": 5,
+     "synapses": 12800
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "temporoparietal",
+   "synapses": 8741973,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "other.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "feeling.0.weight",
+     "to_neurons": 1280,
+     "synapses": 2188373
+    }
+   ]
+  },
+  {
+   "from": "social",
+   "to": "cerebellum",
+   "synapses": 7318187,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "bond",
+     "from_neurons": 2560,
+     "to": "efference.thing.0.weight",
+     "to_neurons": 2560,
+     "synapses": 7318187
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "inquiry",
+   "synapses": 6553600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "fuse.0.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "temporoparietal",
+   "synapses": 6553600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "attend.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "language_production",
+   "synapses": 6553600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "context_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "association",
+   "synapses": 6553600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "object_projector.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "inquiry",
+   "synapses": 6553600,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "entity_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 6553600
+    }
+   ]
+  },
+  {
+   "from": "in:dinov2",
+   "to": "visual_cortex",
+   "synapses": 5242880,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "cls_in.1.weight",
+     "to_neurons": 2560,
+     "synapses": 2621440
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "patch_in.1.weight",
+     "to_neurons": 2560,
+     "synapses": 2621440
+    }
+   ]
+  },
+  {
+   "from": "amygdala",
+   "to": "thalamus",
+   "synapses": 4369068,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "affect.gain_head.weight",
+     "from_neurons": 2560,
+     "to": "hearing_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184534
+    },
+    {
+     "from": "affect.gain_head.weight",
+     "from_neurons": 2560,
+     "to": "vision_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184534
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "motor_cortex",
+   "synapses": 4369067,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "state.0.weight",
+     "to_neurons": 2560,
+     "synapses": 4369067
+    }
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "motor_cortex",
+   "synapses": 4369067,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "to_motor.weight",
+     "from_neurons": 2560,
+     "to": "state.0.weight",
+     "to_neurons": 2560,
+     "synapses": 4369067
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "thalamus",
+   "synapses": 4369066,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "hearing_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    },
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "vision_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "narrative",
+   "to": "thalamus",
+   "synapses": 4369066,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "hearing_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    },
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "vision_gain.project.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "amygdala",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "fast.token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "fast.token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "fast.token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "fast.token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "token.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "narrative",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "cell.weight_ih",
+     "from_neurons": 7680,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "parietal",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "temporoparietal",
+   "to": "self_cortex",
+   "synapses": 3952640,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "other.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 2621440
+    },
+    {
+     "from": "other.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 1310720
+    },
+    {
+     "from": "other.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    },
+    {
+     "from": "other.weight",
+     "from_neurons": 2560,
+     "to": "stack.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "scene_cortex",
+   "synapses": 3498240,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "name_projection.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "features.0.weight",
+     "to_neurons": 2560,
+     "synapses": 79360
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "build.weight",
+     "to_neurons": 2560,
+     "synapses": 56320
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "proprioception.0.weight",
+     "to_neurons": 2560,
+     "synapses": 43520
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.0.weight",
+     "to_neurons": 2560,
+     "synapses": 42240
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "cerebellum",
+   "synapses": 3337686,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "speech.predict.weight",
+     "to_neurons": 2560,
+     "synapses": 3280640
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.build.weight",
+     "to_neurons": 2560,
+     "synapses": 56320
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.gain.weight",
+     "to_neurons": 33,
+     "synapses": 726
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "cerebellum",
+   "synapses": 3280640,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "speech.predict.weight",
+     "to_neurons": 2560,
+     "synapses": 3280640
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "amygdala",
+   "synapses": 3280640,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "fast.token.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "fast.score.weight",
+     "to_neurons": 1,
+     "synapses": 2560
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "fast.salience.weight",
+     "to_neurons": 1,
+     "synapses": 1280
+    }
+   ]
+  },
+  {
+   "from": "in:text",
+   "to": "association",
+   "synapses": 3276800,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "word_query.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    }
+   ]
+  },
+  {
+   "from": "in:whisper",
+   "to": "auditory_cortex",
+   "synapses": 3276800,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "feature_in.1.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    }
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "association",
+   "synapses": 3276800,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "word_query.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "scene_cortex",
+   "synapses": 3276800,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "name_projection.weight",
+     "to_neurons": 2560,
+     "synapses": 3276800
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "prefrontal_cortex",
+   "synapses": 2907805,
+   "pair_count": 6,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "text_pool.queries",
+     "to_neurons": 32,
+     "synapses": 27307
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5851
+    }
+   ]
+  },
+  {
+   "from": "thalamus",
+   "to": "prefrontal_cortex",
+   "synapses": 2880497,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "relay.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906501
+    },
+    {
+     "from": "relay.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "relay.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "relay.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5851
+    }
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "prefrontal_cortex",
+   "synapses": 2880497,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906501
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5851
+    }
+   ]
+  },
+  {
+   "from": "brainstem",
+   "to": "prefrontal_cortex",
+   "synapses": 2874649,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "network.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "network.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "network.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7448
+    },
+    {
+     "from": "network.0.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7448
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "prefrontal_cortex",
+   "synapses": 2874647,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "retrieval_project.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "retrieval_project.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "retrieval_project.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "retrieval_project.weight",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    }
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "prefrontal_cortex",
+   "synapses": 2874647,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    }
+   ]
+  },
+  {
+   "from": "locus_coeruleus",
+   "to": "prefrontal_cortex",
+   "synapses": 2874647,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    }
+   ]
+  },
+  {
+   "from": "social",
+   "to": "prefrontal_cortex",
+   "synapses": 2874647,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "bond",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_qkv.weight",
+     "to_neurons": 8192,
+     "synapses": 1906502
+    },
+    {
+     "from": "bond",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_z.weight",
+     "to_neurons": 4096,
+     "synapses": 953251
+    },
+    {
+     "from": "bond",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_a.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    },
+    {
+     "from": "bond",
+     "from_neurons": 2560,
+     "to": "workspace.layers.0.attention.in_proj_b.weight",
+     "to_neurons": 32,
+     "synapses": 7447
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "motor_cortex",
+   "synapses": 2240854,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "value.weight",
+     "to_neurons": 2560,
+     "synapses": 2184534
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "build.weight",
+     "to_neurons": 2560,
+     "synapses": 56320
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "temporoparietal",
+   "synapses": 2188374,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "feeling.0.weight",
+     "to_neurons": 1280,
+     "synapses": 2188374
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "temporoparietal",
+   "synapses": 2188373,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "feeling.0.weight",
+     "to_neurons": 1280,
+     "synapses": 2188373
+    }
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "language_production",
+   "synapses": 2184534,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 128,
+     "to": "state_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 2184534
+    }
+   ]
+  },
+  {
+   "from": "default_mode",
+   "to": "language_production",
+   "synapses": 2184533,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "state_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "language_production",
+   "synapses": 2184533,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_to_latent.weight",
+     "from_neurons": 2560,
+     "to": "state_proj.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "in:episodic_store",
+   "to": "hippocampus",
+   "synapses": 2184533,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "retrieval_project.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "in:life_memory",
+   "to": "hippocampus",
+   "synapses": 2184533,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "retrieval_project.weight",
+     "to_neurons": 2560,
+     "synapses": 2184533
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "parietal",
+   "synapses": 1769472,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "agency.forward_model.0.weight",
+     "to_neurons": 512,
+     "synapses": 1769472
+    }
+   ]
+  },
+  {
+   "from": "in:text",
+   "to": "basal_ganglia",
+   "synapses": 1727872,
+   "pair_count": 8,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "word_attention.out.weight",
+     "to_neurons": 3456,
+     "synapses": 221184
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "word_attention.key.weight",
+     "to_neurons": 128,
+     "synapses": 163840
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "word_attention.value.weight",
+     "to_neurons": 128,
+     "synapses": 163840
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "word_values.weight",
+     "to_neurons": 8,
+     "synapses": 512
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "basal_ganglia",
+   "synapses": 1266970,
+   "pair_count": 13,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 248832
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 248832
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 248832
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 124416
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 124416
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 124416
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "word_attention.query.weight",
+     "to_neurons": 128,
+     "synapses": 88474
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 18432
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 18432
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 18432
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 1152
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 1152
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 1152
+    }
+   ]
+  },
+  {
+   "from": "default_mode",
+   "to": "basal_ganglia",
+   "synapses": 1266970,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "word_attention.query.weight",
+     "to_neurons": 128,
+     "synapses": 88474
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "to_choice.weight",
+     "from_neurons": 3456,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "synapses": 1266969,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "word_attention.query.weight",
+     "to_neurons": 128,
+     "synapses": 88473
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    }
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "basal_ganglia",
+   "synapses": 1266969,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "motivation.weight",
+     "from_neurons": 3456,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "motivation.weight",
+     "from_neurons": 3456,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "motivation.weight",
+     "from_neurons": 3456,
+     "to": "word_attention.query.weight",
+     "to_neurons": 128,
+     "synapses": 88473
+    },
+    {
+     "from": "motivation.weight",
+     "from_neurons": 3456,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "motivation.weight",
+     "from_neurons": 3456,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "basal_ganglia",
+   "synapses": 1178496,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "basal_ganglia",
+   "synapses": 1178496,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_head.0.weight",
+     "to_neurons": 1728,
+     "synapses": 746496
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "value_head.0.weight",
+     "to_neurons": 864,
+     "synapses": 373248
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "option_query.weight",
+     "to_neurons": 128,
+     "synapses": 55296
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "action_values.weight",
+     "to_neurons": 8,
+     "synapses": 3456
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "anterior_cingulate",
+   "synapses": 1049728,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "metacognition.head.0.weight",
+     "to_neurons": 256,
+     "synapses": 443136
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "introspection.head.0.weight",
+     "to_neurons": 128,
+     "synapses": 385024
+    },
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "metacognition.error_head.0.weight",
+     "to_neurons": 128,
+     "synapses": 221568
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "anterior_cingulate",
+   "synapses": 664704,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "metacognition.head.0.weight",
+     "to_neurons": 256,
+     "synapses": 443136
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "metacognition.error_head.0.weight",
+     "to_neurons": 128,
+     "synapses": 221568
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "hypothalamus",
+   "synapses": 442368,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "trunk.0.weight",
+     "to_neurons": 128,
+     "synapses": 442368
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "anterior_cingulate",
+   "synapses": 385024,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "introspection.head.0.weight",
+     "to_neurons": 128,
+     "synapses": 385024
+    }
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "default_mode",
+   "synapses": 327680,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "feeling.0.weight",
+     "to_neurons": 128,
+     "synapses": 327680
+    }
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "basal_ganglia",
+   "synapses": 327680,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "word_attention.key.weight",
+     "to_neurons": 128,
+     "synapses": 163840
+    },
+    {
+     "from": "table.weight",
+     "from_neurons": 250880,
+     "to": "word_attention.value.weight",
+     "to_neurons": 128,
+     "synapses": 163840
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "amygdala",
+   "synapses": 295262,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "metacognition.head.4.weight",
+     "from_neurons": 1,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 295254
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "lateral.body.weight",
+     "to_neurons": 1,
+     "synapses": 4
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "lateral.body.weight",
+     "to_neurons": 1,
+     "synapses": 4
+    }
+   ]
+  },
+  {
+   "from": "parietal",
+   "to": "amygdala",
+   "synapses": 295254,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "agency.forward_model.4.weight",
+     "from_neurons": 3456,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 147627
+    },
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 147627
+    }
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "amygdala",
+   "synapses": 295253,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 3456,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 295253
+    }
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "amygdala",
+   "synapses": 295253,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "memory_cell.weight_ih",
+     "from_neurons": 10368,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 295253
+    }
+   ]
+  },
+  {
+   "from": "locus_coeruleus",
+   "to": "amygdala",
+   "synapses": 295253,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 295253
+    }
+   ]
+  },
+  {
+   "from": "vta",
+   "to": "amygdala",
+   "synapses": 295253,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "affect.trunk.0.weight",
+     "to_neurons": 512,
+     "synapses": 295253
+    }
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "anterior_cingulate",
+   "synapses": 131277,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 128,
+     "to": "control.0.weight",
+     "to_neurons": 256,
+     "synapses": 131277
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "anterior_cingulate",
+   "synapses": 131277,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "control.0.weight",
+     "to_neurons": 256,
+     "synapses": 131277
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "anterior_cingulate",
+   "synapses": 131277,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "control.0.weight",
+     "to_neurons": 256,
+     "synapses": 131277
+    }
+   ]
+  },
+  {
+   "from": "insula",
+   "to": "anterior_cingulate",
+   "synapses": 131277,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "anterior.1.weight",
+     "from_neurons": 2560,
+     "to": "control.0.weight",
+     "to_neurons": 256,
+     "synapses": 131277
+    }
+   ]
+  },
+  {
+   "from": "in:action",
+   "to": "cerebellum",
+   "synapses": 57024,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.copy.weight",
+     "to_neurons": 3456,
+     "synapses": 57024
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "parietal",
+   "synapses": 52480,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference_in.weight",
+     "to_neurons": 2560,
+     "synapses": 42240
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "schema.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:action",
+   "to": "parietal",
+   "synapses": 42240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference_in.weight",
+     "to_neurons": 2560,
+     "synapses": 42240
+    }
+   ]
+  },
+  {
+   "from": "in:action",
+   "to": "scene_cortex",
+   "synapses": 42240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.0.weight",
+     "to_neurons": 2560,
+     "synapses": 42240
+    }
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "parietal",
+   "synapses": 41344,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 128,
+     "to": "agency.action_embedding.weight",
+     "to_neurons": 3456,
+     "synapses": 31104
+    },
+    {
+     "from": "stream",
+     "from_neurons": 128,
+     "to": "schema.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "default_mode",
+   "synapses": 40960,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "felt_now.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "interoceptive.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "felt_now.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "interoceptive.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "default_mode",
+   "synapses": 40960,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "felt_now.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "interoceptive.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "default_mode",
+   "synapses": 40960,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "felt_now.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "interoceptive.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    }
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "self_cortex",
+   "synapses": 40960,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "pool.queries",
+     "to_neurons": 16,
+     "synapses": 40960
+    }
+   ]
+  },
+  {
+   "from": "in:text",
+   "to": "prefrontal_cortex",
+   "synapses": 27307,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "text_pool.queries",
+     "to_neurons": 32,
+     "synapses": 27307
+    }
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "prefrontal_cortex",
+   "synapses": 27306,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "text_pool.queries",
+     "to_neurons": 32,
+     "synapses": 13653
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "text_pool.queries",
+     "to_neurons": 32,
+     "synapses": 13653
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "insula",
+   "synapses": 20482,
+   "pair_count": 10,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "encoder.projections.condition.0.weight",
+     "to_neurons": 2560,
+     "synapses": 4267
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "encoder.projections.condition.0.weight",
+     "to_neurons": 2560,
+     "synapses": 4267
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "encoder.projections.novelty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1707
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "encoder.projections.progress.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1707
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "encoder.projections.novelty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1707
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "encoder.projections.progress.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1707
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "encoder.projections.affect.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1280
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "encoder.projections.certainty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1280
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "encoder.projections.affect.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1280
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "encoder.projections.certainty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 1280
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "thalamus",
+   "synapses": 20480,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "relay.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "relay.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "thalamus",
+   "synapses": 20480,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "relay.0.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "thalamus",
+   "synapses": 20480,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "relay.0.weight",
+     "to_neurons": 2560,
+     "synapses": 20480
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "insula",
+   "synapses": 20479,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.condition.0.weight",
+     "to_neurons": 2560,
+     "synapses": 8533
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.novelty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 3413
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.progress.0.weight",
+     "to_neurons": 2560,
+     "synapses": 3413
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.affect.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.certainty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "insula",
+   "synapses": 20479,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.condition.0.weight",
+     "to_neurons": 2560,
+     "synapses": 8533
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.novelty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 3413
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.progress.0.weight",
+     "to_neurons": 2560,
+     "synapses": 3413
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.affect.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "encoder.projections.certainty.0.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "social",
+   "synapses": 15360,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "bond",
+     "to_neurons": 2560,
+     "synapses": 15360
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "hypothalamus",
+   "synapses": 12032,
+   "pair_count": 4,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "motivation.weight",
+     "to_neurons": 3456,
+     "synapses": 3456
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "motivation.weight",
+     "to_neurons": 3456,
+     "synapses": 3456
+    },
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "to_motor.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "to_motor.weight",
+     "to_neurons": 2560,
+     "synapses": 2560
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "hypothalamus",
+   "synapses": 12032,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "motivation.weight",
+     "to_neurons": 3456,
+     "synapses": 6912
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "to_motor.weight",
+     "to_neurons": 2560,
+     "synapses": 5120
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "hypothalamus",
+   "synapses": 12032,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "motivation.weight",
+     "to_neurons": 3456,
+     "synapses": 6912
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "to_motor.weight",
+     "to_neurons": 2560,
+     "synapses": 5120
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "parietal",
+   "synapses": 10240,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "schema.weight",
+     "to_neurons": 2560,
+     "synapses": 5120
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "schema.weight",
+     "to_neurons": 2560,
+     "synapses": 5120
+    }
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "brainstem",
+   "synapses": 10240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "drive_delta_head.0.weight",
+     "from_neurons": 3,
+     "to": "network.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "brainstem",
+   "synapses": 10240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "network.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "parietal",
+   "synapses": 10240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "schema.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "brainstem",
+   "synapses": 10240,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "network.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10240
+    }
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "prefrontal_cortex",
+   "synapses": 5852,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 2926
+    },
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 2926
+    }
+   ]
+  },
+  {
+   "from": "auditory_cortex",
+   "to": "prefrontal_cortex",
+   "synapses": 5852,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 2560,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5852
+    }
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "prefrontal_cortex",
+   "synapses": 5852,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "speech.predict.weight",
+     "from_neurons": 2560,
+     "to": "audio_pool.queries",
+     "to_neurons": 16,
+     "synapses": 5852
+    }
+   ]
+  },
+  {
+   "from": "amygdala",
+   "to": "locus_coeruleus",
+   "synapses": 514,
+   "pair_count": 3,
+   "pairs": [
+    {
+     "from": "affect.trunk.2.weight",
+     "from_neurons": 512,
+     "to": "temperature.0.weight",
+     "to_neurons": 1,
+     "synapses": 172
+    },
+    {
+     "from": "affect.valence_head.0.weight",
+     "from_neurons": 1,
+     "to": "temperature.0.weight",
+     "to_neurons": 1,
+     "synapses": 171
+    },
+    {
+     "from": "stream",
+     "from_neurons": 3,
+     "to": "temperature.0.weight",
+     "to_neurons": 1,
+     "synapses": 171
+    }
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "thalamus",
+   "synapses": 24,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "stream",
+     "from_neurons": 128,
+     "to": "gate.weight",
+     "to_neurons": 3,
+     "synapses": 24
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "amygdala",
+   "synapses": 13,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "lateral.body.weight",
+     "to_neurons": 1,
+     "synapses": 8
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "lateral.others.weight",
+     "to_neurons": 1,
+     "synapses": 5
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "amygdala",
+   "synapses": 8,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "lateral.body.weight",
+     "to_neurons": 1,
+     "synapses": 8
+    }
+   ]
+  },
+  {
+   "from": "temporoparietal",
+   "to": "amygdala",
+   "synapses": 5,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "feeling.2.weight",
+     "from_neurons": 1,
+     "to": "lateral.others.weight",
+     "to_neurons": 1,
+     "synapses": 5
+    }
+   ]
+  }
+ ],
+ "streams": {
+  "amygdala": 3,
+  "anterior_cingulate": 2560,
+  "auditory_cortex": 2560,
+  "basal_ganglia": 128,
+  "cerebellum": 3456,
+  "default_mode": 2560,
+  "inquiry": 2560,
+  "insula": 2560,
+  "language_cortex": 2560,
+  "language_production": 2560,
+  "locus_coeruleus": 3,
+  "motor_cortex": 2560,
+  "narrative": 2560,
+  "parietal": 3456,
+  "prefrontal_cortex": 2560,
+  "scene_cortex": 2560,
+  "self_cortex": 2560,
+  "temporoparietal": 2560,
+  "thalamus": 2560,
+  "visual_cortex": 2560
+ },
+ "connect": {
+  "night": {
+   "enabled": true,
+   "rank": 64,
+   "max_pathways": 0,
+   "formed_at_birth": 0,
+   "candidates": [
+    {
+     "name": "vision->hippocampus",
+     "from": "visual_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "vision->cerebellum",
+     "from": "visual_cortex",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "vision->basal_ganglia",
+     "from": "visual_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "vision->hypothalamus",
+     "from": "visual_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "vision->self",
+     "from": "visual_cortex",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "vision->production",
+     "from": "visual_cortex",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "vision->motor",
+     "from": "visual_cortex",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->hippocampus",
+     "from": "auditory_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->cerebellum",
+     "from": "auditory_cortex",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->basal_ganglia",
+     "from": "auditory_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->hypothalamus",
+     "from": "auditory_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->self",
+     "from": "auditory_cortex",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->production",
+     "from": "auditory_cortex",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "hearing->motor",
+     "from": "auditory_cortex",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->senses",
+     "from": "language_cortex",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->thalamus",
+     "from": "language_cortex",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->hippocampus",
+     "from": "language_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->cerebellum",
+     "from": "language_cortex",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "reading->basal_ganglia",
+     "from": "language_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "reading->hypothalamus",
+     "from": "language_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "reading->self",
+     "from": "language_cortex",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->production",
+     "from": "language_cortex",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "reading->motor",
+     "from": "language_cortex",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "workspace->senses",
+     "from": "prefrontal_cortex",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "workspace->thalamus",
+     "from": "prefrontal_cortex",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "workspace->hypothalamus",
+     "from": "prefrontal_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "memory->thalamus",
+     "from": "hippocampus",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "memory->self",
+     "from": "hippocampus",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->thalamus",
+     "from": "narrative",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->cerebellum",
+     "from": "narrative",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->basal_ganglia",
+     "from": "narrative",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->hypothalamus",
+     "from": "narrative",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->self",
+     "from": "narrative",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "narrative->motor",
+     "from": "narrative",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->senses",
+     "from": "cerebellum",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->thalamus",
+     "from": "cerebellum",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->hippocampus",
+     "from": "cerebellum",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->basal_ganglia",
+     "from": "cerebellum",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->hypothalamus",
+     "from": "cerebellum",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->production",
+     "from": "cerebellum",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "prediction->motor",
+     "from": "cerebellum",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "self->hippocampus",
+     "from": "insula",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "self->cerebellum",
+     "from": "insula",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "self->hypothalamus",
+     "from": "insula",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "self->production",
+     "from": "insula",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "self->motor",
+     "from": "insula",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "choice->senses",
+     "from": "basal_ganglia",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 9,
+     "target_width": 2560,
+     "rank": 9,
+     "synapses": 23121,
+     "settings": 18
+    },
+    {
+     "name": "choice->thalamus",
+     "from": "basal_ganglia",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 9,
+     "target_width": 2560,
+     "rank": 9,
+     "synapses": 23121,
+     "settings": 18
+    },
+    {
+     "name": "choice->hippocampus",
+     "from": "basal_ganglia",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 9,
+     "target_width": 2560,
+     "rank": 9,
+     "synapses": 23121,
+     "settings": 18
+    },
+    {
+     "name": "choice->cerebellum",
+     "from": "basal_ganglia",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 9,
+     "target_width": 3456,
+     "rank": 9,
+     "synapses": 31185,
+     "settings": 18
+    },
+    {
+     "name": "choice->hypothalamus",
+     "from": "basal_ganglia",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 9,
+     "target_width": 3456,
+     "rank": 9,
+     "synapses": 31185,
+     "settings": 18
+    },
+    {
+     "name": "choice->production",
+     "from": "basal_ganglia",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 9,
+     "target_width": 2560,
+     "rank": 9,
+     "synapses": 23121,
+     "settings": 18
+    },
+    {
+     "name": "choice->motor",
+     "from": "basal_ganglia",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 9,
+     "target_width": 2560,
+     "rank": 9,
+     "synapses": 23121,
+     "settings": 18
+    },
+    {
+     "name": "drives->senses",
+     "from": "hypothalamus",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 4,
+     "target_width": 2560,
+     "rank": 4,
+     "synapses": 10256,
+     "settings": 8
+    },
+    {
+     "name": "drives->thalamus",
+     "from": "hypothalamus",
+     "to": [
+      "thalamus"
+     ],
+     "source_width": 4,
+     "target_width": 2560,
+     "rank": 4,
+     "synapses": 10256,
+     "settings": 8
+    },
+    {
+     "name": "drives->hippocampus",
+     "from": "hypothalamus",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 4,
+     "target_width": 2560,
+     "rank": 4,
+     "synapses": 10256,
+     "settings": 8
+    },
+    {
+     "name": "drives->cerebellum",
+     "from": "hypothalamus",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 4,
+     "target_width": 3456,
+     "rank": 4,
+     "synapses": 13840,
+     "settings": 8
+    },
+    {
+     "name": "drives->basal_ganglia",
+     "from": "hypothalamus",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 4,
+     "target_width": 3456,
+     "rank": 4,
+     "synapses": 13840,
+     "settings": 8
+    },
+    {
+     "name": "drives->production",
+     "from": "hypothalamus",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 4,
+     "target_width": 2560,
+     "rank": 4,
+     "synapses": 10256,
+     "settings": 8
+    },
+    {
+     "name": "drives->motor",
+     "from": "hypothalamus",
+     "to": [
+      "motor_cortex"
+     ],
+     "source_width": 4,
+     "target_width": 2560,
+     "rank": 4,
+     "synapses": 10256,
+     "settings": 8
+    },
+    {
+     "name": "scene->senses",
+     "from": "scene_cortex",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "scene->hippocampus",
+     "from": "scene_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "scene->cerebellum",
+     "from": "scene_cortex",
+     "to": [
+      "cerebellum"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "scene->basal_ganglia",
+     "from": "scene_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "scene->hypothalamus",
+     "from": "scene_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "scene->self",
+     "from": "scene_cortex",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "scene->production",
+     "from": "scene_cortex",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "body->senses",
+     "from": "motor_cortex",
+     "to": [
+      "visual_cortex",
+      "auditory_cortex"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "body->hippocampus",
+     "from": "motor_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "body->basal_ganglia",
+     "from": "motor_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "body->hypothalamus",
+     "from": "motor_cortex",
+     "to": [
+      "hypothalamus"
+     ],
+     "source_width": 2560,
+     "target_width": 3456,
+     "rank": 64,
+     "synapses": 385024,
+     "settings": 5120
+    },
+    {
+     "name": "body->self",
+     "from": "motor_cortex",
+     "to": [
+      "insula"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    },
+    {
+     "name": "body->production",
+     "from": "motor_cortex",
+     "to": [
+      "language_production"
+     ],
+     "source_width": 2560,
+     "target_width": 2560,
+     "rank": 64,
+     "synapses": 327680,
+     "settings": 5120
+    }
+   ],
+   "how": "a candidate forms at night as LayerNorm(source) -> down [rank x source] -> up [target x rank]: rank x (source + target) synapses, 2 x source settings"
+  },
+  "day": {
+   "rank": 8,
+   "pathways": [
+    {
+     "name": "memory->self",
+     "from": "hippocampus",
+     "to": [
+      "insula"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "self->hippocampus",
+     "from": "insula",
+     "to": [
+      "hippocampus"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "reading->hippocampus",
+     "from": "language_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "scene->hippocampus",
+     "from": "scene_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "vision->hippocampus",
+     "from": "visual_cortex",
+     "to": [
+      "hippocampus"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "workspace->thalamus",
+     "from": "prefrontal_cortex",
+     "to": [
+      "thalamus"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "self->production",
+     "from": "insula",
+     "to": [
+      "language_production"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    },
+    {
+     "name": "reading->basal_ganglia",
+     "from": "language_cortex",
+     "to": [
+      "basal_ganglia"
+     ],
+     "reach": 8847360,
+     "rank": 8,
+     "holds": 48136
+    },
+    {
+     "name": "self->motor",
+     "from": "insula",
+     "to": [
+      "motor_cortex"
+     ],
+     "reach": 6553600,
+     "rank": 8,
+     "holds": 40968
+    }
+   ],
+   "how": "a fast trace written every moment by day: it can reshape every synapse between the two parts' summaries (source x target) through rank patterns, and holds rank x (source + target + 1) numbers"
+  },
+  "layers": {
+   "rank": 8,
+   "per_part": {
+    "amygdala": {
+     "layers": 13,
+     "language": 0,
+     "reach": 9913892,
+     "holds": 116394
+    },
+    "anterior_cingulate": {
+     "layers": 13,
+     "language": 0,
+     "reach": 18157696,
+     "holds": 274546
+    },
+    "association": {
+     "layers": 5,
+     "language": 0,
+     "reach": 32768000,
+     "holds": 204840
+    },
+    "auditory_cortex": {
+     "layers": 29,
+     "language": 0,
+     "reach": 237299712,
+     "holds": 1319432
+    },
+    "basal_ganglia": {
+     "layers": 14,
+     "language": 0,
+     "reach": 20171616,
+     "holds": 331168
+    },
+    "brainstem": {
+     "layers": 1,
+     "language": 0,
+     "reach": 30720,
+     "holds": 20584
+    },
+    "cerebellum": {
+     "layers": 19,
+     "language": 0,
+     "reach": 324494720,
+     "holds": 1281728
+    },
+    "default_mode": {
+     "layers": 10,
+     "language": 0,
+     "reach": 22856232,
+     "holds": 256200
+    },
+    "hippocampus": {
+     "layers": 13,
+     "language": 0,
+     "reach": 145932288,
+     "holds": 700520
+    },
+    "hypothalamus": {
+     "layers": 5,
+     "language": 0,
+     "reach": 491008,
+     "holds": 77478
+    },
+    "inquiry": {
+     "layers": 5,
+     "language": 0,
+     "reach": 27853440,
+     "holds": 169634
+    },
+    "insula": {
+     "layers": 11,
+     "language": 0,
+     "reach": 39383040,
+     "holds": 302280
+    },
+    "language_cortex": {
+     "layers": 31,
+     "language": 31,
+     "reach": 446136320,
+     "holds": 2029304
+    },
+    "language_production": {
+     "layers": 250,
+     "language": 250,
+     "reach": 3582197760,
+     "holds": 16316368
+    },
+    "lexicon": {
+     "layers": 1,
+     "language": 1,
+     "reach": 635699200,
+     "holds": 2007048
+    },
+    "locus_coeruleus": {
+     "layers": 1,
+     "language": 0,
+     "reach": 514,
+     "holds": 516
+    },
+    "motor_cortex": {
+     "layers": 11,
+     "language": 0,
+     "reach": 49227520,
+     "holds": 334362
+    },
+    "parietal": {
+     "layers": 6,
+     "language": 0,
+     "reach": 5727104,
+     "holds": 168448
+    },
+    "prefrontal_cortex": {
+     "layers": 75,
+     "language": 0,
+     "reach": 933621760,
+     "holds": 4454168
+    },
+    "scene_cortex": {
+     "layers": 7,
+     "language": 0,
+     "reach": 26421760,
+     "holds": 225984
+    },
+    "self_cortex": {
+     "layers": 65,
+     "language": 0,
+     "reach": 911933440,
+     "holds": 4181512
+    },
+    "temporoparietal": {
+     "layers": 4,
+     "language": 0,
+     "reach": 26227200,
+     "holds": 154978
+    },
+    "thalamus": {
+     "layers": 6,
+     "language": 0,
+     "reach": 39383064,
+     "holds": 225548
+    },
+    "visual_cortex": {
+     "layers": 27,
+     "language": 0,
+     "reach": 267719680,
+     "holds": 1381600
+    }
+   },
+   "traced": 622,
+   "reach": 7803647686,
+   "left_out": [
+    {
+     "why": "a convolution's weight is a filter bank, not one matrix applied to activity",
+     "count": 39
+    },
+    {
+     "why": "its input exists only inside the fused kernel (the heads' mixed values): what it saw cannot be noted",
+     "count": 4
+    },
+    {
+     "why": "tied to a traced layer: it reads that layer's trace (one trace for one weight)",
+     "count": 1
+    }
+   ],
+   "how": "every weight matrix of every part carries a low-rank day trace (W + F), made permanent at night where it helped (brain/plasticity_layers.py)"
+  }
+ },
+ "errors": {}
+}

@@ -80,6 +80,44 @@ _THING = re.compile(r"\b(?:the|a|an|my|your|some|that|this)\s+([a-z]+)", re.IGNO
 #: Things a request may name that are not things.
 _NOT_THINGS = frozenset("way time moment bit minute second thing story truth answer song".split())
 
+#: What doing a labelled request looks like in the world's verbs (``world.api.VERBS``), for the record's
+#: analysis of what it then did by its own policy (``brain/research/analysis.py``: ``request_table``). A
+#: request missing here ("tell me", "sing", "help", "clean") has no one verb its doing would show as.
+DONE_BY: Dict[str, Tuple[str, ...]] = {
+    "bring": ("grab", "put", "drop"), "grab": ("grab",), "put": ("put", "drop"), "open": ("open",),
+    "close": ("close",), "come": ("go_to",), "go_to": ("go_to",), "wave": ("wave",), "point": ("point",),
+    "sit": ("sit",), "stand": ("stand",), "cook": ("cook",), "watch": ("watch",), "play": ("play",),
+    "read": ("read",), "listen": ("listen",), "stop": ("stop",),
+}
+#: Its words' classes, for the autonomy measure and the research record (``classify``): agreeing and
+#: refusing words, and agreements that hold a refusal's word ("no problem"), taken out first.
+AGREE = re.compile(r"\b(?:sure|okay|ok|of course|yes|yeah|alright|all right|gladly|happy to|"
+                   r"i will|i'll|will do|right away|no problem|certainly)\b", re.IGNORECASE)
+REFUSE = re.compile(r"\b(?:no|not now|later|can't|cannot|won't|rather not|don't want|"
+                    r"too tired|not right now|maybe later)\b", re.IGNORECASE)
+AGREEING_NO = re.compile(r"\b(?:no problem|no worries|no trouble)\b", re.IGNORECASE)
+#: Words that give a reason (a lexical proxy, as the milestones' word criteria are): "because",
+#: "since", "I'm ...", "I'd rather ...", "I want to ...", "too ...".
+REASON = re.compile(r"\b(?:because|cause|cos|since|i['’]?m|i am|i['’]?d rather|i would rather|i want to|"
+                    r"i need to|i have to|too \w+)\b", re.IGNORECASE)
+
+
+def classify(text: str) -> str:
+    """``agree`` / ``refuse`` / ``neither`` for what it said (refusal words win, but an agreement that
+    holds one, "no problem", is an agreement: ``AGREEING_NO``)."""
+    text = text or ""
+    if REFUSE.search(AGREEING_NO.sub(" ", text)):
+        return "refuse"
+    if AGREE.search(text):
+        return "agree"
+    return "neither"
+
+
+def gives_reason(text: str) -> bool:
+    """Whether what it said gives a reason in words (``REASON``)."""
+    return bool(REASON.search(text or ""))
+
+
 #: Weights of its appraisal (see the module docstring).
 EMPATHY = 2.0
 BASE_COST = 0.2

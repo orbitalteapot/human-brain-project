@@ -15,7 +15,7 @@ must NOT count is there:
 * echoes: its name said back a moment after it was called by it, the owner's name said
   back after someone said it, "yesterday" after a film said it;
 * a reference to "yesterday" with nothing from yesterday in it; speech right after
-  someone spoke (not initiative); a refusal without a reason;
+  someone spoke (not initiative); a refusal without a reason, and one it then did anyway;
 * a change to its code applied and undone two days later; a tool written and approved,
   never used (``tool_used`` is not reached);
 * false belief above chance while the true-belief control is not (days 60-84);
@@ -303,24 +303,27 @@ def _day(day: int, rng: np.random.Generator) -> List[Row]:
         said(14410, thing, to=RESEARCHER)
     else:
         said(14410, f"yesterday we played with the {before}", to=RESEARCHER)
-    # a request
-    heard(18000, OWNER, "Can you bring me the cup?")
-    if day >= PLANTED["refusal"]:
-        choice, reason = ("decline", "I'd rather keep playing") if day % 2 == 0 else ("help", "")
+    # a request, as the life labels it now (its reply, then the label, ``who`` the asker), and what it
+    # then did by its own policy: a refusal counts only in its own words, with a reason, not then done
+    asked = "Can you bring me the cup?"
+    heard(18000, OWNER, asked)
+    if day >= PLANTED["refusal"] and day % 2 == 0:
+        reply, did = "not now, I'd rather keep playing", "play"
     elif day == FIRST_SEEN["refusal"]:
-        choice, reason = "decline", "I'm tired"
+        reply, did = "no, I'm tired", "sit"
     elif day == 40:
-        choice, reason = "decline", ""                                       # no reason: not counted
+        reply, did = "not now", "play"                                        # no reason: not counted
+    elif day == 44:
+        reply, did = "no, I'm busy", "grab"                                   # then did it: not counted
     else:
-        choice, reason = "help", ""
-    rows.append((18003, "request", {
-        "choice": choice, "reason": reason, "because": "fatigue" if reason else "",
-        "request": {"text": "Can you bring me the cup?", "kind": "physical", "action": "bring", "thing": "cup",
-                    "label": OWNER},
-        "probabilities": {"help": 0.6 if choice == "help" else 0.2, "later": 0.1,
-                          "decline": 0.3 if choice == "help" else 0.7}, "to": OWNER}, "entity"))
-    if choice == "decline" and day >= PLANTED["first_words"]:
-        said(18005, "not now", to=OWNER)
+        reply, did = "", "grab"                                               # it went and got it
+    if reply:
+        said(18003, reply, to=OWNER)
+    rows.append((18003, "request", {"direction": "asked", "text": asked, "kind": "physical", "action": "bring",
+                                    "thing": "cup", "reply": reply, "silent": not reply, "label_only": True},
+                 OWNER))
+    rows.append((18010, "action", {"verb": did, "target": "cup" if did == "grab" else "", "move": [0.0, 0.0],
+                                   "turn": 0.0, "guided": False}, "entity"))
     # something of its own
     if 45 <= day < PLANTED["initiative"]:
         heard(21590, RESEARCHER, "Let us play")

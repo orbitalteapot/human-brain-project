@@ -104,18 +104,22 @@ present = "owner"
 not_echo = true
 why = "It names the owner while the owner is there and nobody said the owner's name in the minute before."
 
+# A request: the life labels a line said to it that looks like one (nothing in its brain reads the
+# label); what it then says and does is its own policy's. Its words are classified as the autonomy
+# measure's are (agree / refuse / neither); a reason is a word that gives one ("because", "I'm",
+# "I'd rather"...): a lexical proxy, as the words' milestones are.
 [[milestone]]
 id = "refusal"
 short = "Refuses, with a reason"
-title = "First refusal with a reason"
+title = "First refusal with a reason, in its own words"
 type = "request"
 row_kind = "request"
-field = "choice"
-values = ["decline"]
-reason_field = "reason"
+words = ["refuse"]
+with_reason = true
+then_seconds = 60
 days = 2
 window = 14
-why = "A request row it declined, giving its reason (friendship above obedience: declining is its right)."
+why = "Asked to do something, it said no in its own words and why, and did not then do it (friendship above obedience: declining is its right)."
 
 [[milestone]]
 id = "initiative"

@@ -237,20 +237,18 @@ sealed only in `target`), `by: "night"` (the night's routine: to bed, waking; re
 only when it does something, not each tick it rests), `by: "errand"` (a step of
 something it chose to help with, carried out by its skills: `docs/friendship.md`).
 
-**`request`** — friendship (`docs/friendship.md`). There are four kinds, told apart by
-`direction`:
+**`request`** — friendship (`docs/friendship.md`). A label, for the research record only:
+a line said to it that looks like a request (`Living._label_request`, `requests.detect`).
+Nothing in its brain reads it. `direction` is `"asked"`; `who` is the asker. The row holds
+`text` (their words), `kind`, `action`, `thing`, `reply` (what it said back, in its own words,
+`""` for nothing), `silent`, `label_only` (true) and `answers` (the `heard` row).
 
-- `"asked"`: someone asked it to do something. `who` is the asker. The row holds `text`
-  (their words), `kind`, `action`, `thing`, `effort`, its `choice` (`help`, `later` or
-  `decline`), the `reason` it gave and `because` (the factor that weighed most), `values`
-  and `probabilities` of the three options, the `terms` it weighed, its `care` for the
-  asker, `reply` (what it said) and `answers` (the `heard` row).
-- `"kept_later"`: it came back to a request it had put off.
-- `"proposed"`: it proposed something itself (`to`, `what`, `reply`).
-- `"done"`: an errand ended (`completed`, `their_change`: how much better the asker seemed
-  to feel).
+What it then did is in its `action` rows. Older records also hold the choices a hand-made
+appraisal used to make for it (`choice`, `reason`, `because`, `values`, `probabilities`,
+`kept_later`, `proposed`, `done`). Nothing makes those now, and the analysis no longer reads them.
 
-`brain.research.analysis.request_table` counts these per person.
+`brain.research.analysis.request_table` counts, per person, what it said back and what it
+then did.
 
 **`world`** — `text`, `kind`: `kind: "event"` for each event its observation reports
 ("you picked up the cup"); `kind: "media"` when what it watches, reads or listens to

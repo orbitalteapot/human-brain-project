@@ -302,6 +302,38 @@ On the Spark, four hours is roughly 10–40 thousand text steps, or a few thousa
 steps, depending on the batch. That figure is an estimate; the first real night will
 measure it.
 
+## How much a night's reading changes its speech
+
+`scripts/measure_night_speech.py` grafts a tiny made-up donor into a small brain, as a new life
+inherits one. The donor is a decoder of the real donor's architecture at toy widths, with random
+weights, and its tokenizer is trained on a paragraph of prose. The script then takes the night's own text steps
+(`trainer.step("text", ...)`, as `consolidate` does) and measures how far each group of speech's
+weights moved: `||W_after - W_before|| / ||W_before||`. It runs on the CPU in under a minute:
+
+```
+python scripts/measure_night_speech.py --steps 10
+```
+
+| Steps | Language loss | Inherited decoder (209,584) | Word table and head (19,500) | Prefix projections (8,384) |
+|---|---|---|---|---|
+| 10 | 5.71 → 5.38 | 3.3% | 6.9% | 0.00% |
+| 30 | 5.71 → 4.82 | 8.6% | 21.0% | 0.00% |
+
+(AdamW, learning rate 1.5e-4 after a 2-step warm-up, 4 windows of 64 tokens a step, a newborn's
+full plasticity.)
+
+- **The inherited speech's own weights move.** Its decoder and its word table are copied from the
+  donor and never frozen, so a night's reading trains them directly, a few percent in ten steps.
+- **The prefix projections do not move at all.** The text step reads prose through
+  `language_hidden`, the donor's path with no prefix: its gradient never reaches the projections
+  that put the brain's state and workspace into speech.
+- **Where the prefix learns instead.** It learns from the moment steps (media, and a world's lived
+  moments): the `production` term describes what it perceives from its workspace, through the
+  prefix, once the curriculum's grounding gate is open.
+
+What a tiny random donor cannot show is how a pretrained donor moves under the same steps. Its
+weights have another scale, so the percentages will differ; the zero for the prefix will not.
+
 ## Growing, inside the budget
 
 The tune phase measures the room the core has to grow before it chooses

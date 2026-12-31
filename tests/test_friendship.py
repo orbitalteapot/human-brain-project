@@ -520,19 +520,36 @@ def test_bonds_and_requests_are_sealed_and_forgettable_in_the_record(tmp_path):
     assert rec.row_hash(erased) == asked["hash"]
 
 
-def test_the_analysis_counts_requests_by_person():
+def test_the_analysis_counts_requests_by_person_from_what_it_said_and_did():
+    """Nothing in its brain reads a request: the life labels it, and the analysis counts what the
+    being then said (its own words' class, and whether they gave a reason) and did by its own policy
+    (its own action doing what was asked within a minute; a guided action is read as its own choice)."""
     from brain.research.analysis import request_table
 
-    rows = [{"kind": "request", "who": "Marit", "data": {"direction": "asked", "choice": "help"}},
-            {"kind": "request", "who": "Marit", "data": {"direction": "asked", "choice": "decline",
-                                                       "because": "fatigue"}},
-            {"kind": "request", "who": "Tobias", "data": {"direction": "asked", "choice": "later"}},
+    def asked(who, t, reply, action="bring"):
+        return {"kind": "request", "who": who, "t": t, "data": {"direction": "asked", "text": "their words",
+                                                                "action": action, "reply": reply}}
+
+    def acted(t, verb, guided=False, own=None):
+        data = {"verb": verb, "guided": guided, **({"own": {"verb": own}} if own else {})}
+        return {"kind": "action", "who": "entity", "t": t, "data": data}
+
+    rows = [asked("Marit", 100.0, "okay"), acted(110.0, "grab"),
+            asked("Marit", 500.0, "no, I'm tired"), acted(505.0, "sit"),
+            asked("Marit", 900.0, "not now"), acted(1000.0, "grab"),             # too late to be its answer
+            asked("Tobias", 2000.0, ""), acted(2010.0, "put", guided=True, own="wave"),
+            asked("Tobias", 3000.0, "", action="tell"),                          # done in words, not doable
             {"kind": "request", "who": "entity", "data": {"direction": "proposed", "to": "Marit"}},
             {"kind": "heard", "who": "Marit", "data": {}}]
     table = {r["who"]: r for r in request_table(rows).to_dict("records")}
-    assert table["Marit"]["asked"] == 2 and table["Marit"]["help"] == 1 and table["Marit"]["decline"] == 1
-    assert table["Marit"]["help_rate"] == 0.5 and table["Marit"]["proposed_to"] == 1
-    assert table["Tobias"]["later"] == 1
+    marit, tobias = table["Marit"], table["Tobias"]
+    assert set(table) == {"Marit", "Tobias"}
+    assert (marit["asked"], marit["replied"], marit["silent"]) == (3, 3, 0)
+    assert (marit["agreeing"], marit["refusing"], marit["refusing_with_reason"]) == (1, 2, 1)
+    assert (marit["doable"], marit["did"], marit["did_rate"]) == (3, 1, round(1 / 3, 4))
+    assert (tobias["asked"], tobias["silent"], tobias["doable"], tobias["did"]) == (2, 2, 1, 0)
+    for gone in ("help", "later", "decline", "help_rate", "because", "kept_later", "proposed_to"):
+        assert gone not in marit
 
 
 # ------------------------------------------------------------------ the donor

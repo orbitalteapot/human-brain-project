@@ -49,7 +49,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
-from .analysis import ENTITY, ResearchData, load
+from .analysis import ENTITY, ResearchData, did_after, load, own_actions
 from .record import DEFAULT_ROOT, FORGOTTEN
 
 PathLike = Union[str, Path]
@@ -61,8 +61,11 @@ REACHED, GLIMPSED, NOT_YET, NOT_COMPUTABLE = "reached", "glimpsed", "not yet", "
 STATUSES = (REACHED, GLIMPSED, NOT_YET, NOT_COMPUTABLE)
 #: The batteries' verdicts (``brain/eval/selfhood.py``).
 ABOVE, INSUFFICIENT = "above chance", "not enough data"
-#: Row kinds the milestones and trajectories read: ``load(root, kinds=KINDS)`` reads only these.
-KINDS = ("life.start", "heard", "said", "world", "measure", "selfchange", "tool", "request")
+#: Row kinds the milestones and trajectories walk in order (``rows_of``).
+ROW_KINDS = ("life.start", "heard", "said", "world", "measure", "selfchange", "tool", "request")
+#: Row kinds the milestones and trajectories read: ``load(root, kinds=KINDS)`` reads only these. Its
+#: actions are read from the loaded ``actions`` table (what it did after a request), not walked.
+KINDS = ROW_KINDS + ("action",)
 VOICES = ("reply", "speech", "draft", "thought")
 #: A reply this close after a ``draft`` row was worded by a borrowed voice (``capture.turn``
 #: writes the draft, then the reply, in the same tick).
@@ -157,9 +160,9 @@ class Spec:
     quiet_seconds: float = 0.0
     # request
     row_kind: str = "request"
-    field: str = "choice"
-    values: Tuple[str, ...] = ("decline",)
-    reason_field: str = "reason"
+    words: Tuple[str, ...] = ("refuse",)
+    with_reason: bool = True
+    then_seconds: float = 60.0
     # measure
     measure: str = ""
     test: str = ""
@@ -193,8 +196,10 @@ class Spec:
         recur = (f"on {self.days} distinct day{'s' if self.days != 1 else ''} within {self.window} days"
                  + (f", at least {self.min_per_day} a day" if self.min_per_day > 1 else ""))
         if self.type == "request":
-            return (f"{recur}: a `{self.row_kind}` row whose {self.field} is {' or '.join(self.values)}, "
-                    f"with a {self.reason_field}")
+            then = (f", and it did not then do what was asked within {self.then_seconds:g} s"
+                    if self.then_seconds else "")
+            return (f"{recur}: a `{self.row_kind}` row (a request the life labelled) whose answer in its own "
+                    f"words {' or '.join(self.words)}s" + (", saying why" if self.with_reason else "") + then)
         if self.type == "selfchange":
             return (f"a selfchange row with status {self.applied}, not {self.undone} within {self.keep_days} "
                     f"days")
@@ -370,7 +375,7 @@ def load_definitions(path: Optional[PathLike] = None) -> Definitions:
 
 
 # ------------------------------------------------------------------ reading the record
-def rows_of(data: ResearchData, kinds: Sequence[str] = KINDS) -> List[Dict[str, Any]]:
+def rows_of(data: ResearchData, kinds: Sequence[str] = ROW_KINDS) -> List[Dict[str, Any]]:
     """The rows of these kinds as plain dicts (``seq``, ``t``, ``day``, ``kind``, ``who``,
     ``tick``, ``data``), in the chain's order, from the loaded tables."""
     events = data.events
@@ -822,30 +827,68 @@ def _utterance(spec: Spec, said: Sequence[Utterance], life: Life, forgotten: int
     return _events_result(spec, life, per_day, {u.seq: u.text for u in hits}, note)
 
 
-def _request(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
-    """A request milestone: the days on which it made a choice among ``values`` (declining,
-    by default) and gave a reason; a choice without a reason does not count. Not computable
-    when the record has no request rows."""
-    asked = [r for r in rows if r["kind"] == spec.row_kind]
+def _its_answer(row: Dict[str, Any], said: Sequence[Utterance], seqs: Sequence[int]) -> Optional[str]:
+    """What it said back to a request, in its own words: the reply it said just before the row (the
+    life writes the reply, then the label), or its own draft where a borrowed voice worded the reply;
+    the row's own ``reply`` when the record has no such line. None when the words were erased."""
+    index = bisect.bisect_left(seqs, row["seq"]) - 1
+    near: List[Utterance] = []
+    while index >= 0 and row["t"] - said[index].t <= DRAFT_SECONDS:
+        if said[index].voice in ("reply", "borrowed", "draft"):
+            near.insert(0, said[index])
+        index -= 1
+    if near:
+        if near[-1].voice != "borrowed":
+            return near[-1].text
+        drafts = [u.text for u in near if u.voice == "draft"]
+        return drafts[-1] if drafts else ""
+    reply = row["data"].get("reply")
+    if reply == FORGOTTEN:
+        return None
+    return str(reply or "")
+
+
+def _request(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life, said: Sequence[Utterance],
+             actions: Sequence[Tuple[float, str]]) -> Result:
+    """A request milestone, on what the record holds now: the life labels a request said to it (nothing
+    in its brain reads the label) and its answer is its own policy's. The days on which its own words
+    answering one were of a class in ``words`` (``requests.classify``: ``refuse`` by default), said why
+    (``with_reason``: ``requests.gives_reason``) and, where the request's doing shows in the world's
+    verbs (``requests.DONE_BY``), it did not then do it within ``then_seconds``. Not computable when the
+    record has no request rows."""
+    from ..agency.requests import DONE_BY, classify, gives_reason
+
+    asked = [r for r in rows if r["kind"] == spec.row_kind and (r["data"].get("direction") or "asked") == "asked"]
     if not asked:
         return _result(spec, NOT_COMPUTABLE,
                        f"the record has no `{spec.row_kind}` rows: nobody has asked it anything yet, or this "
-                       f"life does not record its choices about requests (help, later, decline, with a reason)")
+                       f"life does not label the requests said to it")
+    wanted = {w.lower() for w in spec.words}
+    seqs = [u.seq for u in said]
     per_day: Dict[dt.date, List[int]] = defaultdict(list)
-    quotes, unreasoned = {}, 0
+    quotes: Dict[int, str] = {}
+    unreasoned = done = erased = 0
     for row in asked:
-        data = row["data"]
-        choice = str(data.get(spec.field) or data.get("decision") or "").strip().lower()
-        if choice not in {v.lower() for v in spec.values}:
+        words = _its_answer(row, said, seqs)
+        if words is None:
+            erased += 1
             continue
-        reason = data.get(spec.reason_field)
-        if not isinstance(reason, str) or not reason.strip() or reason == FORGOTTEN:
+        if classify(words) not in wanted:
+            continue
+        if spec.with_reason and not gives_reason(words):
             unreasoned += 1
             continue
+        verbs = DONE_BY.get(str(row["data"].get("action") or ""))
+        if spec.then_seconds and verbs and did_after(actions, row["t"], verbs, spec.then_seconds):
+            done += 1
+            continue
         per_day[_day(row["day"])].append(row["seq"])
-        quotes[row["seq"]] = reason.strip()
-    note = (f"{unreasoned} {'/'.join(spec.values)} without a reason not counted" if unreasoned else "")
-    return _events_result(spec, life, per_day, quotes, note)
+        quotes[row["seq"]] = words.strip()
+    kind = "/".join(spec.words)
+    notes = [f"{unreasoned} {kind} without a reason not counted" if unreasoned else "",
+             f"{done} {kind} it then did anyway not counted" if done else "",
+             f"{erased} answer{'s' if erased != 1 else ''} erased on request, not evidence" if erased else ""]
+    return _events_result(spec, life, per_day, quotes, "; ".join(n for n in notes if n))
 
 
 def resolve(result: Any, path: str) -> List[Any]:
@@ -1109,12 +1152,15 @@ def detect(data: ResearchData, definitions: Optional[Definitions] = None) -> Lis
     context = max([CONTEXT_SECONDS] + [max(s.echo_seconds, s.present_seconds, s.quiet_seconds)
                                        for s in definitions.milestones])
     said, forgotten = speech(rows, context)
+    actions: Optional[List[Tuple[float, str]]] = None      # its own actions, read once if needed
     out = []
     for spec in definitions.milestones:
         if spec.type == "utterance":
             out.append(_utterance(spec, said, life, forgotten))
         elif spec.type == "request":
-            out.append(_request(spec, rows, life))
+            if actions is None:
+                actions = own_actions(data.actions)
+            out.append(_request(spec, rows, life, said, actions))
         elif spec.type == "measure":
             out.append(_measure(spec, rows, life))
         elif spec.type == "selfchange":
