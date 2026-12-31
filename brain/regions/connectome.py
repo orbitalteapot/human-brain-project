@@ -693,7 +693,8 @@ class Wiring:
     carry in from the previous moment, the taps that gather evidence, and this moment's
     sources for the next."""
 
-    def __init__(self, connectome: Connectome, previous, probe: Optional[Probe], training: bool):
+    def __init__(self, connectome: Connectome, previous, probe: Optional[Probe], training: bool,
+                 fast=None):
         self.connectome = connectome
         self.added = connectome.afferent(previous) if previous and connectome.pathways else {}
         self.probe = probe
@@ -701,32 +702,47 @@ class Wiring:
         self.errors = probe.moment(previous) if probe is not None else None
         self.measure = probe.measure if probe is not None else not training
         self.own: Dict[str, torch.Tensor] = {}
+        # >>> fast connections (brain/plasticity.py): what the day's traces add, and the targets'
+        # inputs as the anatomy gave them, for the traces to learn from at the moment's end
+        self.fast, self.previous = fast, previous
+        self.fast_added = fast.afferent(previous) if fast is not None else {}
+        self.fast_reads = fast.targets_read if fast is not None else set()
+        self.fast_inputs: Dict[str, torch.Tensor] = {}
+        # <<< fast connections
 
     @staticmethod
-    def begin(brain, previous) -> Optional["Wiring"]:
-        """None when nothing is formed and nothing is measured: the moment is then
-        computed exactly as it always was."""
+    def begin(brain, previous, fast=None) -> Optional["Wiring"]:
+        """None when nothing is formed, nothing is measured and no fast connections are given (the
+        living session's, ``brain/plasticity.py``): the moment is then computed exactly as it always
+        was."""
         connectome = getattr(brain, "connectome", None)
         if connectome is None:
             return None
         probe = getattr(brain, "_connectome_probe", None)
-        if not connectome.pathways and (probe is None or not probe.gathering):
+        fast = fast if fast is not None and getattr(fast, "active", False) else None   # fast connections
+        if not connectome.pathways and (probe is None or not probe.gathering) and fast is None:
             return None
-        return Wiring(connectome, previous, probe, brain.training)
+        return Wiring(connectome, previous, probe, brain.training, fast)
 
     def wants(self, target: str) -> bool:
-        """Whether ``target``'s input must pass through ``into``: a pathway adds to it, or its gradient
-        is being gathered."""
-        return target in self.added or self.errors is not None
+        """Whether ``target``'s input must pass through ``into``: a pathway adds to it, its gradient
+        is being gathered, or the day's fast connections read or add to it."""
+        return target in self.added or self.errors is not None or target in self.fast_reads
 
     def into(self, target: str, x: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
-        """``x`` as ``target`` receives it: plus what the pathways into it carry."""
+        """``x`` as ``target`` receives it: plus what the pathways into it carry (and what the day's
+        fast connections into it carry)."""
         if x is None or target not in self.connectome.targets:
             return x
+        if target in self.fast_reads:                                    # fast connections
+            self.fast_inputs[target] = x
         added = self.added.get(target)
         if added is not None:
             self.own[target] = x
             x = x + (added.unsqueeze(1) if x.dim() == 3 else added).to(x.dtype)
+        fast = self.fast_added.get(target)                               # fast connections
+        if fast is not None:
+            x = x + (fast.unsqueeze(1) if x.dim() == 3 else fast).to(device=x.device, dtype=x.dtype)
         if self.errors is not None:
             x = self.probe.tap(self.errors, target, x)
         return x
@@ -749,6 +765,8 @@ class Wiring:
         needed = self.connectome.sources_used()
         if self.gathering:
             needed = set(self.connectome.sources)
+        if self.fast is not None:                                        # fast connections
+            needed = set(needed) | self.fast.sources_read
         if needed:
             output["sources"] = moment_sources(
                 brain, needed, seen=seen, heard=heard, reading=reading, narrative=narrative,
@@ -756,6 +774,8 @@ class Wiring:
                 unavailable=unavailable, graph=self.connectome.sources_used())
         if self.measure and self.own:
             self.connectome.note_contribution(self.own)
+        if self.fast is not None:                                        # fast connections: it learns
+            self.fast.moment(self.previous, self.fast_inputs, output)
 
 
 def moment_sources(brain, needed: Set[str], *, seen, heard, reading, narrative, self_tokens,

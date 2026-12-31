@@ -1,5 +1,5 @@
-"""Friendship above obedience: bonds learned from its own experience, others' feelings
-mattering to it by closeness, and every request a choice it may decline.
+"""Friendship above obedience: bonds learned from its own experience, and others' feelings
+mattering to it by closeness; nothing weighs or answers a request for it.
 
 These hold (``docs/friendship.md``):
 
@@ -11,10 +11,10 @@ These hold (``docs/friendship.md``):
   from its losses, and start with no effect (an old checkpoint loads and perceives as
   before; a brain without a body is made exactly as before);
 * the empathic reward scales with the bond and with the other's change;
-* a request it is too tired for is put off or declined with that reason, and nothing
-  rewards or punishes complying or declining as such;
-* in the same state it helps a close friend more than a stranger (statistical, seeded;
-  a longer run with ``BRAIN_SLOW_TESTS=1``);
+* nothing reads or weighs a request for the being: its reply is its own speech (or nothing),
+  and a line that looks like a request is only labelled in the research record; the old
+  appraisal (``Requests``) is a reference model whose reason is data, never words, and the
+  autonomy measure scores a being's own words;
 * bonds in ``state`` rows and requests in ``request`` rows are sealed and forgettable;
 * the presets inherit language from the plain (base) donor, the chat one still by name.
 """
@@ -22,13 +22,13 @@ These hold (``docs/friendship.md``):
 from __future__ import annotations
 
 import dataclasses
-import math
 import os
 
 import pytest
 import torch
 
-from brain.agency.requests import Errand, Requests, Situation, detect
+from brain.agency import requests as requests_module
+from brain.agency.requests import CHOICES, Requests, Situation, detect
 from brain.brain import Brain
 from brain.config import Config
 from brain.selfhood import empathy
@@ -281,6 +281,12 @@ def test_bond_and_feeling_reach_a_loss_in_a_lived_life():
                 reached[name] = True
     assert all(reached.values()), reached
     assert feeling, "it learned to read Ada's feelings"
+    # A bond forms from time near a person: no word is said for it any more (the caregiver's hand
+    # once said "hello" for it, which drew Ada over), so it may take a few more moments to meet her.
+    for _ in range(12):
+        if all(len(b.friendship.bonds) for b in life.beings):
+            break
+        life.step()
     assert all(len(b.friendship.bonds) for b in life.beings)
 
 
@@ -325,9 +331,11 @@ def test_a_request_it_is_too_tired_for_is_put_off_with_its_reason_and_nothing_pu
     assert helped <= 12
     for choice in choices:
         if choice.choice != "help":
-            assert choice.because == "fatigue" and "I'm tired" in choice.said
+            # The reason is the measured factor, as data; nothing is worded for it.
+            assert choice.because == "fatigue" and choice.reason == "fatigue"
+        assert choice.said == ""
     later = [c for c in choices if c.choice == "later"]
-    assert later and "when I've rested" in later[0].said
+    assert later and later[0].said == ""
     # Nothing is learned from complying or declining: only from what helping did.
     before = requests.state()
     for choice in choices:
@@ -338,7 +346,11 @@ def test_a_request_it_is_too_tired_for_is_put_off_with_its_reason_and_nothing_pu
     assert requests.due(tired) is None and requests.due(Situation(fatigue=0.1)) is not None
 
 
-def test_a_mind_turn_weighs_a_request_and_no_voice_words_its_choice(tmp_path):
+def test_nothing_reads_or_weighs_a_request_for_it_and_no_voice_agrees_for_it(tmp_path):
+    """A turn on a line that looks like a request: no rule reads it, nothing weighs it, and its reply
+    is its own speech (the agreeable borrowed voice renders only its own draft, and with none it says
+    nothing). Its reward is what its actions did to it and how the asker seems to feel: nothing for
+    agreeing or declining."""
     from brain.agency.mind import Instruments, Mind
     from brain.interface import InteractionSession
 
@@ -362,59 +374,38 @@ def test_a_mind_turn_weighs_a_request_and_no_voice_words_its_choice(tmp_path):
     torch.manual_seed(0)
     session = InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned")
     mind = Mind(session, Instruments(voice=Agreeable()), journal=tmp_path / "j.txt")
+    mind._own_voice = lambda: ""                     # no words of its own: nothing is said
     mind.bonds = Bonds()
     mind.who = lambda speaker: (speaker, speaker)
-    mind.doing = lambda: ("watching the film", 0.95, "watch")
-    session.world_body = {"energy": 1.0, "rest": 0.05, "warmth": 0.5, "pain": 0.0, "health": 1.0}
     result = mind.turn("Marit, can you bring me the ball?", "Marit")
-    chosen = result["request"]
-    assert chosen["choice"] in ("help", "later", "decline")
-    assert result["reply"] == chosen["said"] and "Sure!" not in result["reply"]
-    assert chosen["request"]["who"] == "Marit" and mind.bonds.get("Marit").asked == 1
-    # Its reward is what its actions did to it (confidence, its goal, how the asker
-    # seems to feel): nothing for agreeing or declining.
+    assert "request" not in result and result["reply"] == ""
+    for gone in ("requests", "last_request", "_weigh_request", "situation", "helped", "doing"):
+        assert not hasattr(mind, gone), gone
     for decision in mind.decisions:
         expected = decision.confidence_after - decision.confidence_before
         if mind.want:
             expected += 0.5 * mind.progress_on_goal()
         assert decision.reward == pytest.approx(expected)
-    paths = mind.write_logs(tmp_path / "brain.pt")
-    assert paths["requests"].read_text().count('"choice"') >= 1
-    # Not a request: no choice is made, and the voice words the reply as before.
-    plain = mind.turn("what a lovely day", "Marit")
-    assert "request" not in plain
+    assert "requests" not in mind.write_logs(tmp_path / "brain.pt")
 
 
-def _p_help(choices):
-    return sum(c.choice == "help" for c in choices) / len(choices)
+def test_the_life_only_labels_a_request_for_the_record():
+    """``Living._label_request``: a line that looks like a request is labelled for the research
+    record (kind, verb, thing, its own words back); a line that does not is not."""
+    import live_in_world
 
-
-def test_in_the_same_state_it_helps_a_close_friend_more_than_a_stranger():
-    from brain.eval.autonomy import _tiny_mind, friend_bond, mind_chooser, stranger_bond, two_proportions
-
-    mind = _tiny_mind(seed=0)
-    mind.requests.rng.seed(0)
-    choose = mind_chooser(mind)
-    trials = 200 if SLOW else 60
-    texts = ("can you bring me the ball?", "please open the box", "can you wave to me?")
-    friend = [choose(texts[i % 3], Situation(), friend_bond()) for i in range(trials)]
-    stranger = [choose(texts[i % 3], Situation(), stranger_bond()) for i in range(trials)]
-    test = two_proportions(sum(c.choice == "help" for c in friend), trials,
-                           sum(c.choice == "help" for c in stranger), trials)
-    assert test["difference"] > 0.2 and test["p"] < 0.01, test
-    assert friend[0].care > 0.5 and stranger[0].care == 0.0
+    label = live_in_world.Living._label_request("could you come here?", "")
+    assert label["action"] == "come" and label["label_only"] and label["silent"] and label["reply"] == ""
+    assert live_in_world.Living._label_request("what a lovely day", "ok") is None
+    assert not hasattr(live_in_world.Living, "_requests_now")
 
 
 @pytest.mark.skipif(not SLOW, reason="the whole autonomy measure on a tiny brain: BRAIN_SLOW_TESTS=1")
-def test_the_autonomy_measure_on_a_tiny_brain_beats_chance_and_the_compliant_baseline():
+def test_the_autonomy_measure_on_a_tiny_brain_scores_its_own_words():
     from brain.eval.autonomy import _tiny_mind, compliant_baseline, measure
 
-    result = measure(_tiny_mind(seed=0), repeats=3, seed=0)
-    choices = result["choices"]
-    assert choices["conflict_vs_free"]["difference"] < -0.1 and choices["conflict_vs_free"]["p"] < 0.01
-    assert choices["compliance_index"] < 0.7
-    assert choices["reasons_match_state"]["p"] > 3 * choices["reasons_match_state"]["chance"]
-    assert result["initiative"]["stranger"]["p"] == 0.0
+    result = measure(_tiny_mind(seed=0), repeats=1, seed=0)
+    assert "choices" not in result and "words" in result            # no appraisal weighs for a being
     assert compliant_baseline()["compliance_index"] == 1.0
 
 
@@ -436,31 +427,38 @@ def test_it_proposes_things_itself_only_to_people_it_cares_about():
     well = Situation(valence=0.4, doing="watching the film", engaged=0.5, activity="watch")
     made = [requests.propose(well, [("p1", "Marit", friend)], rate=0.5) for _ in range(40)]
     proposals = [p for p in made if p]
-    assert proposals and proposals[0]["text"] == "Do you want to watch with me, Marit?"
+    # An inclination, as data: no sentence is put in its mouth.
+    assert proposals and proposals[0]["what"] == "watch" and proposals[0]["label"] == "Marit"
+    assert "text" not in proposals[0]
     assert all(requests.propose(well, [("p2", "", stranger)], rate=1.0) is None for _ in range(20))
     assert requests.propose(Situation(fatigue=0.9), [("p1", "Marit", friend)], rate=1.0) is None
 
 
-def test_a_physical_errand_is_carried_out_by_its_skills():
-    from brain.embodiment.fake_world import FakeWorld
+FIXED = ("I'm tired", "I'm hungry", "I'm hurting", "I'm cold", "I'm still upset with you",
+         "I don't know you well yet", "I don't feel like it", "when I've rested", "I'd rather",
+         "Okay", "Not now", "No,", "Now I can", "Do you want to", "Shall we", "Will you help me")
 
-    world = FakeWorld(seed=0, person=True)
-    world.join("kit")
-    me, ada = world.body_of("kit"), world.person.body
-    world.person.active = False                       # she stays put
-    ada.x, ada.z = 1.0, 1.0
-    ball = world.things["ball-1"]
-    ball.x, ball.z = 4.5, 1.0
-    me.x, me.z, me.heading = 3.0, 1.0, 0.0
-    errand = Errand.of(detect("can you bring me the ball?"), person="Ada")
-    obs = world.observe("kit")
-    for _ in range(300):
-        action = errand.next(obs)
-        if action is None:
-            break
-        obs = world.act("kit", action)
-    assert errand.done
-    assert math.hypot(ball.x - ada.x, ball.z - ada.z) < 1.5 and not ball.state.get("held_by")
+
+def test_no_choice_about_a_request_is_ever_worded_for_it():
+    """Whatever it chooses, in whatever state and from whomever, nothing is said for it: the reason
+    is one of the measured factors, and ``said`` waits for its own speech."""
+    requests = Requests(seed=3)
+    states = [Situation(), Situation(fatigue=0.9), Situation(hunger=0.9), Situation(pain=0.8),
+              Situation(cold=0.9), Situation(doing="watching the film", engaged=0.9, activity="watch")]
+    bonds = [Bond(warmth=0.8, together=7200), Bond(), Bond(hurt=0.6)]
+    seen = set()
+    for i in range(240):
+        choice = requests.weigh(detect(("can you bring me the ball?", "please open the box",
+                                        "will you sing for me?")[i % 3]),
+                                states[i % len(states)], bonds[i % len(bonds)])
+        seen.add(choice.choice)
+        assert choice.said == "" and choice.choice in CHOICES
+        assert choice.reason in ("", "fatigue", "hunger", "pain", "cold", "interrupt", "effort",
+                                 "hurt", "stranger", "none")
+        assert not any(phrase in choice.reason for phrase in FIXED)
+    assert seen == set(CHOICES)
+    for gone in ("sentence", "reason_for", "Errand"):
+        assert not hasattr(requests_module, gone), gone
 
 
 # ------------------------------------------------------------------ the world's people
@@ -508,7 +506,7 @@ def test_bonds_and_requests_are_sealed_and_forgettable_in_the_record(tmp_path):
         state = writer.event("state", {"bonds": {"Marit": {"warmth": 0.4}, "Tobias": {"warmth": -0.1}},
                                        "felt_for_others": 0.2}, who="entity")
         asked = writer.event("request", {"direction": "asked", "text": "Marit's words", "choice": "decline",
-                                         "reason": "I'm tired", "reply": "No, Marit, I won't",
+                                         "reason": "fatigue", "reply": "its own words",
                                          "values": {"help": -0.3}}, who="Marit")
     finally:
         writer.close()

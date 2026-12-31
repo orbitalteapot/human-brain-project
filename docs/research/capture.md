@@ -287,6 +287,14 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
   reason), `errors` (each group's held-out error `with` and `without` the delta, and its
   `moments`), `delta`, `limit`, `steps`, `moments`, `reverted`, `bounded`, `mode`; an accelerated
   day's **+** `accelerated: true`, `accelerated_day`;
+* `phase: "fast"` — what the day connected, decided right after (`brain/plasticity.py`): `summary`,
+  `kept` (did a trace become a pathway) **+** `report`: `kept` and `let_go` (the traces), `traces`
+  (each one's `errors`: its held-out error `with` it, `without` it and by `chance`, and its
+  `moments`; `why`, `norm`, `writes`, `tag`, `reverted`, `gate`, `tentative`, `evidence` for a
+  tentative one, and `consolidated`: `kind` exact or distilled, with the `residual` of a
+  distillation), `opened` (the tentative pathways the day opened), `moments`, `reverted`, `cost`
+  (its bytes and the seconds a moment took), `continuity` (the battery's verdict on the
+  consolidation, or why it was not judged);
 * one row per phase as it ends (`relive`, `diary`, `consolidate`, `practice`, `connect`,
   `tune`, `improve`, `grow`): `summary`, `kept` **+** `minutes`, `budget`, `report` (the
   phase's numbers), `cut_short` (what its time cut short, in words: an improve survey's
@@ -317,6 +325,12 @@ for a tick with room), `held_out` (moments kept for the night's check), `seconds
 here); `event: "frozen"` / `"thawed"` with the `reason` (`research`, `protocol`, `fork`, `owner`);
 `event: "reverted"` with `what` was not finite. An accelerated day's rows **+** `accelerated:
 true`. The night's check is a `night` row, `phase: "day"` (below).
+
+**`fast`** — its fast connections by day ([brain-anatomy.md](../brain-anatomy.md#fast-connections-by-day-kept-by-sleep)),
+written as the entity's: `event: "opened"` when a tentative pathway opens on the day's co-activity
+(`pathway`, `evidence`: its co-variation over chance, `moment`), `event: "broken"` when three writes
+in a day were not finite (`why`). The night's decision is a `night` row, `phase: "fast"` (above).
+A thought its mind wandered to is a `said` row of kind `thought`.
 
 **`advice`** — every consultation of its advisor ([advisor.md](../advisor.md)), one row each,
 written by the life when the answer (or its failure) is taken in: `advisor`, `asked` (when it

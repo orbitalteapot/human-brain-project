@@ -101,19 +101,19 @@ class Affect:
 
         because = []
         if self.novelty >= 0.6:
-            because.append("this is unlike what I predicted")
+            because.append("unlike what was predicted")
         elif self.novelty <= 0.2:
-            because.append("this is going as expected")
+            because.append("as expected")
         if self.goal_congruence >= 0.3:
-            because.append("I am getting it faster than I expected")
+            because.append("progress faster than expected")
         elif self.goal_congruence <= -0.3:
-            because.append("I expected to be getting somewhere and I am not")
+            because.append("progress slower than expected")
         if self.certainty <= 0.3:
-            because.append("I am unsure")
+            because.append("certainty low")
         if self.control >= 0.6:
-            because.append("what I attend to is changing what I see")
+            because.append("attention changes what is seen")
         elif self.control <= 0.2:
-            because.append("what I do makes little difference here")
+            because.append("its actions make little difference here")
         return f"{mood}: {'; '.join(because)}" if because else mood
 
 

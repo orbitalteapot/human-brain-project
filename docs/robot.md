@@ -430,7 +430,7 @@ a container of their own beside the life, the **robot role** (`deploy/compose.ro
   you, as with any `robot:` world.
 * **The move is a body change**: switching between the house and the robot stops the life
   and runs `python -m brain.embodiment.change_body` on its checkpoint, as the life — its
-  body history, its autobiography and journal told, and the continuity checks of
+  body history and (as data) its autobiography, and the continuity checks of
   `brain/eval/body_change.py` on its memory ([body-change.md](body-change.md)). If they
   fail, it stays where it was.
 * **`./hbp check`** reads the role's status: the bridge (waiting for the life, or the life

@@ -89,8 +89,9 @@ GRACE_SECONDS = 30.0
 #: then as the clock's own pace says the end is near, but at least every ``WATCH_MAX``.
 WATCH_SECONDS, WATCH_MAX = 0.1, 5.0
 #: Short phases run first when a caller provides them, outside the default order: the
-#: diary is written about the day before the night changes anything (brain/memory/diary.py).
-EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
+#: diary is written about the day before the night changes anything (brain/memory/diary.py),
+#: and the voice bridge's day is kept or undone (brain/regions/voice_bridge.py).
+EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02), ("voice", 0.01))
 
 
 def house_clock() -> dt.datetime:
@@ -414,7 +415,7 @@ def remember_night(self_model, report: NightReport, age_years: float = 0.0) -> N
     text = "; ".join(f"{p['phase']}: {p.get('summary', '')}" for p in report.phases)
     remember = getattr(self_model, "remember_self", None)
     if callable(remember):
-        remember(kind="sleep", text=f"I slept {report.began}–{report.ended}. {text}"[:600],
+        remember(kind="sleep", text=f"slept {report.began}–{report.ended}. {text}"[:600],     # data
                  state=None, age_years=age_years, salience=0.6 if report.changed else 0.3)
 
 
@@ -785,7 +786,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                 row["need"] = wanted.row()
             result.setdefault("growth", []).append(row)
             if self_model is not None and hasattr(self_model, "remember_self"):
-                self_model.remember_self(kind="growth", text=f"I grew in the night: "
+                self_model.remember_self(kind="growth", text=f"grew in the night: "     # data
                                          f"{report['growth']['detail']}.", salience=0.6)
             if record is not None:
                 try:

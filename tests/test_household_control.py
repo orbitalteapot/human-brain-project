@@ -440,6 +440,12 @@ def test_a_life_answers_the_line_said_to_it(tmp_path, monkeypatch):
         journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
         consult=[], no_mind=False, fast=True, total_steps=100, seed=0, owner="Owner")
     living = live_in_world.Living(args, tiny("text,scene"), torch.device("cpu"))
+    # Its name is never handed to it: it learns it by being called it. Here it already has been
+    # (as often as it takes), so a line calling it Kit is one it knows is for it.
+    from brain.embodiment.addressee import NAME_EVIDENCE
+
+    living.addressee.called_it["kit"] = NAME_EVIDENCE
+    assert living.addressee.own_name == "kit"
     living.run(ticks=64)
     answered = [speaker for _, _, speaker, _ in living.replies]
     assert "Anna" in answered and "Marit" not in answered, living.replies

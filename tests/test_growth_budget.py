@@ -337,3 +337,50 @@ def test_a_second_spark_keeps_its_own_system_and_a_card_its_context():
     assert spark.headroom == pytest.approx(18e9)           # its system, runtime and page cache
     assert card.headroom == pytest.approx(2**30)            # the CUDA context and slack
     assert spark.bytes_per_parameter == pytest.approx(B.grown_bytes_per_parameter("AdamW8bit"))
+
+
+# ------------------------------------------------------------------ a PC's card (issues 3 and 4)
+def test_a_brain_resident_on_a_pcs_card_counts_every_part_placed_on_that_card(trainer, monkeypatch, tmp_path):
+    """docs/local-test-report.md, issues 3 and 4, on a PC whose card holds the brain and parts beside
+    it. The life's container mounts its settings, but a card with memory of its own is never budgeted
+    as the Spark's pool (the Spark's 21 GB is not subtracted from it). What the parts placed on that
+    card take there is added up from the plan with fit's own figures and said in its life.env
+    (``HBP_NEIGHBOURS_GB``), in place of a fixed 3.9 GB for the senses alone: the night's budget leaves
+    them their room, and nothing for parts placed elsewhere."""
+    from brain import placement as P
+
+    sign = tmp_path / "life.env"
+    sign.write_text("LIFE_ARGS='--preset small-donor'\n")
+    card = {"name": "GeForce RTX 5080 Laptop", "total": 17.1e9, "free": 16e9, "unified": False, "gpu": True}
+    assert not B.on_the_spark(card, sign) and B.on_the_spark(dict(card, unified=True), sign)
+    plan = {"version": 1, "brain": {"machine": "pc", "mode": "resident", "card": "0", "image": "gpu"},
+            "roles": {"senses": {"machine": "pc", "card": "0", "image": "gpu"},
+                      "world": {"machine": "pc", "card": "0", "image": "gpu"},
+                      "asr": {"machine": "pc", "card": "0", "image": "gpu"},
+                      "people": {"machine": "pc", "card": "cpu"}, "teacher": None,
+                      "advisor": {"machine": "pc", "card": "cpu", "threads": 6}},
+            "shards": [], "preset": "small-donor"}
+    beside = P.card_neighbours(plan, {"pc"})
+    assert sorted(beside) == ["the senses' frozen encoders (or, by night, the teacher in their place)",
+                              "the speech recogniser", "the world (Godot, medium quality)"]
+    assert sum(beside.values()) == pytest.approx((3.95 + 2.72 + 6.0) * 1e9, rel=0.01)   # fit's 3.9, 2.7, 6.0
+    env = P.life_memory_env(plan, {"pc"})
+    assert env == {"HBP_NEIGHBOURS_GB": f"{sum(beside.values()) / 1e9:.1f}"}
+    overlay = P.cards_overlay(plan, {"pc"}, "gpu")["services"]["life"]["environment"]
+    assert "HBP_NEIGHBOURS_GB" not in overlay           # life.env's, not a fixed figure that would win over it
+    monkeypatch.setattr(B, "CONTAINER_SIGN", sign)
+    monkeypatch.setattr(B, "device_memory", lambda device: dict(card))
+    monkeypatch.delenv("HBP_NEIGHBOURS_GB", raising=False)
+    alone = measure(trainer)
+    monkeypatch.setenv("HBP_NEIGHBOURS_GB", env["HBP_NEIGHBOURS_GB"])
+    shared = measure(trainer)
+    assert alone.headroom < 2e9 and not any("os" in k or "page cache" in k for k in alone.neighbours)
+    assert alone.for_state - shared.for_state == pytest.approx(float(env["HBP_NEIGHBOURS_GB"]) * 1e9)
+    # Parts elsewhere take nothing of it; a teacher by night in the senses' place counts the larger.
+    elsewhere = dict(plan, roles={k: (dict(v, card="cpu") if v else v) for k, v in plan["roles"].items()})
+    assert P.card_neighbours(elsewhere, {"pc"}) == {} and P.life_memory_env(elsewhere, {"pc"}) == {}
+    by_night = dict(plan, roles=dict(plan["roles"], teacher={"machine": "pc", "card": "0", "night_only": True}))
+    nights = P.card_neighbours(by_night, {"pc"})
+    assert "the teacher's host" not in nights
+    assert nights["the senses' frozen encoders (or, by night, the teacher in their place)"] > beside[
+        "the senses' frozen encoders (or, by night, the teacher in their place)"]

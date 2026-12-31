@@ -807,10 +807,13 @@ stopped in the middle is not slept again either (section 4; [night.md](night.md)
 a night"). Update by day if tonight's night should run whole.
 
 If the merge conflicts with one of its own changes, nothing is merged and the life goes on
-living on its clone as it was (the rest runs your new images): undo that change with the gate (section 4, `./hbp changes
-undo ID`), then `./hbp update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update`
-merges commits: commit your change first (`--dirty` builds take the working tree as it is, for
-trying something, and two of them from different working trees do not merge cleanly). A
+living on its clone as it was (the rest runs your new images); the message names the life's changes
+that conflict, by their ids: undo them with the gate (section 4, `./hbp changes undo ID`), then `./hbp
+update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update` merges
+commits: commit your change first. `--dirty` builds take the working tree as it is, for trying
+something; each follows from the last (`refs/hbp/dirty` in your checkout), so two of them that change
+the same lines merge cleanly, and where only your own earlier dirty builds stand in the way your new
+working tree is taken (and said). A
 `git pull` of the project's own changes is the same: `./hbp update` after it (`./hbp up`,
 `fetch` and `status` say when the images hold an older commit than your checkout). The images
 are built all or none: if one does not build (the network, the disk), nothing changes and

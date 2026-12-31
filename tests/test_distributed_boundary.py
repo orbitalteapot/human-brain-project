@@ -244,7 +244,7 @@ def test_an_aux_brain_offers_the_self_text_completion_only():
     handler = inspect.getsource(tasks.KINDS["complete"].handler)
     for word in ("url", "host", "path", "port"):
         assert f'p.text("{word}"' not in handler
-    from brain.distributed import aux
+    from brain.distributed import auxbrain as aux
 
     assert aux.LOOPBACK_NAMES == ("127.0.0.1", "::1", "localhost")
     source = inspect.getsource(aux)

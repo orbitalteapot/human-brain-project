@@ -504,9 +504,9 @@ class Body:
                 return None                      # usable from the start: nothing to say
             self.version += 1
             if available:
-                return self._event(name, "returned", f"My {name} is available again")
+                return self._event(name, "returned", f"sense {name} available again")
             return self._event(name, "unavailable",
-                               f"My {name} is unavailable" + (f": {why}" if why else ""))
+                               f"sense {name} unavailable" + (f": {why}" if why else ""))
 
     def senses(self) -> Dict[str, bool]:
         """Each sense the owner's code has reported on, and whether it is usable now."""
@@ -523,8 +523,8 @@ class Body:
             self._feeling = {"form": form} if form else {}
             self.version += 1
             return self._event(self._world.name, "joined",
-                               f"I have a body in {world}; there I am {name}"
-                               + (f", in {form}" if form else ""))
+                               f"world body in {world}: {name}"
+                               + (f", {form}" if form else ""))
 
     def feel(self, reading: Dict[str, object]) -> None:
         """How its world body is now (posture, holding, energy, rest, warmth, pain,
@@ -544,7 +544,7 @@ class Body:
                                   "available": False, "why": why or None})
             self.version += 1
             return self._event(self._world.name, "left",
-                               f"{self._world.name} left: I am not in the world now")
+                               f"{self._world.name} left: not in the world now")
 
     def world_body(self) -> Optional[Dict[str, object]]:
         """Its world body's name, whether it is connected, and how it feels; None without one."""
@@ -653,14 +653,14 @@ class Body:
 
     # -------------------------------------------------------------- rendering
     def describe(self) -> str:
-        """The body in first-person sentences, rendered from measured fields only."""
+        """The body as measured data, in plain third-person lines (never first-person sentences
+        written for it), rendered from measured fields only."""
         parts = self.parts()
         usable = sum(1 for p in parts if p.usable)
         if len(parts) == 1:
-            lines = ["My body is this machine alone."]
+            lines = ["Body: this machine alone."]
         else:
-            lines = [f"My body has {len(parts)} parts; {usable} of them "
-                     f"{'is' if usable == 1 else 'are'} usable now."]
+            lines = [f"Body: {len(parts)} parts; {usable} usable now."]
         for part in parts:
             if part.kind != WORLD_BODY:                                  # embodiment
                 lines.append(_sentence(part))
@@ -669,12 +669,12 @@ class Body:
             lines.append(_world_sentence(felt))
         channels = self.channels()
         if len(parts) > 1:
-            lines.append(f"I can use {channels['parts_available']:.0%} of my parts and "
-                         f"{channels['compute_available']:.0%} of my compute right now.")
+            lines.append(f"Parts available {channels['parts_available']:.0%}, compute available "
+                         f"{channels['compute_available']:.0%}.")
         with self._lock:
             dark = [(n, why) for n, (usable, why) in sorted(self._senses.items()) if not usable]
         for name, why in dark:
-            lines.append(f"My {name} is unavailable now" + (f": {why}." if why else "."))
+            lines.append(f"Sense {name} unavailable now" + (f": {why}." if why else "."))
         from ..modalities import made_without
 
         lines.extend(made_without(self.absent()))
@@ -710,7 +710,7 @@ def _world_sentence(felt: Dict[str, object]) -> str:
     """Its world body in words, from what it feels of it (fields it has not felt are
     left out)."""
     if not felt.get("connected", True):
-        return f"My body {felt['part']} is not connected: I am not in that world now."
+        return f"World body {felt['part']}: not connected."
     bits = []
     if felt.get("asleep"):
         bits.append("asleep")
@@ -722,7 +722,7 @@ def _world_sentence(felt: Dict[str, object]) -> str:
         if isinstance(felt.get(name), (int, float)):
             bits.append(f"{name} {float(felt[name]):.2f}")
     form = f" ({felt['form']})" if felt.get("form") else ""
-    return f"I have a body: {felt['part']}{form}" + (f" — {', '.join(bits)}." if bits else ".")
+    return f"World body: {felt['part']}{form}" + (f" — {', '.join(bits)}." if bits else ".")
 # <<< embodiment
 
 
@@ -776,13 +776,13 @@ def _offer_text(offer: Offer) -> str:
 
 
 def _sentence(part: Part) -> str:
-    """One part in a first-person sentence: what it is, its compute, what it offers, what it is doing
+    """One part as a plain line of data: what it is, its compute, what it offers, what it is doing
     now, and whether it is usable."""
     head = "This machine" if part.local else f"{part.name}, a {part.kind}"
     compute = _compute(part)
     text = head + (": " + ", ".join(compute) if compute else "") + "."
     if part.local:
-        return text + " It runs me."
+        return text + " It runs the brain."
     offers = [_offer_text(o) for o in part.offers]
     if offers:
         text += " It offers " + _join(offers) + "."

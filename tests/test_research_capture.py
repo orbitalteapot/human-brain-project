@@ -519,7 +519,10 @@ def test_a_session_that_asks_not_to_be_learned_from_is_kept_out_of_the_night(tmp
     told = journal.read_text()
     aside = held_journal(journal).read_text()
     assert "orchard" in told and "zebra" not in told and "Nova" not in told
-    assert "zebra" in aside and "My name is Nova." in aside
+    assert "zebra" in aside
+    # The naming is the household's record, never journal text: neither the night's journal nor
+    # the quiet session's aside says its name for it.
+    assert "My name is" not in told and "My name is" not in aside
     assert held_journal(journal) not in find_text(tmp_path / "corpora")
 
     # Practice and improve draw their questions from a state without the quiet turns.
@@ -578,7 +581,7 @@ def test_a_night_writes_its_phases_and_its_report_with_provenance(tmp_path, monk
     living.close()
     night = [row["data"] for row in rows(tmp_path / "research", kinds=["night"])]
     # The day's learning is judged first (keep or drop: brain/day_learning.py), then the phases.
-    assert [n["phase"] for n in night] == ["begin", "day", "relive", "report"]
+    assert [n["phase"] for n in night] == ["begin", "day", "fast", "relive", "report"]
     final = night[-1]
     assert final["kept"] is True and final["saved"] is True
     assert final["provenance"]["checkpoint_fingerprint"]
@@ -613,8 +616,8 @@ def test_what_a_night_cut_short_or_left_behind_is_said_in_the_record(tmp_path, m
     assert all(torch.equal(v, before[k]) for k, v in living.model.state_dict().items())
     living.close()
     night = [row["data"] for row in rows(tmp_path / "research", kinds=["night"])]
-    assert [n["phase"] for n in night] == ["begin", "day", "relive", "improve", "report"]
-    assert night[3]["cut_short"].startswith("its survey was cut short") and "cut_short" not in night[2]
+    assert [n["phase"] for n in night] == ["begin", "day", "fast", "relive", "improve", "report"]
+    assert night[4]["cut_short"].startswith("its survey was cut short") and "cut_short" not in night[3]
     final = night[-1]
     assert final["cut_short"] == ["improve", "tune"] and final["abandoned"] == "tune"
     assert final["saved"] is False

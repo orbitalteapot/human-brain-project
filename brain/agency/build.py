@@ -170,39 +170,7 @@ def build_mind(
     if mind.goal or mind.choose_goal():
         print(f"It is working on: {mind.goal.domain} — {mind.goal.reason}")
     load_tuner(mind.tuner, checkpoint)
-    load_requests(mind.requests, checkpoint)          # friendship: what helping has done
     return mind
-
-
-def requests_path(checkpoint: Path) -> Path:
-    """What it has learned about what helping does (``brain/agency/requests.py``)."""
-    checkpoint = Path(checkpoint)
-    return checkpoint.with_name(checkpoint.name + ".requests.json")
-
-
-def load_requests(requests, checkpoint: Path) -> None:
-    """Load what it learned about helping, from beside ``checkpoint``; an unreadable file is
-    reported, and it starts anew."""
-    import json
-
-    path = requests_path(checkpoint)
-    if path.exists():
-        try:
-            requests.load_state(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError) as error:
-            print(f"What it learned about helping could not be read ({error}); starting anew.")
-
-
-def save_requests(requests, checkpoint: Path) -> None:
-    """Write what it learned about helping beside ``checkpoint`` (atomically)."""
-    import json
-    import os
-
-    path = requests_path(checkpoint)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(requests.state(), indent=1), encoding="utf-8")
-    os.replace(temporary, path)
 
 
 def tuning_path(checkpoint: Path) -> Path:
@@ -260,8 +228,6 @@ def save_mind(mind: Mind, checkpoint: Path) -> Path:
              ("the tools it wrote", mind.toolbox.save_authored),
              ("its policy", lambda: mind.save(mind_path(checkpoint))),
              ("how it tunes itself", lambda: save_tuner(mind.tuner, checkpoint))]
-    if getattr(mind, "requests", None) is not None:                     # friendship
-        steps.append(("what helping did", lambda: save_requests(mind.requests, checkpoint)))
     if getattr(mind, "bonds", None) is not None and mind.bonds.path is not None:
         steps.append(("its bonds", mind.bonds.save))
     write_logs = getattr(mind, "write_logs", None)

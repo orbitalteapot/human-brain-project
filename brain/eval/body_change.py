@@ -96,12 +96,13 @@ def carried(before: dict, after: dict) -> Check:
 # ------------------------------------------------------------------ identity
 def autobiography(before: dict, after: dict) -> Check:
     """Every episode its autobiography held is still there, in order, and exactly one new
-    ``body`` episode at the end tells of the new body."""
+    ``body`` episode at the end records the change (as data: ``change_body.change_line``)."""
     old = list((before.get("self_model") or {}).get("autobiography") or [])
     new = list((after.get("self_model") or {}).get("autobiography") or [])
     kept = new[:len(old)] == old
     added = new[len(old):]
-    told = len(added) == 1 and added[0].get("kind") == "body" and "new body" in added[0].get("text", "")
+    told = (len(added) == 1 and added[0].get("kind") == "body"
+            and added[0].get("text", "").startswith("body change: "))
     named = [e for e in old if e.get("kind") == "name"]
     detail = (f"{len(old)} episodes kept in order ({len(named)} of its naming); one new: "
               f"\"{added[0]['text'][:90]}...\"" if kept and told else

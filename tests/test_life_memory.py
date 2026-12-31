@@ -440,6 +440,16 @@ def test_the_diary_keeps_only_what_happened(tmp_path, life, clock):
     invented = write_diary(life, prefix, day=dt.date(2026, 1, 6), voice=lambda p: "I flew to the moon.")
     assert "moon" not in invented["text"] and invented["source"].startswith("plain")
     assert "Marit" in invented["text"], "with nothing true written, the entry is the grounded claims"
+    # The claims, the life log's own rows and what the diary leaves in it are data: no line in its
+    # person is written for it, and its speech is given the facts with no instruction.
+    from brain.memory.diary import _prompt, claims
+    made = claims(rows)
+    assert made and not any(c["text"].split()[0] in ("I", "My", "Me") for c in made)
+    assert not invented["text"].startswith("I ") and " I " not in f" {invented['text']} "
+    kept = [life.log.row(i) for i in range(len(life.log))]
+    assert not any(str(r.get("text", "")).startswith(("I ", "My ")) for r in kept
+                   if r.get("k") in ("place", "feel", "media", "diary", "event"))
+    assert "first person" not in _prompt(made, "2026-01-06") and "Write" not in _prompt(made, "2026-01-06")
 
 
 def test_since_your_last_visit_is_the_time_you_were_away(life, clock):
@@ -449,7 +459,8 @@ def test_since_your_last_visit_is_the_time_you_were_away(life, clock):
     back = dt.datetime(2026, 1, 6, 18, 0).timestamp()
     visit = since_last_visit(life, owner.pid)
     assert visit["span"] == (first_end, back)
-    assert "Marit" in visit["summary"] and "I picked up the cup." in visit["summary"]
+    assert "Marit" in visit["summary"] and "picked up the cup." in visit["summary"]
+    assert "I picked up" not in visit["summary"]                   # data, not a line in its person
     assert "off to work" not in visit["summary"] and "I'm home" not in visit["summary"]
 
     life.heard("you", "What did you do while I was gone?")

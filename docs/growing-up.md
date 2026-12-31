@@ -421,6 +421,33 @@ is the same brain; a trainer grows with its slow copy and moments, trains, and g
 exactly; the continuity battery keeps a wider memory with no drift; the owner's plan takes both
 steps (`memory_width`, `value_heads`) right after the width, and the living brain follows.
 
+## Its infancy: the first accelerated days
+
+Before real time a life grows up in accelerated days in the reference house (`run_life.py`,
+`brain/embodiment/growing.py`): `--accelerated-days` (2) days of `--day-steps` (200) learning
+steps, each followed by a compressed night. Three things make those days teach what they can, on
+any PC (docs/local-test-report.md, issues 22, 30 and 18):
+
+- **Its learning rate is at its full value early in its first day.** `Config.warmup_steps` (2,000)
+  is a long training run's: the default infancy of 400 steps ended at a fifth of the full rate, and
+  the owner's infancy of 20 steps at 1%, so it learned almost nothing. The life now plans its
+  warm-up from the steps its infancy has: a tenth of them (`brain/schedule.py`, `warmup_for`;
+  `run_life.planned_warmup`), so 40 steps for the default infancy and 2 for 20 steps, said in its log
+  (`Its learning rate warms up over its first 40 learning steps (10% of its infancy's 400), not a long
+  training run's 2,000`). A life with no accelerated days plans it from one day's steps, for its first
+  nights. The plan is the life's own config (its sidecar keeps it, so its real-time nights go on at
+  the same rate); `Config` is not changed, as the lesion study and the tests read it. A warm-up the
+  owner chose is kept (`--set warmup_steps=N`, now or when it was born). A checkpoint loaded under a
+  warm-up planned anew takes the new rate from its first step (`LifespanTrainer._rates_from_schedule`).
+  `live_in_world.py --accelerated STEPS` plans its warm-up from its steps the same way. Where
+  `--day-steps` is under 50, the log says that such a day teaches little.
+- **Its night learns from what that day lived.** What the people of the house said to it that day
+  goes to the journal its night consolidates, practises and tunes on ([night.md](night.md#first-what-the-day-learned)).
+- **Real time starts with growing up's memory let go.** Once the accelerated days are lived, their
+  trainer, its optimizer's moments and its reference worlds are collected, and a card's cached blocks
+  are given back to the driver (`run_life.release_infancy`, which says what the card holds before and
+  after): a PC's card had stayed at 16.0 of 16.3 GB while it lived, and 13.2 after a restart.
+
 ## Open questions for the owner
 
 1. **Version 1 participants agree again** before their next session (version 2 of the consent text

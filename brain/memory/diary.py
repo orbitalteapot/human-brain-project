@@ -4,19 +4,20 @@ Written at the start of the night (``diary_phase``, run first by ``run_night`` w
 living loop provides it) or on demand (``/diary write`` in ``talk.py``), from the
 lifelog of the day:
 
-1. **Grounded claims.** The day's rows become first-person claims, each carrying the
-   rows that support it: who it talked with and where, one thing each said (verbatim),
-   what it did ("you picked up the cup" -> "I picked up the cup"), where things were,
-   what it watched or read, how it felt, what it asked a model.
-2. **Its own words.** The voice, if one is configured, or its own speech otherwise, is
-   given only those claims and asked for a short entry.
+1. **Grounded claims.** The day's rows become claims, **as data** (no first-person line is
+   written for it), each carrying the rows that support it: who it talked with and where,
+   one thing each said (verbatim), what it did ("you picked up the cup" -> "picked up the
+   cup"), where things were, what it watched or read, how it felt, what it asked a model.
+2. **Its own words.** Its own speech (or the voice, if one is configured) is given only
+   those claims, as a list under the day's date, with no instruction: what it writes is
+   its own.
 3. **Checked.** Every sentence of what came back is checked against the day's rows
    (``verify``): each of its content words must occur in the day's rows; a quote must
    be a row's exact words; a person must have been in the place, or with the thing,
    the sentence puts them with; a part of the day must match the rows' times. What
    fails is dropped (or, with ``mark=True``, kept and marked "[not in my memory]"), and
    listed with why — so it cannot write that something happened that did not.
-   If nothing it wrote survives, the entry is the claims themselves.
+   If nothing it wrote survives, the entry is the claims themselves (data).
 
 Kept beside the checkpoint: ``<checkpoint>.diary.jsonl`` (every entry, with the rows
 behind each sentence) and ``<checkpoint>.diary.md`` (readable). ``since_last_visit``
@@ -85,15 +86,18 @@ def span_rows(life, t0: float, t1: float, limit: int = 20_000) -> List[Dict[str,
     return life.log.rows(range(max(lo, hi - limit), hi))
 
 
-def _first_person(text: str) -> str:
-    text = re.sub(r"^you\b", "I", text.strip())
-    text = re.sub(r"\byou\b", "me", text)
-    text = re.sub(r"\byour\b", "my", text)
-    return text[:1].upper() + text[1:]
+def _as_data(text: str) -> str:
+    """An event the world told it ("you picked up the cup") as data about it: "picked up the cup",
+    never a first-person line written for it."""
+    text = re.sub(r"^you\s+", "", text.strip())
+    text = re.sub(r"\byourself\b", "itself", text)
+    text = re.sub(r"\byour\b", "its", text)
+    return re.sub(r"\byou\b", "it", text)
 
 
 def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """First-person claims about these rows, each with the row ids that support it."""
+    """Claims about these rows, as data (no first-person line), each with the row ids that
+    support it."""
     out: List[Dict[str, object]] = []
 
     def add(text: str, support: Sequence[Dict[str, object]]) -> None:
@@ -111,14 +115,14 @@ def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
     for name, said in sorted(talked.items(), key=lambda item: -len(item[1])):
         places = Counter(r.get("place") for r in said if r.get("place"))
         place = places.most_common(1)[0][0] if places else ""
-        add(f"I talked with {name}" + (f" in the {place}" if place else "") + ".",
+        add(f"talked with {name}" + (f" in the {place}" if place else "") + ".",
             [r for r in said if not place or r.get("place") == place])
     for name, rows_ in seen.items():
         if name in talked:
             continue
         places = Counter(r.get("place") for r in rows_ if r.get("place"))
         place = places.most_common(1)[0][0] if places else ""
-        add(f"I saw {name}" + (f" in the {place}" if place else "") + ".",
+        add(f"saw {name}" + (f" in the {place}" if place else "") + ".",
             [r for r in rows_ if not place or r.get("place") == place])
     for name, said in list(sorted(talked.items(), key=lambda item: -len(item[1])))[:2]:
         statements = [r for r in said if not str(r.get("text", "")).rstrip().endswith("?")]
@@ -130,7 +134,7 @@ def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
     events = [r for r in rows if r.get("k") == "event"]
     done: Dict[str, Dict[str, object]] = {}
     for row in events:
-        text = _first_person(str(row.get("text", "")))
+        text = _as_data(str(row.get("text", "")))
         if text and text not in done and not re.search(r"\bbump|reach for nothing|too far\b", text):
             done[text] = row
     for text, row in list(done.items())[:4]:
@@ -141,7 +145,7 @@ def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
             things[str(row["thing"])] = row
     for thing, row in list(things.items())[-3:]:
         add(f"The {thing} was {row['where']}.", [row])
-    media = [r for r in rows if r.get("k") == "media" and str(r.get("text", "")).startswith("I was ")]
+    media = [r for r in rows if r.get("k") == "media" and r.get("began")]
     for row in media[:2]:
         add(str(row["text"]).rstrip(".") + ".", [row])
     feelings = Counter(str(r.get("text", "")) for r in rows if r.get("k") == "feel"
@@ -151,7 +155,7 @@ def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
         add(felt.rstrip(".") + ".", [r for r in rows if r.get("text") == felt][:5])
     told = [r for r in rows if r.get("k") == "told"]
     if told:
-        add(f"I asked {told[0].get('source', 'a model')} something I did not know.", told[:1])
+        add(f"asked {told[0].get('source', 'a model')} something it did not know.", told[:1])
     return out
 
 
@@ -159,8 +163,8 @@ def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
 def _row_words(row: Dict[str, object]) -> Set[str]:
     text = row_text(row)
     if row.get("k") == "event":
-        text = _first_person(text)
-    return set(words(text)) | {"i", "me", "my"}
+        text = _as_data(text)
+    return set(words(text)) | {"i", "me", "my", "it", "its"}
 
 
 def _part_of(t: float) -> str:
@@ -249,10 +253,9 @@ def read_diary(prefix: Union[str, Path], limit: int = 7) -> List[Dict[str, objec
 
 
 def _prompt(claims_: Sequence[Dict[str, object]], date: str) -> str:
-    return ("Write the diary entry of a young mind about its day (" + date + "), in the "
-            "first person, in three to six short sentences. Use ONLY these facts from its "
-            "memory, add nothing, and keep any quotes exactly:\n"
-            + "\n".join(f"- {c['text']}" for c in claims_) + "\nThe entry:")
+    """What its speech (or the voice) is given to write from: the day's facts as data under the
+    date, with no instruction and no first-person line written for it."""
+    return (f"Diary, {date}.\n" + "\n".join(f"- {c['text']}" for c in claims_) + "\n\n")
 
 
 def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
@@ -304,7 +307,7 @@ def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
             check = verify(claim["text"], rows, names)
             if check["supported"]:
                 kept.append({"text": claim["text"], "rows": claim["rows"]})
-    text = " ".join(k["text"] for k in kept) or "Nothing happened that I remember."
+    text = " ".join(k["text"] for k in kept) or "nothing recorded."
     entry = {"date": day.isoformat(), "written": now, "span": [t0, t1], "rows": len(rows),
              "source": source, "text": text, "sentences": kept, "dropped": dropped,
              "claims": grounded}
@@ -313,7 +316,7 @@ def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     write_readable(prefix)
-    life.write({"t": now, "k": "diary", "text": f"I wrote in my diary: {text}"[:2000]})
+    life.write({"t": now, "k": "diary", "text": f"diary: {text}"[:2000]})        # data, not its words
     return entry
 
 

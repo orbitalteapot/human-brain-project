@@ -431,11 +431,9 @@ class LifespanTrainer:
 
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
-        # How often each thing it says of itself has been true, and the felt states it said it
-        # in (``_self_report``, ``_crossed``).
-        from .selfhood.report import LivedStates, ReportShares
+        # The felt states of its life, for the cue-conflict moment (``_keep_felt``, ``_crossed``).
+        from .selfhood.report import LivedStates
 
-        self.report_shares = ReportShares()
         self.lived_states = LivedStates(seed=int(torch.initial_seed()) % 2**31)
         self.self_model = SelfModel()
         self.narrator = SelfNarrator()
@@ -627,6 +625,10 @@ class LifespanTrainer:
             return self._optimize_split(loss)
         if getattr(self, "core_pipeline", None) is not None:
             return self._optimize_pipelined(loss)
+        if not loss.requires_grad and getattr(self, "frozen", None) is not None:
+            # Only the smallest useful part trains tonight (brain/growth/frozen.py) and nothing of it
+            # is in this step: nothing to learn here, and nothing counted (the night says so).
+            return 0.0
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -658,7 +660,10 @@ class LifespanTrainer:
         if cerebellum is None or not float(getattr(cerebellum, "DECAY", 0.0)):
             return
         rate = min(float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY), 1.0)
+        resting = getattr(self, "frozen", None) is not None     # a partial night: frozen ones stay as they are
         for parameter in cerebellum.correction_parameters():
+            if resting and not parameter.requires_grad:
+                continue
             parameter.mul_(1.0 - rate)
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
@@ -1716,9 +1721,7 @@ class LifespanTrainer:
             foresight = self._foresight(states, felt_in, batch)
             if foresight is not None:
                 term("self.foresight", self.cfg.foresight_weight * foresight)
-            report = self._self_report(states, felt_in, batch, crossed)
-            if report is not None:
-                term("self_report", self.cfg.self_report_weight * report)
+            self._keep_felt(felt_in, batch)          # its lived felt states (no report is trained)
             term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
             term("audio_visual",
                  self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count)
@@ -1959,99 +1962,28 @@ class LifespanTrainer:
             losses.append(F.mse_loss(guess, change.to(guess.device)))
         return torch.stack(losses).mean()
 
-    def _self_report(self, states, felt_in, batch, crossed=None) -> Optional[torch.Tensor]:
-        """Saying how it is (``brain/selfhood/report.py``): at the last window each row says each
-        thing about itself — hungry or not, tired or rested, unsure or certain, glad or sad, with
-        someone or alone — spoken by Broca's area from the default mode's write into speech alone,
-        scored against its true state: the felt state that window was perceived under, with its
-        body's channels as the world gave them, and who was in view. Without a world only what it
-        felt (unsure, glad) is said. And in the cue-conflict moment (``crossed``), where each row
-        was given another row's felt state and body with its own scene and words, it says how that
-        felt state is (not who is in view): the mean of the two. None when the brain has no
-        default mode. Being unsure is told against how sure it usually is (the monitor's running
-        median of its felt confidence here), and each answer counts by how rare it has been
-        (``report.ReportShares``)."""
+    def _keep_felt(self, felt_in, batch) -> None:
+        """Keep what a lived step felt, for the cue-conflict moment (``_crossed`` draws felt states of
+        its life from ``lived_states``) and for how sure it usually is where it lives (the monitor's
+        running median of its felt confidence, ``InteroceptiveMonitor.usual``): the felt state of the
+        last window, its body's channels as the world gave them. A film's step (no world) keeps
+        nothing. No objective trains what it says of itself: its speech is never taught fixed
+        sentences about how it is (``brain/selfhood/report.py`` is a probe)."""
         from .selfhood.interoception import CHANNEL_INDEX, widen
-        from .selfhood.report import ATTRIBUTES, report_loss, truths
 
-        state = states[-1].get("self_report") if states else None
-        if state is None or not felt_in or felt_in[-1] is None:
-            return None
-        felt = felt_in[-1].detach().float().clone()
+        if not felt_in or felt_in[-1] is None:
+            return
         world = batch.get("world") if isinstance(batch, dict) else None
-        company, available = None, ("unsure", "glad")
-        felt = widen(felt)
-        if world is not None and "interoception" in world:
-            from .embodiment.senses import INTEROCEPTION
+        if world is None or "interoception" not in world:
+            return
+        from .embodiment.senses import INTEROCEPTION
 
-            body = world["interoception"][:, -1].to(felt.device, felt.dtype)
-            for column, name in enumerate(INTEROCEPTION):
-                felt[:, CHANNEL_INDEX[name]] = body[:, column]
-            who = world.get("who")
-            company = None if who is None else (who[:, -1] != 0).reshape(who.shape[0], -1).any(-1)
-            available = None
-        # How sure it usually is when it says how it is in its life: its felt confidence is the
-        # self-loop's, one value for the step's rows. Only a lived step tells it: a film's step says
-        # how it is too, and there its felt confidence was 1.00 where in the rooms it was 0.30 to
-        # 0.45, so half of what the running median took in was a film's, and it wandered between
-        # the two (0.46 and 0.62 at the end of two 900-round lives): unsure was true in 84-100% of
-        # the lived reports of a stretch, and the probe asked about a usual that was neither
-        # (docs/training.md, round six: the felt body).
-        monitor = self.model.self_system.monitor
-        usual = monitor.usual("confidence")
-        if world is not None and "interoception" in world:
-            monitor.track("confidence", float(felt[:, CHANNEL_INDEX["confidence"]].mean()))
-        truth = truths(felt, company, usual=usual)
-        shares = self.report_shares.update(truth, available)
-        if world is not None and "interoception" in world:
-            self.lived_states.add(felt)
-        said = report_loss(self.model.language_production, state, truth, self.tokenizer,
-                           available=available, shares=shares)
-        felt_given = [a for a in ATTRIBUTES if a != "company"]
-        told = [said]
-        if crossed is not None and len(crossed) > 4 and crossed[4] is not None and world is not None \
-                and crossed[3].get("self_report") is not None:
-            told.append(report_loss(self.model.language_production, crossed[3]["self_report"],
-                                    truths(crossed[4], usual=usual), self.tokenizer,
-                                    available=felt_given, shares=shares))
-        rehearsed = None if world is None else self._rehearsed(states[-1], usual, shares, felt_given)
-        if rehearsed is not None:
-            told.append(rehearsed)
-        return torch.stack(told).mean()
-
-    #: How many felt states of its life each row rehearses saying, a lived step (``_rehearsed``).
-    REHEARSED = 8
-
-    def _rehearsed(self, moment: Dict[str, torch.Tensor], usual: Optional[float],
-                   shares: Dict[str, float], attributes: Sequence[str]) -> Optional[torch.Tensor]:
-        """Saying how it felt at other moments of its life (``lived_states``, each channel drawn on
-        its own): each row's write into speech this moment, held, beside the default mode's read of
-        a drawn felt state (``DefaultMode.felt_token``), ``REHEARSED`` of them a row; the report of
-        that state, as ``report_loss`` scores it. A step's two moments give its report twelve
-        states, most of them alike (six beings, one valence and one confidence among them); here
-        it hears dozens, in every combination its life has felt each channel in, and where the
-        write and the read disagree only the read can answer. Only the read and Broca's area learn
-        from it. None until enough states are kept, or with no read of the felt state."""
-        from .selfhood.report import report_loss, truths
-
-        written = moment.get("self_report")
-        mode = self.model.default_mode
-        if written is None or written.dim() != 3 or written.shape[1] < 2 or self.REHEARSED < 1 or \
-                getattr(mode, "felt_now", None) is None:
-            return None
-        rows = written.shape[0]
-        drawn = self.lived_states.draw(rows * self.REHEARSED)
-        if drawn is None:
-            return None
-        gain = moment.get("default_mode_gain")
-        gain = (torch.ones(rows, device=written.device) if gain is None else gain.detach().float())
-        gain = gain.repeat_interleave(self.REHEARSED).to(written.device)
-        width = mode.felt_now.in_features
-        read = mode.felt_token(drawn[:, :width].to(written.device)) * gain[:, None].to(written.dtype)
-        said = torch.stack([written[:, 0].detach().repeat_interleave(self.REHEARSED, dim=0),
-                            read.to(written.dtype)], dim=1)
-        return report_loss(self.model.language_production, said, truths(drawn, usual=usual),
-                           self.tokenizer, available=attributes, shares=shares)
+        felt = widen(felt_in[-1].detach().float().clone())
+        body = world["interoception"][:, -1].to(felt.device, felt.dtype)
+        for column, name in enumerate(INTEROCEPTION):
+            felt[:, CHANNEL_INDEX[name]] = body[:, column]
+        self.model.self_system.monitor.track("confidence", float(felt[:, CHANNEL_INDEX["confidence"]].mean()))
+        self.lived_states.add(felt)
 
     #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
     #: ``heard``), by the names a moment's outputs give them.
@@ -2069,10 +2001,8 @@ class LifespanTrainer:
         what is in view and what was said, so a readout that kept the scene could tell its moments
         apart without the senses; here only the senses can. Its felt state, and its body's channels
         with it, are each channel from a moment of its life drawn on its own (``lived_states``;
-        from yet another row until it has said how it is in enough of them): what it says of how
-        it is (``_self_report``) then has only the felt state to go by, where in the rooms the
-        kitchen in view, or a word said, would do, and no channel of it can answer for another
-        (``felt``). ``(window, readout, {stream: rows}, outputs, felt)``: the readout ``[B, D]``,
+        from yet another row until enough of them are kept: ``_keep_felt``), and no channel of it
+        can answer for another (``felt``). ``(window, readout, {stream: rows}, outputs, felt)``: the readout ``[B, D]``,
         per sense which row it came from, the moment's outputs and the felt state ``[B, channels]``
         it was given, its body's channels in it; None for fewer than three rows or a sense
         computed elsewhere."""
@@ -2312,7 +2242,8 @@ class LifespanTrainer:
         In a stretch of life (``batch``'s ``world`` carries ``epistemic``: what it did with its
         mind each moment, drawn from its policy, and with the consequence that has in life,
         ``brain/embodiment/epistemic.py``), the action credited is the one it took and the reward
-        what that choice earned in the moment's situation (``epistemic.paid``), against the
+        the moment's own (its body's needs met, being answered, learning progress; an older batch
+        may carry an ``epistemic_reward``; no response is rewarded as the right one), against the
         striatum's value of the moment (temporal difference at a discount of zero: the choice pays
         in that moment or not at all): an actor-critic over what it does with its mind, its error
         the VTA's.
@@ -2332,8 +2263,7 @@ class LifespanTrainer:
             from .embodiment.epistemic import UNAVAILABLE
 
             taken = lived["epistemic"].to(logits.device).long()
-            # What its choices of mind earned (``epistemic.paid``): the body's reward is the body's
-            # aim's to learn from, and beside eating's (up to 3) a met question's 0.5 was noise.
+            # What the moment earned: no fixed response to what it heard is paid as the right one.
             rewards = lived.get("epistemic_reward", lived["reward"]).to(value.device).float()
             # Dopamine's error with no bootstrap (temporal difference at a discount of zero): what
             # this choice earned against what the striatum expected of the moment. A choice of mind
@@ -3088,6 +3018,23 @@ class LifespanTrainer:
         return model_state, target_state, assemble.merge_optimizer_states(
             parts, assemble.layout(self.cfg))
 
+    def _rates_from_schedule(self) -> None:
+        """Each optimizer group's learning rate as this trainer's schedule gives it at the step
+        the schedule has reached. A checkpoint keeps the rates its own schedule had set, and the
+        schedule sets them again only after the next step: a life whose warm-up was planned
+        anew (``run_life.planned_warmup``) would take its first step at the old rate (1% of the
+        full one, 20 steps into a warm-up of 2,000). Nothing for a schedule that is not a
+        ``LambdaLR``'s."""
+        scheduler = self.scheduler
+        lambdas = getattr(scheduler, "lr_lambdas", None)
+        if not lambdas or len(lambdas) != len(self.optimizer.param_groups):
+            return
+        step = int(getattr(scheduler, "last_epoch", 0))
+        rates = [float(base) * float(rule(step)) for base, rule in zip(scheduler.base_lrs, lambdas)]
+        for group, rate in zip(self.optimizer.param_groups, rates):
+            group["lr"] = rate
+        scheduler._last_lr = list(rates)
+
     def load(self, path: Path) -> None:
         """Resume the life saved at ``path`` (or the newest generation of it that loads, then the
         newest of its history; a fresh life only when there is no save of it at all: where there are
@@ -3207,6 +3154,7 @@ class LifespanTrainer:
                     if dropped:
                         print(f"Restarted optimizer statistics for {dropped} reshaped "
                               f"parameter(s); every other parameter keeps its own.")
+        self._rates_from_schedule()
 
         self.curriculum.load_state(checkpoint.get("curriculum", {}))
         self.steps = int(checkpoint.get("steps", 0))

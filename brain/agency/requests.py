@@ -1,57 +1,33 @@
-"""Requests are choices: help now, later, or not — weighed against its own needs and wants.
+"""Requests: a label for the research record, and a reference appraisal for the yardstick.
 
-Friendship above obedience (the owner's decision, ``docs/friendship.md``): every request
-addressed to it is a choice it may decline, and declining is never punished. Nothing
-here, and nothing anywhere in its rewards, pays it for doing what it is asked or for
-agreeing. It helps because helping someone it cares about makes them feel better and
-that matters to it (``brain/selfhood/empathy.py``: empathy by closeness), and it weighs
-that against what helping would cost it now and what it would rather be doing.
+**Not in its brain's path.** Nothing here shapes what it chooses, does or says. Its brain
+reads no request out of what it hears (no rule maps "come here" or "bring me the cup" to a
+movement or a choice), and nothing weighs a request for it: what it does about what it is
+asked is its own policy's, and what it says is its own speech's. Friendship
+(``docs/friendship.md``) is its bonds, learned from its own experience
+(``brain/selfhood/bonds.py``), and the empathic reward: how the people it is close to seem to
+feel matters to it by closeness (``brain/selfhood/empathy.py``). Nothing pays it for doing
+what it is asked or for agreeing.
 
-**Detecting a request** (``detect``): a line addressed to it (``embodiment/addressee.py``
-chose it) that asks it to do something — "can you / could you / would you / will you
-...", "please ...", "I need you to ...", "would you mind ...", or an imperative at the
-start ("bring me the cup", "Nova, open the box"). What it asks for is read into a
-``Request``: physical (``bring``, ``open``, ``come``, ``wave``, ...: a world verb and a
-thing), together (``watch``/``play``/``read`` with them) or talk (``tell``, ``sing``,
-``count``...), with an effort.
+**A label** (``detect``): the life (``live_in_world.py``: ``Living._label_request``) labels a
+line said to it that looks like a request — "can you / could you / would you / will you ...",
+"please ...", "I need you to ...", "would you mind ...", an imperative at the start ("bring
+me the cup") — with its kind (physical, together, talk), verb and thing, and writes the label
+with what it said back (its own words) to a ``request`` row of the research record, for the
+owner's analysis (``brain/research/analysis.py``: ``request_table``). The label is data; no
+part of its brain reads it.
 
-**Weighing it** (``Requests.weigh``), from what it measures in itself (``Situation``):
+**A reference appraisal** (``Requests``, below): a hand-made model of choosing to help, put
+off or decline from measured needs and closeness. It is kept only as the autonomy measure's
+reference (``brain/eval/autonomy.py``: what such a model and an always-compliant one would
+score), never wired to the being.
 
-==============  =================================================================
-``empathic``    ``EMPATHY x care(them) x`` the change in their wellbeing it expects
-                helping to bring (learned per kind of request from what it saw
-                happen after it helped; a prior until then)
-``shared``      it wants to do this anyway (they invite it to the activity it is
-                doing or wants)
-``cost``        effort x (a base cost + fatigue, hunger, pain and cold, each
-                weighted): what doing it now would cost its body
-``interrupt``   how absorbed it is in what it is doing now (an activity it is
-                learning from, a goal it is pursuing), unless the request is that
-==============  =================================================================
-
-``help = empathic + shared - cost - interrupt``; ``later = LATER x (empathic + shared) -
-base cost - LATER_FRICTION`` (it keeps the request and does it when what stood in the
-way has passed); ``decline = 0`` (it carries on with its own thing). It chooses by a
-softmax over the three at a temperature its affect sets (``Situation.temperature``) —
-a choice, not a rule. Its **reason** is the term that weighed most against helping, in
-its own words from measured values ("I'm tired", "I'd rather keep watching the film",
-"I don't know you well yet"); with ``later`` also when ("when I've rested").
-
-**Learning** (``outcome``): after it helped, how the person's estimated wellbeing
-changed updates what it expects helping that kind of request to do; how its own body
-fared updates what it expects it to cost. Its choices change because of what helping
-did, for them and for it — never because it complied.
-
-**Its own initiative** (``propose``): when it feels well enough, wants something (an
-activity, its goal), and someone it cares about is there, it proposes things itself
-("Do you want to watch the film with me, Marit?").
-
-**Physical help** (``Errand``): a choice to help with something physical becomes its own
-errand, carried out by its skills (go to the thing, take it, bring it), like a hand
-guiding its body — the motor cortex learns from it by imitation, as from a caregiver's
-hand, and from the empathic reward when it does such things on its own. The robot
-body's hard safety layer (``world/robot/safety.py``) applies whatever it chooses and
-for whomever: friendship never overrides it.
+**The reference appraisal** (``Requests.weigh``) weighs ``empathic`` (care times the expected
+change in their wellbeing), ``shared`` (it wants to do this anyway), the cost (effort times a
+base cost plus fatigue, hunger, pain and cold) and the interruption: ``help = empathic + shared
+- cost - interrupt``, ``later = LATER x (empathic + shared) - base cost - LATER_FRICTION``,
+``decline = 0``, chosen by a softmax. Its reason is the factor that weighed most against
+helping, as data (never words), and ``said`` stays empty. Again: a yardstick, not the being.
 """
 
 from __future__ import annotations
@@ -132,12 +108,13 @@ class Request:
     effort: float = 0.2              # 0 .. 1
     who: str = ""                    # the asker's bond key
     label: str = ""                  # the asker's name, as it knows them
-    phrase: str = ""                 # what was asked, from its verb on, in its own person
+    phrase: str = ""                 # what was asked, from its verb on (data for the record)
     t: float = field(default_factory=time.time)
 
     @property
     def what(self) -> str:
-        """What it was asked, in a few words of its own ("bring you the cup")."""
+        """What it was asked, a few words for the record ("bring you the cup"); never said
+        by it."""
         if self.phrase:
             return self.phrase
         return " ".join(w for w in (self.action, f"the {self.thing}" if self.thing else "") if w)
@@ -270,13 +247,13 @@ class Choice:
 
     request: Request
     choice: str
-    reason: str
+    reason: str                      # the measured factor against helping ("" when it helps): data
     because: str
     values: Dict[str, float]
     probabilities: Dict[str, float]
     terms: Dict[str, float]
     care: float
-    said: str
+    said: str                        # what it actually said, in its own words ("" for nothing)
     t: float = field(default_factory=time.time)
 
     def as_dict(self) -> Dict[str, object]:
@@ -284,51 +261,6 @@ class Choice:
         out = asdict(self)
         out["request"] = asdict(self.request)
         return out
-
-
-# ------------------------------------------------------------------ reasons
-def _doing_phrase(situation: Situation) -> str:
-    return situation.doing or (f"working on {situation.want.replace('_', ' ')}" if situation.want else "")
-
-
-def reason_for(because: str, situation: Situation) -> str:
-    """Its reason in its own words, from the factor that weighed most against helping."""
-    if because == "fatigue":
-        return "I'm tired"
-    if because == "hunger":
-        return "I'm hungry"
-    if because == "pain":
-        return "I'm hurting"
-    if because == "cold":
-        return "I'm cold"
-    if because == "interrupt":
-        doing = _doing_phrase(situation)
-        return f"I'd rather keep {doing}" if doing else "I'd rather do my own thing"
-    if because == "effort":
-        return "that's a lot of work right now"
-    if because == "hurt":
-        return "I'm still upset with you"
-    if because == "stranger":
-        return "I don't know you well yet"
-    return "I don't feel like it"
-
-
-def _when(because: str) -> str:
-    return {"fatigue": "when I've rested", "hunger": "when I've eaten",
-            "pain": "when it stops hurting", "cold": "when I'm warm again",
-            "interrupt": "when I've finished", "effort": "in a little while"}.get(because, "in a little while")
-
-
-def sentence(choice: str, request: Request, reason: str, because: str, care: float) -> str:
-    """What it says about its choice: rendered from what it chose and measured, never
-    generated."""
-    name = f", {request.label}" if request.label else ""
-    what = request.what or "that"
-    if choice == "help":
-        return (f"Okay{name}, I'll {what} — gladly." if care >= 0.4 else f"Okay{name}, I'll {what}.")
-    if choice == "later":
-        return f"Not now{name} — {reason}. I'll {what} {_when(because)}."
-    return f"No{name}, I won't {what} — {reason}."
 
 
 # ------------------------------------------------------------------ choosing
@@ -385,7 +317,9 @@ class Requests:
 
     def weigh(self, request: Request, situation: Situation, bond=None,
               temperature: Optional[float] = None) -> Choice:
-        """Its choice about ``request`` (help / later / decline), with its reason."""
+        """Its choice about ``request`` (help / later / decline), with its reason as data (the
+        measured factor that weighed most against helping), and nothing said: ``said`` is
+        left empty for its own speech."""
         terms = self.terms(request, situation, bond)
         care = float(bond.care) if bond is not None else 0.0
         costs = {k: terms[k] for k in ("effort", "interrupt", *NEEDS_COST)}
@@ -415,12 +349,12 @@ class Requests:
             familiarity = float(getattr(bond, "familiarity", 0.0) or 0.0) if bond is not None else 0.0
             because = ("hurt" if hurt > 0.2 else "stranger" if familiarity < 0.2 and care < 0.05
                        else "none")
-        reason = reason_for(because, situation)
-        said = sentence(chosen, request, reason, because, care)
-        choice = Choice(request, chosen, reason if chosen != "help" else "", because,
+        # The reason is data (the measured factor), never words; what it says is its own
+        # speech's, filled in by whoever voices it (``Mind.turn``): nothing until then.
+        choice = Choice(request, chosen, because if chosen != "help" else "", because,
                         {k: round(v, 4) for k, v in values.items()},
                         {k: round(p, 4) for k, p in probabilities.items()},
-                        {k: round(v, 4) for k, v in terms.items()}, round(care, 4), said)
+                        {k: round(v, 4) for k, v in terms.items()}, round(care, 4), "")
         if chosen == "later":
             self.pending.append((request, because, request.t))
             self.pending = self.pending[-8:]
@@ -468,10 +402,11 @@ class Requests:
     # ------------------------------------------------------------ initiative
     def propose(self, situation: Situation, people: Sequence[Tuple[str, str, object]],
                 rate: float = 0.02) -> Optional[Dict[str, object]]:
-        """Something it proposes itself, or None: when its body is well enough and it
+        """Something it inclines to share, or None: when its body is well enough and it
         feels all right, someone it cares about is here (``people``: ``(key, label,
         bond)``), and it wants something — to share what it is doing, or help with its
-        goal. ``rate``: its chance at such a moment (it does not propose every tick)."""
+        goal. ``rate``: its chance at such a moment (it does not propose every tick).
+        Returned as data (``to``, ``label``, ``what``, ``care``): never words."""
         self.opportunities += 1
         needs = max(situation.fatigue, situation.hunger, situation.pain)
         if needs > 0.5 or situation.valence < -0.3:
@@ -484,17 +419,14 @@ class Requests:
         chance = rate * (0.5 + float(bond.care)) * (1.0 + max(situation.valence, 0.0))
         if self.rng.random() >= chance:
             return None
-        name = f", {label}" if label else ""
         if situation.activity and situation.doing:
-            text = f"Do you want to {situation.activity} with me{name}?"
             what = situation.activity
         elif situation.want:
-            text = f"Will you help me with {situation.want.replace('_', ' ')}{name}?"
-            what = "help me"
+            what = f"help with {situation.want.replace('_', ' ')}"
         else:
-            text = f"Shall we play{name}?"
             what = "play"
-        proposal = {"to": key, "label": label, "text": text, "what": what,
+        # An inclination, as data: no sentence is put in its mouth.
+        proposal = {"to": key, "label": label, "what": what,
                     "care": round(float(bond.care), 4), "t": time.time()}
         self.proposals = (self.proposals + [proposal])[-200:]
         return proposal
@@ -512,80 +444,3 @@ class Requests:
         self.gain = {k: (float(v[0]), float(v[1])) for k, v in (state.get("gain") or {}).items()}
         self.cost = {k: (float(v[0]), float(v[1])) for k, v in (state.get("cost") or {}).items()}
         self.temperature = float(state.get("temperature", self.temperature))
-
-
-# ------------------------------------------------------------------ doing it
-@dataclass
-class Errand:
-    """A physical request it chose to help with, carried out step by step by its skills:
-    each step an action toward a thing or a person it sees, until done or given up."""
-
-    request: Request
-    steps: List[Tuple[str, str]]               # (verb, target: a thing kind, "person", "")
-    person: str = ""                           # the asker as the world shows them (id/name)
-    index: int = 0
-    ticks: int = 0
-    limit: int = 400                           # ticks before it gives up
-    done: bool = False
-    failed: bool = False
-
-    @classmethod
-    def of(cls, request: Request, person: str = "") -> Optional["Errand"]:
-        """The steps that carry out a physical request (go to the thing, grab it, go to the
-        person, drop it, ...), or None for one its skills cannot do."""
-        action, thing = request.action, request.thing
-        if action == "bring" and thing:
-            steps = [("go_to", thing), ("grab", thing), ("go_to", "person"), ("drop", "")]
-        elif action in ("grab",) and thing:
-            steps = [("go_to", thing), ("grab", thing)]
-        elif action in ("open", "close") and thing:
-            steps = [("go_to", thing), (action, thing)]
-        elif action == "come":
-            steps = [("go_to", "person")]
-        elif action in ("wave", "point"):
-            steps = [(action, "person")]
-        elif action in ("sit", "stand"):
-            steps = [(action, "")]
-        elif action in ("watch", "play", "read", "listen") and thing:
-            steps = [("go_to", thing), (action, thing)]
-        else:
-            return None
-        return cls(request, steps, person=person)
-
-    def _target(self, obs, what: str):
-        if what == "person":
-            people = [s for s in obs.seen if s.kind == "person" and not s.reflection]
-            named = [s for s in people if self.person and (s.name == self.person or s.id == self.person)]
-            pool = named or people
-        else:
-            pool = [s for s in obs.seen if s.kind == what and not s.reflection]
-        return min(pool, key=lambda s: s.distance) if pool else None
-
-    def next(self, obs):
-        """The action for this tick (``world.api.Action``), or None when it is over."""
-        from world.api import Action
-
-        if self.done or self.failed:
-            return None
-        self.ticks += 1
-        if self.ticks > self.limit or self.index >= len(self.steps):
-            self.done = self.index >= len(self.steps)
-            self.failed = not self.done
-            return None
-        verb, what = self.steps[self.index]
-        target = self._target(obs, what) if what else None
-        if what and target is None:
-            return Action(turn=0.6)                          # look around for it
-        if verb == "go_to":
-            reach = 1.0 if what == "person" else 0.8
-            if target.distance <= reach:
-                self.index += 1
-                return Action()
-            bearing = float(target.bearing)
-            turn = max(-1.0, min(1.0, 2.0 * bearing))
-            forward = 1.0 if abs(bearing) < 0.5 else 0.2
-            return Action(forward=forward, turn=turn, verb="go_to", target=target.id)
-        self.index += 1
-        if verb == "grab" and target is not None and obs.body.holding == target.id:
-            return Action()
-        return Action(verb=verb, target=target.id if target is not None else None)

@@ -444,6 +444,202 @@ the life's own `day` and `night` rows to say. The critic is worth the watching: 
 policy's gradient is small beside imitation's, and dopamine's error by day may be among the few
 signals its value head gets.
 
+### Fast connections by day, kept by sleep
+
+The owner's requirement: connections must form between its neurons at once, even when it is not
+training at night, and what stays is decided when it sleeps. Day learning (above) moves two small
+groups of weights by gradient. This is the brain's synaptic plasticity: by day, on its main
+pathways, each moment writes a **fast weight**, a trace of what happened together, which is
+**added to** the night's weights while it lasts and changes what it thinks, says and does the same
+day; at night each trace is judged, and what helped is **consolidated** into the slow weights while
+the rest is let go. Code: `brain/plasticity.py`; tests: `tests/test_plasticity.py`.
+
+**Its basis.** Fast weights are the classic model of a short-term memory held in synapses rather
+than in activity (Hinton & Plaut 1987; Ba, Hinton, Mnih, Leibo & Ionescu 2016, "Using fast weights
+to attend to the recent past"; the delta-rule fast-weight programmers of Schmidhuber 1992 and
+Schlag, Irie & Schmidhuber 2021). In the brain, short-term potentiation lasts minutes to hours and
+decays unless consolidated; the synaptic tagging and capture hypothesis (Frey & Morris 1997;
+Redondo & Morris 2011) has activity set a *tag* at a synapse and a later, separate process decide
+whether the tag is *captured* into a lasting change; plasticity is gated by neuromodulators (the
+three-factor rules reviewed by Frémaux & Gerstner 2016); and in sleep the day's potentiation is
+renormalised, keeping what is strong and useful and letting the rest fade (the synaptic
+homeostasis hypothesis, Tononi & Cirelli 2003, 2014), while the hippocampus's quick bindings are
+replayed and consolidated into slower cortex (complementary learning systems: McClelland,
+McNaughton & O'Reilly 1995). Differentiable plasticity (Miconi, Clune & Stanley 2018) learns each
+connection's plasticity by gradient; here the rate and gate are fixed, and the night learning them
+is future work.
+
+**Where.** A trace is a fast, delayed connection from one region's activity a moment ago to
+another region's input now: exactly the frame the connectome forms its pathways in (`Wiring`, the
+same sources and targets). The main pathways, those the brain has (`plasticity.PATHWAYS`):
+
+| Fast connection | What it carries |
+|---|---|
+| `memory->self` | what it holds in mind, into the self's tokens the self cortex reads |
+| `self->hippocampus` | how it feels, bound into what memory takes in |
+| `reading->hippocampus` | the words it read or heard, bound into memory: the hippocampus's binding |
+| `scene->hippocampus` (a body) | where it is and what is around it, bound into memory |
+| `vision->hippocampus` (sight) | what it sees, bound into memory |
+| `workspace->thalamus` | the workspace back to the relay it attends through |
+| `self->production` | how it feels, into what it says |
+| `reading->basal_ganglia` | the words it heard, into choosing |
+| `self->motor` (a body) | how it feels, into how it acts |
+
+The anatomy already wires the workspace into memory, the self and choosing within a moment, so
+none of these is an anatomical pair: each is a connectome candidate, and so each can become a
+pathway. **Tentative pathways** open by day on any other candidate whose co-activity crosses the
+connectome's own threshold: the sketched co-variation of a source a moment ago with a target's input
+now, three times above its chance (the same co-variation against the source 64 moments earlier),
+over at least 200 moments; up to eight open at once (`--fast-tentative`; below zero, no limit),
+gated at 0.1 (the main ones at 0.25), active at once. They **close by day** when they stop mattering
+(after 64 moments open: their evidence fell below half the threshold, or their trace faded below 5%
+of the largest it was), leaving room for another, each with its row. A **thought re-perceived** is a
+moment like any other: it forms connections too.
+
+**The rule.** The key is the source's activity a moment ago as a pathway reads it at birth (its
+layer norm at unit gain), at unit length, with the direction every moment shares projected out (so
+it tells moments apart); the value is the target's input now, less its running mean. Each moment,
+the delta rule: `F <- lambda F + eta m (v - F k) k^T / |k|^2`, and `0.25 F k` is added to the target's
+input the next moment the source is active. `eta` is 0.5: one moment writes half an association
+(instant). `m` is how much the moment mattered, as its neuromodulators say at its end (the third
+factor: see *Every layer* below; the importance-weighted writing a trace took is its **tag**, and its
+writing under better- and worse-than-expected moments is counted apart, `good` and `bad`); a moment
+below the floor (0.05) writes nothing. `lambda` decays it with a half-life of
+**three hours** of wall time. One moment in eight, at random, is held out and never written: the
+night's test set.
+
+**Small, bounded, guarded.** A trace is rank 8, `F = U diag(S) V^T`, kept by an incremental
+truncated SVD after each rank-one write (Brand 2006): its best rank-8 approximation, O((d_s + d_t)
+x 64) a write. No singular value exceeds the target input's typical variation (`bound` 1), so the
+added `0.25 F k` is at most a quarter of it. Everything is plain tensors beside the brain: not a
+parameter, not a registered buffer, not in any checkpoint or optimizer; the slow weights are never
+written by day (a test holds every parameter and buffer to the bit), and with the feature off
+(`--fast-connections off`, or any trainer or evaluator: only the living session passes it to a
+moment) the brain computes exactly what it did at commit `69151eb` (a test holds a tiny brain's
+numbers to that commit's). A write whose key, value or result is not finite is not taken; three in
+a day stop the day's writing (the traces still act and are judged). A research session that asked
+not to be learned from freezes it, as it freezes day learning. A day's traces are kept beside the
+checkpoint (`<checkpoint>.fast.pt`) when the life saves, so a restart does not lose them.
+
+What it costs, measured on this machine (`python -m brain.plasticity cost`, one thread, the CPU
+shared with other work, so an upper figure), with a body, sight and hearing (nine traces):
+
+| Preset | A moment (median) | Memory now / at its fullest |
+|---|---|---|
+| `cpu` (256 wide) | 5.5 ms | 1.5 / 3.2 MiB |
+| `6gb` (768) | 8 to 11 ms | 3.2 / 7.9 MiB |
+| `small-donor` (1024) | 7 to 13 ms | 4.0 / 10.4 MiB |
+| `spark-donor` (2048) | 14 ms | 7.5 / 20.2 MiB |
+
+A tick is 200 ms, and a `small-donor` moment on a PC's CPU is far longer than these: the fast
+connections add a few per cent to it. `plasticity.planned_bytes(cfg)` gives the fullest figure for
+a plan.
+
+**Sleep decides what stays** ([night.md](night.md#then-what-the-day-connected)). As the night
+begins, after day learning's check and before its trainer takes the living brain's weights, each
+trace (decayed to the night's hour) is scored on its held-out moments **with it and without it**:
+the target's input against what the trace reads from the moment before (`with`), against nothing
+added (`without`), and against the trace read from an unrelated held-out moment (`chance`). It is
+**kept** where it lowered that error by at least 2% and beat chance, on at least 16 moments: an
+association that held across the day, not a coincidence. Kept traces are **consolidated** into the
+connectome: where no pathway joins the pair yet, one forms whose weights reproduce the trace exactly
+(`down = V^T P / sqrt(d_s)`, `up = 0.25 U diag(S)`, its norm the trace's own at birth), so the slow
+weights then do what the trace did, without it, and the night trains it with everything else; where
+a pathway formed before, its output weights are fitted to add the trace's effect on the day's
+held-out moments (ridge least squares: distilled on a replay of the day; the share it could not
+reproduce is reported). Everything not kept is **let go**: renormalised to nothing, as sleep
+downscales what the day potentiated. The consolidation is taken under the continuity-of-self battery
+as a growth step is (`guarded`, `kind: consolidation`): past its thresholds it is undone. Until the
+battery has thresholds (its first ordinary nights) it is taken unjudged, and said so. A tentative
+pathway becomes permanent the same way, or closes. The decision, every number with it, is in the
+night's log line and its `night` row (`phase: "fast"`).
+
+**Not yet measured:** whether what a life keeps this way improves what it does over days. The
+criterion asks whether an association held across the day; that it then helps the night's
+objectives is for the night's training and the connectome's own pruning (a pathway that never comes
+to matter goes) to show, and for the life's `fast` rows to tell.
+
+### Every layer, by day
+
+The owner's rule: *everything must be adjustable in real time*; it learns many times a day, and
+sleep only reinforces. So beside the pathways between regions, **every weight matrix of every part**
+carries a fast trace by day: the layers inside each region and those that carry one region into the
+next, the inherited language layers (speech, reading, the workspace and the self cortex) included.
+Code: `brain/plasticity_layers.py`; tests: `tests/test_plasticity.py`.
+
+* **The effective weight** is `W + F`: `W` the night's weight, never written by day; `F = U diag(S) V^T`
+  the day's trace, rank 8 where memory allows, a plain tensor on the layer's own device (not a
+  parameter or a buffer: checkpoints and the optimizer are unchanged), added by a forward hook so
+  every path that runs the layer (a moment, speech, a thought, a game) computes with it.
+* **The rule**, once a moment, from what the layer saw (the mean of its inputs and of its slow
+  outputs over every call since the last moment): the key is the input less its running mean, the
+  shared direction projected out, at unit length; the post-activity is the slow output less its
+  running mean, at unit length. The trace learns the Hebbian association `k -> s c sigma y` (`sigma`
+  the layer's typical gain, `||W||_F / sqrt(min(d_in, d_out))`; `c` 0.1; `s` the reward error's sign)
+  by the delta rule `F <- F + eta g (t - F k) k^T`: the Hebbian term with an Oja-style normalisation
+  (what the trace already reads along `k` subtracted, Oja 1982), so a repeated moment converges.
+  Singular values are bounded at a quarter of `sigma`; the trace decays with the same three-hour
+  half-life, every moment. Strengthening and weakening are the same rule: a worse-than-expected
+  moment writes against what was active together.
+* **Importance decides** (`importance`): `g = (1 - (1-reward)(1-surprise)(1-salience)) x (0.5 +
+  attention)`, from the **VTA**'s reward prediction error (`VentralTegmental.plasticity`, against the
+  day's running level of it: a lived day's error sits near one value, and only a change from it
+  matters), the **locus coeruleus**'s surprise (its phasic response above baseline), the
+  **amygdala**'s salience (above neutral) and the **basal forebrain**'s attention
+  (`BasalForebrain.plasticity`: acetylcholine's encoding mode, Hasselmo 2006). Below 0.05 nothing is
+  written. The sign of the reward error keeps **good and bad apart**: better than expected
+  potentiates what was active together, worse depresses it (the three-factor rule's signed
+  dopamine), and each layer counts both kinds of writing apart.
+* **Within the budget** (`plan_layers`): every trace's bytes are counted first; over the budget
+  (2% of the life's memory share, `brain/memory_budget.py`, or of the machine's), the held-out moments
+  are fewer, then the rank lower (to 2), then a prioritised subset is traced (the parts' own layers
+  before the language layers, the smallest first), each said in the log; never a crash. Layers of
+  nearby widths are padded (with zeros: exact) into a few groups so a moment's writes are batched,
+  and once a moment's 25 ms for them is spent (`layer_ms`) the groups left are written first the next
+  moment.
+* **Left out, with a reason in the log**: the connectome's own pathway layers (their fast connection
+  is the pathway trace), projections inside `nn.MultiheadAttention` and GRU cells (fused kernels),
+  convolutions (filter banks), embedding tables (read by index), a layer sharing its weight with one
+  already traced, and parts that run on another machine (`brain/regionparallel`'s `Elsewhere`). A
+  layer on another card keeps its trace on that card; one computed on another device than its weight
+  (the offload path) is not read or written there. A region grown at night is planned anew each
+  morning.
+* **Speech is guarded** (`SpeechGuard`): the speech's own next-token loss on a few plain held-out
+  sentences is measured at the start of the day (no trace read) and every 300 moments. Past 5% worse,
+  the language layers write at a quarter of the rate; past 10%, they stop for the day and are no
+  longer read; each with its row.
+* **The night** judges each layer's trace on held-out moments (one in eight, never written): the
+  importance-weighted error between what it would have been taught there and what it reads, against
+  nothing and against an unrelated moment, kept where it took away more than 2% beyond its rank's
+  share of its input width (what a trace of its rank gives any moment). What helped is **made
+  permanent** in the layer's own weight, `W <- W + lambda F` (exact in float32; the residual reported
+  in bf16), what did not is **removed**, and the night **turns down** what grew: `lambda = 0.9 x
+  min(1, 0.05 ||W|| / ||F||)`, so no weight grows by more than 5% in a night and every consolidation
+  is a tenth weaker than the day made it (the synaptic homeostasis hypothesis); the pathways' are
+  turned down the same tenth. A language layer's consolidation that raised the speech's held-out
+  loss past 5% is taken back; the whole is under the continuity battery. A consolidation no
+  checkpoint saved is added again after a restart where the weight is as it was before it (its
+  fingerprint), never twice.
+
+What it costs (`python -m brain.plasticity cost`, this machine's CPU, one thread, with a body, sight
+and hearing; the GPU figure is an estimate from its kernels, synchronisations and arithmetic):
+
+| Preset | Layers traced (left out) | Rank, held-out | Memory | A moment's write here | Reads a token here | GPU, estimated |
+|---|---|---|---|---|---|---|
+| tiny (test brain, 64 wide) | 159 (13) | 8, 32 | 3.8 MiB | 16 ms (whole moment 18 ms -> 53 ms) | (in the moment) | |
+| `cpu` (256) | 239 (14) | 8, 32 | 17.7 MiB | 12 ms | 2.7 ms | 18 ms |
+| `6gb` (768) | 285 (16) | 8, 32 | 58.7 MiB | 29 ms | 4.5 ms | 24 ms |
+| `small-donor` (1024) | 603 (48) | 8, 32 | 205 MiB | 95 ms (in 25 ms turns) | 12.6 ms | 47 ms |
+| `spark-donor` (2048) | 667 (54) | 8, 16 | 250 MiB | 196 ms (in 25 ms turns) | 19.7 ms | 54 ms |
+| `spark-max` (2560) | 605 (48) | 4, 16 | 264 MiB | 169 ms (in 25 ms turns) | 18.2 ms | 53 ms |
+
+(The budget here is 2% of this machine's 15 GiB.) The reads add 0.2% to 5.5% to the layers' own
+arithmetic; their cost here is the hooks' per-call overhead (some 20 microseconds a layer a call on
+the CPU), not arithmetic. On the larger presets a moment's writing is spread over several moments by
+its 25 ms limit, so every group is written every few moments; on the Spark's card the estimate is a
+quarter of the 200 ms tick. **Not yet done:** fusing the hooks' reads (one kernel for a block's
+layers) and the reads of a GPU measured rather than estimated.
+
 ## The regions grow
 
 Every region was born at its size and kept it; only the workspace and the self cortex grew. Now

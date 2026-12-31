@@ -9,8 +9,9 @@ stretch of life (``life.Life.rollout``), the action is drawn from its policy and
 consequence it has in life, the next moment:
 
 =========  ==============================================================================
-ask        it asks aloud ("what is that?"): whoever is near hears it and answers, as Ada
-           answers anything said to her (and being answered is rewarded, ``life.ANSWERED``)
+ask        it asks in its own words, if it has any (nothing is put in its mouth): whoever
+           is near hears them and answers, as Ada answers anything said to her (and being
+           answered is rewarded, ``life.ANSWERED``); with no words it asks nothing aloud
 read       a page: the next moment's words are a line of a book (``PAGES``)
 replay     an episode comes back: the next moment's words are what it said or heard in one
            it kept (``EpisodicStore``), when it has kept any
@@ -24,23 +25,13 @@ report     nothing more than ending its deliberation, as in life
 use_tool   no instrument in a room: never drawn here
 =========  ==============================================================================
 
-**Where the choice pays** (``situation``, ``paid``). Most moments in a room are the same whatever
-it does with its mind, so the policy had nothing to learn from. Some now are not, as in its life:
-a moment brings one of four situations, said in its words, and only one action meets it —
-
-=========  =================================================  ==========================
-situation  what it hears                                      what meets it
-=========  =================================================  ==========================
-question   someone asks what the thing in view is called     asking (someone answers)
-passage    a page is held out to it                           reading it
-memory     someone asks where it left the thing it saw        replaying an episode kept
-problem    a puzzle is put to it                              thinking it over
-=========  =================================================  ==========================
-
-The action that meets it earns ``PAID``; any other earns nothing. A question with no one in view
-to answer, or a memory with nothing kept, pays nothing. It is the policy's own reward (``world``'s
-``epistemic_reward``), apart from the body's: what the body's aim learns from is what the body
-did.
+**What people say to it** (``situation``, ``heard``). A quiet moment may bring one of four
+things a person says — someone asks what the thing in view is called, holds out a page, asks
+where it left the thing it saw, or puts a puzzle to it. People can say anything. **No response
+is rewarded as the right one**: an earlier version paid ``0.5`` when it met each with a fixed
+action (a question with asking, a page with reading, ...), which built in what the words mean
+for it. Its choice of mind is credited with the moment's own reward — its body's needs met,
+being answered, learning progress — like any other moment.
 
 What it chose reaches the next moment as chosen (``carry``: the choice the thalamus and the
 default mode read is the one drawn, not the distribution it was drawn from), and the stretch's
@@ -61,18 +52,13 @@ from ..regions.basal_ganglia import ACTIONS
 PAGES = ("the fox ran over the hill", "a cup of tea sat on the table", "the rain fell all night",
          "she opened the door and smiled", "seven birds sat on the wire", "the apple was red and sweet",
          "the clock struck nine", "a small boat sailed away")
-#: What it asks when it chooses to ask.
-QUESTION = "what is that?"
 #: Never drawn in a room: no instrument there.
 UNAVAILABLE = ("use_tool",)
-#: The situations a moment can bring, what it hears, and the action that meets each.
-SITUATIONS = {"question": ("what is that called?", "ask"), "passage": ("here, read this page", "read"),
-              "memory": ("where did you leave it?", "replay"), "problem": ("what comes after two, three?", "think")}
+#: What a person may say to it in a quiet moment (no response to any of them is rewarded).
+SITUATIONS = {"question": "what is that called?", "passage": "here, read this page",
+              "memory": "where did you leave it?", "problem": "what comes after two, three?"}
 #: How often a quiet moment brings one.
 SITUATION_RATE = 1.0
-#: What meeting it earns, beside the moment's other reward (being answered earns 0.5, eating
-#: when hungry up to 3).
-PAID = 0.5
 
 
 def _someone(being) -> bool:
@@ -100,23 +86,7 @@ def situation(rng, beings: Sequence, silent: Optional[Sequence[bool]] = None) ->
 
 def heard(situations: Sequence[Optional[str]]) -> Dict[int, str]:
     """``{row: text}``: what each being hears of its situation."""
-    return {row: SITUATIONS[name][0] for row, name in enumerate(situations) if name is not None}
-
-
-def paid(situations: Sequence[Optional[str]], choice: torch.Tensor, beings: Sequence, episodic) -> List[float]:
-    """What each being's choice earned in its situation: ``PAID`` when it met it (a question only
-    with someone in view to answer it, a memory only with an episode kept to bring back), else 0."""
-    kept = episodic is not None and len(episodic) > 0
-    out = []
-    for row, name in enumerate(situations):
-        if name is None or ACTIONS[int(choice[row])] != SITUATIONS[name][1]:
-            out.append(0.0)
-            continue
-        if (name == "question" and not _someone(beings[row])) or (name == "memory" and not kept):
-            out.append(0.0)
-        else:
-            out.append(PAID)
-    return out
+    return {row: SITUATIONS[name] for row, name in enumerate(situations) if name is not None}
 
 
 def choose(outputs: Dict[str, torch.Tensor], generator: torch.Generator) -> torch.Tensor:
@@ -142,11 +112,10 @@ def carry(previous: Optional[Dict[str, torch.Tensor]], choice: torch.Tensor) -> 
     return {**previous, "anatomy.choice": chosen}
 
 
-def ask(actions: List, choice: torch.Tensor) -> List:
-    """Each being's action with its question said aloud where it chose to ask and says nothing else."""
-    for row, action in enumerate(actions):
-        if int(choice[row]) == ACTIONS.index("ask") and not getattr(action, "say", None):
-            action.say = QUESTION
+def ask(actions: List) -> List:
+    """Each being's action as it chose it: where it chose to ask, its question is whatever its own
+    speech says this moment (``action.say``), and nothing when it says nothing. No ready-made
+    question ("what is that?") is put in its mouth."""
     return actions
 
 

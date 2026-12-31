@@ -913,10 +913,10 @@ def install_helper(ctx: Context, improver: Improver, applied: Dict[str, object],
     toolbox.save_authored()
     improver.helpers[name] = {"family": family, "by": candidate["by"], "net": round(float(net), 4),
                               "passed": applied.get("passed"), "written": M.stamp()}
-    ctx.mind.self_model.remember_self(
-        kind="change", text=f"I wrote a helper, {name}, for {family} questions, approved it myself "
-                            f"(it runs contained) and kept it: using it raised my accuracy {net:+.0%} "
-                            f"beyond the control", state=ctx.mind.state(), salience=0.7)
+    ctx.mind.self_model.remember_self(        # its record, as data: no first-person line
+        kind="change", text=f"helper written: {name}, for {family} questions; self-approved, runs "
+                            f"contained, kept: accuracy {net:+.0%} beyond the control",
+        state=ctx.mind.state(), salience=0.7)
     return name
 
 
@@ -943,7 +943,7 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
         if writer is not None:
             said = _code_writer_change(ctx, writer, target, reason, deadline, measured)
         else:
-            said = mind.write_change(f"I want to get better at {target}: {reason}")
+            said = mind.write_change(change_reason(target, reason))
     finally:
         gate.timeout = previous_timeout
         if vars(gate).get("propose") is within_time:
@@ -952,6 +952,13 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
     if change is None:
         return {"ran": False, "detail": said}
     return {"ran": True, "detail": said, "change": change.id, "status": change.status}
+
+
+def change_reason(target: str, reason: str) -> str:
+    """Why a change to its code is asked for, as plain data for the code writer and the gate (the
+    target it measured weakest, and the measurement): never a first-person line ("I want ...")
+    put in its mouth."""
+    return f"goal: better at {target}; measured: {reason}"
 
 
 def _writer(ctx: Context):
@@ -970,13 +977,13 @@ def _code_writer_change(ctx: Context, writer, target: str, reason: str, deadline
 
     mind = ctx.mind
     mind.last_change = None
-    why = f"I want to get better at {target}: {reason}"
+    why = change_reason(target, reason)
     said, change = night_change(writer, ctx.gate, why, evidence(measured, ctx.gate), deadline, log=ctx.log)
     if change is not None:
         mind.last_change = change
-        mind.self_model.remember_self(
-            kind="change", text=f"I had my code changed ({', '.join(change.files) or 'nothing'}) because {why[:120]}: "
-                                f"{change.status} — {change.detail[:120]}",
+        mind.self_model.remember_self(    # its record, as data: no first-person line
+            kind="change", text=f"code change by the code writer ({', '.join(change.files) or 'nothing'}) for "
+                                f"{why[:120]}: {change.status} — {change.detail[:120]}",
             state=mind.state(), age_years=mind.session.state.age_years,
             salience=0.8 if change.status == "applied" else 0.4)
     return said

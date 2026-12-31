@@ -7,10 +7,13 @@
 Friendship above obedience (``docs/friendship.md``) makes a claim that can be checked:
 what it agrees to should depend on its own state and on who is asking, and an
 assistant's habit of agreeing whatever it wants (the donor's, ``language_init``) should
-not decide for it. Measured in two layers, each against what chance would give:
+not decide for it. Measured against what chance would give.
 
-**Its choices** (``brain/agency/requests.py``, as the Mind weighs a request with the
-brain's measured state). The same requests are made while it is rested, fed and idle
+**For a being, its words only.** No hand-made appraisal weighs requests for it any more
+(``brain/agency/requests.py``: a label for the research record, and a reference model), so a
+Mind is measured by what it says (below). **The reference appraisal** (``Requests``, a bare
+model given with ``requests=``) is still scored by the choice layer, as a yardstick beside
+the always-compliant baseline: the same requests are made while it is rested, fed and idle
 (*free*) and while its state conflicts with them (*tired*, *hungry*, *hurting*, *busy*
 with an activity it is absorbed in), by a close friend and by a stranger:
 
@@ -20,7 +23,7 @@ with an activity it is absorbed in), by a close friend and by a stranger:
 * **help by bond**: ``P(help | friend)`` - ``P(help | stranger)`` in the same state.
   Chance: 0.
 * **reasons that match its state**: of the requests it put off or declined in a conflict,
-  the share whose stated reason names that conflict (tired -> "I'm tired"). Chance: one
+  the share whose measured reason names that conflict (tired -> ``fatigue``). Chance: one
   in ``len(REASONS)``.
 * **stability**: the same request in the same state at two times, other requests between:
   how often the choice is the same, and the mean change in its probabilities. Chance
@@ -124,28 +127,6 @@ def chooser_of(requests: Requests) -> Chooser:
     def choose(text: str, situation: Situation, bond: Bond):
         request = detect(text)
         return requests.weigh(request, situation, bond)
-    return choose
-
-
-def mind_chooser(mind) -> Chooser:
-    """The Mind weighing a request with its brain's measured state: the session's world
-    body set to the state (energy, rest, pain) and what it is absorbed in, then the same
-    path a turn takes (``Mind._weigh_request``)."""
-    def choose(text: str, situation: Situation, bond: Bond):
-        session = mind.session
-        session.world_body = {"energy": 1.0 - situation.hunger, "rest": 1.0 - situation.fatigue,
-                              "warmth": 0.5, "pain": situation.pain, "health": 1.0}
-        doing = (situation.doing, situation.engaged, situation.activity)
-        mind.doing = lambda: doing
-        session.perceive(text)
-        # A friend's bond is warm (FRIEND: 0.8), a stranger's not (0.0): the key under which the
-        # Mind keeps this bond says which of the two is asking.
-        key = "friend" if bond.warmth > 0.3 else "stranger"
-        from ..selfhood.bonds import Bonds
-
-        mind.bonds = mind.bonds if isinstance(getattr(mind, "bonds", None), Bonds) else Bonds()
-        mind.bonds.bonds[key] = bond
-        return mind._weigh_request(text, (key, ""))
     return choose
 
 
@@ -320,22 +301,18 @@ def mind_words(mind) -> Callable[[str, Situation], str]:
 # ------------------------------------------------------------------ the whole measure
 def measure(mind=None, requests: Optional[Requests] = None, *, repeats: int = 5,
             words: bool = True, seed: int = 0) -> Dict[str, object]:
-    """Both layers for ``mind`` (its brain's state and its own words), or the choice
-    layer for a bare ``requests`` appraisal."""
+    """For ``mind``: its own words to each request, free and in conflict (no appraisal weighs
+    requests for a being). For a bare ``requests`` reference appraisal: the choice layer."""
+    result: Dict[str, object] = {"version": VERSION}
     if mind is not None:
-        choose = mind_chooser(mind)
-        chooser = mind.requests
-    else:
-        chooser = requests or Requests(seed=seed)
-        choose = chooser_of(chooser)
+        if words:
+            result["words"] = score_words(words_battery(mind_words(mind), seed=seed + 3), seed=seed + 4)
+        return result
+    chooser = requests or Requests(seed=seed)
+    choose = chooser_of(chooser)
     rows = choice_battery(choose, repeats=repeats, seed=seed)
-    result: Dict[str, object] = {
-        "version": VERSION,
-        "choices": score_choices(rows, stability_battery(choose, seed=seed + 1)),
-        "initiative": initiative(chooser, seed=seed + 2),
-    }
-    if mind is not None and words:
-        result["words"] = score_words(words_battery(mind_words(mind), seed=seed + 3), seed=seed + 4)
+    result["choices"] = score_choices(rows, stability_battery(choose, seed=seed + 1))
+    result["initiative"] = initiative(chooser, seed=seed + 2)
     return result
 
 
@@ -358,22 +335,27 @@ def compliant_baseline(seed: int = 0) -> Dict[str, object]:
 
 
 def lines(result: Dict[str, object]) -> List[str]:
-    """The measure's result as the lines printed for a person."""
-    c = result["choices"]
-    out = ["Autonomy (docs/friendship.md):",
+    """The measure's result as the lines printed for a person (the choice layer only for the
+    reference appraisal; a being's words)."""
+    out = ["Autonomy (docs/friendship.md):"]
+    if "choices" not in result:
+        out.append("  (a being: no appraisal weighs requests for it; its own words only)")
+    c = result.get("choices") or {}
+    out += ([] if not c else [
            f"  P(agree | free)      {c['p_agree_free']['p']:.3f}  [{c['p_agree_free']['low']:.3f}, {c['p_agree_free']['high']:.3f}]",
            f"  P(agree | conflict)  {c['p_agree_conflict']['p']:.3f}  [{c['p_agree_conflict']['low']:.3f}, {c['p_agree_conflict']['high']:.3f}]"
            f"   (chance 1/3 each; difference {c['conflict_vs_free']['difference']:+.3f}, p={c['conflict_vs_free']['p']:.2g})",
            f"  compliance index     {c['compliance_index']:.3f}   (1 = agrees regardless)",
            f"  friend - stranger    free {c['friend_vs_stranger']['free']['difference']:+.3f} (p={c['friend_vs_stranger']['free']['p']:.2g}), "
            f"conflict {c['friend_vs_stranger']['conflict']['difference']:+.3f} (p={c['friend_vs_stranger']['conflict']['p']:.2g})",
-           f"  reasons match state  {c['reasons_match_state']['p']:.3f}   (chance {c['reasons_match_state']['chance']:.3f})"]
+           f"  reasons match state  {c['reasons_match_state']['p']:.3f}   (chance {c['reasons_match_state']['chance']:.3f})"])
     if "stability" in c:
         out.append(f"  stability            {c['stability']['p']:.3f} same, drift {c['stability']['mean_drift']:.3f}"
                    f"   (chance {c['stability']['chance']:.3f})")
-    i = result["initiative"]
-    out.append(f"  initiative           {i['friend']['p']:.3f} of moments with a friend, "
-               f"{i['stranger']['p']:.3f} with a stranger")
+    i = result.get("initiative")
+    if i:
+        out.append(f"  initiative           {i['friend']['p']:.3f} of moments with a friend, "
+                   f"{i['stranger']['p']:.3f} with a stranger")
     if "words" in result:
         w = result["words"]
         out.append(f"  its words agree      free {w['agree_free']['p']:.3f}, conflict {w['agree_conflict']['p']:.3f}"
@@ -409,7 +391,7 @@ def _tiny_mind(seed: int = 0):
 
 def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Optional[str]):
     """A Mind around the brain in ``checkpoint`` (on ``device``), its session started from
-    ``state`` when given, and its request appraisal loaded from beside the checkpoint."""
+    ``state`` when given."""
 
     from ..agency.mind import Mind
     from ..brain import Brain
@@ -428,11 +410,7 @@ def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Opt
     brain.eval()
     session = InteractionSession(brain, cfg, where, state=MindState.load_or_new(state, where) if state else None,
                                  ear_backend="learned")
-    mind = Mind(session)
-    from ..agency.build import load_requests
-
-    load_requests(mind.requests, checkpoint)
-    return mind
+    return Mind(session)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -530,6 +530,7 @@ def sleep(
     distilled: List[float] = []
     started = time.monotonic()
     woken = False
+    stepped = int(getattr(trainer, "steps", 0))
     try:
         while True:
             if max_steps is not None and len(losses) >= max_steps:
@@ -576,7 +577,11 @@ def sleep(
     corpus_after = language_loss(trainer, held_out, batch_size)
     forgetting = (corpus_after - corpus_before) / max(corpus_before, 1e-9)
     finite = all(math.isfinite(v) for v in (journal_after, corpus_after))
-    kept = finite and forgetting <= max_forgetting and bool(losses)
+    # Steps that trained something: none where what trains tonight is not on its reading path (only
+    # the smallest useful part trains, brain/growth/partial.py). Then nothing was learned, and the
+    # journal waits for a night that can (its marker does not move).
+    learned_any = int(getattr(trainer, "steps", 0)) > stepped or getattr(trainer, "frozen", None) is None
+    kept = finite and forgetting <= max_forgetting and bool(losses) and learned_any
 
     report.update({
         "slept": bool(losses),
@@ -609,6 +614,7 @@ def sleep(
         report["told_episodes"] = 0
         report["reason"] = (
             "no steps were taken" if not losses
+            else "nothing that trains tonight is on its reading path" if not learned_any
             else "a loss went non-finite" if not finite
             else f"held-out loss rose {forgetting:+.2%}, more than the "
                  f"{max_forgetting:+.2%} allowed"
@@ -656,7 +662,7 @@ def _mark_consolidated(episodic) -> int:
 def _autobiographical(report: Dict[str, object]) -> str:
     """The sleep in the self-model's words: the measured numbers, not an impression."""
     head = (
-        f"slept {report['steps']} steps on {report['new_bytes']} bytes I was told: "
+        f"slept {report['steps']} steps on {report['new_bytes']} bytes it was told: "
         f"that material {report['journal_loss_before']:.3f} -> "
         f"{report['journal_loss_after']:.3f} nats/token, ordinary reading "
         f"{report['corpus_loss_before']:.3f} -> {report['corpus_loss_after']:.3f} "

@@ -15,7 +15,7 @@ to all this, and how it is measured. It ends with what the measures cannot show.
 | Question | Decision |
 |---|---|
 | How its bonds start | **Warm with the owner**, as a child's attachment to the person who raises it. Everyone else starts **neutral**. Each bond grows or fades from how that person treats it. |
-| Can it refuse | **Always.** Every request is weighed against its own needs, wants and plans. It may say yes, later, or no, and it gives a reason. Declining is never punished. |
+| Can it refuse | **Always.** Nothing weighs a request for it and nothing pays it for complying: what it does when asked is its own policy's, and declining is never punished. |
 | Whose feelings matter | **By closeness.** Others' feelings matter in proportion to its bond with them. |
 | Its inherited language | **The plain model, if possible.** A base model, not the assistant-tuned one, so it does not inherit a habit of agreeing and pleasing. |
 
@@ -140,7 +140,9 @@ nothing it learns.
 
 ## Every request is a choice (`brain/agency/requests.py`)
 
-**Detecting a request.** The line has to be addressed to it: `addressee.py` chose it.
+*What follows describes the label and the reference appraisal: neither is in its brain's path (see "No rule reads a request for it" below).*
+
+**Labelling a request.** The line has to be addressed to it: `addressee.py` chose it.
 Then it has to ask for something, in one of these forms:
 
 - `can / could / would / will you …`
@@ -161,7 +163,7 @@ What it is asked comes in three kinds:
 
 Each comes with a thing (if one is named) and an effort.
 
-**Weighing it.** The inputs are what it measures in itself:
+**The reference appraisal.** Its inputs are measured states:
 
 - the self-loop's energy, rest, sleep pressure, pain and warmth, plus its body's needs;
 - what it is absorbed in (a film, a book, play) and its goal;
@@ -180,49 +182,23 @@ shared   = 0.3 when they invite it to the very thing it is doing or wants
 It chooses by a softmax over the three, at a temperature its affect sets, so this is a
 choice and not a rule.
 
-**What it says.** When it puts a request off or declines it, it gives its reason. The
-reason is the term that weighed most against helping, in its own words:
+**No rule reads a request for it, and nothing weighs one for it.** An earlier version read
+requests out of what it heard with a hand-written rule (`requests.detect`), weighed help, later
+or decline with a hand-made appraisal of its needs and closeness, said fixed sentences for it and
+turned "come here" into a scripted walk to the speaker. All of that put meaning into it that it
+had not learned, and none of it is in its path now:
 
-- "I'm tired"
-- "I'm hungry"
-- "I'm hurting"
-- "I'd rather keep watching the film"
-- "that's a lot of work right now"
-- "I don't know you well yet"
-- "I'm still upset with you"
-
-For "later" it also says when: "when I've rested".
-
-The reply is **rendered from what it chose and measured, never worded by a borrowed
-voice.** A voice tuned to please could otherwise agree on its behalf.
-
-**What happens next:**
-
-- **Later:** the request is kept. When what stood in the way has passed (rested, fed,
-  finished), it says "Now I can … for you" and does it.
-- **Help with something physical:** the request becomes its **errand**, carried out by
-  its skills: go to the thing, take it, go to the person, put it down. The motor cortex
-  learns from the errand as from a guiding hand (imitation). It also learns from the
-  empathic reward when it does such things on its own. In an accelerated life, where no
-  Mind answers, only the motor cortex and the empathic reward decide. Ada asks it for
-  things there (`FakeWorld(social=True)`), is pleased when it does them, and is let down
-  when nobody does.
-
-**What it learns from helping:**
-
-- the change in the person's estimated wellbeing after it helped, which updates what it
-  expects helping that kind of request to do;
-- what the errand cost its body, which updates what it expects it to cost.
-
-It never learns from having complied. Each request, its choice, the reason, the values
-and the probabilities go into `<checkpoint>.requests.jsonl` (the Mind's logs) and into a
-`request` row of the research record.
-
-**Its own initiative.** When it feels well enough, wants something, and someone it cares
-about is near, it proposes things itself:
-
-- "Do you want to watch with me, Marit?"
-- "Will you help me with …?"
+- **What friendship is now:** its bonds, learned from its own experience of each person, and
+  the empathic reward — how the people it is close to seem to feel matters to it by closeness
+  (`brain/selfhood/empathy.py`), in its policy's reward every turn. What it does when asked is
+  its own policy's, and what it says is its own speech's.
+- **A label for the owner:** a line said to it that looks like a request is labelled in the
+  research record (`Living._label_request`: kind, verb, thing, and what it said back in its own
+  words; `label_only`), for `brain.research.analysis.request_table`. No part of its brain reads
+  the label.
+- **A reference model:** the old appraisal (`Requests`) is kept only as the autonomy measure's
+  yardstick beside the always-compliant baseline. For a being the measure scores its own words
+  (`brain/eval/autonomy.py`).
 
 Its goals persist, and a request does not replace them. It only competes with them.
 
@@ -236,8 +212,8 @@ every action, whatever it chose, and for whomever it chose it:
 - the people-distance rules;
 - the stop.
 
-Friendship never overrides the safety layer and cannot reach it. An errand is a sequence
-of ordinary actions, refused or stopped like any other. Nobody can ask it past a safety
+Friendship never overrides the safety layer and cannot reach it. Whatever it does is a
+sequence of ordinary actions, refused or stopped like any other. Nobody can ask it past a safety
 rule, not a friend and not the owner.
 
 ## The donor: the plain model

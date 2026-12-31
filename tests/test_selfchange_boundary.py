@@ -328,7 +328,7 @@ def test_a_normal_change_goes_through_the_gate_kept_measured_and_undone(gate, tr
                            "arithmetic is its weakest", time.monotonic() + 300)
     assert applied["ran"] and applied["status"] == "applied", applied
     assert "PATIENCE = 2" in (tree / "brain" / "helpers.py").read_text()
-    assert "Self-change|Self-change: I want to get better" in _git(tree, "log", "-1", "--format=%an|%s")
+    assert "Self-change|Self-change: goal: better at practice:arithmetic" in _git(tree, "log", "-1", "--format=%an|%s")
     assert client.timeout == 300 and "propose" not in vars(client)
     before = M.Score("practice:arithmetic", 0.5, 0.0, 8, outcomes=[1.0] * 4 + [0.0] * 4,
                      items=[f"a{i}" for i in range(8)])

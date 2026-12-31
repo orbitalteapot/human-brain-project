@@ -97,7 +97,9 @@ def test_a_question_waits_on_the_page_until_someone_speaks(tiny, tmp_path):
     _choose(loop, "ask")
     loop.unprompted(session)
     question = loop.pending_question
-    assert question and question.startswith("I'm not sure I understand")
+    # Its own words, or nothing: no ready-made question is written for it.
+    assert question is not None and "not sure I understand" not in question
+    assert "Can you say more" not in question
     assert session.summary()["autonomy"]["pending_question"] == question       # /api/state shows it
     loop.unprompted(session)
     assert loop.pending_question == question                 # asked once, not again and again

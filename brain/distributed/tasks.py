@@ -31,7 +31,7 @@ Kinds:
                  (a voice or consultant for ``Instruments``).
 ``complete``     text from an aux brain — a small model the worker's owner runs on the
                  device under llama.cpp or Ollama and declared with ``--aux NAME=...``
-                 (``aux.py``). Text in, text out; the task names the aux brain, never a
+                 (``auxbrain.py``). Text in, text out; the task names the aux brain, never a
                  URL, and the server is on this device's loopback address only.
 
 The last two run only where the owner listed the model by name (``--models``) and the
@@ -744,7 +744,7 @@ def generate(params: dict, body: bytes, workdir: Path, limits: Limits
 
 # --------------------------------------------------------------- aux brains
 # A small model the device's owner runs there (llama.cpp, Ollama) and declared by name
-# (``--aux NAME=...``). The relay, its loopback check and its bounds are in ``aux.py``.
+# (``--aux NAME=...``). The relay, its loopback check and its bounds are in ``auxbrain.py``.
 _AUX_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
 
 
@@ -757,7 +757,7 @@ def _aux_needs(params: dict) -> Dict[str, Any]:
 def complete(params: dict, body: bytes, workdir: Path, limits: Limits
              ) -> Tuple[dict, bytes]:
     """A prompt as UTF-8 in the body, the aux brain's continuation as UTF-8 out."""
-    from . import aux
+    from . import auxbrain as aux
 
     p = Params(params)
     name = p.text("aux", 32, pattern=_AUX_NAME)

@@ -121,8 +121,9 @@ def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[s
            ) -> Optional[Frozen]:
     """Freeze tonight's other workspace layers on ``trainer``, the self cortex's layers paired
     with them (``partial.paired``), and, where the language's layers take turns too
-    (``plan.language_total``), tonight's other language layers (``budget.language_layers``)
-    (``plan`` is ``PARTIAL``; any other plan changes nothing and returns None): their
+    (``plan.language_total``), tonight's other language layers (``budget.language_layers``), and
+    where only the smallest useful part trains (``plan.core_frozen``), every other parameter of the
+    brain (``plan`` is ``PARTIAL``; any other plan changes nothing and returns None): their
     parameters stop requiring gradients
     and leave the optimizer, so the optimizer never makes moments for them on the device.
     Called on a trainer just built, before it loads its checkpoint (``take`` then keeps their
@@ -155,6 +156,17 @@ def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[s
             raise ValueError(f"tonight's plan is for {plan.language_total} language layers and this brain "
                              f"has {len(spoken)}")
         params += [p for index in plan.language_frozen for p in spoken[index].parameters() if p.requires_grad]
+    if getattr(plan, "core_frozen", False):
+        # Only the smallest useful part trains (``partial.plan_night``): every other parameter of the
+        # brain rests too, tonight's workspace layers, their self-cortex layers and language layers apart.
+        keep = {id(p) for index in plan.layers for p in stack.layers[index].parameters()}
+        keep |= {id(p) for index in plan.layers for j in paired(index, count, len(selves))
+                 for p in selves[j].parameters()}
+        if plan.language_total:
+            keep |= {id(p) for index in plan.language for p in spoken[index].parameters()}
+        chosen = {id(p) for p in params}
+        params += [p for p in trainer.model.parameters()
+                   if p.requires_grad and id(p) not in keep and id(p) not in chosen]
     held = {}
     for param in params:
         entry = trainer.optimizer.state.get(param)
@@ -202,17 +214,23 @@ def plan_tonight(cfg, device, checkpoint=None, *, life_copy: bool = True, batch:
 
     def planned(memory) -> NightPlan:
         plan = None
-        for rows in fewer_rows(batch):
-            budget = measure_config(cfg, device, batch=rows, life_copy=life_copy, cap_gb=cap_gb, memory=memory,
-                                    optimizer=optimizer)
-            start = rotation.start(budget.layers) if rotation is not None else 0
-            plan = plan_night(budget, start=start, where=where,
-                              language_start=rotation.language_next() if rotation is not None else 0)
-            if plan.trains:
-                if rows < int(batch):
-                    plan = dataclasses.replace(plan, rows=rows, reason=f"{plan.reason} (at {rows} "
-                                               f"row{'s' if rows != 1 else ''} a step: {batch} do not fit)")
-                return plan
+        # The rest of the brain training at as many rows a step as fit; only where none does, the
+        # smallest useful part (``plan_night``'s ``smallest``: a PC with little memory never rests
+        # for ever), again at as many rows as fit.
+        for smallest in (False, True):
+            for rows in fewer_rows(batch):
+                budget = measure_config(cfg, device, batch=rows, life_copy=life_copy, cap_gb=cap_gb, memory=memory,
+                                        optimizer=optimizer)
+                start = rotation.start(budget.layers) if rotation is not None else 0
+                tried = plan_night(budget, start=start, where=where, smallest=smallest,
+                                   language_start=rotation.language_next() if rotation is not None else 0)
+                if tried.trains:
+                    if rows < int(batch):
+                        tried = dataclasses.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} "
+                                                    f"row{'s' if rows != 1 else ''} a step: {batch} do not fit)")
+                    return tried
+                if not smallest:
+                    plan = tried                     # why it rests, at the fewest rows
         return plan
     plan = planned(memory)
     advisor = advisor_share(memory)

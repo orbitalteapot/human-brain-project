@@ -684,7 +684,7 @@ class LifeMemory:
             place = LANDMARKS.get(nearest.id) or LANDMARKS.get(nearest.kind) or ""
             if place and place != self.place:
                 self.place = place
-                self.write({"t": now, "k": "place", "text": f"I was in the {place}"})
+                self.write({"t": now, "k": "place", "text": f"in the {place}"})     # data, not its words
 
         bodies: Dict[str, Recognition] = {}
         for item in seen:
@@ -800,9 +800,10 @@ class LifeMemory:
                     self._media = dict(list(self._media.items())[-(MEDIA_KEPT // 2):])
                 verb = {"screen": "watching", "book": "reading", "music": "listening to",
                         "computer": "reading"}.get(media.source, "with")
-                title = media.title or ("my computer" if media.source == "computer" else "")
+                title = media.title or ("the computer" if media.source == "computer" else "")
                 self.write({"t": now, "k": "media", "title": media.title, "source": media.source,
-                            "text": (f"I was {verb} {title}" if first or not line else line)})
+                            **({"began": True} if first or not line else {}),     # data, not its words
+                            "text": (f"{verb} {title}" if first or not line else line)})
                 if first and line and media.source == "computer" and media.item:
                     # a page it looked up on its computer: its words, kept as it read them
                     self.write({"t": now, "k": "media", "title": media.title, "source": media.source,
@@ -920,7 +921,7 @@ class LifeMemory:
         last_t, last = self._felt
         if words_ != last or now - last_t > FEEL_EVERY:
             if words_ != last or now - last_t > 6 * FEEL_EVERY:
-                self.write({"t": now, "k": "feel", "text": f"I felt {words_}"})
+                self.write({"t": now, "k": "feel", "text": f"felt {words_}"})     # data, not its words
             self._felt = (now, words_)
 
     # ------------------------------------------------------------- perception
@@ -1199,9 +1200,9 @@ class LifeMemory:
             unclear = " (it was not sure it heard right)" if row.get("unclear") else ""
             return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\"{unclear}"
         if kind == "said":
-            return f"[{when}{where}] I said: \"{text}\""
+            return f"[{when}{where}] it said: \"{text}\""
         if kind == "told":
-            return f"[{when}] {row.get('source', 'a model')} told me, when I asked: \"{text}\""
+            return f"[{when}] {row.get('source', 'a model')} told it, when it asked: \"{text}\""
         return f"[{when}{where}] {text}"
 
     def last_conversation(self, pid: str) -> List[Dict[str, object]]:

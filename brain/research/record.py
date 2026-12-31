@@ -77,10 +77,11 @@ fields they do not know, and the writer may add more):
 * ``request`` — friendship (``docs/friendship.md``): a request made of it and what it
   chose, ``{"direction": "asked", "text" (their words), "kind", "action", "thing",
   "effort", "choice": "help"|"later"|"decline", "reason", "because", "values",
-  "probabilities", "terms", "care", "reply"}`` (``who``: the asker); a request it put
-  off and then did (``"kept_later"``), one it proposed itself (``"proposed"``: ``"to"``,
-  ``"what"``, ``"reply"``), or an errand it finished (``"done"``: ``"completed"``,
-  ``"their_change"``). ``state`` rows also carry ``"bonds"`` (``{name: {"warmth",
+  "probabilities", "terms", "care", "reply" (its own words, "" for none), "silent"}``
+  (``who``: the asker; the reason is data, never words); a request it put off that came
+  due (``"kept_later"``), an inclination to share something (``"proposed"``: ``"to"``,
+  ``"what"``, ``"care"``), or what helping did a while after it chose to help
+  (``"after_help"``: ``"their_change"``). ``state`` rows also carry ``"bonds"`` (``{name: {"warmth",
   "trust", "familiarity", "hurt", "care"}}``, sealed: ``MAY_NAME``) and
   ``"felt_for_others"``.
 * ``scenario`` — a scenario a protocol ran: ``{"name"*, "args", "live": bool}``.
