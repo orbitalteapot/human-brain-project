@@ -1038,8 +1038,7 @@ class Living:
         judged = getattr(self, "_voice_decision", None)
         if judged is not None:
             def voice(minutes: float, judged=judged) -> Dict[str, object]:
-                return {"summary": f"the voice bridge's day {'kept' if judged.get('kept') else 'undone'}"
-                                   f" ({judged})", "kept": bool(judged.get("kept"))}
+                return self._voice_summary(judged)
             phases["voice"] = voice
         corpus = text_root(args.corpora) if args.corpora.exists() and trainer is not None else None
         if corpus is not None:
@@ -1670,7 +1669,18 @@ class Living:
             try:
                 self._voice_decision = mind.night_of_the_voice()
             except Exception as error:  # noqa: BLE001 — a judgement that fails leaves the bridge as it is
-                self._voice_decision = {"kept": False, "why": f"failed: {type(error).__name__}: {error}"}
+                self._voice_decision = {"kept": False, "judged": False,
+                                        "why": f"failed: {type(error).__name__}: {error}"}
+
+    @staticmethod
+    def _voice_summary(judged: Dict[str, object]) -> Dict[str, object]:
+        """The ``voice`` phase's words for the bridge's judgement (``_voice_at_night``): its day kept,
+        undone, or not judged at all (the judgement failed: the bridge left as it was)."""
+        if judged.get("judged") is False:
+            return {"summary": f"the voice bridge's day was not judged, and it is as it was ({judged.get('why')})",
+                    "kept": False}
+        return {"summary": f"the voice bridge's day {'kept' if judged.get('kept') else 'undone'} ({judged})",
+                "kept": bool(judged.get("kept"))}
 
     def _day_row(self) -> None:
         """The night's ``day`` row: the decision with its numbers, as a phase's row is written."""

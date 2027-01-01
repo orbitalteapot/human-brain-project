@@ -264,3 +264,20 @@ def test_a_bridge_attached_again_lets_go_of_the_one_before(tmp_path):
     assert not first.project._forward_hooks and not first.project._forward_pre_hooks   # the old one let go
     assert fast.layers.where["voice_bridge.project"][0].modules[0] is brain.voice_bridge.project
 
+
+def test_a_judgement_of_the_bridge_that_failed_is_said_to_have_left_it_as_it_was():
+    """The night's judgement of the bridge raised: nothing was undone, and its phase says so."""
+    import threading
+    from types import SimpleNamespace
+
+    import live_in_world
+
+    def fails():
+        raise RuntimeError("the voice is away")
+
+    life = SimpleNamespace(mind=SimpleNamespace(voice_bridge=object(), night_of_the_voice=fails),
+                           lock=threading.RLock())
+    live_in_world.Living._voice_at_night(life)
+    said = live_in_world.Living._voice_summary(life._voice_decision)
+    assert said["kept"] is False and "not judged" in said["summary"] and "undone" not in said["summary"]
+    assert "undone" in live_in_world.Living._voice_summary({"kept": False, "why": "too few"})["summary"]
