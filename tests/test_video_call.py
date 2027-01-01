@@ -316,11 +316,61 @@ def test_the_call_page_and_its_api_are_served_with_their_policy():
     assert "camera=(self)" in page.headers["permissions-policy"] and "microphone=(self)" in page.headers["permissions-policy"]
     script = client.get("/call.js")
     assert script.status_code == 200 and "getUserMedia" in script.text and '"listen"' in script.text
-    assert client.get("/api/call").json()["ringing"] is None
+    assert client.get("/api/call").json() == {"ringing": False, "on": False}
     world.join("Ada")
     world.activities.calls.touched(world.agent("Ada"))
-    said = client.get("/api/call").json()
-    assert said["ringing"]["by"] == "Ada" and said["on"] is None
+    assert client.get("/api/call").json() == {"ringing": True, "on": False}    # whether it rings: no one's name
+
+
+def _tick(ws, seconds=5.0):
+    """The next ``tick`` message's state a visitor's connection is sent."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        message = ws.recv(max(0.1, deadline - time.time()))
+        if isinstance(message, str) and json.loads(message).get("type") == "tick":
+            return json.loads(message)["state"]
+    raise AssertionError("no tick")
+
+
+def test_who_called_is_told_to_the_owner_and_the_one_on_the_call_alone(tmp_path):
+    """A guest, a listed visitor and a page without the owner's token are told only whether the tablet
+    rings and whether a call is on: never who is on it, who began it, or the calls before."""
+    pytest.importorskip("websockets")
+    import urllib.request
+
+    from test_world_server import ADMIN
+
+    world = _house()
+    world.activities.calls.start("Kari")
+    world.activities.calls.stop("Kari")                          # a call before: its history
+    with _server(tmp_path, world, allow_guests=True) as port:
+        with _connect(port) as caller, _connect(port) as guest, _connect(port) as kari, _connect(port) as owner:
+            caller.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(caller)["calling"] == "Owner"
+            guest.send(json.dumps({"type": "join", "kind": "visitor", "name": "someone"}))
+            kari.send(json.dumps({"type": "join", "kind": "visitor", "name": "Kari", "token": "kari-" + "7" * 40}))
+            owner.send(json.dumps({"type": "join", "kind": "visitor", "name": "Owner", "token": ADMIN}))
+            for ws in (guest, kari):
+                assert _tick(ws)["activities"]["call"] == {"ringing": False, "on": True}
+            told = _tick(owner)["activities"]["call"]
+            assert told["on"]["with"] == "Owner" and told["last"][-1]["with"] == "Kari"
+
+        def ask(path, token=None):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
+                                             headers={"Authorization": f"Bearer {token}"} if token else {})
+            with urllib.request.urlopen(request, timeout=10) as said:
+                return json.loads(said.read().decode())
+        assert ask("/api/call") == {"ringing": False, "on": False}
+        assert ask("/api/state")["activities"]["call"] == {"ringing": False, "on": False}
+        assert ask("/api/call", "wrong") == {"ringing": False, "on": False}
+        assert ask("/api/call", ADMIN)["last"][-1]["with"] == "Owner"            # the owner's own page: all of it
+        assert ask("/api/state", ADMIN)["activities"]["call"]["last"][-1]["with"] == "Owner"
+    calls = world.activities.calls
+    calls.visitors = True
+    with _server(tmp_path, world) as port, _connect(port) as kari:     # a listed visitor the being may ring
+        kari.send(json.dumps({"type": "call", "op": "listen", "name": "Kari", "token": "kari-" + "7" * 40}))
+        said = _reply(kari)
+        assert said["listening"] == "Kari" and "last" not in said and said["on"] is False
 
 
 # ------------------------------------------------------------------ never kept --

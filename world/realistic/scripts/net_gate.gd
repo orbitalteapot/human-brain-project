@@ -110,7 +110,7 @@ var _strays: Dictionary = {}         # loopback port -> [StreamPeerTCP, msec]: n
 var refused: Dictionary = {}         # why -> how many (for the owner's status)
 var not_home: Array = []             # HBP_NOT_HOME's ranges (minds.gd parse_range): Docker's own networks
 var own_nets: Array = []             # HBP_HOME_NETS': the networks of the world's own clients
-var api: Callable                    # /api/call's answer (net_server.gd: video_call.gd snapshot)
+var api: Callable                    # /api/call's answer from a token (net_server.gd: video_call.gd's)
 
 
 ## Reads which private ranges are not home (HBP_NOT_HOME, and HBP_HOME_NETS' exceptions:
@@ -285,13 +285,15 @@ static func page_answer(request: String) -> PackedByteArray:
 	return out
 
 
-## The answer to a plain GET /api/call (whether the being's tablet rings, who is on a call: never
-## a picture or a sound; ``said`` makes it), or nothing: as page_answer, any other request.
+## The answer to a plain GET /api/call (whether the being's tablet rings and a call is on; who, when
+## and the calls before to the owner's token alone, ``Authorization: Bearer``: never a picture or a
+## sound; ``said`` makes it from the token), or nothing: as page_answer, any other request.
 static func api_answer(request: String, said: Callable) -> PackedByteArray:
 	var lines := request.split("\r\n")
 	if lines.is_empty() or not lines[0].begins_with("GET ") or lines[0].get_slice(" ", 1).get_slice("?", 0) != "/api/call":
 		return PackedByteArray()
 	var host := ""
+	var token := ""
 	for i in range(1, lines.size()):
 		var at := lines[i].find(":")
 		if at > 0:
@@ -300,9 +302,11 @@ static func api_answer(request: String, said: Callable) -> PackedByteArray:
 				return PackedByteArray()
 			if key == "host":
 				host = lines[i].substr(at + 1).strip_edges()
+			if key == "authorization" and lines[i].substr(at + 1).strip_edges().to_lower().begins_with("bearer "):
+				token = lines[i].substr(at + 1).strip_edges().substr(7).strip_edges()
 	if not trusted_host(host):
 		return PackedByteArray()
-	var body := JSON.stringify(said.call()).to_utf8_buffer()
+	var body := JSON.stringify(said.call(token)).to_utf8_buffer()
 	var out := ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % body.size()).to_utf8_buffer()
 	out.append_array(body)
 	return out

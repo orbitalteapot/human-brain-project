@@ -21,7 +21,10 @@ opening it) while no call is on makes it ring the people it may ring, and whethe
 the tablet brings the owner is its own learning. It rings the owner, and the visitors the
 visitors file lists only when the owner allows it (``visitors``); never more than
 ``rings_per_hour`` times in any hour (``RingLimit``); a ring no one answers in ``RING_SECONDS``
-is missed. The page (and the console, from ``GET /api/call``) is told::
+is missed. Who called, when and the calls before are told only to the owner (its admin token: on
+``GET /api/call`` and ``/api/state`` as ``Authorization: Bearer``) and to the one on the call; anyone
+else (a guest, a listed visitor, a page without the owner's token) is told only whether it rings and
+whether a call is on (``told``). The page (and the console, from ``GET /api/call``) is told::
 
     -> {"type": "call", "op": "listen", "name": "Owner", "token": T}
     <- {"type": "call", "ok": true, "listening": "Owner", "ring": {...} | null}
@@ -56,7 +59,8 @@ import numpy as np
 from .api import TICK_SECONDS, Media
 from .screen_share import BUDGET, IDLE_SECONDS, check_audio, decode_picture, eye_frame
 
-__all__ = ["BUDGET", "IDLE_SECONDS", "PREFIX", "Call", "Calls", "Ring", "RingLimit", "admit", "is_call"]
+__all__ = ["BUDGET", "IDLE_SECONDS", "PREFIX", "Call", "Calls", "Ring", "RingLimit", "admit", "bearer", "is_call",
+           "state_for", "told"]
 
 #: The item a call is on the tablet as (``Media.item``): ``call:<who>``.
 PREFIX = "call:"
@@ -110,6 +114,28 @@ def admit(rules, name: str, token: Optional[str]) -> Tuple[bool, str, str]:
     if not admission.ok or admission.guest:
         return False, "", admission.error or "a call wants your join token"
     return True, admission.name, ""
+
+
+def told(snapshot: Dict[str, object]) -> Dict[str, object]:
+    """What anyone but the owner and the one on the call is told of the tablet (``Calls.snapshot``):
+    whether it rings and whether a call is on, true or false; never who, when, nor the calls before."""
+    return {"ringing": bool(snapshot.get("ringing")), "on": bool(snapshot.get("on"))}
+
+
+def state_for(state: Dict[str, object], whole: bool) -> Dict[str, object]:
+    """A world snapshot as one client is sent it: ``whole`` to the owner and to the one on the call;
+    anyone else is told only whether the tablet rings and a call is on (``told``: the snapshot's
+    ``activities.call``), the rest as it is."""
+    activities = state.get("activities") if isinstance(state, dict) else None
+    if whole or not isinstance(activities, dict) or not isinstance(activities.get("call"), dict):
+        return state
+    return {**state, "activities": {**activities, "call": told(activities["call"])}}
+
+
+def bearer(headers) -> str:
+    """The token a request carries (``Authorization: Bearer <token>``), or ""."""
+    value = str(headers.get("authorization") or "")
+    return value[7:].strip() if value[:7].lower() == "bearer " else ""
 
 
 def eye_jpeg(view: bytes, size: int, side: int = EYE_SIDE, quality: int = 70) -> bytes:

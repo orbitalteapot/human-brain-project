@@ -329,11 +329,15 @@ class Hub:
             await self.call_out()
             if self.visitors:
                 state = world.snapshot()
+                calls = getattr(getattr(world, "activities", None), "calls", None)
+                on = calls.call.who if calls is not None and calls.call is not None else None
                 for name, visitor in list(self.visitors.items()):
                     if name not in world.names:
                         continue
                     obs = world.observe(name)
-                    message = {"type": "tick", "state": state, "you": world.names[name],
+                    # Who called: the owner's and the caller's to know (world/video_call.py ``state_for``).
+                    told = video_call.state_for(state, bool(visitor.get("owner")) or name == on)
+                    message = {"type": "tick", "state": told, "you": world.names[name],
                                "heard": [h.__dict__ for h in obs.heard], "events": obs.events,
                                "media": obs.to_dict()["media"]}
                     try:
@@ -639,22 +643,25 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         headers=video_call.PAGE_HEADERS)
 
     @app.get("/api/call")
-    async def call_state() -> JSONResponse:
-        # Whether the tablet rings and who is on a call (the console's notice): never what.
+    async def call_state(request: Request) -> JSONResponse:
+        # Whether the tablet rings and a call is on (the console's notice): who, when and the calls
+        # before to the owner's token alone (Authorization: Bearer); never a picture or a sound.
         calls = getattr(getattr(world, "activities", None), "calls", None)
         async with hub.lock:
-            return JSONResponse(calls.snapshot() if calls is not None else {"ringing": None, "on": None})
+            said = calls.snapshot() if calls is not None else {"ringing": None, "on": None}
+        return JSONResponse(said if rules.is_admin(video_call.bearer(request.headers)) else video_call.told(said))
 
     @app.get("/api/map")
     async def plan() -> JSONResponse:
         return JSONResponse(world.place.to_dict())
 
     @app.get("/api/state")
-    async def state() -> JSONResponse:
+    async def state(request: Request) -> JSONResponse:
         from .household_control import status as household_status
 
         async with hub.lock:
-            return JSONResponse({**world.snapshot(), "household_modes": household_status(world)})
+            said = {**world.snapshot(), "household_modes": household_status(world)}
+        return JSONResponse(video_call.state_for(said, rules.is_admin(video_call.bearer(request.headers))))
 
     @app.websocket("/ws")
     async def socket(ws: WebSocket) -> None:
@@ -700,7 +707,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 return {"type": "call", "ok": False, "error": "the owner has not let the being ring visitors"}, 0
             hub.listeners[ws] = (who, owner)
             async with hub.lock:
-                return {"type": "call", "ok": True, "listening": who, **calls.snapshot()}, 0
+                said = calls.snapshot()
+            return {"type": "call", "ok": True, "listening": who, **(said if owner else video_call.told(said))}, 0
         if op in ("answer", "decline") or calls.ring is not None:
             if not calls.may_ring(who, owner):
                 return {"type": "call", "ok": False, "error": "the tablet rings the owner"}, 0
@@ -833,7 +841,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                 await hub.observation(name, ws)
                             else:
                                 hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
-                                                      "say": [], "verb": None}
+                                                      "say": [], "verb": None, "owner": bool(admission.admin)}
                                 await ws.send_text(json.dumps({"type": "joined", "id": world.names[name], "name": name,
                                                                "guest": admission.guest, "map": world.place.to_dict()}))
                     elif kind_of == "share":

@@ -384,6 +384,25 @@ func snapshot() -> Dictionary:
 		"last": history.slice(maxi(0, history.size() - 5)), "showing": showing()}
 
 
+## What anyone but the owner and the one on the call is told of the tablet (world/video_call.py
+## told): whether it rings and whether a call is on; never who, when, nor the calls before.
+func told() -> Dictionary:
+	return {"ringing": ring != null, "on": call != null}
+
+
+## A world snapshot as one client is sent it: ``whole`` to the owner and to the one on the call;
+## anyone else is told only whether the tablet rings and a call is on (``told``) in its
+## activities' "call" (world/video_call.py state_for), the rest as it is.
+func state_for(state: Dictionary, whole: bool) -> Dictionary:
+	if whole or not (state.get("activities") is Dictionary) or not state["activities"].has("call"):
+		return state
+	var out := state.duplicate()
+	var activities: Dictionary = (state["activities"] as Dictionary).duplicate()
+	activities["call"] = told()
+	out["activities"] = activities
+	return out
+
+
 ## What happened that those it rings must be told (taken: told once).
 func take_notices() -> Array:
 	var out := notices

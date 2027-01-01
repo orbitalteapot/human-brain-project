@@ -33,7 +33,8 @@ def _jpeg(color, size=(320, 240)) -> bytes:
 def godot_world():
     if GODOT is None:
         pytest.skip("no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
-    world = GodotWorld(extra=["--no-people", "--rings-per-hour", "2"], render=True)   # its eyes: a rendered world
+    world = GodotWorld(extra=["--no-people", "--rings-per-hour", "2", "--allow-guests"],
+                       render=True)                                    # its eyes: a rendered world
     yield world
     out = world.output()
     world.close()
@@ -70,8 +71,42 @@ def test_the_call_page_and_its_api_are_served_by_the_worlds_door(godot_world):
     with urllib.request.urlopen(f"http://127.0.0.1:{godot_world.port}/call.js", timeout=10) as script:
         assert "getUserMedia" in script.read().decode()
     with urllib.request.urlopen(f"http://127.0.0.1:{godot_world.port}/api/call", timeout=10) as said:
+        assert json.loads(said.read().decode()) == {"ringing": False, "on": False}   # whether: no one's name
+    request = urllib.request.Request(f"http://127.0.0.1:{godot_world.port}/api/call",
+                                     headers={"Authorization": f"Bearer {godot_world.token}"})
+    with urllib.request.urlopen(request, timeout=10) as said:                        # the owner's: all of it
         state = json.loads(said.read().decode())
         assert state["ringing"] is None and state["on"] is None and state["rings_left"] == 2
+
+
+def _tick(ws, seconds=10.0):
+    """The next ``tick`` message's state a visitor's connection is sent."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        message = ws.recv(max(0.1, deadline - time.time()))
+        if isinstance(message, str) and json.loads(message).get("type") == "tick":
+            return json.loads(message)["state"]
+    raise AssertionError("no tick")
+
+
+@needs_godot
+def test_who_called_is_told_to_the_owner_and_the_one_on_the_call_alone(godot_world):
+    world = godot_world.client(timeout=60)
+    world.join("Ada")
+    with _connect(godot_world) as caller, _connect(godot_world) as guest, _connect(godot_world) as owner:
+        caller.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": godot_world.token}))
+        assert _reply(caller)["calling"] == "Owner"
+        guest.send(json.dumps({"type": "join", "kind": "visitor", "name": "someone"}))
+        owner.send(json.dumps({"type": "join", "kind": "visitor", "name": "Watcher", "token": godot_world.token}))
+        for _ in range(3):
+            world.act("Ada", Action())
+        assert _tick(guest)["activities"]["call"] == {"ringing": False, "on": True}
+        assert _tick(owner)["activities"]["call"]["on"]["with"] == "Owner"
+        with urllib.request.urlopen(f"http://127.0.0.1:{godot_world.port}/api/call", timeout=10) as said:
+            assert json.loads(said.read().decode()) == {"ringing": False, "on": True}
+        caller.send(json.dumps({"type": "call", "op": "stop"}))
+        assert _reply(caller, lambda m: "ended" in m)["ended"]["with"] == "Owner"
+    world.close()
 
 
 @needs_godot
