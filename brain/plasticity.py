@@ -159,7 +159,9 @@ class FastSettings:
     ``ceiling``, the most a weight may grow in a night (of its norm). The speech guard: ``guard_bound``
     (the share its held-out loss may rise before the language layers slow; twice it, they stop) and
     ``guard_every`` (moments between its measurements). ``layer_ms``: the most of a moment the layers'
-    writing takes (0: no limit); the groups past it are written first the next moment."""
+    writing takes (0: no limit); the groups past it are written first the next moment. ``fused_ms``: the
+    most of a moment making the attentions' day weights (``W + F``) takes (0: no limit); past it, one made
+    the moment before is read (``LayerTraces._fused_weight``)."""
 
     rank: int = 8
     eta: float = 0.5
@@ -196,6 +198,7 @@ class FastSettings:
     guard_bound: float = 0.05
     guard_every: int = 300
     layer_ms: float = 25.0
+    fused_ms: float = 10.0
     born_gate: float = 0.05
     born_until: float = 12.0
     born_held: int = 32

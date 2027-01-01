@@ -51,10 +51,13 @@ the language layers last, the smallest first), and the log says which and why. N
 
 **Fused modules and tables** (``Layer.kind``): a GRU cell's two weights (the hippocampus's memory
 cell among them) and an attention's query, key and value projections compute in fused kernels with
-no point where ``F x`` can be added, so for each call their weight is replaced by ``W + F``, made out
-of place from the slow parameter (never written; a gradient through it reaches the parameter), and
-the parameter is back after the call; what they saw is noted from the call's inputs (their slow
-output's mean is ``W`` times the input's mean, plus the bias). An embedding table's key is which rows
+no point where ``F x`` can be added. A GRU cell's output is computed again after the call by its own
+equations with ``F x`` added at its gates (no weight is made). An attention's input projection is
+replaced for the call by ``W + F``, made out of place from the slow parameter (never written) once
+each time its traces or its weight change and kept for the calls until then (a reply's many tokens
+share one; ``fused_ms`` a moment at most, past which the one made the moment before is read; a call
+that needs a gradient makes it with one), and the parameter is back after the call. What they saw is
+noted from the call's inputs (their slow output's mean is ``W`` times the input's mean, plus the bias). An embedding table's key is which rows
 were read (the call's ids as a mean one-hot over the table) and its trace's rows for them are added to
 what it reads; an embedding tied to a traced head reads the head's trace (one trace for one weight).
 
@@ -192,9 +195,9 @@ class Layer:
     """One weight matrix a trace may sit on: its name, widths, whether it is a language layer, and
     (in a living brain) its module. ``kind``: ``linear`` (an ``nn.Linear``: its trace read by a forward
     hook), ``cell`` (one of a GRU cell's two weights) or ``attention`` (the query, key or value rows of
-    an ``nn.MultiheadAttention``'s input projection): fused kernels, whose weight is replaced by ``W + F``
-    for the call (``_Override``); ``embedding`` (a table read by index: its key is which rows were
-    read). ``attr``: the module's parameter; ``rows``: the rows of it that are this layer's; ``arg``: which
+    an ``nn.MultiheadAttention``'s input projection): fused kernels, whose gates read the traces (a cell)
+    or whose weight is ``W + F`` for the call (an attention: ``_override``); ``embedding`` (a table read
+    by index: its key is which rows were read). ``attr``: the module's parameter; ``rows``: the rows of it that are this layer's; ``arg``: which
     of the call's inputs it reads."""
 
     name: str
@@ -293,13 +296,15 @@ def eligible(model: nn.Module) -> Tuple[List[Layer], Dict[str, str]]:
     return chosen, left
 
 
-def trace_bytes(d_in: int, d_out: int, rank: int, held: int) -> int:
+def trace_bytes(d_in: int, d_out: int, rank: int, held: int, kind: str = "linear") -> int:
     """What one layer's trace holds, at its padded widths (``bucket``): its factors, running means and the
-    moment's sums in float32 (on its device), and its held-out moments in bf16 (on the CPU)."""
+    moment's sums in float32 (on its device), and its held-out moments in bf16 (on the CPU); for an
+    attention's rows (``kind``), the day weight kept for its calls too (``_fused_weight``: at most float32)."""
+    kept = 4 * int(d_in) * int(d_out) if kind == "attention" else 0
     d_in, d_out = bucket(d_in), bucket(d_out)
     rank = max(min(int(rank), d_in, d_out), 1)
     width = d_in + d_out
-    return int(4 * (rank * (width + 1) + 3 * width + 8) + 2 * int(held) * (width + 1))
+    return int(4 * (rank * (width + 1) + 3 * width + 8) + 2 * int(held) * (width + 1) + kept)
 
 
 def default_budget() -> float:
@@ -351,7 +356,7 @@ def plan_layers(layers: Sequence[Layer], rank: int, held: int, least: int, budge
     while r > 2:
         r = max(r // 2, 2)
         rungs.append((r, min(int(least), int(held))))
-    total = lambda rr, hh, chosen: sum(trace_bytes(x.d_in, x.d_out, rr, hh) for x in chosen)  # noqa: E731
+    total = lambda rr, hh, chosen: sum(trace_bytes(x.d_in, x.d_out, rr, hh, x.kind) for x in chosen)  # noqa: E731
     lines: List[str] = []
     for r, h in rungs:
         if total(r, h, pool) <= budget:
@@ -362,10 +367,10 @@ def plan_layers(layers: Sequence[Layer], rank: int, held: int, least: int, budge
                          f"{_mib(used)}{why}")
             return LayerPlan(pool, r, h, used, budget, left, _left_lines(left, lines))
     r, h = rungs[-1]
-    ranked = sorted(pool, key=lambda x: (x.language, trace_bytes(x.d_in, x.d_out, r, h), x.name))
+    ranked = sorted(pool, key=lambda x: (x.language, trace_bytes(x.d_in, x.d_out, r, h, x.kind), x.name))
     chosen, used = [], 0
     for layer in ranked:
-        cost = trace_bytes(layer.d_in, layer.d_out, r, h)
+        cost = trace_bytes(layer.d_in, layer.d_out, r, h, layer.kind)
         if used + cost > budget:
             left[layer.name] = (f"over the budget of {_mib(budget)} (a prioritised subset: the parts' own layers "
                                 f"first, the language layers last, the smallest first)")
@@ -438,7 +443,20 @@ class _Group:
         self.live = False                                  # anything written since the day began
         self.held = _Reservoir(held, seed)
         self.since_refresh = 0
+        self.version = 0                                   # what it reads changed (``_cast`` let go): a count
         self._cast: Dict[torch.dtype, List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]] = {}
+
+    @property
+    def _cast(self) -> Dict[torch.dtype, List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]]:
+        """Its factors made in each dtype since what it reads last changed (``factors``)."""
+        return self._casts
+
+    @_cast.setter
+    def _cast(self, value) -> None:
+        """What it reads changed (written, decayed, emptied, slowed, taken back): the casts made before let
+        go, and its ``version`` counted on (a fused module's day weight made from it is made anew)."""
+        self._casts = value
+        self.version += 1
 
     def factors(self, dtype: torch.dtype) -> List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Each layer's ``(V diag(S), U^T)`` at its own widths in ``dtype`` (made once a write, not once a
@@ -524,6 +542,11 @@ class LayerTraces:
         self.where: Dict[str, Tuple[_Group, int]] = {}
         self.hooks = []
         self._overridden: List[nn.Module] = []
+        #: Each traced attention's day weight ``W + F`` as last made, by (module, parameter): made once each
+        #: time its traces or weight change (``_fused_weight``); what this moment's making took; how often a
+        #: weight made before was used past ``fused_ms``.
+        self._fused: Dict[Tuple[int, str], Tuple[tuple, torch.Tensor, int]] = {}
+        self._fused_spent, self._moment, self.stale, self._stale_said = 0.0, 0, 0, False
         self.seed = seed
         self._install(self.plan.layers)
         previous = _ATTACHED.get(model)
@@ -540,8 +563,8 @@ class LayerTraces:
     def _install(self, layers: Sequence[Layer]) -> None:
         """Groups for ``layers`` (by device and padded widths) and their hooks: a forward hook on each
         ``nn.Linear`` and embedding; on a fused module (a GRU cell, an attention), one pair of hooks
-        replacing its weight by ``W + F`` for the call (``_override``); an embedding tied to a traced layer
-        reads that layer's trace (``_tie``)."""
+        (``_override``: the cell's gates read the traces, the attention's weight is ``W + F`` for the call);
+        an embedding tied to a traced layer reads that layer's trace (``_tie``)."""
         by_shape: Dict[Tuple[str, int, int], List[Layer]] = {}
         for layer in layers:
             size = (str(layer.weight.device), bucket(layer.d_in), bucket(layer.d_out))
@@ -584,20 +607,26 @@ class LayerTraces:
             self.hooks.append(module.register_forward_hook(hook))
 
     def _override(self, members: Sequence[Tuple[_Group, int, Layer]]) -> None:
-        """The hooks of one fused module (a GRU cell, an attention): before its call, each traced weight
-        is replaced, for that call only, by ``W + F`` (made out of place from the slow parameter, which is
-        never written; a gradient through it reaches the parameter); after the call the parameter is its
-        weight again, and what each layer saw is noted: the mean of its input, and its slow output's mean
-        from it (``W x + b`` is linear, so the mean's is exact)."""
+        """The hooks of one fused module (a GRU cell, an attention). What each layer saw is noted after
+        the call: the mean of its input, and its slow output's mean from it (``W x + b`` is linear, so the
+        mean's is exact). A **GRU cell** reads its traces at its gates: after the call its output is
+        computed again with ``F x`` added to the input's gates and ``F h`` to the hidden state's (the cell's
+        own equations, its weights as they are: no weight is made), ``_gru``. An **attention** computes its
+        query, key and value inside one fused kernel: before the call its input projection is replaced, for
+        that call only, by ``W + F``, made out of place from the slow parameter (never written) once each
+        time its traces or its weight change and kept for the calls until then (``_fused_weight``; a call
+        that needs a gradient makes it with one, so the gradient reaches the parameter); after the call the
+        parameter is its weight again."""
         module = members[0][2].module
         owner = self.owner
         self._overridden.append(module)
+        cell = isinstance(module, nn.GRUCell)
 
         def before(called, args, kwargs):
             if called is not module:
                 return None
             _restore(module)                       # one a failed call left behind
-            if owner.silent:
+            if owner.silent or cell:
                 return None
             by_attr: Dict[str, List[Tuple[_Group, int, Layer]]] = {}
             for group, i, layer in members:
@@ -607,34 +636,72 @@ class LayerTraces:
                 weight = module._parameters[attr]
                 if weight.device != parts[0][0].device:
                     continue                       # computed on another device (the offload path)
-                delta = torch.zeros(weight.shape, dtype=torch.float32, device=weight.device)
-                for group, i, layer in parts:
-                    rows = layer.rows or (0, weight.shape[0])
-                    delta[rows[0]:rows[1]] += group.change(i)
-                module.__dict__[attr] = weight + delta.to(weight.dtype)
+                module.__dict__[attr] = self._fused_weight(module, attr, weight, parts)
             return None
 
         def after(called, args, kwargs, output):
             if called is not module:
                 return None
             _restore(module)
-            if not owner.capturing:
-                return None
-            with torch.no_grad():
-                for group, i, layer in members:
-                    x = _input_of(layer, args, kwargs)
-                    if x is None or x.device != group.device or x.shape[-1] != group.d_in[i]:
-                        continue
-                    weight = layer.weight
-                    mean = x.detach().reshape(-1, x.shape[-1]).float().mean(0, keepdim=True)
-                    y = F.linear(mean.to(weight.dtype), weight.detach()).float()
-                    bias = layer.bias()
-                    if bias is not None:
-                        y = y + bias.detach().float()
-                    group.note(i, mean, y)
+            if owner.capturing:
+                with torch.no_grad():
+                    for group, i, layer in members:
+                        x = _input_of(layer, args, kwargs)
+                        if x is None or x.device != group.device or x.shape[-1] != group.d_in[i]:
+                            continue
+                        weight = layer.weight
+                        mean = x.detach().reshape(-1, x.shape[-1]).float().mean(0, keepdim=True)
+                        y = F.linear(mean.to(weight.dtype), weight.detach()).float()
+                        bias = layer.bias()
+                        if bias is not None:
+                            y = y + bias.detach().float()
+                        group.note(i, mean, y)
+            if cell and not owner.silent and torch.is_tensor(output):
+                return _gru(module, members, args, kwargs, output)
             return None
         self.hooks.append(module.register_forward_pre_hook(before, with_kwargs=True))
         self.hooks.append(module.register_forward_hook(after, with_kwargs=True))
+
+    def _fused_weight(self, module: nn.Module, attr: str, weight: torch.Tensor,
+                      parts: Sequence[Tuple[_Group, int, Layer]]) -> torch.Tensor:
+        """An attention's input projection with its traces added, ``W + F`` (each traced row block its own
+        ``U diag(S) V^T``). Without a gradient it is made once each time what it is made of changes (a
+        trace's ``version``, the weight's own version, storage or shape) and kept for the calls until then;
+        a moment's making takes at most ``fused_ms`` (``FastSettings``): past it, one made the moment before
+        (on the weight as it is) is used as it was (``stale`` counts those, said once a day). A call that needs
+        a gradient has it made with one, out of place (the gradient reaches the parameter)."""
+        key = (tuple((id(group), group.version, i) for group, i, _ in parts),
+               weight._version, weight.data_ptr(), tuple(weight.shape), weight.dtype)
+        if torch.is_grad_enabled() and weight.requires_grad:
+            delta = torch.zeros(weight.shape, dtype=torch.float32, device=weight.device)
+            for group, i, layer in parts:
+                rows = layer.rows or (0, weight.shape[0])
+                delta[rows[0]:rows[1]] += group.change(i)
+            return weight + delta.to(weight.dtype)
+        found = self._fused.get((id(module), attr))
+        if found is not None and found[0] == key:
+            return found[1]
+        budget = float(getattr(self.settings, "fused_ms", 0.0) or 0.0) / 1000.0
+        same = found is not None and found[0][1:] == key[1:] and [(g, i) for g, _, i in found[0][0]] == [
+            (g, i) for g, _, i in key[0]]             # the same weight, the same traces read (only newer now)
+        if same and budget > 0 and self._fused_spent >= budget and self._moment - found[2] <= 1:
+            self.stale += 1                        # the weight as it was: its traces as a moment or more before
+            if not self._stale_said:
+                self._stale_said = True
+                self.log(f"[fast] an attention's day weight is made at most {budget * 1000:g} ms a moment: past "
+                         f"that, one reads its traces as they were the moment before")
+            return found[1]
+        started = time.perf_counter()
+        with torch.no_grad():
+            made = weight.detach().clone()
+            for group, i, layer in parts:
+                rows = layer.rows or (0, weight.shape[0])
+                A = (group.U[i, :group.d_out[i]] * group.S[i]).to(weight.dtype)
+                B = group.V[i, :group.d_in[i]].to(weight.dtype)
+                made[rows[0]:rows[1]].addmm_(A, B.transpose(0, 1))
+        self._fused[(id(module), attr)] = (key, made, self._moment)
+        self._fused_spent += time.perf_counter() - started
+        return made
 
     def _embedding(self, group: _Group, index: int):
         """The forward hook of a traced embedding table: it notes which rows were read (the key: the
@@ -682,7 +749,7 @@ class LayerTraces:
         if self.settings.layers == "parts":
             fresh = [layer for layer in fresh if not layer.language]
         room = self.plan.budget - self.plan.bytes
-        cost = sum(trace_bytes(x.d_in, x.d_out, self.plan.rank, self.plan.held) for x in fresh)
+        cost = sum(trace_bytes(x.d_in, x.d_out, self.plan.rank, self.plan.held, x.kind) for x in fresh)
         if not fresh or self.settings.layers == "none" or cost > room:
             if fresh:
                 self.log(f"[fast] {prefix}: {len(fresh)} layer(s) not traced: the budget has {_mib(room)} left")
@@ -736,6 +803,7 @@ class LayerTraces:
         for module in getattr(self, "_overridden", ()):
             _restore(module)
         self._overridden = []
+        self._fused = {}
 
     @property
     def live(self) -> bool:
@@ -763,6 +831,7 @@ class LayerTraces:
         Within the tick: once ``layer_ms`` of the moment is spent, the groups left keep what they saw and
         are written first the next moment (``deferred`` counts them). Returns the layers written."""
         settings = self.settings
+        self._fused_spent, self._moment = 0.0, self._moment + 1     # the next moment's making (``fused_ms``)
         done = 0
         bad: Dict[torch.device, torch.Tensor] = {}
         started, budget = time.perf_counter(), float(settings.layer_ms) / 1000.0
@@ -955,7 +1024,7 @@ class LayerTraces:
         for group in self.groups:
             group.zero()
             self._periods(group)
-        self.reverted = 0
+        self.reverted, self.stale, self._stale_said = 0, 0, False
         self.at = self.owner.clock()
         if self.guard is not None:
             self.guard.begin(self.owner)
@@ -969,8 +1038,9 @@ class LayerTraces:
                 "bytes": self.bytes(), "left_out": len(self.plan.left_out)}
 
     def bytes(self) -> int:
-        """What every layer's traces hold now."""
-        return sum(group.bytes() for group in self.groups)
+        """What every layer's traces hold now, and the attentions' day weights kept (``_fused_weight``)."""
+        kept = sum(made.numel() * made.element_size() for _, made, _ in self._fused.values())
+        return sum(group.bytes() for group in self.groups) + kept
 
     # ------------------------------------------------------------------ beside the checkpoint
     def state(self) -> Dict[str, object]:
@@ -1004,6 +1074,39 @@ class LayerTraces:
             group._cast = {}
             restored += len(group.layers)
         return restored
+
+
+def _gru(module: nn.GRUCell, members: Sequence[Tuple[_Group, int, Layer]], args, kwargs,
+         output: torch.Tensor) -> Optional[torch.Tensor]:
+    """A GRU cell's output with its traces read at its gates: its own equations (PyTorch's ``GRUCell``)
+    with ``F_ih x`` added to ``W_ih x + b_ih`` and ``F_hh h`` to ``W_hh h + b_hh``, its weights the
+    parameters themselves (a gradient reaches them). None (the call's own output stands) when no trace
+    is read, or an input is on another device or of another width."""
+    reads = [(group, i, layer) for group, i, layer in members if group.live and group.reading[i]]
+    if not reads:
+        return None
+    x = args[0] if args else kwargs.get("input")
+    h = args[1] if len(args) > 1 else kwargs.get("hx")
+    if not torch.is_tensor(x):
+        return None
+    if h is None:
+        h = x.new_zeros(*x.shape[:-1], module.hidden_size)
+    gi = F.linear(x, module.weight_ih, module.bias_ih)
+    gh = F.linear(h, module.weight_hh, module.bias_hh)
+    for group, i, layer in reads:
+        source = x if layer.attr == "weight_ih" else h
+        if source.device != group.device or source.shape[-1] != group.d_in[i]:
+            return None
+        if layer.attr == "weight_ih":
+            gi = gi + group.read(i, x)
+        else:
+            gh = gh + group.read(i, h)
+    i_r, i_z, i_n = gi.chunk(3, -1)
+    h_r, h_z, h_n = gh.chunk(3, -1)
+    reset = torch.sigmoid(i_r + h_r)
+    update = torch.sigmoid(i_z + h_z)
+    new = torch.tanh(i_n + reset * h_n)
+    return ((1 - update) * new + update * h).to(output.dtype)
 
 
 def _restore(module: nn.Module) -> None:
@@ -1196,7 +1299,7 @@ def shapes_of(cfg) -> Tuple[List[Layer], Dict[str, str]]:
     with hardware.sized(cfg) as (sized, _), torch.device("meta"), torch.random.fork_rng(devices=[]):
         brain = Brain(sized)
     layers, left = eligible(brain)
-    return [Layer(x.name, x.d_in, x.d_out, x.language) for x in layers], left
+    return [Layer(x.name, x.d_in, x.d_out, x.language, kind=x.kind) for x in layers], left
 
 
 def measure_layers(layers: Sequence[Layer], rank: int, moments: int = 16, tokens: int = 1, seed: int = 0,
