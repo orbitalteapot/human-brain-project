@@ -617,6 +617,26 @@ function drawMachines(view) {
 }
 
 // ---------------------------------------------------------------- the house: its world, its anchors, everything here
+const KEPT_FROM = { file: "restored from its file", prev: "restored from the one before it", fresh: "a fresh house" };
+
+// When the world last kept the house it keeps across restarts: its /api/house, asked through the manager.
+async function houseKept(el) {
+  try {
+    const house = await api("/api/house");
+    if (house.state === "on" && house.saved_at) {
+      el.textContent = `The house was last kept ${new Date(house.saved_at * 1000).toLocaleString()}, every ${Math.round(house.every)} s; at the world's start, ${KEPT_FROM[house.restored_from] || house.restored_from}.`;
+    } else if (house.state === "on") {
+      el.textContent = `The house is kept every ${Math.round(house.every)} s across restarts: not yet since the world started (${KEPT_FROM[house.restored_from] || house.restored_from}).`;
+    } else if (house.state === "off") {
+      el.textContent = "The world keeps no house across restarts (it runs without --house-state).";
+    } else {
+      el.textContent = `When the house was last kept: ${house.error || "the world did not answer"}.`;
+    }
+  } catch (e) {
+    el.textContent = "When the house was last kept: the world did not answer.";
+  }
+}
+
 function houseCards(view) {
   const grid = h("div", { class: "grid house" });
   const set = state.settings || {};
@@ -638,6 +658,16 @@ function houseCards(view) {
   wc.append(h("p", { class: "secondary", text: people.url ? `Each person's mind: ${people.url} (the household's models on ${people.machine}).` : "The household's models are placed nowhere: the people talk with templates, or through your phones." }),
             h("div", { class: "row" }, h("button", { text: "Visitors file again", title: "Written from the registry and given to the world, here or on the world PC through its agent",
                                                      onclick: () => act("visitors", {}) })));
+  // The house kept across restarts (world/realistic/scripts/house_state.gd): when it was last kept, and where
+  // the world runs, a fresh one behind a typed confirmation.
+  const kept = h("p", { class: "secondary", text: "The house kept across restarts: asking the world ..." });
+  wc.append(kept);
+  houseKept(kept);
+  if (world.here) {
+    wc.append(h("div", { class: "row" }, h("button", { class: "danger", text: "Start the house fresh",
+      title: "The world sets the house it kept aside (renamed, never deleted) and starts again with a fresh one",
+      onclick: () => act("world_fresh", {}, () => h("p", { text: "The garden as new, every thing where the house puts it, the doors and lamps as they are built, the people where their day has them; the being's body comes back when the life joins. The house kept until now is renamed in the world's volume, not deleted." }), "Start the house fresh") })));
+  }
   grid.append(wc);
   const ac = card("c4", "The anchors", "Another machine of the house that keeps the record's daily fingerprint, so a rewritten history shows.");
   const host = h("input", { type: "text", placeholder: "nas.lan", value: anchors.target || "", "aria-label": "The anchors' machine" });

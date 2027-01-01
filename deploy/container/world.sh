@@ -7,6 +7,10 @@
 #   headless  no views (the being then sees nothing)
 # Its tokens, visitors file and household are its own volume's (/srv/hbp/world: ./hbp
 # provisions them); WORLD_ARGS adds options (--asr http://gpu-pc:8300/v1 --library ...).
+# The house is kept there too (house-state.json: the garden, where things were left, the doors
+# and lamps, where the people and the being were; world/realistic/scripts/house_state.gd), so a
+# rebuild, a crash or a power cut does not make it forget; a stop asks the world to keep it
+# first (keep_house).
 set -eu
 CODE=/opt/hbp/code
 PROJECT="$CODE/world/realistic"
@@ -16,13 +20,38 @@ umask 077
 GODOT="$(python "$PROJECT/get_godot.py" --print)"
 [ -x "$GODOT" ] || { echo "[world] no Godot in this image (./hbp build --role world)" >&2; exit 1; }
 mkdir -p "$HOME/godot-import"
+STATE="$HOME/house-state.json"
 
 set -- --server --port 8800 --admin-token-file "$HOME/admin-token" \
-    --being-token-file "$HOME/being-token" --visitors-file "$HOME/visitors.json" "$@"
+    --being-token-file "$HOME/being-token" --visitors-file "$HOME/visitors.json" \
+    --house-state "$STATE" "$@"
 [ -s "$HOME/household.json" ] && set -- "$@" --household "$HOME/household.json"
 [ -s /srv/hbp/world-assets/manifest.json ] && set -- "$@" --assets /srv/hbp/world-assets
 # shellcheck disable=SC2086 # WORLD_ARGS is words
 set -- "$@" ${WORLD_ARGS:-}
+
+# Runs the world and waits for it. A stop (docker stop: TERM, which tini hands to this script)
+# asks the world to keep the house and quit, by the file it looks for once a second beside the
+# kept house (STATE.stop), and waits up to 25 s for it (compose's stop_grace_period is 30 s);
+# the world's own exit status is this script's.
+keep_house() {
+    "$@" &
+    world=$!
+    trap 'echo "[world] stopping: the house is kept first" >&2; : >"$STATE.stop"' TERM INT
+    status=0
+    wait "$world" || status=$?
+    if kill -0 "$world" 2>/dev/null; then
+        i=0
+        while kill -0 "$world" 2>/dev/null && [ "$i" -lt 250 ]; do
+            i=$((i + 1))
+            sleep 0.1
+        done
+        kill -KILL "$world" 2>/dev/null || true
+        status=0
+        wait "$world" || status=$?
+    fi
+    exit "$status"
+}
 
 xvfb() {
     rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
@@ -39,12 +68,12 @@ mode="${HBP_RENDER:-cpu}"
 echo "[world] Godot $("$GODOT" --headless --version 2>/dev/null | head -1), rendering: $mode" >&2
 case "$mode" in
 headless)
-    exec "$GODOT" --headless --path "$PROJECT" -- "$@"
+    keep_house "$GODOT" --headless --path "$PROJECT" -- "$@"
     ;;
 cpu)
     xvfb
     export LIBGL_ALWAYS_SOFTWARE=1
-    exec "$GODOT" --rendering-driver opengl3 --audio-driver Dummy --path "$PROJECT" -- "$@"
+    keep_house "$GODOT" --rendering-driver opengl3 --audio-driver Dummy --path "$PROJECT" -- "$@"
     ;;
 gpu)
     # VirtualGL renders on the GPU through EGL (no X server on the GPU) and shows the result
@@ -59,12 +88,12 @@ gpu)
              "rendering through EGL on Mesa's CPU device instead" >&2
     fi
     xvfb
-    exec vglrun -d "${VGL_DISPLAY:-egl}" "$GODOT" --rendering-driver opengl3 --audio-driver Dummy \
+    keep_house vglrun -d "${VGL_DISPLAY:-egl}" "$GODOT" --rendering-driver opengl3 --audio-driver Dummy \
         --path "$PROJECT" -- "$@"
     ;;
 host)
     [ -n "${DISPLAY:-}" ] || { echo "[world] --display host needs DISPLAY (./hbp setup world --display host)" >&2; exit 1; }
-    exec "$GODOT" --audio-driver Dummy --path "$PROJECT" -- "$@"
+    keep_house "$GODOT" --audio-driver Dummy --path "$PROJECT" -- "$@"
     ;;
 *)
     echo "[world] HBP_RENDER is gpu, cpu, host or headless, not $mode" >&2

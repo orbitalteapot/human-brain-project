@@ -400,6 +400,12 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
             "no_library": Arg("flag", "no library"),
             "people": Arg("choice", "the household acting on their own (the person-runner)", choices=("on", "off"))},
            _world),
+    Action("world_fresh", "start the house fresh: the world sets the house it kept aside (the garden, where things were "
+                          "left, the doors and lamps, where the people and the being were) and starts again with a "
+                          "fresh one (./hbp world fresh)", {}, lambda a: ["world", "fresh", "--yes"],
+           typed=lambda a: "fresh house",
+           takes_back="The kept house is renamed in the world's volume, never deleted (./hbp world lists it): put it "
+                      "back by hand to have it again."),
     Action("code_writer", "who writes its code changes at night: the code writer on or off, its model and budget, "
                           "its home advisor (./hbp code-writer); your API key stays a terminal step",
            {"on": Arg("flag", "on"), "off": Arg("flag", "off"),

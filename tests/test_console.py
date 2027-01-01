@@ -59,7 +59,8 @@ def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
                               "main", "remove_machine", "restore", "start", "backup_folder_now", "backup_nightly",
                               "backup_folder", "resume", "enrol", "participant_add", "participant_consent",
                               "participant_handover", "participant_withdraw", "visitors", "fit_measure",
-                              "world_settings", "code_writer", "anchors", "life_embodied", "update", "stop"}
+                              "world_settings", "world_fresh", "code_writer", "anchors", "life_embodied", "update",
+                              "stop"}
     assert A.command("night_teacher", {"machine": "xeon", "card": 1})[2] == ["place", "night-teacher", "xeon:1", "--yes"]
     assert A.command("night_teacher", {"machine": "off"})[2] == ["place", "night-teacher", "off", "--yes"]
     for name in ("up", "down", "compose", "as-life", "owner", "rm -rf /", "", None, 7, ["place"]):
@@ -133,7 +134,8 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
     assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "move", "trip_out", "trip_home", "changes_approve",
                                                    "changes_undo", "main", "remove_machine", "restore", "resume",
                                                    "enrol", "participant_add", "participant_consent",
-                                                   "participant_withdraw", "code_writer", "update", "stop"}
+                                                   "participant_withdraw", "world_fresh", "code_writer", "update",
+                                                   "stop"}
     assert waiting.add("move", {"role": "brain", "machine": "laptop", "card": 0}).public()["command"] == \
         "./hbp move brain laptop:0 --yes"
     with pytest.raises(A.Refused):
@@ -813,7 +815,8 @@ def test_the_manager_takes_an_upload_and_forgets_it_once_its_action_ran(served):
 
 def test_the_world_and_the_anchors_are_set_only_on_the_machine_that_holds_them(tmp_path):
     """The world's library and person-runner are this machine's setting only where the world runs here (else
-    ./hbp setup world would give it the role); the anchors are the main machine's."""
+    ./hbp setup world would give it the role), and so is starting its house fresh; the anchors are the main
+    machine's."""
     backend = Fake()
     manager = M.Manager(backend, TOKEN, A.Log(tmp_path))
     assert manager.propose({"action": "world_settings", "args": {"people": "on"}})["action"] == "world_settings"
@@ -821,6 +824,8 @@ def test_the_world_and_the_anchors_are_set_only_on_the_machine_that_holds_them(t
     backend.forget()
     with pytest.raises(A.Refused, match="world PC"):
         manager.propose({"action": "world_settings", "args": {"people": "on"}})
+    with pytest.raises(A.Refused, match="world PC"):
+        manager.propose({"action": "world_fresh", "args": {}})
     assert manager.propose({"action": "anchors", "args": {"host": "nas.lan"}})["typed"] == ""
     backend.data["status"]["this"]["roles"] = ["world"]
     with pytest.raises(A.Refused, match="main machine"):

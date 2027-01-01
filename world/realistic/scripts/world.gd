@@ -31,6 +31,7 @@ const HouseholdSpots = preload("res://scripts/household_spots.gd")
 const Seasons = preload("res://scripts/seasons.gd")
 const Calendar = preload("res://scripts/calendar.gd")
 const Being = preload("res://scripts/being.gd")
+const HouseState = preload("res://scripts/house_state.gd")
 
 signal ticked(tick: int)
 
@@ -90,6 +91,7 @@ var body_spec: Dictionary = {}   # the body a being joins in unless it asks for 
 var house: Dictionary = {}        # which house this is and today's variation (scripts/house.gd)
 var household_spots = null       # the routines' spots in this house, any house (household_spots.gd)
 var plans: Dictionary = {}       # the household's plans for this house (the household file's, mapped)
+var house_state = null           # the house kept across restarts (--house-state: scripts/house_state.gd)
 
 
 # ------------------------------------------------------------------------- set up --
@@ -97,8 +99,9 @@ var plans: Dictionary = {}       # the household's plans for this house (the hou
 ## and date, where the house is and which sun), the skills and the body a being lives in,
 ## the house (designed or imported, varied if asked), the builder, the sky, every thing
 ## settled where it belongs, the activities and the library, the people's minds, and the
-## household, each person put where their day has them now. Runs once, before the network
-## server starts.
+## household, each person put where their day has them now. With --house-state the kept house
+## is read first (its clock before anything is built) and put back last (house_state.gd).
+## Runs once, before the network server starts.
 func setup(options: Dictionary) -> void:
 	opts = options
 	name = "World"
@@ -120,6 +123,11 @@ func setup(options: Dictionary) -> void:
 	real_start_day = int(floor(Seasons.wall_seconds(here, Time.get_unix_time_from_system()) / 86400.0))
 	sim_first_date = str(opts.get("date", ""))
 	sun_option = str(opts.get("sun", "auto"))
+	if str(opts.get("house_state", "")) != "":     # the house kept across restarts: its clock now
+		house_state = HouseState.new()
+		house_state.open(self, str(opts["house_state"]), bool(opts.get("fresh_house", false)),
+			float(opts.get("house_state_every", HouseState.EVERY)))
+		add_child(house_state)
 	can_render = DisplayServer.get_name() != "headless"
 	eyes_enabled = can_render and not bool(opts.get("no_view", false))
 	skills = Skills.new()
@@ -178,6 +186,8 @@ func setup(options: Dictionary) -> void:
 			person.settle()
 	House.styled(self)                       # the day's materials and light (sky.update)
 	House.logged(self)
+	if house_state != null:
+		house_state.restore()                # everything else the house kept (house_state.gd)
 	for line in assets.log_lines:
 		print(line)
 
@@ -225,6 +235,8 @@ func _settle_thing(t) -> void:
 			z = float(f.get("surface", f["top"]))
 		_rest_at(t, t.x, t.y, z)
 	_update_thing_visual(t)
+	if house_state != null:
+		house_state.made(t)                  # a book the library shelves: back where it was kept
 
 
 ## Frees the models the assets loaded, which live outside the tree.

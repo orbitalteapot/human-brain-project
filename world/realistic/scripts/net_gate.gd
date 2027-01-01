@@ -117,6 +117,7 @@ var not_home: Array = []             # HBP_NOT_HOME's ranges (minds.gd parse_ran
 var own_nets: Array = []             # HBP_HOME_NETS': the networks of the world's own clients
 var door_address := PackedByteArray() # HBP_TRUSTED_PROXY's: the door's address, or none
 var api: Callable                    # /api/call's answer from a token (net_server.gd: video_call.gd's)
+var house: Callable                  # /api/house's answer from a token: when the house was last kept (house_state.gd)
 
 
 ## Reads which private ranges are not home (HBP_NOT_HOME, and HBP_HOME_NETS' exceptions:
@@ -220,7 +221,9 @@ func poll(room: int = MAX_WAITING) -> Array:
 		var page := page_answer(d.head.slice(0, end).get_string_from_utf8())
 		if page.is_empty() and api.is_valid():
 			page = api_answer(d.head.slice(0, end).get_string_from_utf8(), api)
-		if not page.is_empty():              # the share or call page, or /api/call: answered, and closed
+		if page.is_empty() and house.is_valid():
+			page = api_answer(d.head.slice(0, end).get_string_from_utf8(), house, "/api/house")
+		if not page.is_empty():              # the share or call page, /api/call or /api/house: answered, and closed
 			if d.outside.get_status() == StreamPeerTCP.STATUS_CONNECTED:
 				d.outside.put_data(page)
 			d.outside.disconnect_from_host()
@@ -309,10 +312,11 @@ static func page_answer(request: String) -> PackedByteArray:
 
 ## The answer to a plain GET /api/call (whether the being's tablet rings and a call is on; who, when
 ## and the calls before to the owner's token alone, ``Authorization: Bearer``: never a picture or a
-## sound; ``said`` makes it from the token), or nothing: as page_answer, any other request.
-static func api_answer(request: String, said: Callable) -> PackedByteArray:
+## sound; ``said`` makes it from the token), or nothing: as page_answer, any other request. The
+## same for ``path`` /api/house: when the house was last kept (never where).
+static func api_answer(request: String, said: Callable, path: String = "/api/call") -> PackedByteArray:
 	var lines := request.split("\r\n")
-	if lines.is_empty() or not lines[0].begins_with("GET ") or lines[0].get_slice(" ", 1).get_slice("?", 0) != "/api/call":
+	if lines.is_empty() or not lines[0].begins_with("GET ") or lines[0].get_slice(" ", 1).get_slice("?", 0) != path:
 		return PackedByteArray()
 	var host := ""
 	var token := ""

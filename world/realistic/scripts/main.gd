@@ -35,6 +35,9 @@
 #   that does not act while the others have; then it goes on without it until it acts again
 #   --rest-render: no frames drawn while every connected being sleeps, or none is connected (its
 #   card, or its processor, free for the brain)
+#   --house-state PATH (the house kept across restarts: written about once a minute and when the
+#   world quits, read back at start; scripts/house_state.gd) [--house-state-every SECONDS]
+#   --fresh-house (start with a fresh house: the kept one is set aside, renamed, never deleted)
 # Visit options: --name NAME --join-token-file PATH (the visitor's join token)
 extends Node3D
 
@@ -120,6 +123,9 @@ func _ready() -> void:
 		"vary_seed": int(args.get("vary_seed", args.get("seed", 0))),
 		"vary_level": float(args.get("vary_level", 0.5)),
 		"vary_every": str(args.get("vary_every", "day")),
+		"house_state": str(args.get("house_state", "")) if args.get("house_state", true) is String else "",
+		"fresh_house": args.has("fresh_house"),
+		"house_state_every": float(args.get("house_state_every", 60.0)),
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])
