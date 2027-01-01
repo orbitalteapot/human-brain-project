@@ -249,7 +249,9 @@ one before kept as `PATH.prev`, so a cut at any moment leaves one of them whole.
 cannot be read (or is of a newer version) is set aside, renamed `PATH.unread-<time>` and never
 deleted, and `PATH.prev` is read instead; if that cannot be read either, the house starts
 fresh. Each part is put back only where it still fits the house as it is now (an imported
-home, a varied one, an edited `house.json`): an id it no longer has is skipped. The world says
+home, a varied one, an edited `house.json`): an id it no longer has is skipped, and a house kept
+in another house (`--home` changed) puts back no places, only the clock, the being, the names
+and what the garden's ids still match. The world says
 at start where the house is kept, what it restored and each thing it skipped:
 
 ```

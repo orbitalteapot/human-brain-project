@@ -22,7 +22,7 @@
 # between the two moves, PATH.tmp whole: taken in place at the next start). At start PATH is read; a file that cannot be read (or is of a newer version) is set aside (renamed
 # with the time, never deleted) and PATH.prev is read instead; if that cannot be read either, the
 # house starts fresh. Each part is restored only where it still fits the house as it is now: an id
-# this house has not is skipped, and said.
+# this house has not is skipped, and said; kept in another house (--home changed), no places are.
 #
 # Two requests come as files beside it (looked for once a second): PATH.stop, keep the house now
 # and quit (deploy/container/world.sh makes it when the container is stopped, the systemd unit
@@ -57,6 +57,7 @@ var _day_shift := 0               # days and seconds the kept ones move by when 
 var _second_shift := 0.0
 var _waiting: Dictionary = {}     # thing id -> kept entry: things the house makes later (the library's books)
 var _in_place: Dictionary = {}    # the people put back where they were (restore), by name
+var _same_house := true           # the kept house is this one (else only what is not a place is put back)
 var _next_save := 0
 var _next_look := 0
 var _quitting := false
@@ -474,12 +475,23 @@ func restore() -> void:
 	var data := _read
 	_read = {}
 	var w = world
-	_furniture(data)
 	var bodies: Dictionary = data.get("bodies", {}) if data.get("bodies", {}) is Dictionary else {}
-	var resumed := _people(bodies)
-	_beings(bodies)
-	_doors(data, resumed)
-	_things(data)
+	var kept_in := str(data.get("house", ""))
+	_same_house = kept_in == str(w.house.get("name", "designed"))
+	if _same_house:
+		_furniture(data)
+		var resumed := _people(bodies)
+		_beings(bodies)
+		_doors(data, resumed)
+		_things(data)
+	else:
+		# Another house (--home changed): its places mean nothing here. The clock, the beings (where
+		# a being appears), whose names they know and the rest are kept; the garden by the ids it has.
+		skipped.append("the places: kept in the house %s, and this is %s: the things, the doors, the lamps and where "
+			% [kept_in if kept_in != "" else "?", str(w.house.get("name", "designed"))]
+			+ "everyone was are as this house has them")
+		restored["settled"] = w.people.size()
+		_beings(bodies)
 	_names(bodies)
 	_garden(data.get("pastimes", {}))
 	_activities(data.get("activities", {}))
@@ -723,7 +735,8 @@ func _beings(bodies: Dictionary) -> void:
 			skipped.append("the being %s: %s" % [name_, r["error"]])
 			continue
 		var a = r["agent"]
-		_place_body(a, b)
+		if _same_house:
+			_place_body(a, b)
 		var needs = b.get("needs", {})
 		if a.needs != null and needs is Dictionary:
 			for key in NEEDS:

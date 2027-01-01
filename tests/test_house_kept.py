@@ -292,6 +292,36 @@ def test_what_no_longer_fits_the_house_is_skipped_and_said(tmp_path):
 
 
 @needs_godot
+def test_a_house_kept_in_another_house_puts_back_no_places(tmp_path):
+    """--home changed: the kept places mean nothing in this house; the being comes back where a being
+    appears, with its needs, and what is not a place (the clock, the garden by the ids it has) is kept."""
+    state = tmp_path / "house-state.json"
+    server = _start(state)
+    try:
+        client = server.client(timeout=60)
+        client.join("Ada")
+        client.place("Ada", 8.5, 6.8, math.pi / 2)
+        _act(client, "grab", "cup")
+        client.needs("Ada", energy=0.42)
+        _keep(client)
+    finally:
+        _stop(server)
+    kept = json.loads(state.read_text())
+    kept["house"] = "an earlier home"
+    kept["pastimes"]["crops"] = {"vegetable_patch": 2}
+    state.write_text(json.dumps(kept))
+    server = _start(state)
+    try:
+        snap = server.client(timeout=60).snapshot()
+    finally:
+        said = _stop(server)
+    assert "the places: kept in the house an earlier home, and this is designed" in said
+    ada = _agent(snap, "Ada")
+    assert ada["holding"] is None and ada["needs"]["energy"] == pytest.approx(0.42, abs=0.01)
+    assert _thing(snap, "cup")["on"] == "counter" and snap["pastimes"]["crops"] == {"vegetable_patch": 2}
+
+
+@needs_godot
 def test_keeping_the_house_is_cheap_and_comes_every_so_often(tmp_path):
     state = tmp_path / "house-state.json"
     server = _start(state, "--house-state-every", "1")
