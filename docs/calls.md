@@ -104,7 +104,9 @@ world_call`: whether it rings is what it shows).
   (`video_call.told`, `state_for`).
 * **Day frames during a call are archived black** (`docs/data.md`): every tick of a call it is
   on, and every tick a tablet with a call is in its view, is `unarchived` in its stretch, as a
-  shared screen's (`brain/embodiment/activities.py private_view`, `life.Recorder`).
+  shared screen's (`brain/embodiment/activities.py private_view`, `life.Recorder`); its frame is black
+  from the moment it is kept, so nothing of the call's picture reaches the disk (not even the raw
+  spill the night relives from) and the night relives it black.
 * **The research record** keeps one `world` row a call (`kind` "call"): with whom (`with`), who
   began it (`by`: "owner" or "being"), when (`began`, unix time), how long (`seconds`), and
   whether it was answered; a ring nobody answered is a row too. The world puts these in the

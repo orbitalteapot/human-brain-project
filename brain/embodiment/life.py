@@ -588,8 +588,10 @@ class Recorder:
             private: bool = False) -> None:
         """``video``: the tick's whole window ``[T, 3, H, W]``; or ``frame``: only its newest
         frame ``[3, H, W]`` (in [0, 1] or bytes), the window rebuilt when it is trained.
-        ``private``: a shared screen was before its eyes (``activities.shows_shared_screen``): the
-        frame is never archived (``day_frames``: ``unarchived``)."""
+        ``private``: a shared screen or a call was before its eyes (``activities.private_view``): nothing
+        of its picture is kept anywhere, in memory or on disk: the frame is kept black (the night relives
+        it black, the frames leading the next stretch are black), and it is marked never to be archived
+        (``day_frames``: ``unarchived``)."""
         tick.private = bool(private)
         tick.world = {k: v.detach().cpu() for k, v in world.items()}
         tick.text, tick.video = text.detach().cpu(), None if video is None else video.cpu()
@@ -611,6 +613,8 @@ class Recorder:
             frame = frame.detach().cpu()
             if frame.dtype != torch.uint8:
                 frame = (frame.float().clamp(0, 1) * 255).round().to(torch.uint8)
+            if tick.private:                       # a call or a shared screen: black from here on
+                frame = torch.zeros_like(frame)
             tick.frame = frame
             keep = max(int(self.cfg.video_frames) - 1, 0)
             self._before = (self._before + [frame])[-keep:] if keep else []

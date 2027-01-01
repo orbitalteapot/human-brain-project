@@ -497,3 +497,37 @@ def test_a_connection_that_neither_shares_nor_calls_pays_for_its_pictures_before
         except TimeoutError:
             pass
         assert closed is not None and closed.rcvd is not None and closed.rcvd.code == 1008
+
+
+def test_a_calls_frames_never_reach_the_disk_and_the_night_relives_them_black(tmp_path):
+    """The frames of ticks with a call or a shared screen before its eyes (``private``) are black from the
+    moment they are kept: in the raw stretches spilled to disk, in the frames that lead the next stretch,
+    and in what the night relives. The others are as they were seen."""
+    import numpy as np_
+    import torch
+    from test_world_sight import _cfg
+
+    from brain.embodiment.life import Recorder
+
+    class Tick:
+        def __init__(self):
+            self.change, self.change_mask, self.value = [[0.0]], [0.0], 0.0
+
+    cfg = _cfg()
+    recorder = Recorder(cfg, 0, "kit", limit=60, spill=tmp_path / "spill", archive=None)
+    private = [False, True, True, False, False, True, False, False, False, False]
+    for secret in private:
+        recorder.add(Tick(), {"needs": torch.zeros(6)}, torch.zeros(4, dtype=torch.long),
+                     frame=torch.full((3, 8, 8), 0.4 if secret else 0.8), private=secret)
+    spilled = [np_.load(path) for path in sorted(recorder.spill.glob("*.npy"))]
+    assert spilled and all(not (frames == 102).any() for frames in spilled)       # nothing of the call on disk
+    assert any((frames == 0).all(axis=(1, 2, 3)).any() for frames in spilled)       # black in its place
+    assert all(int(t.frame.max()) in (0, 204) for t in recorder.open if t.frame is not None)
+    relived = 0
+    for index, ticks, _ in recorder.stretches:                                   # the night relives it black
+        recorder._windows(index, ticks)                                           # (``batches``: each tick's window)
+        for tick in ticks:
+            assert not torch.isclose(tick.video, torch.tensor(0.4)).any()
+            relived += int((tick.video[-1] == 0).all())
+    assert relived >= 1
+    recorder.close()

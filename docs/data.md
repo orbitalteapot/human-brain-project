@@ -133,8 +133,10 @@ whole); `list` says each day's segments, frames and size.
 the television (`world/screen_share.py`) was before its eyes are named in their stretch's
 description (`unarchived`) and archived black: the segment keeps its length and the index its
 ticks, and nothing of the shared picture is kept (`life.Recorder(private=...)`,
-`activities.shows_shared_screen`). The night may relive them from the spill like the rest of the
-day, before the raw files go. **A video call is never archived either** (`docs/calls.md`):
+`activities.shows_shared_screen`). They are black from the moment they are kept: in the life's
+memory, in the raw stretches spilled to disk, in the frames that lead the next stretch, and in
+what the night relives; nothing of the picture reaches the disk at all. **A video call is never
+archived either** (`docs/calls.md`):
 every tick of a call it is on, and every tick the tablet with a call on it is in view, is
 archived black the same way (`activities.private_view`).
 
