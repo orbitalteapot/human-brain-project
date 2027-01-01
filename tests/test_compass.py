@@ -515,9 +515,12 @@ def _a_life_moved(brain, cfg, turned=0.0, shifted=(0.0, 0.0, 0.0), scribbled=Fal
     moments, its world turned by ``turned`` radians about its origin
     and shifted by ``shifted`` metres: its body's position and heading are its world's, everything it
     senses egocentrically (what it sees, at the bearings and distances it sees it; its speed, its eyes,
-    its needs, what it did) is the same. ``scribbled``: the world also writes nonsense on its body sense's
-    world-frame channels."""
+    its needs, what it did) is the same. Its withdrawal reflex (``embodiment/reflex.py``) acts on what
+    it sends, and what it sent is its efference copy next moment; a knock on the door comes on the third.
+    ``scribbled``: the world also writes nonsense on its body sense's world-frame channels."""
+    from brain.embodiment.reflex import Withdrawal
     from brain.selfhood import InteroceptiveState
+    from world.api import Contact
 
     lamp = dict(id="lamp", kind="lamp", size=0.4, color=(0.9, 0.9, 0.8), state={"lit": True})
     door = dict(id="door", kind="door", size=2.1, color=(0.55, 0.36, 0.2))
@@ -525,17 +528,20 @@ def _a_life_moved(brain, cfg, turned=0.0, shifted=(0.0, 0.0, 0.0), scribbled=Fal
             ((1.6, 3.3), 1.6, 0.4)]
     actions = [Action(), Action(forward=0.8, turn=0.5), Action(forward=0.8, turn=0.6), Action(forward=0.6, turn=1.0),
                Action(forward=0.5, turn=1.0)]
-    perceiver, brain = Perceiver(cfg.scene_objects), copy.deepcopy(brain)
+    perceiver, brain, reflex, sent = Perceiver(cfg.scene_objects), copy.deepcopy(brain), Withdrawal(), None
     batch, previous, memory, outputs = 1, None, None, []
     torch.manual_seed(5)
     for step, ((x, y), heading, speed) in enumerate(walk):
         c, s = math.cos(turned), math.sin(turned)
         position = (c * x - s * y + shifted[0], s * x + c * y + shifted[1], 0.1 + shifted[2])
         seen = [Seen(bearing=0.6 - 0.2 * step, distance=4.0 - 0.3 * step, **lamp),
-                Seen(bearing=-0.9 + 0.1 * step, distance=3.0 - 0.2 * step, **door)]
-        obs = _obs(seen=seen, position=position, heading=heading + turned, speed=speed, gaze=(0.1 * step, 0.0),
-                   energy=0.4)
-        world = stack([perceiver.moment(obs, actions[step])], TOKENS, cfg)
+                Seen(bearing=-0.9 + 0.1 * step, distance=2.2 - 0.3 * step, **door)]
+        knocked = step == 2
+        obs = Observation(agent="b", tick=step, clock=9.0, day=1, seen=seen,
+                          events=["you bumped into the door"] if knocked else [],
+                          body=Body(position=position, heading=heading + turned, speed=speed, gaze=(0.1 * step, 0.0),
+                                    energy=0.4, contacts=[Contact("torso", "door", "bump", 0.0, 30.0)] if knocked else []))
+        world = stack([perceiver.moment(obs, sent)], TOKENS, cfg)
         if scribbled:
             world["body"][:, [PROPRIOCEPTION.index(name) for name in ALLOCENTRIC]] = torch.rand(len(ALLOCENTRIC)) * 3
         with torch.no_grad():
@@ -546,6 +552,8 @@ def _a_life_moved(brain, cfg, turned=0.0, shifted=(0.0, 0.0, 0.0), scribbled=Fal
                                language_gate=torch.zeros(batch, 1), world=world, previous=previous, memory=memory,
                                interoception=InteroceptiveState().to_tensor(batch, torch.device("cpu"), torch.float32))
             out["act"] = brain.motor_cortex(out)
+        sent, did = reflex(obs, actions[step])
+        out["reflex"] = torch.tensor([sent.forward, sent.strafe, sent.turn, did == "back", did == "held"])
         previous, memory = out["sources"], out["memory"]
         outputs.append(out)
     return outputs
@@ -570,14 +578,16 @@ def test_a_life_moved_and_turned_in_its_world_computes_exactly_what_it_did():
     """No built-in GPS: the same five moments of a life, its whole world turned and moved under it (its
     body's position and heading its world's, everything it senses from its body the same), and again with
     its world writing nonsense on its body sense's world-frame channels: every output of every moment is
-    what it was: the workspace, memory, the compass's belief and the motor cortex's choice. Its compass's
-    belief does reach its body sense: the same life without its compass computes otherwise."""
+    what it was: the workspace, memory, the compass's belief, the motor cortex's choice and what its
+    withdrawal reflex sent. Its compass's belief does reach its body sense: the same life without its
+    compass computes otherwise."""
     torch.manual_seed(0)
     cfg = tiny()
     brain = Brain(cfg).eval()
     compass_of(brain).calibration.copy_(torch.tensor([TRUE_GAIN, TRUE_STRIDE]))
     lived = _a_life_moved(brain, cfg)
     assert any(float(out["compass_position"].abs().sum()) > 0.1 for out in lived)
+    assert float(lived[2]["reflex"][3]) == 1.0                  # knocked: its reflex drew it back
     for turned, shifted, scribbled in ((2.1, (40.0, -17.0, 3.0), False), (-0.8, (-5.0, 9.0, 0.0), True)):
         _same(lived, _a_life_moved(brain, cfg, turned, shifted, scribbled), f"turned {turned}")
     region, brain.entorhinal = brain.entorhinal, None

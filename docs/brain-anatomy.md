@@ -796,7 +796,7 @@ tests: `tests/test_instincts.py`, `tests/test_reflex.py`.
 
 | Instinct | Where in a human brain | What sets it off (perceived only) | What it does |
 |---|---|---|---|
-| withdrawal | spinal cord and brainstem: the withdrawal reflex | a knock it is told of, pain | steps back from where it was stopped, is held back from walking on into it for 30 s, slows in pain (`reflex.py`, on the motor output) |
+| withdrawal | spinal cord and brainstem: the withdrawal reflex | a knock it is told of, where what it touched is in view or else the way its own last move went, its felt speed, the turning it sent, pain; never its world's position or heading | steps back from where it was stopped, is held back from walking on into it for 30 s or until it has turned away, slows in pain (`reflex.py`, on the motor output) |
 | orienting | superior colliculus (newborns orient to faces subcortically: Johnson & Morton 1991) | a voice, a sudden sound, a face turned to it, a thing that moves | turns eyes and body towards it; the motor cortex's aim leans to it |
 | startle | pontine reticular formation, to the locus coeruleus and the amygdala (Davis 1984; LeDoux 1996) | a sound that begins loud (a crash, its own fall, a shout close by), a thing coming at it faster than its own walk brings it | flinches back; noradrenaline's level and the amygdala's salience rise at once |
 | seeking | the hypothalamus's need, through the colliculus's approach | hunger and a small, ripe-coloured thing in view; cold and a glowing thing in view, the larger the warmer | turns and walks towards it, up to it and not into it (food until a hand reaches it, a fire to a metre off); the aim leans to it |
@@ -971,21 +971,34 @@ it in a tick (more than a body walks: it was put elsewhere, so everything it see
 where it is, which no rigid move of its world changes. Its world's true position and heading stay in the
 observation as ground truth for measuring: the tests, the lesion study's ``heading`` probe, the research
 record's world snapshots. Outside the brain, the scripted helpers read them as the world's bookkeeping: the
-caregiver's guiding hand, the night's walk to bed by feel (``embodiment/night.py``), and the withdrawal
-reflex's memory of where it was stopped (``embodiment/reflex.py``, which acts on the motor output, not on
-what the brain perceives).
+caregiver's guiding hand and the night's walk to bed by feel (``embodiment/night.py``), a person's hand and
+a routine, not the being.
+
+**The withdrawal reflex is egocentric too** (``embodiment/reflex.py``). Its step back is shown to the brain
+as guidance and what it sends is the brain's efference copy, so it had been a way in: it remembered where it
+was stopped by its world's position and heading. Now the knock's direction, in its body's frame, is the
+bearing of what it touched where it sees it (the touch's ``Contact.other``, within 2 m), else the way its
+own last move went; where it was stopped moves back from its body by its own felt speed along each move it
+sent; it is free of the place once it has walked away, once the turning it sent since adds to two full-turn
+ticks (``TURNED_AWAY``), or after 30 s. ``tests/test_reflex.py`` gives it the same knocks and moves with its
+world's position and heading anything at all, tick by tick, and it does the same. It keeps a walker from
+knocks a little less well than when it knew where it stood: a random walker in the reference house is
+knocked 23 times in 1,500 ticks with it (15 before), 109 without.
 
 **Measured** (``tests/test_compass.py``): its body sense is the same wherever its world says it is; a
 five-moment life with its whole world turned and moved under it (everything it senses from its body the
-same), and again with its world writing nonsense on those channels, computes every output of every moment
-bit for bit as it did (the workspace, memory, the compass, the motor cortex's choice), while the same life
-without its compass computes otherwise. Its navigation is what it was before the change, number for number:
-the compass's heading error and the way back to the food above, the ``heading`` probe (1.0 against chance
--0.15), and the instincts' lesion numbers in the reference house (knocks 6 with withdrawal against 25 without;
-facing a voice 0.49 against 0.18; the flinch from a crash -0.77 against 0.03; near the food 0.50 against
-0.08; near a fire 0.58 against 0.33): neither the compass nor the instincts ever read those channels. Only
-the scene cortex's body token did, and what an older life's layers made of it they relearn by day and at
-night.
+same, a knock on the door in it), and again with its world writing nonsense on those channels, computes
+every output of every moment bit for bit as it did (the workspace, memory, the compass, the motor cortex's
+choice, what its withdrawal reflex sent), while the same life without its compass computes otherwise. Its
+compass finds its way exactly as before, number for number: the heading error and the way back to the food
+above, the ``heading`` probe (1.0 against chance -0.15); neither the compass nor the instincts' circuits ever
+read those channels. The instincts' lesion numbers in the reference house, with the reflex now egocentric
+(all on, then the one switched off; before the change in brackets): knocks 8 against 25 (6, 25); facing a
+voice 0.42 against 0.20 (0.49, 0.18); the flinch from a crash -0.77 against 0.06 (-0.77, 0.03); near the
+food 0.58 against 0.17 (0.50, 0.08); near a fire 0.42 against 0.25 (0.58, 0.33). Every lesion still costs
+its measure; the reflex moves the body a little differently, so every walk is a different walk. Only the
+scene cortex's body token read the channels, and what an older life's layers made of it they relearn by day
+and at night.
 
 ## The regions grow
 
