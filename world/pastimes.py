@@ -388,7 +388,7 @@ class Pastimes:
         """The crop lying on a vegetable patch (its carrots), or None."""
         return next((t for t in self.world.things.values() if t.kind == CROP and t.on == patch and not t.held_by), None)
 
-    def picked(self, agent, thing, was_on: Optional[str]) -> None:
+    def picked(self, thing, was_on: Optional[str]) -> None:
         """``thing`` was picked up from where it lay (``was_on``): a crop off its patch is a harvest,
         and the patch grows again from nothing."""
         furn = self.world.furniture.get(was_on or "")
