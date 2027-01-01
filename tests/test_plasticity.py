@@ -283,6 +283,34 @@ def test_a_pathway_formed_and_then_distilled_into_by_nights_that_saved_nothing_c
         assert torch.equal(value, living[name]), name         # the second night's distillation too
 
 
+def test_a_distillation_into_a_pathway_the_checkpoint_holds_survives_a_restart_after_a_night_that_saved_nothing(
+        tiny, tmp_path):
+    def born():
+        session = _session(tiny)
+        session.model.connectome.add("reading->hippocampus", 5, 0.1)
+        with torch.no_grad():
+            torch.manual_seed(3)
+            session.model.connectome.pathways["reading->hippocampus"].up.weight.normal_(0.0, 0.05)
+        return session                                             # what the checkpoint holds
+
+    session = born()
+    fast = FastConnections(session.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    for night, seed in enumerate((0, 3)):                           # two nights, neither saved
+        _taught(fast, "reading->hippocampus", related=True, moments=96, seed=seed)
+        how = fast.night(step=6 + night)["report"]["traces"]["reading->hippocampus"]["consolidated"]
+        assert how["kind"] == "distilled"
+        fast.morning(saved=False)
+    living = {k: v.clone() for k, v in session.model.connectome.pathways["reading->hippocampus"].state_dict().items()}
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    restart = born()
+    again = FastConnections(restart.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    assert "distilled into again" in again.restore(kept)
+    for name, value in restart.model.connectome.pathways["reading->hippocampus"].state_dict().items():
+        assert torch.equal(value, living[name]), name
+    again.restore(kept)                                            # already in it: not twice
+    assert torch.equal(restart.model.connectome.pathways["reading->hippocampus"].up.weight, living["up.weight"])
+
+
 def test_a_consolidation_the_battery_refuses_is_undone(tiny):
     session = _session(tiny)
     fast = FastConnections(session.model)
