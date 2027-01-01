@@ -386,3 +386,42 @@ def test_the_console_links_the_call_page_and_says_when_it_rings(tmp_path, monkey
     backend.forget()
     monkeypatch.setattr(M, "world_json", lambda url: (_ for _ in ()).throw(OSError("down")))
     assert backend.world_call()["error"].startswith("the world did not answer")
+
+
+def test_a_call_ended_and_begun_again_before_the_next_tick_is_not_ended_by_the_first_ones_notice(tmp_path):
+    """The owner hangs up and calls again before the world ticks (a lockstep world waits for the being):
+    the first call's end, told at the next tick, is not the second call's: its socket still has the
+    being's words and eyes."""
+    pytest.importorskip("websockets")
+    from test_world_server import ADMIN, BEING, serving
+
+    from world.client import RemoteWorld
+
+    world = _house()
+    world.voices = None
+    with serving(world, pace="lockstep") as port:
+        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", view_size=32, token=BEING)
+        remote.join("Ada")
+        with _connect(port) as first:
+            first.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(first)["calling"] == "Owner"
+            first.send(json.dumps({"type": "call", "op": "stop"}))
+            assert _reply(first, lambda m: "ended" in m)["ended"]["with"] == "Owner"
+        with _connect(port) as second:
+            second.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(second)["calling"] == "Owner"
+            second.send(b"F" + _jpeg((30, 200, 30)))
+            said, ended = None, []
+            deadline = time.time() + 5
+            remote.act("Ada", Action(say="hello"))
+            while time.time() < deadline and said is None:
+                remote.act("Ada", Action())
+                try:
+                    message = second.recv(0.5)
+                except TimeoutError:
+                    continue
+                if isinstance(message, str):
+                    data = json.loads(message)
+                    said = data.get("said", said)
+                    ended += [data] if "ended" in data else []
+            assert said == "hello" and not ended

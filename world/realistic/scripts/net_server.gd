@@ -1167,6 +1167,8 @@ func _call_out() -> void:
 	var calls = world.activities.calls
 	for notice in calls.take_notices():
 		var message := {"type": "call"}
+		if notice[0] == "ended" and calls.call != null and str(calls.call["who"]) == str(notice[1]["with"]):
+			continue                           # they called again since: that end is not this call's
 		if notice[0] == "ended":
 			message["ok"] = true
 			message["ended"] = notice[1]

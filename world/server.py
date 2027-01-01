@@ -351,6 +351,8 @@ class Hub:
             return
         for what, value in calls.take_notices():
             if what == "ended":
+                if calls.call is not None and calls.call.who == value["with"]:
+                    continue                           # they called again since: that end is not this call's
                 message, targets = {"type": "call", "ok": True, "ended": value}, \
                     [s for w, s in self.callers.items() if w == value["with"]]
                 self.callers.pop(str(value["with"]), None)
