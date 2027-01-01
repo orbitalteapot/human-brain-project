@@ -1218,6 +1218,7 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
         report["summary"] = f"nothing to aim at: {reason}"
         _cut_short(report, cut)
         improver.history.append({k: v for k, v in report.items() if k != "settled"})
+        _log(ctx, report)                  # its night's log has every cycle, this one too
         return report
     report.update(target=target.domain, reason=reason)
     say(f"[improve] target: {reason}")
@@ -1341,6 +1342,12 @@ def _finish(ctx: Context, improver: Improver, report: Dict[str, object], domain:
     improver.after_cycle(domain, kept, ctx.config)
     ctx.mind.self_model.remember_self(kind="improve", text=str(report.get("summary", ""))[:600],
                                       state=ctx.mind.state(), salience=0.7 if kept else 0.4)
+    _log(ctx, report)
+
+
+def _log(ctx: Context, report: Dict[str, object]) -> None:
+    """The cycle's row in its night's log (``<checkpoint>.improve.jsonl``): every cycle, one that
+    found nothing to aim at (its survey cut short, say) as well as one that acted."""
     if ctx.logs is not None:
         path = Path(f"{ctx.logs}.improve.jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)
