@@ -349,14 +349,14 @@ class Compass(Float32Scales, nn.Module):
         far = ((distance_seen - NEAREST) / NEAREST).clamp(0.0, 1.0)
         seen = self.panorama(bearing + gaze.unsqueeze(-1), weight * far, looks)
         # The places it is at (the life's own: ``LIFE``), and what it saw from them.
-        own = torch.zeros(batch, device=device)
+        own = torch.zeros(batch, device=device, dtype=position.dtype)
         own[LIFE] = 1.0
         used = (self.place_seen > 0).float()
-        distance = torch.cdist(position, self.place_at.to(device)) if PLACES else position.new_zeros(batch, 0)
+        distance = torch.cdist(position, self.place_at.to(position)) if PLACES else position.new_zeros(batch, 0)
         active = torch.exp(-0.5 * (distance / PLACE_FIELD) ** 2) * used * own.unsqueeze(-1)   # [B, P]
-        here = active.amax(-1) if PLACES else torch.zeros(batch, device=device)
+        here = active.amax(-1) if PLACES else torch.zeros(batch, device=device, dtype=position.dtype)
         share = active / active.sum(-1, keepdim=True).clamp(min=1e-6)
-        expected = torch.einsum("bp,pkr->bkr", share, self.place_view.to(device))
+        expected = torch.einsum("bp,pkr->bkr", share, self.place_view.to(share))
         # Pinned by what it sees: the heading at which what it sees fits what it saw from here best.
         seen_heading, strength = self._sighting(seen, expected)
         strength = strength * here
@@ -429,8 +429,9 @@ class Compass(Float32Scales, nn.Module):
         its three axes 60 degrees apart (each module turned a little from the last), the cosine and sine
         of the position's phase along it, ``[B, 2 * GRID_AXES * len(GRID_SCALES)]``."""
         angles = torch.tensor([axis * math.pi / 3.0 + index * 0.3 for index in range(len(GRID_SCALES))
-                               for axis in range(GRID_AXES)], device=position.device)
-        spacing = torch.tensor([s for s in GRID_SCALES for _ in range(GRID_AXES)], device=position.device)
+                               for axis in range(GRID_AXES)], device=position.device, dtype=position.dtype)
+        spacing = torch.tensor([s for s in GRID_SCALES for _ in range(GRID_AXES)], device=position.device,
+                               dtype=position.dtype)
         along = position[:, :1] * torch.cos(angles) + position[:, 1:2] * torch.sin(angles)
         phase = 2.0 * math.pi * along / spacing
         return torch.stack([torch.cos(phase), torch.sin(phase)], dim=-1).flatten(1)
@@ -442,16 +443,16 @@ class Compass(Float32Scales, nn.Module):
         when it faces it; nothing once it is within ``ARRIVED`` or silenced."""
         from ..embodiment.senses import LOCOMOTION
 
-        move = torch.zeros(position.shape[0], len(LOCOMOTION), device=position.device)
+        move = torch.zeros(position.shape[0], len(LOCOMOTION), device=position.device, dtype=position.dtype)
         if "homing" in self.silenced:
             return move
-        strength = self.goal_strength.to(position.device)
+        strength = self.goal_strength.to(position)
         pull = (need - PRESSING).clamp(min=0.0) / (1.0 - PRESSING) * strength * own.unsqueeze(-1)   # [B, G]
         if not bool((pull > 0).any()):
             return move
         chosen = pull.argmax(-1)
         weight = pull.gather(1, chosen.unsqueeze(-1)).squeeze(-1) * certainty
-        towards = self.goal_at.to(position.device)[chosen] - position                                # [B, 2]
+        towards = self.goal_at.to(position)[chosen] - position                                         # [B, 2]
         far = towards.norm(dim=-1)
         angle = _wrap(torch.atan2(towards[:, 1], towards[:, 0]) - heading)
         weight = weight * (far > ARRIVED).float()

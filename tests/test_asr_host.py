@@ -725,7 +725,7 @@ def test_godot_a_visitors_voice_becomes_words_the_being_hears(fixed):
 
     world = GodotWorld(extra=["--asr", fixed.url])
     try:
-        assert "Visitors' speech becomes words through " + fixed.url in world.output()
+        assert "Visitors' and callers' speech becomes words through " + fixed.url in world.output()
         being = world.client(timeout=60)
         assert being.hello()["asr"] == "on"
         being.join("Ada")
