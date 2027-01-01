@@ -15,11 +15,11 @@
   "synapses": 8175171484,
   "inside": 6975514673,
   "between": 1199656811,
-  "between_parts": 731754299,
-  "from_inputs": 467902512,
+  "between_parts": 731801019,
+  "from_inputs": 467855792,
   "settings": 1154919,
   "training_only": 123628072,
-  "links": 80,
+  "links": 82,
   "input_links": 41,
   "parameters": 8176326403
  },
@@ -209,8 +209,8 @@
    "neurons": 20486,
    "synapses": 26493440,
    "inside": 19676160,
-   "from_parts": 3276800,
-   "from_inputs": 3540480,
+   "from_parts": 3287680,
+   "from_inputs": 3529600,
    "out": 80622920,
    "settings": 23040,
    "training_only": 0,
@@ -387,7 +387,7 @@
    "inside": 12544,
    "from_parts": 454400,
    "from_inputs": 24064,
-   "out": 5646276,
+   "out": 5692996,
    "settings": 6148,
    "training_only": 0,
    "matrices": 5
@@ -417,8 +417,8 @@
    "neurons": 2560,
    "synapses": 143360,
    "inside": 0,
-   "from_parts": 0,
-   "from_inputs": 143360,
+   "from_parts": 35840,
+   "from_inputs": 107520,
    "out": 2635095,
    "settings": 10240,
    "training_only": 0,
@@ -1816,7 +1816,7 @@
   {
    "from": "in:world",
    "to": "scene_cortex",
-   "synapses": 3469226,
+   "synapses": 3465600,
    "pair_count": 5,
    "pairs": [
     {
@@ -1852,7 +1852,7 @@
      "from_neurons": null,
      "to": "proprioception.0.weight",
      "to_neurons": 2560,
-     "synapses": 14506
+     "synapses": 10880
     }
    ]
   },
@@ -3154,7 +3154,7 @@
   {
    "from": "in:action",
    "to": "scene_cortex",
-   "synapses": 56747,
+   "synapses": 53120,
    "pair_count": 2,
    "pairs": [
     {
@@ -3169,7 +3169,7 @@
      "from_neurons": null,
      "to": "proprioception.0.weight",
      "to_neurons": 2560,
-     "synapses": 14507
+     "synapses": 10880
     }
    ]
   },
@@ -3192,51 +3192,6 @@
      "to": "schema.weight",
      "to_neurons": 2560,
      "synapses": 10240
-    }
-   ]
-  },
-  {
-   "from": "in:action",
-   "to": "entorhinal",
-   "synapses": 47787,
-   "pair_count": 1,
-   "pairs": [
-    {
-     "from": "",
-     "from_neurons": null,
-     "to": "token.weight",
-     "to_neurons": 2560,
-     "synapses": 47787
-    }
-   ]
-  },
-  {
-   "from": "in:body_state",
-   "to": "entorhinal",
-   "synapses": 47787,
-   "pair_count": 1,
-   "pairs": [
-    {
-     "from": "",
-     "from_neurons": null,
-     "to": "token.weight",
-     "to_neurons": 2560,
-     "synapses": 47787
-    }
-   ]
-  },
-  {
-   "from": "in:world",
-   "to": "entorhinal",
-   "synapses": 47786,
-   "pair_count": 1,
-   "pairs": [
-    {
-     "from": "",
-     "from_neurons": null,
-     "to": "token.weight",
-     "to_neurons": 2560,
-     "synapses": 47786
     }
    ]
   },
@@ -3369,6 +3324,66 @@
      "to": "pool.queries",
      "to_neurons": 16,
      "synapses": 40960
+    }
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "entorhinal",
+   "synapses": 35840,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 35840
+    }
+   ]
+  },
+  {
+   "from": "in:action",
+   "to": "entorhinal",
+   "synapses": 35840,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 35840
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "entorhinal",
+   "synapses": 35840,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 35840
+    }
+   ]
+  },
+  {
+   "from": "in:world",
+   "to": "entorhinal",
+   "synapses": 35840,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "token.weight",
+     "to_neurons": 2560,
+     "synapses": 35840
     }
    ]
   },
@@ -3641,21 +3656,6 @@
    ]
   },
   {
-   "from": "in:body_state",
-   "to": "scene_cortex",
-   "synapses": 14507,
-   "pair_count": 1,
-   "pairs": [
-    {
-     "from": "",
-     "from_neurons": null,
-     "to": "proprioception.0.weight",
-     "to_neurons": 2560,
-     "synapses": 14507
-    }
-   ]
-  },
-  {
    "from": "anterior_cingulate",
    "to": "hypothalamus",
    "synapses": 12032,
@@ -3732,6 +3732,36 @@
      "to": "to_motor.weight",
      "to_neurons": 2560,
      "synapses": 5120
+    }
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "scene_cortex",
+   "synapses": 10880,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "(its output)",
+     "from_neurons": null,
+     "to": "proprioception.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10880
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "scene_cortex",
+   "synapses": 10880,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "proprioception.0.weight",
+     "to_neurons": 2560,
+     "synapses": 10880
     }
    ]
   },
