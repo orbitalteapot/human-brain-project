@@ -14,7 +14,8 @@ thing in view by that id: its bearing from the eyes plus the eyes' angle in the 
 its own last move went (the action it sent: its efference copy). Where the place it was stopped is
 now, relative to its body: from there, moved back by its own felt speed (``Body.speed``) along the
 way each move it sent went, in its body's frame; once it has turned away from it by its own turning
-(the turns it sent, ``TURNED_AWAY`` in all), it is free of it, as it is once ``KEEP`` seconds pass.
+(the turns it sent, ``TURNED_AWAY`` in all), it is free of it, as it is once ``KEEP`` seconds pass,
+and once its world has put it elsewhere (``carried``: its perceiver felt it carried off).
 
 The step back is shown to the brain as the caregiver's hand is, so it learns to do it; a
 walk held back is credited to nobody.
@@ -42,7 +43,7 @@ AHEAD, ASIDE = 0.35, 0.7   # metres before and beside such a place where it is h
 GUARD = 0.5           # the share of its speed it gives up at a pain of 0.6 or more
 #: How much turning it sent since a knock (the turn commands, summed with their signs: turning back
 #: undoes it) frees it of where it was stopped: it faces elsewhere, and walks on.
-TURNED_AWAY = 2.0
+TURNED_AWAY = 4.0
 #: A thing it touched counts as where the knock came from only within this many metres of its eyes.
 REACH = 2.0
 
@@ -71,9 +72,14 @@ class Withdrawal:
         #: The direction (its body's frame) the last move it sent went, once it has moved.
         self._going: Optional[float] = None
 
-    def __call__(self, obs: Observation, action: Action, strength: float = 1.0) -> Tuple[Action, str]:
+    def __call__(self, obs: Observation, action: Action, strength: float = 1.0,
+                 carried: bool = False) -> Tuple[Action, str]:
         """The action to send, and what the reflex did: "" nothing, "back" or "held". ``strength``: the
-        reflex's now (the module docstring); 0 or less, the action as it was and nothing remembered."""
+        reflex's now (the module docstring); 0 or less, the action as it was and nothing remembered.
+        ``carried``: its world put it elsewhere this moment (``Perceiver.carried``, as a body feels
+        being carried off): no place it was stopped at is near it any more."""
+        if carried:
+            self.stops, self.back = [], 0
         body = obs.body
         strength = max(float(strength), 0.0)
         if strength <= 0.0 or body.posture != "standing" or body.asleep or body.busy:

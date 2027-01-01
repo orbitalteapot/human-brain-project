@@ -388,6 +388,9 @@ class Perceiver:
         self._sounding: set = set()
         #: Where its body was last moment (``_moved``).
         self._at: Optional[Tuple[float, float]] = None
+        #: Whether its world moved it this moment (``_moved``): put elsewhere, as a body feels being
+        #: carried off. What its withdrawal reflex forgets its places by (``reflex.Withdrawal``).
+        self.carried = False
 
     def reset(self) -> None:
         """Forget the last observation (a new room, a new episode): every thing is new again."""
@@ -479,12 +482,13 @@ class Perceiver:
         (its instincts' looming, ``regions/instincts.py``). Only how far it went in a tick is read
         (as a body feels being carried off), never where it is: the brain is given nothing of its
         world's frame."""
+        self.carried = False
         position = tuple(obs.body.position)[:2] if obs.body is not None else ()
         if len(position) < 2:
             return
         here = (float(position[0]), float(position[1]))
         if self._at is not None and math.hypot(here[0] - self._at[0], here[1] - self._at[1]) > MOVED:
-            self._last = {}
+            self._last, self.carried = {}, True
         self._at = here
 
     def _onsets(self, obs: Observation, voices: List[Token], sounds: List[Token]) -> None:

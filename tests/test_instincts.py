@@ -273,7 +273,8 @@ def _newborn(world, name, ticks, off=(), on_tick=None, seed=0):
             on_tick(tick)
         out = circuits(stack([perceiver.moment(obs)], TOKENS, CFG), torch.zeros(1, 1))
         raw = 0.6 * torch.randn(5, generator=generator) + out["instinct_move"][0]
-        sent, _ = reflex(obs, action_of(raw, 0, None, None), circuits.strength("withdrawal", 0.0))
+        sent, _ = reflex(obs, action_of(raw, 0, None, None), circuits.strength("withdrawal", 0.0),
+                         carried=perceiver.carried)
         obs = world.act(name, sent)
         sent_all.append((sent, obs))
     return sent_all
@@ -447,7 +448,8 @@ def test_put_to_bed_at_night_in_the_reference_house_a_newborn_sleeps_and_its_ins
         """The newborn's own moment: its random choice with its instincts' pushes, the reflex on it."""
         out = circuits(stack([perceiver.moment(obs)], TOKENS, CFG), torch.zeros(1, 1))
         raw = 0.6 * torch.randn(5, generator=generator) + out["instinct_move"][0]
-        sent, _ = reflex(obs, action_of(raw, 0, None, None), circuits.strength("withdrawal", 0.0))
+        sent, _ = reflex(obs, action_of(raw, 0, None, None), circuits.strength("withdrawal", 0.0),
+                         carried=perceiver.carried)
         return world.act("b", sent), out
 
     obs = world.observe("b")

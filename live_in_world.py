@@ -1822,7 +1822,8 @@ class Living:
             from brain.embodiment.life import learn_compass, tune_instincts, withdrawal_strength
 
             years = self._years()                       # instincts: the reflex at its strength at this age
-            sent, reflex = self.reflex(obs, sent, withdrawal_strength(self.model, years))
+            sent, reflex = self.reflex(obs, sent, withdrawal_strength(self.model, years),
+                                       carried=self.being.perceiver.carried)
             if reflex:                                  # not its own choice; the step back is shown to it
                 led, guided = (sent if reflex == "back" else led), True
             if self.computer is not None:               # computer: what its look-up brought, on its screen

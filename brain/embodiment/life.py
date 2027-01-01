@@ -1137,7 +1137,7 @@ class Life:
                     being.observation, night=self.night(being.observation), rng=self.rng)
             use_guide = led is not None and self.rng.random() < guidance
             sent, reflex = self.reflexes.setdefault(being.name, Withdrawal())(
-                being.observation, led if use_guide else mine, withdrawal)
+                being.observation, led if use_guide else mine, withdrawal, carried=being.perceiver.carried)
             if reflex:                                  # not its own choice; the step back is shown to it
                 led, use_guide = (sent if reflex == "back" else led), True
             plans.append((led, use_guide, sent, bool(reflex)))

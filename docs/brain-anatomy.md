@@ -861,14 +861,16 @@ strength) against the same newborn with one instinct switched off, same seed:
 
 | Measure (reference world) | All on | Withdrawal off | Orienting off | Startle off | Seeking off |
 |---|---|---|---|---|---|
-| knocks into walls, 600 ticks | 6 | **25** | 5 | 6 | 2 |
-| looking towards someone talking to it (within 45 degrees), 600 ticks | 0.49 | 0.43 | **0.18** | 0.46 | 0.44 |
-| moving forward the tick after a crash beside it | -0.77 | -0.82 | -0.76 | **+0.03** | -0.82 |
-| hungry in the kitchen, within 1 m of the apple at an episode's end | 0.50 | 0.58 | 0.50 | 0.50 | **0.08** |
-| cold across the room from the lit hearth, within 2 m of it at an episode's end | 0.58 | 0.67 | 0.50 | 0.58 | **0.33** |
+| knocks into walls, 600 ticks | 7 | **25** | 7 | 7 | 4 |
+| looking towards someone talking to it (within 45 degrees), 600 ticks | 0.43 | 0.43 | **0.20** | 0.43 | 0.47 |
+| moving forward the tick after a crash beside it | -0.77 | -0.82 | -0.77 | **+0.05** | -0.82 |
+| hungry in the kitchen, within 1 m of the apple at an episode's end | 0.50 | 0.58 | 0.50 | 0.50 | **0.17** |
+| cold across the room from the lit hearth, within 2 m of it at an episode's end | 0.50 | 0.67 | 0.42 | 0.50 | **0.17** |
 
-Each lesion changes its own measure, and switching off any other leaves it near where it was. Seeking
-costs some knocks (6 with it, 2 without): walking up to what it seeks, its random steps take it into the
+(Measured with the withdrawal reflex working from what its body feels: [below](#no-built-in-gps). With it
+reading its world's position and heading, all on was 6, 0.49, -0.77, 0.50, 0.58, and each lesion 25, 0.18,
++0.03, 0.08, 0.33.) Each lesion changes its own measure, and switching off any other leaves it near where it
+was. Seeking costs some knocks (7 with it, 4 without): walking up to what it seeks, its random steps take it into the
 furniture that thing stands on now and then, though it stops short of it (within reach of food, a metre
 from a fire); the withdrawal reflex keeps it from the same place again. In the
 brain itself, a tiny newborn's motor cortex's mean and aim shift by exactly the pushes, a silenced
@@ -979,11 +981,12 @@ as guidance and what it sends is the brain's efference copy, so it had been a wa
 was stopped by its world's position and heading. Now the knock's direction, in its body's frame, is the
 bearing of what it touched where it sees it (the touch's ``Contact.other``, within 2 m), else the way its
 own last move went; where it was stopped moves back from its body by its own felt speed along each move it
-sent; it is free of the place once it has walked away, once the turning it sent since adds to two full-turn
-ticks (``TURNED_AWAY``), or after 30 s. ``tests/test_reflex.py`` gives it the same knocks and moves with its
+sent; it is free of the place once it has walked away, once the turning it sent since adds to four full-turn
+ticks (``TURNED_AWAY``: it does not know how far a turn turns it, so it does not turn the place with its
+body), once its world has put it elsewhere (its perceiver felt it carried off), or after 30 s. ``tests/test_reflex.py`` gives it the same knocks and moves with its
 world's position and heading anything at all, tick by tick, and it does the same. It keeps a walker from
 knocks a little less well than when it knew where it stood: a random walker in the reference house is
-knocked 23 times in 1,500 ticks with it (15 before), 109 without.
+knocked 17 times in 1,500 ticks with it (15 before), 109 without.
 
 **Measured** (``tests/test_compass.py``): its body sense is the same wherever its world says it is; a
 five-moment life with its whole world turned and moved under it (everything it senses from its body the
@@ -993,9 +996,9 @@ choice, what its withdrawal reflex sent), while the same life without its compas
 compass finds its way exactly as before, number for number: the heading error and the way back to the food
 above, the ``heading`` probe (1.0 against chance -0.15); neither the compass nor the instincts' circuits ever
 read those channels. The instincts' lesion numbers in the reference house, with the reflex now egocentric
-(all on, then the one switched off; before the change in brackets): knocks 8 against 25 (6, 25); facing a
-voice 0.42 against 0.20 (0.49, 0.18); the flinch from a crash -0.77 against 0.06 (-0.77, 0.03); near the
-food 0.58 against 0.17 (0.50, 0.08); near a fire 0.42 against 0.25 (0.58, 0.33). Every lesion still costs
+(all on, then the one switched off; before the change in brackets): knocks 7 against 25 (6, 25); facing a
+voice 0.43 against 0.20 (0.49, 0.18); the flinch from a crash -0.77 against 0.05 (-0.77, 0.03); near the
+food 0.50 against 0.17 (0.50, 0.08); near a fire 0.50 against 0.17 (0.58, 0.33): the table above. Every lesion still costs
 its measure; the reflex moves the body a little differently, so every walk is a different walk. Only the
 scene cortex's body token read the channels, and what an older life's layers made of it they relearn by day
 and at night.
