@@ -166,3 +166,45 @@ def test_a_mind_with_a_local_voice_renders_through_the_bridge_with_no_prompt(tmp
     assert any(row["purpose"] == "reply" for row in mind.instruments.log)
     assert mind.voice_bridge.renders == 1
     assert mind.night_of_the_voice()["kept"] is False                  # too few held out to tell
+
+
+def _living_with_bridge(tmp_path):
+    """A life (``test_day_learning._living``) whose mind speaks with a tiny local voice through a bridge
+    that learned something by day (its weights no longer the newborn's)."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_day_learning import _living
+
+    living = _living(tmp_path, "--day-learning", "off")
+    local = voice()
+    living.mind.instruments.voice = local
+    living.mind.voice_bridge = bridge = VB.attach(living.model, local)
+    with torch.no_grad():
+        bridge.gain.fill_(0.5)
+        bridge.project.weight.normal_()
+    return living, local, bridge
+
+
+def test_the_bridge_the_day_trained_is_in_the_checkpoint_the_night_saves(tmp_path):
+    from brain.checkpoint import load_compatible
+
+    living, _, bridge = _living_with_bridge(tmp_path)
+    try:
+        bridge.begin_day()                                   # nothing to judge: the day's weights stay
+        living._phases()
+        trainer = living.trainer
+        state = trainer.model.state_dict()
+        assert torch.equal(state["voice_bridge.project.weight"].to(bridge.project.weight), bridge.project.weight)
+        saved = tmp_path / "saved.pt"
+        trainer.save(saved)
+        fresh = Brain(living.cfg)
+        from brain.checkpoint import load_payload
+
+        load_compatible(fresh, load_payload(saved)["model"])
+        assert fresh.voice_bridge is not None and float(fresh.voice_bridge.gain) == 0.5    # a restart has it
+    finally:
+        living.trainer = None
+        living.close()
+

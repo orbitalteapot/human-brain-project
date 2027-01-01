@@ -976,8 +976,13 @@ class Living:
                 trainer.load(args.checkpoint)
             with self.lock:
                 # (By day it learns its policy, never its workspace: the shards' layers are
-                # the checkpoint's.)
-                trainer.model.load_state_dict(self.model.state_dict(), strict=False)
+                # the checkpoint's.) The bridge to a local voice is made in the night's brain too
+                # (brain/regions/voice_bridge.py): only the living one has it before a checkpoint does.
+                from brain.regions.voice_bridge import recreate as recreate_voice_bridge
+
+                living = self.model.state_dict()
+                recreate_voice_bridge(trainer.model, living)
+                trainer.model.load_state_dict(living, strict=False)
                 self._fast_into(trainer)        # fast connections: what the night kept, trained tonight
             from brain.sensitive_periods import Periods, install_night      # each part at its plasticity
 
