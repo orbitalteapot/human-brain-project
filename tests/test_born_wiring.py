@@ -162,6 +162,27 @@ def test_the_day_learners_steps_and_the_nights_training_go_by_each_parts_plastic
     assert all(p.grad is not None for p in model.parameters() if p.dim() == 2)
 
 
+def test_a_parameter_that_joins_the_nights_optimizer_later_is_stepped_at_its_parts_plasticity():
+    """A pathway the night forms (``connectome_training.form``: ``optim.attach_parameters``) joins the
+    optimizer after its rates were installed: it is stepped too, at the plasticity of the part it feeds."""
+    model = torch.nn.ModuleDict({"visual_cortex": torch.nn.Linear(4, 4), "prefrontal_cortex": torch.nn.Linear(4, 4)})
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.01, weight_decay=0.0)
+
+    class Trainer:
+        pass
+    trainer = Trainer()
+    trainer.optimizer, trainer._group_names = optimizer, [[n for n, _ in model.named_parameters()]]
+    install_night(trainer, Periods(spec="human"), 20.0, log=_quiet)
+    formed = torch.nn.Parameter(torch.zeros(4, 4))                   # a pathway into the senses, formed tonight
+    optimizer.param_groups[0]["params"].append(formed)
+    trainer._group_names = [trainer._group_names[0] + ["connectome.pathways.reading->senses.up.weight"]]
+    for parameter in list(model.parameters()) + [formed]:
+        parameter.grad = torch.ones_like(parameter)
+    optimizer.step()
+    assert float(formed.detach().abs().mean()) == pytest.approx(0.01 * Periods(spec="human").kind("senses", 20.0),
+                                                                rel=1e-3)
+
+
 # ------------------------------------------------------------------ born over-connected
 def test_a_newborn_has_every_candidate_pathway_open_weakly_and_a_small_pc_a_prioritised_subset(tiny):
     session = _session(tiny)
