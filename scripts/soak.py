@@ -567,6 +567,15 @@ class Soak:
         # The gate's repository: a clone of this one, so that what it commits and reverts
         # never touches the code the soak runs from.
         subprocess.run(["git", "clone", "-q", str(REPO), str(self.gate_repo)], check=True)
+        # Its gate runs tests/self (``selfchange_attempts``), which the code as it is must pass whole
+        # before a change is judged against it (the gate's baseline): the clone gets that suite, one
+        # test, committed, so the first night's change has something to be measured against.
+        suite = self.gate_repo / "tests" / "self"
+        suite.mkdir(parents=True, exist_ok=True)
+        (suite / "test_the_soaks_suite.py").write_text("def test_the_soaks_suite_runs():\n    assert True\n")
+        subprocess.run(["git", "-C", str(self.gate_repo), "add", "tests/self"], check=True)
+        subprocess.run(["git", "-C", str(self.gate_repo), "-c", "user.name=soak", "-c", "user.email=soak@localhost",
+                        "commit", "-q", "-m", "The soak's gate suite: tests/self"], check=True)
         if self.opts.recorder:
             self.start_recorder()
         from brain.research import participants
