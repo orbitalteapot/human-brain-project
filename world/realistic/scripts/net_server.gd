@@ -249,7 +249,7 @@ func start(the_world, options: Dictionary) -> bool:
 	join.setup(admin_token, being_token, visitors_file, bool(options.get("allow_guests", false)))
 	if world.activities != null:
 		world.activities.calls.configure(int(options.get("rings_per_hour", 4)), bool(options.get("call_visitors", false)))
-		gate.api = func(): return world.activities.calls.snapshot()
+		gate.api = func(token: String): return world.activities.calls.snapshot() if join.is_admin(token) else world.activities.calls.told()
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
 	timing_every = maxi(int(options.get("timing", 0)), 0)
 	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)
@@ -510,6 +510,7 @@ func _observe() -> void:
 			message["type"] = "perception"
 			_send_text(s, message)
 	var state = null
+	var calls = world.activities.calls if world.activities != null else null
 	for s in sessions:
 		if s.kind != "visitor" or world.agent(s.name) == null:
 			continue
@@ -517,7 +518,10 @@ func _observe() -> void:
 			state = world.snapshot()
 		var obs: Dictionary = world.observe(s.name)
 		var me = world.agent(s.name)
-		_send_text(s, {"type": "tick", "state": state, "you": me.id, "heard": obs["heard"],
+		var told = state                # who called: the owner's and the caller's to know (video_call.gd state_for)
+		if calls != null:
+			told = calls.state_for(state, s.admin or (calls.call != null and str(calls.call["who"]) == s.name))
+		_send_text(s, {"type": "tick", "state": told, "you": me.id, "heard": obs["heard"],
 			"events": obs["events"], "sounds": obs["sounds"], "media": obs.get("media", [])})
 		_send_voices(s, me)
 
@@ -1114,7 +1118,7 @@ func _call(s, m: Dictionary) -> void:
 			return
 		s.listening = who
 		s.listen_owner = owner
-		var said: Dictionary = calls.snapshot()
+		var said: Dictionary = calls.snapshot() if owner else calls.told()
 		said.merge({"type": "call", "ok": true, "listening": who}, true)
 		_send_text(s, said)
 		return
@@ -1167,6 +1171,8 @@ func _call_out() -> void:
 	var calls = world.activities.calls
 	for notice in calls.take_notices():
 		var message := {"type": "call"}
+		if notice[0] == "ended" and calls.call != null and str(calls.call["who"]) == str(notice[1]["with"]):
+			continue                           # they called again since: that end is not this call's
 		if notice[0] == "ended":
 			message["ok"] = true
 			message["ended"] = notice[1]

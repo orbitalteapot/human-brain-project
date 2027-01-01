@@ -229,7 +229,8 @@ listener has: its own senses and its own recent talk, never the world's truth.
 | `recency`: later in the moment | 0 first line ... 1 last line (one line: 1) | +0.25 |
 | `owner`: its owner | 1 | +1.0 |
 | `participant`: someone in an open research session (not of the household) | 1 | +1.0 |
-| `aside`: a remark said to the room, by someone it is not talking with (no `reply`, not a partner, its name not said) who is neither its owner nor a participant nor face to face with it (within 1.5 m and turned to it): it asks nothing, greets or thanks no one, says neither "you" nor "everyone" and calls no one ("I'll be in the garden for a while.") | 1 | -5.0 |
+| `alone`: the speaker is the only one else it perceives (no other person seen, none else heard this moment) | 1 | +0.5 |
+| `aside`: a line said to the room, by its non-verbal cues alone (never its words): others are about (not `alone`), and the speaker is someone it is not talking with (no `reply`, not a partner, its name not said) who is neither its owner nor a participant nor face to face with it (within 1.5 m and turned to it) | 1 | -5.0 |
 
 The score is the weighted sum. A line below the **threshold (-1.0)** is not for it: it is
 heard and perceived like any sound of the house, but not answered. The best line above
@@ -242,8 +243,10 @@ chance anywhere: the same moments give the same choices.
   ball?"); a reply to someone else ("Yes! I'll get it." just after that); a line from
   someone far off with their back turned; a line from someone else cutting into a
   conversation it is having, unless they are close, face it or name it; an aside, from
-  someone across the room or turned away (its weight is more than every cue but its name
-  can add). Face to face, within 1.5 m and turned to it, a remark is said to it and
+  someone across the room or turned away while others are about (its weight is more than
+  every cue but its name can add). No word decides it: nothing in the addressee reads a
+  word's meaning (no list of greetings, questions or words of address); a name is known by
+  where it stands in a line (set off at its edges) and by being said to it more than to others. Face to face, within 1.5 m and turned to it, a remark is said to it and
   answered: a visitor standing before it telling it something is talking to it. Answering the household's remarks to the room began conversations it had not
   chosen (`docs/soak.md`, finding A). It is still free to speak first: its own words are
   its action's, and a line said to it after them is a reply.

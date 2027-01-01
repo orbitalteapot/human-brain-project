@@ -187,10 +187,12 @@ tool brought in. A choice about a request is never rendered.
   with a gain that starts at 0. The voice is given those vectors and the brain's draft — no
   instruction prompt. Its objective trains only the bridge (the voice frozen): given the state,
   the voice should find the brain's own words likely. By day each rendering is a small step of
-  the bridge (one in four held out); at night (`voice` phase) the day's change is kept where it
-  lowered the held-out loss and undone where not. The bridge is part of the brain: in every
-  checkpoint (`checkpoint.load_compatible` makes it before its weights load), under the night's
-  guard, and its linear layer carries the day's fast trace as every layer does.
+  the bridge (one in four held out); as the night begins (its `voice` phase says so) the day's
+  change is kept where it lowered the held-out loss and undone where not, before its linear layer's
+  fast trace is judged and before the night's brain takes the living one's weights. The bridge is
+  part of the brain: in every checkpoint (made in the night's brain from the living one's, and by
+  `checkpoint.load_compatible` before its weights load), under the night's guard, and its linear
+  layer carries the day's fast trace as every layer does.
 * **A text-only voice** (`remote:`, `advisor:`) has no embeddings to give vectors to: it is given
   the brain's content as a prompt (draft, thought, measured state and confidence, goal), with no
   instruction to say anything of its own. Proper wiring needs local weights.

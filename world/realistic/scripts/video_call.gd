@@ -137,6 +137,11 @@ func frame(who: String, data: PackedByteArray) -> String:
 		return "you are not on a call (start first)"
 	if data.is_empty() or data.size() > MAX_FRAME:
 		return "a picture is at most %d KB" % (MAX_FRAME / 1024)
+	var side := C.picture_size(data)         # its size from its header, before anything is decoded
+	if side.x <= 0 or side.y <= 0:
+		return "a picture is a JPEG or a PNG"
+	if side.x > MAX_SIDE or side.y > MAX_SIDE:
+		return "a picture is at most %d pixels a side" % MAX_SIDE
 	var image := Image.new()
 	var err := ERR_FILE_UNRECOGNIZED
 	if data.size() > 3 and data[0] == 0xFF and data[1] == 0xD8:
@@ -377,6 +382,25 @@ func snapshot() -> Dictionary:
 		ringing = {"by": ring["by"], "since": snappedf(float(ring["since"]), 0.001)}
 	return {"ringing": ringing, "on": on, "rings_left": rings_left(), "visitors": visitors,
 		"last": history.slice(maxi(0, history.size() - 5)), "showing": showing()}
+
+
+## What anyone but the owner and the one on the call is told of the tablet (world/video_call.py
+## told): whether it rings and whether a call is on; never who, when, nor the calls before.
+func told() -> Dictionary:
+	return {"ringing": ring != null, "on": call != null}
+
+
+## A world snapshot as one client is sent it: ``whole`` to the owner and to the one on the call;
+## anyone else is told only whether the tablet rings and a call is on (``told``) in its
+## activities' "call" (world/video_call.py state_for), the rest as it is.
+func state_for(state: Dictionary, whole: bool) -> Dictionary:
+	if whole or not (state.get("activities") is Dictionary) or not state["activities"].has("call"):
+		return state
+	var out := state.duplicate()
+	var activities: Dictionary = (state["activities"] as Dictionary).duplicate()
+	activities["call"] = told()
+	out["activities"] = activities
+	return out
 
 
 ## What happened that those it rings must be told (taken: told once).

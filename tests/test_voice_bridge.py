@@ -166,3 +166,118 @@ def test_a_mind_with_a_local_voice_renders_through_the_bridge_with_no_prompt(tmp
     assert any(row["purpose"] == "reply" for row in mind.instruments.log)
     assert mind.voice_bridge.renders == 1
     assert mind.night_of_the_voice()["kept"] is False                  # too few held out to tell
+
+
+def _living_with_bridge(tmp_path):
+    """A life (``test_day_learning._living``) whose mind speaks with a tiny local voice through a bridge
+    that learned something by day (its weights no longer the newborn's)."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_day_learning import _living
+
+    living = _living(tmp_path, "--day-learning", "off")
+    local = voice()
+    living.mind.instruments.voice = local
+    living.mind.voice_bridge = bridge = VB.attach(living.model, local)
+    with torch.no_grad():
+        bridge.gain.fill_(0.5)
+        bridge.project.weight.normal_()
+    return living, local, bridge
+
+
+def test_the_bridge_the_day_trained_is_in_the_checkpoint_the_night_saves(tmp_path):
+    from brain.checkpoint import load_compatible
+
+    living, _, bridge = _living_with_bridge(tmp_path)
+    try:
+        bridge.begin_day()                                   # nothing to judge: the day's weights stay
+        living._phases()
+        trainer = living.trainer
+        state = trainer.model.state_dict()
+        assert torch.equal(state["voice_bridge.project.weight"].to(bridge.project.weight), bridge.project.weight)
+        saved = tmp_path / "saved.pt"
+        trainer.save(saved)
+        fresh = Brain(living.cfg)
+        from brain.checkpoint import load_payload
+
+        load_compatible(fresh, load_payload(saved)["model"])
+        assert fresh.voice_bridge is not None and float(fresh.voice_bridge.gain) == 0.5    # a restart has it
+    finally:
+        living.trainer = None
+        living.close()
+
+
+def test_the_nights_judgement_of_the_bridge_is_what_the_night_keeps_beside_its_fast_consolidation(tmp_path):
+    """The day's change to the bridge is undone at night (too few moments held out to tell); its layer's
+    fast trace helped and is made permanent. What the night's brain takes (and its checkpoint keeps, and
+    the living brain takes back in the morning) is the judged bridge with the consolidation in it."""
+    from test_plasticity import _layer, _taught_layers
+
+    living, _, bridge = _living_with_bridge(tmp_path)
+    try:
+        bridge.begin_day()
+        night = {k: v.clone() for k, v in bridge.state_dict().items()}
+        with torch.no_grad():
+            bridge.project.weight.add_(torch.randn_like(bridge.project.weight))    # the day's change
+        fast = living.fast
+        _taught_layers(fast, "voice_bridge.project", "hippocampus.retrieval_query")          # it helps
+        group, index, _ = _layer(fast, "voice_bridge.project")
+        trace = group.change(index).clone()
+        phases = living._phases()
+        phases["voice"](0.01)
+        how = living._fast_decision["report"]["layers"]["by_layer"]["voice_bridge.project"]["consolidated"]
+        judged = night["project.weight"] + how["lambda"] * trace
+        assert torch.allclose(bridge.project.weight, judged, atol=1e-5)          # undone, and consolidated
+        kept = living.trainer.model.state_dict()["voice_bridge.project.weight"]
+        assert torch.allclose(kept, judged, atol=1e-5)                             # what the night keeps
+        assert float(living.trainer.model.state_dict()["voice_bridge.gain"]) == float(night["gain"])
+    finally:
+        living.trainer = None
+        living.close()
+
+
+def test_a_bridge_attached_again_lets_go_of_the_one_before(tmp_path):
+    """Each time a voice of another width is attached, its new bridge is traced and the old bridge's
+    traces, hooks and bytes are let go of: a life that changes its voice does not keep every old one."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_plasticity import _quiet_log
+
+    from brain.plasticity import FastConnections, FastSettings
+
+    brain = Brain(tiny())
+    fast = FastConnections(brain, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log)
+    groups, planned = len(fast.layers.groups), fast.layers.plan.bytes
+    first = VB.attach(brain, voice())
+    assert "voice_bridge.project" in fast.layers.where
+    once = (len(fast.layers.groups), fast.layers.plan.bytes)
+    for width in (48, 64, 32):
+        local = voice()
+        local.hidden_size = width                           # a voice of another width: a new bridge
+        VB.attach(brain, local)
+    assert brain.voice_bridge is not first and brain.voice_bridge.voice_dim == 32
+    assert (len(fast.layers.groups), fast.layers.plan.bytes) == once and once[0] > groups and once[1] > planned
+    assert not first.project._forward_hooks and not first.project._forward_pre_hooks   # the old one let go
+    assert fast.layers.where["voice_bridge.project"][0].modules[0] is brain.voice_bridge.project
+
+
+def test_a_judgement_of_the_bridge_that_failed_is_said_to_have_left_it_as_it_was():
+    """The night's judgement of the bridge raised: nothing was undone, and its phase says so."""
+    import threading
+    from types import SimpleNamespace
+
+    import live_in_world
+
+    def fails():
+        raise RuntimeError("the voice is away")
+
+    life = SimpleNamespace(mind=SimpleNamespace(voice_bridge=object(), night_of_the_voice=fails),
+                           lock=threading.RLock())
+    live_in_world.Living._voice_at_night(life)
+    said = live_in_world.Living._voice_summary(life._voice_decision)
+    assert said["kept"] is False and "not judged" in said["summary"] and "undone" not in said["summary"]
+    assert "undone" in live_in_world.Living._voice_summary({"kept": False, "why": "too few"})["summary"]

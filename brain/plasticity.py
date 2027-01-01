@@ -159,7 +159,9 @@ class FastSettings:
     ``ceiling``, the most a weight may grow in a night (of its norm). The speech guard: ``guard_bound``
     (the share its held-out loss may rise before the language layers slow; twice it, they stop) and
     ``guard_every`` (moments between its measurements). ``layer_ms``: the most of a moment the layers'
-    writing takes (0: no limit); the groups past it are written first the next moment."""
+    writing takes (0: no limit); the groups past it are written first the next moment. ``fused_ms``: the
+    most of a moment making the attentions' day weights (``W + F``) takes (0: no limit); past it, one made
+    the moment before is read (``LayerTraces._fused_weight``)."""
 
     rank: int = 8
     eta: float = 0.5
@@ -196,6 +198,7 @@ class FastSettings:
     guard_bound: float = 0.05
     guard_every: int = 300
     layer_ms: float = 25.0
+    fused_ms: float = 10.0
     born_gate: float = 0.05
     born_until: float = 12.0
     born_held: int = 32
@@ -447,9 +450,13 @@ class FastConnections:
         #: Pathways a night formed from a trace that no checkpoint has saved yet (a night that saved
         #: nothing): their weights, kept beside the checkpoint so a restart forms them again.
         self.unsaved: Dict[str, Dict[str, torch.Tensor]] = {}
-        #: Layer consolidations no checkpoint has saved yet: the factors added and the weight's
-        #: fingerprint after, so a restart adds them again where the weight is as it was before.
-        self.unsaved_layers: Dict[str, Dict[str, object]] = {}
+        #: Layer consolidations no checkpoint has saved yet, by layer, one step a night in the order
+        #: they were made: the factors added and the weight's fingerprint before and after, so a restart
+        #: adds them again from where the weight is.
+        self.unsaved_layers: Dict[str, List[Dict[str, object]]] = {}
+        #: Distillations into a pathway a checkpoint holds that no checkpoint has saved yet, by pathway,
+        #: one step a night: the change added to its output weights and their fingerprint before and after.
+        self.unsaved_distilled: Dict[str, List[Dict[str, object]]] = {}
         self.silent = False                                # the night: traces not read (it decides)
         self._pending: Optional[Dict[str, object]] = None  # a moment's keys and values, written at its end
         self.importance: Dict[str, float] = {}             # the last moment's, as the neuromodulators gave it
@@ -1152,7 +1159,9 @@ class FastConnections:
             verdicts[name]["consolidated"] = how
         for name, how in layers_done.items():
             layer_verdicts[name]["consolidated"] = {k: v for k, v in how.items() if k not in ("A", "B")}
-            self.unsaved_layers[name] = {k: how[k] for k in ("A", "B", "fingerprint", "before")}
+            # After an earlier night's that no checkpoint saved either (``morning``): both are kept.
+            self.unsaved_layers[name] = _steps(self.unsaved_layers.get(name)) + [
+                {k: how[k] for k in ("A", "B", "fingerprint", "before")}]
         for verdict in layer_verdicts.values():
             verdict["kept"] = bool(verdict["kept"]) and "consolidated" in verdict
         born = self._prune_born(verdicts)
@@ -1266,6 +1275,7 @@ class FastConnections:
         if saved:
             self.unsaved = {}
             self.unsaved_layers = {}
+            self.unsaved_distilled = {}
         self.thaw("night")
         self.begin_day()
         if self.layers is not None:
@@ -1321,6 +1331,14 @@ class FastConnections:
         change = torch.linalg.solve(gram, hidden.T @ wanted).T     # [d_t, R]
         before = pathway.up.weight.detach().clone()
         pathway.up.weight.add_(change.to(pathway.up.weight.dtype))
+        if trace.name in self.unsaved:
+            self._keep_unsaved(trace.name)
+        else:                                  # a pathway a checkpoint holds: kept beside it until one saves this
+            from .plasticity_layers import fingerprint
+
+            self.unsaved_distilled.setdefault(trace.name, []).append(
+                {"change": change.detach().float().cpu().clone(), "before": fingerprint(before),
+                 "fingerprint": fingerprint(pathway.up.weight)})
         residual = float((hidden @ change.T - wanted).pow(2).sum() / wanted.pow(2).sum().clamp_min(1e-12))
         return {"how": f"distilled into its pathway ({residual:.1%} of its effect not reproduced), turned down by "
                        f"{1 - kept:.0%}", "kind": "distilled", "pathway": trace.name, "residual": _round(residual),
@@ -1335,7 +1353,20 @@ class FastConnections:
             connectome.remove(name, int(step), float(age), kind="undone")
             self.unsaved.pop(name, None)
         elif how.get("kind") == "distilled" and name in connectome.pathways and torch.is_tensor(how.get("before")):
+            from .plasticity_layers import fingerprint, same_print
+
+            steps = self.unsaved_distilled.get(name) or []
+            if steps and same_print(fingerprint(connectome.pathways[name].up.weight), steps[-1].get("fingerprint")):
+                steps.pop()                    # tonight's, taken back
             connectome.pathways[name].up.weight.copy_(how["before"])
+            self._keep_unsaved(name)
+
+    def _keep_unsaved(self, name: str) -> None:
+        """A pathway an earlier night formed and no checkpoint holds yet (``unsaved``), changed tonight
+        (distilled into, or that undone): its weights kept beside the checkpoint are its weights now."""
+        if name in self.unsaved and name in self.connectome.pathways:
+            self.unsaved[name] = {k: v.detach().cpu().clone()
+                                  for k, v in self.connectome.pathways[name].state_dict().items()}
 
     # ------------------------------------------------------------------ beside the checkpoint
     def state(self) -> Dict[str, object]:
@@ -1353,7 +1384,8 @@ class FastConnections:
                 "scales": dict(self.scales), "moments": self.moments, "began": self.began,
                 "unsaved": {k: dict(v) for k, v in self.unsaved.items()},
                 "layers": self.layers.state() if self.layers is not None else {},
-                "unsaved_layers": {k: dict(v) for k, v in self.unsaved_layers.items()},
+                "unsaved_layers": {k: [dict(step) for step in _steps(v)] for k, v in self.unsaved_layers.items()},
+                "unsaved_distilled": {k: [dict(step) for step in v] for k, v in self.unsaved_distilled.items() if v},
                 "exuberant": None if self.exuberant is None else list(self.exuberant),
                 "frame": {"sources": dict(self.connectome.sources), "targets": dict(self.connectome.targets)}}
 
@@ -1363,7 +1395,7 @@ class FastConnections:
         path = Path(path)
         layers = self.layers is not None and self.layers.live
         if not any(t.writes for t in self.traces.values()) and not self.unsaved and not layers \
-                and not self.unsaved_layers and not self.exuberant:
+                and not self.unsaved_layers and not any(self.unsaved_distilled.values()) and not self.exuberant:
             if path.exists():
                 path.unlink()
             return None
@@ -1394,6 +1426,7 @@ class FastConnections:
             return "made for another brain or version; the day starts anew"
         device = self.device
         formed = self._form_unsaved(state.get("unsaved") or {})
+        distilled = self._distil_unsaved(state.get("unsaved_distilled") or {})
         self.means = {k: v.to(device) for k, v in (state.get("means") or {}).items()}
         self.seen = {k: int(v) for k, v in (state.get("seen") or {}).items()}
         self.scales = {k: float(v) for k, v in (state.get("scales") or {}).items()}
@@ -1423,16 +1456,20 @@ class FastConnections:
         added = self._add_unsaved_layers(state.get("unsaved_layers") or {})
         return f"{restored} trace(s) of today taken back" + (
             f"; {', '.join(formed)} formed again (an earlier night kept them, and no checkpoint holds them)"
-            if formed else "") + (f"; {layers} layer trace(s) taken back" if layers else "") + (
+            if formed else "") + (f"; {', '.join(distilled)} distilled into again (an earlier night did, and no "
+                                  f"checkpoint holds it)" if distilled else "") + (
+            f"; {layers} layer trace(s) taken back" if layers else "") + (
             f"; {len(added)} layer consolidation(s) an earlier night made added again (no checkpoint holds them)"
             if added else "")
 
     @torch.no_grad()
-    def _add_unsaved_layers(self, unsaved: Dict[str, Dict[str, object]]) -> List[str]:
-        """Layer consolidations an earlier night made and no checkpoint saved, added again where the
-        layer's weight is as it was before them (its fingerprint); kept beside the checkpoint until a
-        night saves. A weight that changed since (a night trained it) is left as it is. The names added."""
-        from .plasticity_layers import fingerprint
+    def _add_unsaved_layers(self, unsaved: Dict[str, object]) -> List[str]:
+        """Layer consolidations earlier nights made and no checkpoint saved, added again: for each layer,
+        its nights' steps (``unsaved_layers``) from the first whose weight before it is the layer's weight
+        now (its fingerprint), each in turn while the weight is as that one found it; kept beside the
+        checkpoint until a night saves. A weight that changed since (a night trained it) is left as it
+        is. The names added."""
+        from .plasticity_layers import fingerprint, same_print
 
         added = []
         where = self.layers.where if self.layers is not None else {}
@@ -1441,16 +1478,50 @@ class FastConnections:
                 continue
             group, i = where[name]
             weight = group.layers[i].weight
+            steps = [dict(step) for step in _steps(how)]
             now = fingerprint(weight)
-            close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
-            if close(now, float(how.get("before", float("nan")))):
-                delta = how["A"].to(weight.device) @ how["B"].to(weight.device).T
-                weight.data.add_(delta.to(weight.dtype))
+            start = next((n for n, step in enumerate(steps) if same_print(now, step.get("before"))), None)
+            if start is not None:
+                for step in steps[start:]:
+                    if not same_print(fingerprint(weight), step.get("before")):
+                        break                         # the weight changed otherwise between those nights
+                    delta = step["A"].to(weight.device) @ step["B"].to(weight.device).T
+                    weight.data.add_(delta.to(weight.dtype))
                 added.append(name)
-                self.unsaved_layers[name] = dict(how)
-            elif close(now, float(how.get("fingerprint", float("nan")))):
-                self.unsaved_layers[name] = dict(how)
+                self.unsaved_layers[name] = steps
+            elif any(same_print(now, step.get("fingerprint")) for step in steps):
+                self.unsaved_layers[name] = steps
         return added
+
+    @torch.no_grad()
+    def _distil_unsaved(self, unsaved: Dict[str, List[Dict[str, object]]]) -> List[str]:
+        """Distillations earlier nights made into pathways a checkpoint holds, and no checkpoint saved,
+        made again: for each pathway, its nights' changes to its output weights from the first whose weight
+        before it is the pathway's now (its fingerprint), each in turn while the weight is as that one
+        found it; kept beside the checkpoint until a night saves. The pathways distilled into again."""
+        from .plasticity_layers import fingerprint, same_print
+
+        done = []
+        for name, steps in unsaved.items():
+            pathway = self.connectome.pathways[name] if name in self.connectome.pathways else None
+            steps = [dict(step) for step in steps or []]
+            if pathway is None or not steps:
+                continue
+            weight = pathway.up.weight
+            now = fingerprint(weight)
+            start = next((n for n, step in enumerate(steps) if same_print(now, step.get("before"))), None)
+            if start is not None:
+                for step in steps[start:]:
+                    change = step.get("change")
+                    if not torch.is_tensor(change) or tuple(change.shape) != tuple(weight.shape) \
+                            or not same_print(fingerprint(weight), step.get("before")):
+                        break                         # the weight changed otherwise between those nights
+                    weight.add_(change.to(weight.device, weight.dtype))
+                done.append(name)
+                self.unsaved_distilled[name] = steps
+            elif any(same_print(now, step.get("fingerprint")) for step in steps):
+                self.unsaved_distilled[name] = steps
+        return done
 
     @torch.no_grad()
     def _form_unsaved(self, unsaved: Dict[str, Dict[str, torch.Tensor]]) -> List[str]:
@@ -1475,6 +1546,14 @@ class FastConnections:
                 self.connectome.remove(name, 0, 0.0, kind="undone")
                 self.unsaved.pop(name, None)
         return formed
+
+
+def _steps(kept) -> List[Dict[str, object]]:
+    """A layer's unsaved consolidations (``FastConnections.unsaved_layers``) as its list of steps, one a
+    night: a list as it is, one night's alone (a sidecar from before the steps) as one, none as none."""
+    if kept is None:
+        return []
+    return list(kept) if isinstance(kept, (list, tuple)) else [kept]
 
 
 # ---------------------------------------------------------------------- the algebra

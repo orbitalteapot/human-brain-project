@@ -38,24 +38,30 @@ The cues, each a number times its weight (``Weights``; ``docs/research/household
 ``participant``     the speaker takes part in an open research session — a hook: the
                     life passes the names when it has a research record
                     (``Living._session_participants``); otherwise nobody is.
-``aside``           the line is said to no one: a remark that asks nothing, greets or
-                    thanks no one, says neither "you" nor "everyone" and calls no one
-                    ("I'll be in the garden for a while.", "This book is all about
-                    clouds."), from someone it is not talking with (no ``reply``, not
-                    a partner, its name not said), who is neither its owner nor a
-                    participant nor face to face with it (within 1.5 m and turned to
-                    it): 1. Its weight is more than every other cue but its name can
-                    add, so an aside is heard, not answered.
+``alone``           the speaker is the only one else it perceives (no other person seen,
+                    none heard this moment): a line then is likely said to it.
+``aside``           the line is said to the room, by its non-verbal cues alone (never
+                    its words): others are about (not ``alone``), and the speaker is
+                    someone it is not talking with (no ``reply``, not a partner, its
+                    name not said), neither its owner nor a participant nor face to
+                    face with it (within 1.5 m and turned to it): 1. Its weight is more
+                    than every other cue but its name can add, so such a line is
+                    heard, not answered.
 ==================  ==================================================================
 
-**Its name is learned by being called it.** No one tells it its name (the household's
-record of what people call it, ``brain/embodiment/identity.py``, never reaches it). A line
-it answered that calls out a word alone at its start or end, written as a name ("Nova,
-come here", "good morning, Nova!"), that is no name it knows to be someone else's nor the
-speaker's own, counts as being called that (``called_it``). Once one word has been heard so
-at least ``NAME_EVIDENCE`` times, and more than half the times it was called anything, it is
-the name it answers to (``own_name``); a new name people start to use takes over the same
-way. Kept across restarts (``state``).
+**Its name is learned by being called it**, from where words stand and how often, never from
+what any word means (no list of greetings or words of address). No one tells it its name (the
+household's record of what people call it, ``brain/embodiment/identity.py``, never reaches it).
+A line it answered counts each word at its edges written as a name (``_edges``: a clause alone at
+its start or end, the last word of its first clause, the first of its last: "Nova, come here",
+"hey Nova, ...", "good morning, Nova!") that is no name it knows to be someone else's nor the
+speaker's own as being called that (``called_it``); lines it heard and did not answer count the
+same words as said elsewhere (``elsewhere``). Once one word has been heard so at least
+``NAME_EVIDENCE`` times, more than half the times it was called anything, and more than twice as
+often to it as elsewhere (a word everyone says at a line's start is no one's name), it is the name
+it answers to (``own_name``); a new name people start to use takes over the same way. Kept across
+restarts (``state``). A line calls a name it knows (``names_it``, ``names_other``) when the name
+stands at the line's edges so.
 
 Score = the sum of weight x cue. A line scoring below ``threshold`` is not for it. The
 best line wins; ties go to the owner's line, then to the later line. Deterministic: no
@@ -82,28 +88,11 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Se
 
 from world.api import MEDIA_SPEAKERS, TICK_SECONDS
 
-#: Words that may come before a name and still make it a vocative ("hey Nova, ...").
-_LEADS = ("hey", "hi", "hello", "oh", "ok", "okay", "thanks", "thank you", "good morning",
-          "good afternoon", "good evening", "good night", "morning", "evening", "well", "now",
-          "look", "listen", "dear", "yes", "no", "so", "and", "please", "sorry", "excuse me")
 _CLAUSES = re.compile(r"[,.!?;:\u2014\u2013]+|\s-\s")
 #: How many times it must be called a word before it takes that word as its name.
 NAME_EVIDENCE = 3
-#: What makes a line said to a listener: a question; a greeting, goodbye, thanks, sorry or
-#: please (in the house's Norwegian too); "you" or "everyone"; a request ("look ...",
-#: "come ...", "let's ..."). A line with none of these is said to the room (``aside``),
-#: unless its speaker is face to face with it: within ``FACE_TO_FACE`` metres and turned to it.
 #: Within this many metres and turned to it, a speaker is face to face with it (``aside``).
 FACE_TO_FACE = 1.5
-_TO_SOMEONE = re.compile(
-    r"\?\s*$|^\s*(?:\w+\s*,\s*)?(?:what|where|who|whose|when|why|how|which|is|are|am|do|does|did|"
-    r"can|could|will|would|shall|should)\b"
-    r"|\b(?:you|your|yours|yourself|yourselves|you're|you've|you'll|you'd|everyone|everybody|"
-    r"hello|hi|hey|hiya|morning|afternoon|evening|night|bye|goodbye|goodnight|welcome|thank|"
-    r"thanks|sorry|please|congratulations|cheers|god jul|godt nyttår|gratulerer|hurra|takk)\b"
-    r"|^\s*(?:oh\s*,?\s*)?(?:look|watch|listen|come|see|wait|stop|help|let's|let\s+us|tell|show|"
-    r"give|bring|take|try|sit)\b",
-    re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -122,6 +111,7 @@ class Weights:
     recency: float = 0.25
     owner: float = 1.0
     participant: float = 1.0
+    alone: float = 0.5
     aside: float = -5.0
     threshold: float = -1.0
 
@@ -173,43 +163,39 @@ class Addressee:
     _partners: Dict[str, int] = field(default_factory=dict)       # speaker -> last tick talking with it
     _called: Deque[Tuple[int, str, str]] = field(default_factory=lambda: deque(maxlen=64))
     called_it: Dict[str, int] = field(default_factory=dict)  # words it was called by, how often
+    elsewhere: Dict[str, int] = field(default_factory=dict)  # the same words in lines it did not answer
 
     # ---------------------------------------------------------- its own name --
     @property
     def own_name(self) -> Optional[str]:
-        """The name it has learned it is called (lowercase), or None: the word it was called by
-        most, once heard so ``NAME_EVIDENCE`` times and more than half the times it was called
-        anything. Never handed to it."""
-        if not self.called_it:
+        """The name it has learned it is called (lowercase), or None: of the words it was called by
+        more than twice as often as they were said in lines it did not answer (said to it, not to
+        everyone), the one heard most, once heard so ``NAME_EVIDENCE`` times and more than half the
+        times it was called any of them. Never handed to it."""
+        specific = {w: c for w, c in self.called_it.items() if c > 2 * self.elsewhere.get(w, 0)}
+        if not specific:
             return None
-        word, count = max(self.called_it.items(), key=lambda item: (item[1], item[0]))
-        if count < NAME_EVIDENCE or 2 * count <= sum(self.called_it.values()):
+        word, count = max(specific.items(), key=lambda item: (item[1], item[0]))
+        if count < NAME_EVIDENCE or 2 * count <= sum(specific.values()):
             return None
         return word
 
-    def _was_called(self, text: str, speaker: str) -> None:
-        """A line it answered: a word called out alone at its start or end, written as a name,
-        that is no one else's name it knows and not the speaker's, counts as what it is called."""
-        clauses = [" ".join(c.split()) for c in _CLAUSES.split(text or "")]
-        clauses = [c for c in clauses if c]
-        if not clauses:
-            return
+    def _was_called(self, text: str, speaker: str, counts: Optional[Dict[str, int]] = None) -> None:
+        """A line it answered: each word at its edges (``_edges``) written as a name, that is no one
+        else's name it knows and not the speaker's, counts as what it is called (``counts``: into
+        ``called_it``, or ``elsewhere`` for a line it did not answer)."""
+        counts = self.called_it if counts is None else counts
         mine = self.own_name
-        for clause in {clauses[0], clauses[-1]}:
-            word = clause
-            for lead in sorted(_LEADS, key=len, reverse=True):
-                if word.lower().startswith(lead + " "):
-                    word = word[len(lead) + 1:].strip()
-                    break
+        for word in _edges(text):
             low = word.lower()
-            if (not word or " " in word or not word[:1].isupper() or not word.replace("-", "").isalpha()
-                    or low in _LEADS or low == (speaker or "").lower()
+            if (not word[:1].isupper() or not word.replace("-", "").isalpha() or low == (speaker or "").lower()
                     or (low in self.names and low != mine)):
                 continue
-            self.called_it[low] = self.called_it.get(low, 0) + 1
-            if len(self.called_it) > 64:                  # keep the most heard
-                keep = sorted(self.called_it.items(), key=lambda item: -item[1])[:32]
-                self.called_it = dict(keep)
+            counts[low] = counts.get(low, 0) + 1
+            if len(counts) > 64:                          # keep the most heard
+                keep = sorted(counts.items(), key=lambda item: -item[1])[:32]
+                counts.clear()
+                counts.update(keep)
 
     # ---------------------------------------------------------------- choosing --
     def choose(self, obs, lines: Optional[Sequence] = None, name: Optional[str] = None,
@@ -253,12 +239,17 @@ class Addressee:
             if mine and (mine in called or self._mentions(line.text, mine)):
                 self._partners[line.speaker] = tick
         if best is None:
+            for line in lines:                            # none for it: what is said elsewhere
+                self._was_called(line.text, line.speaker, self.elsewhere)
             return None
         chosen = best[1]
         chosen.chosen = True
         self._partners[chosen.speaker] = tick
         self._said.append((tick, chosen.speaker))
         self._was_called(chosen.text, chosen.speaker)     # what it is called, learned by being called
+        for line in lines:                                # and the same words said elsewhere
+            if line is not lines[chosen.index]:
+                self._was_called(line.text, line.speaker, self.elsewhere)
         return lines[chosen.index]
 
     def cues(self, obs, line, index: int, lines: Sequence, tick: int, within: int, mine: str,
@@ -298,9 +289,13 @@ class Addressee:
         # Face to face (close, turned to it) a remark is said to it, whatever its words: a
         # visitor standing before it telling it something is talking to it, not to the room.
         face_to_face = facing > 0.7 and distance <= FACE_TO_FACE
-        aside = 1.0 if (names_it == 0.0 and reply == 0.0 and speaker not in partners
-                        and not is_owner and speaker not in participants and not face_to_face
-                        and not _TO_SOMEONE.search(text.replace("\u2019", "'"))) else 0.0
+        # Alone with the speaker: no one else it sees, none else heard this moment.
+        around = {getattr(s, "name", "") for s in getattr(obs, "seen", []) or []
+                  if getattr(s, "kind", "") == "person" and not getattr(s, "reflection", False)}
+        around |= {h.speaker for h in lines if h.speaker}
+        alone = 1.0 if not (around - {speaker}) else 0.0
+        aside = 1.0 if (names_it == 0.0 and reply == 0.0 and speaker not in partners and not alone
+                        and not is_owner and speaker not in participants and not face_to_face) else 0.0
         reply_to_other = 0.0
         low = speaker.lower()
         if low:
@@ -317,7 +312,7 @@ class Addressee:
                 "reply": reply, "reply_to_other": reply_to_other, "engaged": engaged, "loud": loud,
                 "recency": recency, "owner": 1.0 if is_owner else 0.0,
                 "participant": 1.0 if speaker and speaker in participants else 0.0,
-                "aside": aside}
+                "alone": alone, "aside": aside}
 
     def explain(self) -> List[Dict[str, object]]:
         """The last moment's lines with their cues and scores (for the record, the page)."""
@@ -328,13 +323,14 @@ class Addressee:
         """What to keep across a restart: the names it knows, and the words it was called by
         (from which its own name is learned). The rest is of the last few seconds, counted in
         ticks a new run starts again from."""
-        return {"names": sorted(self.names), "called_it": dict(self.called_it)}
+        return {"names": sorted(self.names), "called_it": dict(self.called_it), "elsewhere": dict(self.elsewhere)}
 
     def load_state(self, state: Optional[Dict[str, object]]) -> None:
         """Take back the names ``state`` kept (as many as ``_know`` would have learned) and the
         words it was called by."""
         state = state or {}
         self.called_it = {str(k): int(v) for k, v in (state.get("called_it") or {}).items()}
+        self.elsewhere = {str(k): int(v) for k, v in (state.get("elsewhere") or {}).items()}
         mine = self.own_name or ""
         for name in state.get("names") or []:
             self._know(str(name), mine)
@@ -370,20 +366,14 @@ class Addressee:
 
     # ------------------------------------------------------------------ names --
     def _vocatives(self, text: str, speaker: str = "", extra: Iterable[str] = ()) -> Set[str]:
-        """The names (lowercase) a line calls out to: alone at its start or end, or after
-        a greeting there ("hey Nova", "thank you, Marit")."""
-        clauses = [" ".join(c.split()) for c in _CLAUSES.split((text or "").lower())]
-        clauses = [c for c in clauses if c]
-        if not clauses:
-            return set()
-        ends = {clauses[0], clauses[-1]}
-        out = set()
-        for n in set(self.names) | {e for e in extra if e}:
-            if n == (speaker or "").lower():
-                continue
-            if n in ends or any(f"{lead} {n}" in ends for lead in _LEADS):
-                out.add(n)
-        return out
+        """The names (lowercase) a line calls out to: a name it knows at the line's edges
+        (``_edges``: "Nova, ...", "hey Nova, ...", "..., Marit"), written as a name (capitalised) unless
+        it is a clause of its own ("the owner" at a line's end calls no one)."""
+        clauses = [c for c in (c.split() for c in _CLAUSES.split(text or "")) if c]
+        alone = {c[0].lower() for c in clauses if len(c) == 1}
+        edges = {word.lower() for word in _edges(text) if word[:1].isupper()} | alone
+        known = set(self.names) | {e for e in extra if e}
+        return {n for n in edges & known if n != (speaker or "").lower()}
 
     @staticmethod
     def _mentions(text: str, name: str) -> bool:
@@ -395,6 +385,20 @@ class Addressee:
             if match.group(0)[:1].isupper():
                 return True
         return False
+
+
+def _edges(text: str) -> List[str]:
+    """The words at a line's edges, where a name it is called by stands ("Nova, come here", "hey
+    Nova, ...", "good morning, Nova!", "okay, Nova, come"): a clause of one word, the last word of its
+    first clause and the first word of its last (clauses cut at punctuation). By position alone: no
+    word's meaning is read."""
+    clauses = [c.split() for c in _CLAUSES.split(text or "")]
+    clauses = [c for c in clauses if c]
+    if not clauses:
+        return []
+    words = [clauses[0][-1], clauses[-1][0]]
+    words += [c[0] for c in clauses if len(c) == 1]
+    return list(dict.fromkeys(w.strip("'\"()[]") for w in words if w.strip("'\"()[]")))
 
 
 def _seen_of(line, seen: Sequence):

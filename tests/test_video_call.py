@@ -316,11 +316,61 @@ def test_the_call_page_and_its_api_are_served_with_their_policy():
     assert "camera=(self)" in page.headers["permissions-policy"] and "microphone=(self)" in page.headers["permissions-policy"]
     script = client.get("/call.js")
     assert script.status_code == 200 and "getUserMedia" in script.text and '"listen"' in script.text
-    assert client.get("/api/call").json()["ringing"] is None
+    assert client.get("/api/call").json() == {"ringing": False, "on": False}
     world.join("Ada")
     world.activities.calls.touched(world.agent("Ada"))
-    said = client.get("/api/call").json()
-    assert said["ringing"]["by"] == "Ada" and said["on"] is None
+    assert client.get("/api/call").json() == {"ringing": True, "on": False}    # whether it rings: no one's name
+
+
+def _tick(ws, seconds=5.0):
+    """The next ``tick`` message's state a visitor's connection is sent."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        message = ws.recv(max(0.1, deadline - time.time()))
+        if isinstance(message, str) and json.loads(message).get("type") == "tick":
+            return json.loads(message)["state"]
+    raise AssertionError("no tick")
+
+
+def test_who_called_is_told_to_the_owner_and_the_one_on_the_call_alone(tmp_path):
+    """A guest, a listed visitor and a page without the owner's token are told only whether the tablet
+    rings and whether a call is on: never who is on it, who began it, or the calls before."""
+    pytest.importorskip("websockets")
+    import urllib.request
+
+    from test_world_server import ADMIN
+
+    world = _house()
+    world.activities.calls.start("Kari")
+    world.activities.calls.stop("Kari")                          # a call before: its history
+    with _server(tmp_path, world, allow_guests=True) as port:
+        with _connect(port) as caller, _connect(port) as guest, _connect(port) as kari, _connect(port) as owner:
+            caller.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(caller)["calling"] == "Owner"
+            guest.send(json.dumps({"type": "join", "kind": "visitor", "name": "someone"}))
+            kari.send(json.dumps({"type": "join", "kind": "visitor", "name": "Kari", "token": "kari-" + "7" * 40}))
+            owner.send(json.dumps({"type": "join", "kind": "visitor", "name": "Owner", "token": ADMIN}))
+            for ws in (guest, kari):
+                assert _tick(ws)["activities"]["call"] == {"ringing": False, "on": True}
+            told = _tick(owner)["activities"]["call"]
+            assert told["on"]["with"] == "Owner" and told["last"][-1]["with"] == "Kari"
+
+        def ask(path, token=None):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
+                                             headers={"Authorization": f"Bearer {token}"} if token else {})
+            with urllib.request.urlopen(request, timeout=10) as said:
+                return json.loads(said.read().decode())
+        assert ask("/api/call") == {"ringing": False, "on": False}
+        assert ask("/api/state")["activities"]["call"] == {"ringing": False, "on": False}
+        assert ask("/api/call", "wrong") == {"ringing": False, "on": False}
+        assert ask("/api/call", ADMIN)["last"][-1]["with"] == "Owner"            # the owner's own page: all of it
+        assert ask("/api/state", ADMIN)["activities"]["call"]["last"][-1]["with"] == "Owner"
+    calls = world.activities.calls
+    calls.visitors = True
+    with _server(tmp_path, world) as port, _connect(port) as kari:     # a listed visitor the being may ring
+        kari.send(json.dumps({"type": "call", "op": "listen", "name": "Kari", "token": "kari-" + "7" * 40}))
+        said = _reply(kari)
+        assert said["listening"] == "Kari" and "last" not in said and said["on"] is False
 
 
 # ------------------------------------------------------------------ never kept --
@@ -386,3 +436,98 @@ def test_the_console_links_the_call_page_and_says_when_it_rings(tmp_path, monkey
     backend.forget()
     monkeypatch.setattr(M, "world_json", lambda url: (_ for _ in ()).throw(OSError("down")))
     assert backend.world_call()["error"].startswith("the world did not answer")
+
+
+def test_a_call_ended_and_begun_again_before_the_next_tick_is_not_ended_by_the_first_ones_notice(tmp_path):
+    """The owner hangs up and calls again before the world ticks (a lockstep world waits for the being):
+    the first call's end, told at the next tick, is not the second call's: its socket still has the
+    being's words and eyes."""
+    pytest.importorskip("websockets")
+    from test_world_server import ADMIN, BEING, serving
+
+    from world.client import RemoteWorld
+
+    world = _house()
+    world.voices = None
+    with serving(world, pace="lockstep") as port:
+        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", view_size=32, token=BEING)
+        remote.join("Ada")
+        with _connect(port) as first:
+            first.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(first)["calling"] == "Owner"
+            first.send(json.dumps({"type": "call", "op": "stop"}))
+            assert _reply(first, lambda m: "ended" in m)["ended"]["with"] == "Owner"
+        with _connect(port) as second:
+            second.send(json.dumps({"type": "call", "op": "start", "name": "Owner", "token": ADMIN}))
+            assert _reply(second)["calling"] == "Owner"
+            second.send(b"F" + _jpeg((30, 200, 30)))
+            said, ended = None, []
+            deadline = time.time() + 5
+            remote.act("Ada", Action(say="hello"))
+            while time.time() < deadline and said is None:
+                remote.act("Ada", Action())
+                try:
+                    message = second.recv(0.5)
+                except TimeoutError:
+                    continue
+                if isinstance(message, str):
+                    data = json.loads(message)
+                    said = data.get("said", said)
+                    ended += [data] if "ended" in data else []
+            assert said == "hello" and not ended
+
+
+def test_a_connection_that_neither_shares_nor_calls_pays_for_its_pictures_before_any_reply(tmp_path):
+    """Binary messages from a connection with no share and no call are charged to its budget before
+    anything is answered: past it, the connection is closed (as for any message), not answered forever."""
+    pytest.importorskip("websockets")
+    from websockets.exceptions import ConnectionClosed
+
+    from world.join_tokens import VISITOR_BUDGET
+
+    with _server(tmp_path) as port, _connect(port) as ws:
+        closed = None
+        try:
+            for _ in range(int(VISITOR_BUDGET[1]) + 50):
+                ws.send(b"F" + b"\0" * 64)
+            while True:
+                ws.recv(5)
+        except ConnectionClosed as error:
+            closed = error
+        except TimeoutError:
+            pass
+        assert closed is not None and closed.rcvd is not None and closed.rcvd.code == 1008
+
+
+def test_a_calls_frames_never_reach_the_disk_and_the_night_relives_them_black(tmp_path):
+    """The frames of ticks with a call or a shared screen before its eyes (``private``) are black from the
+    moment they are kept: in the raw stretches spilled to disk, in the frames that lead the next stretch,
+    and in what the night relives. The others are as they were seen."""
+    import numpy as np_
+    import torch
+    from test_world_sight import _cfg
+
+    from brain.embodiment.life import Recorder
+
+    class Tick:
+        def __init__(self):
+            self.change, self.change_mask, self.value = [[0.0]], [0.0], 0.0
+
+    cfg = _cfg()
+    recorder = Recorder(cfg, 0, "kit", limit=60, spill=tmp_path / "spill", archive=None)
+    private = [False, True, True, False, False, True, False, False, False, False]
+    for secret in private:
+        recorder.add(Tick(), {"needs": torch.zeros(6)}, torch.zeros(4, dtype=torch.long),
+                     frame=torch.full((3, 8, 8), 0.4 if secret else 0.8), private=secret)
+    spilled = [np_.load(path) for path in sorted(recorder.spill.glob("*.npy"))]
+    assert spilled and all(not (frames == 102).any() for frames in spilled)       # nothing of the call on disk
+    assert any((frames == 0).all(axis=(1, 2, 3)).any() for frames in spilled)       # black in its place
+    assert all(int(t.frame.max()) in (0, 204) for t in recorder.open if t.frame is not None)
+    relived = 0
+    for index, ticks, _ in recorder.stretches:                                   # the night relives it black
+        recorder._windows(index, ticks)                                           # (``batches``: each tick's window)
+        for tick in ticks:
+            assert not torch.isclose(tick.video, torch.tensor(0.4)).any()
+            relived += int((tick.video[-1] == 0).all())
+    assert relived >= 1
+    recorder.close()

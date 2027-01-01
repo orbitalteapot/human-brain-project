@@ -608,9 +608,13 @@ Code: `brain/plasticity_layers.py`; tests: `tests/test_plasticity.py`.
   moment.
 * **Fused layers and tables carry traces too** (`Layer.kind`): a GRU cell's two weights (the
   hippocampus's memory cell, the slot attention's cell) and an attention's query, key and value
-  projections compute in fused kernels with no point where `F x` can be added, so for each call the
-  weight is replaced by `W + F`, made out of place from the slow parameter (which is never written;
-  a gradient through it reaches the parameter), and the parameter is its own again after the call.
+  projections compute in fused kernels with no point where `F x` can be added. A GRU cell's output is
+  computed again by its own equations with `F x` added at its gates (no weight is made). An
+  attention's weight is replaced for the call by `W + F`, made out of place from the slow parameter
+  (which is never written) once each time its traces or its weight change and kept for the calls until
+  then, so a reply's many tokens share one (at most `fused_ms`, 10 ms, of a moment goes to making them:
+  past it the one made the moment before is read; a call that needs a gradient makes it with one); the
+  parameter is its own again after the call.
   What they saw is noted from the call's inputs: the input's mean, and the slow output's mean from it
   (`W x + b` is linear, so it is exact). An embedding table's key is which rows were read (the ids as
   a mean one-hot over the table) and its trace's rows for them are added to what it reads; at night

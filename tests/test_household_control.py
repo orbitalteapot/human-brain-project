@@ -352,44 +352,62 @@ def test_the_owners_line_wins_ties_and_one_speaker_is_answered_as_before():
 def test_a_remark_said_to_the_room_is_heard_not_answered():
     """The household says things to no one as they go about their day ("I'll be in the
     garden for a while."). Answering each began a conversation the being had not chosen
-    (``docs/soak.md``, finding A). Such an aside is heard, not answered, when the speaker
-    is across the room or turned away; face to face (close, turned to it) the same remark
-    is said to it and answered. A line that speaks to someone is answered as before, and
-    so is the same remark once they are talking, its owner's, or a participant's."""
+    (``docs/soak.md``, finding A). Such an aside is heard, not answered, when others are about
+    and the speaker is across the room or turned away; face to face (close, turned to it), or
+    alone with it, the same remark is said to it and answered. Its words decide nothing: a
+    greeting or a question said to the room is an aside as any remark is, and the same line face
+    to face is answered. So is the same remark once they are talking, its owner's, or a
+    participant's."""
     marit = _person("Marit", 0.0, 1.0, 0.0)                         # close, and facing it
     across = _person("Marit", 0.4, 2.6, 0.0)                        # across the room, facing it
     turned = _person("Marit", 0.0, 1.0, 2.5)                        # close, turned away
-    for line in ("I'll be in the garden for a while.", "This book is all about clouds.",
-                 "There, the fire is lit. That's warmer!", "Dinner's on."):
+    tobias = _person("Tobias", 1.3, 4.0, 2.9)                       # someone else about
+    lines = ("I'll be in the garden for a while.", "This book is all about clouds.", "Dinner's on.",
+             "Good morning! I brought fresh bread.", "Shall we have coffee and waffles?", "Come and sit down, everyone.")
+    for line in lines:
         for seen, distance in ((across, 2.6), (turned, 1.0)):
             ears = Addressee()
             heard = Heard("Marit", line, seen.bearing, distance, 0.6)
-            assert ears.choose(_obs(10, [heard], [seen]), name="Nova") is None, (line, seen.distance)
+            assert ears.choose(_obs(10, [heard], [seen, tobias]), name="Nova") is None, (line, seen.distance)
             assert ears.explain()[0]["cues"]["aside"] == 1.0
+            ears = Addressee()                                      # alone with her: said to it
+            assert ears.choose(_obs(10, [heard], [seen]), name="Nova") is heard, (line, seen.distance)
+            assert ears.explain()[0]["cues"]["alone"] == 1.0 and ears.explain()[0]["cues"]["aside"] == 0.0
         ears = Addressee()                                          # face to face: said to it
-        said = ears.choose(_obs(10, [Heard("Marit", line, 0.0, 1.0, 1.0)], [marit]), name="Nova")
+        said = ears.choose(_obs(10, [Heard("Marit", line, 0.0, 1.0, 1.0)], [marit, tobias]), name="Nova")
         assert said is not None and said.text == line, line
         assert ears.explain()[0]["cues"]["aside"] == 0.0
-    for line in ("Good morning! I brought fresh bread.", "Shall we have coffee and waffles?",
-                 "Dinner's ready. There's plenty, help yourself.", "Come and sit down, everyone.",
-                 "Look how light it still is.", "Nova is getting big.", "God jul!", "is anyone there"):
-        ears = Addressee()
-        said = ears.choose(_obs(10, [Heard("Marit", line, 0.0, 1.0, 1.0)], [marit]), name="Nova")
-        assert said is not None and said.text == line, line
     # Talking with her: her remark is part of it. After it speaks to no one, a reply too.
     ears = Addressee()
-    ears.choose(_obs(10, [Heard("Marit", "Hello, Nova!", 0.0, 1.0, 1.0)], [marit]), name="Nova")
-    assert ears.choose(_obs(20, [Heard("Marit", "That was a good lunch.", 0.0, 1.0, 1.0)], [marit]),
+    ears.choose(_obs(10, [Heard("Marit", "Hello, Nova!", 0.0, 1.0, 1.0)], [marit, tobias]), name="Nova")
+    assert ears.choose(_obs(20, [Heard("Marit", "That was a good lunch.", 0.0, 1.0, 1.0)], [marit, tobias]),
                        name="Nova") is not None
-    assert ears.choose(_obs(400, [Heard("Marit", "That was a good lunch.", 0.0, 2.6, 0.6)], [across]),
+    assert ears.choose(_obs(400, [Heard("Marit", "That was a good lunch.", 0.0, 2.6, 0.6)], [across, tobias]),
                        name="Nova") is None                         # a minute later, across the room: an aside
     ears.choose(_obs(500, [Heard("Nova", "ball", own=True)]), name="Nova")
     assert ears.choose(_obs(510, [Heard("Marit", "I'll be in the garden for a while.", 0.0, 2.6, 0.6)],
-                            [across]), name="Nova") is not None
+                            [across, tobias]), name="Nova") is not None
     # Its owner's and a participant's remarks are for it, as before.
     for speaker, kwargs in (("Owner", {"owner": "Owner"}), ("Anna", {"participants": {"Anna"}})):
         line = Heard(speaker, "The snow came early this year.", 0.0, 2.0, 0.33)
-        assert Addressee().choose(_obs(3, [line]), name="Nova", **kwargs) is line
+        assert Addressee().choose(_obs(3, [line], [tobias]), name="Nova", **kwargs) is line
+
+
+def test_no_word_list_chooses_whom_it_answers_or_what_its_name_is():
+    """Nothing in the addressee reads a word's meaning: no list of greetings or words of address is
+    left in it, and a word everyone says at the start of lines (not only to it) does not become its
+    name, however often it is said to it; its name is the word said at a line's edge to it, not to
+    others."""
+    import brain.embodiment.addressee as module
+
+    assert not hasattr(module, "_LEADS") and not hasattr(module, "_TO_SOMEONE")
+    ears = Addressee()
+    seen = [_person("Owner", 0.0, 1.0, 0.0)]
+    for tick in range(0, 60, 10):                                  # "Okay" to it, and to others alike
+        ears.choose(_obs(tick, [Heard("Owner", "Okay, Nova, come here.", 0.0, 1.0, 0.5)], seen), owner="Owner")
+        ears.choose(_obs(tick + 5, [Heard("Marit", "Okay, Tobias, come here.", 1.0, 6.0, 0.1)],
+                         seen + [_person("Marit", 1.0, 6.0, 3.0)]), owner="Owner")
+    assert ears.own_name == "nova" and ears.called_it.get("okay", 0) <= 2 * ears.elsewhere.get("okay", 0)
 
 
 def test_session_participants_come_from_the_open_sessions():

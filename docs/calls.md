@@ -85,9 +85,11 @@ The protocol (both worlds):
     -> {"type": "call", "op": "stop"}    <- {"type": "call", "ok": true, "ended": {...}}
 
 `GET /api/call` (both worlds; the home network only, as `/api/state`) says whether it rings
-(who, since when), who is on a call (with whom, who began it, when, how long), the rings left
-this hour and the last calls: never a picture or a sound. The console's manager asks it every
-few seconds (`brain/console/manager.py world_call`).
+and whether a call is on, `{"ringing": true | false, "on": true | false}`, and nothing else; with
+the owner's admin token (`Authorization: Bearer <token>`) it says who rang and since when, who is
+on a call (with whom, who began it, when, how long), the rings left this hour and the last calls:
+never a picture or a sound. The console's manager asks it every few seconds (`brain/console/manager.py
+world_call`: whether it rings is what it shows).
 
 ## Privacy and security
 
@@ -96,9 +98,15 @@ few seconds (`brain/console/manager.py world_call`).
   the being's ears and nowhere else; the being's eye view and voice go down the caller's socket
   and are kept nowhere. The world's history and snapshots say that a call was on, with whom, who
   began it and for how long.
+* **Who called is the owner's to know** (and the caller's own). A snapshot sent to anyone else — a
+  guest's or a listed visitor's tick, `/api/state` or `/api/call` without the owner's token, a listed
+  visitor listening for rings — says only whether the tablet rings and whether a call is on
+  (`video_call.told`, `state_for`).
 * **Day frames during a call are archived black** (`docs/data.md`): every tick of a call it is
   on, and every tick a tablet with a call is in its view, is `unarchived` in its stretch, as a
-  shared screen's (`brain/embodiment/activities.py private_view`, `life.Recorder`).
+  shared screen's (`brain/embodiment/activities.py private_view`, `life.Recorder`); its frame is black
+  from the moment it is kept, so nothing of the call's picture reaches the disk (not even the raw
+  spill the night relives from) and the night relives it black.
 * **The research record** keeps one `world` row a call (`kind` "call"): with whom (`with`), who
   began it (`by`: "owner" or "being"), when (`began`, unix time), how long (`seconds`), and
   whether it was answered; a ring nobody answered is a row too. The world puts these in the

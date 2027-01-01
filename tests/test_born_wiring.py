@@ -162,6 +162,27 @@ def test_the_day_learners_steps_and_the_nights_training_go_by_each_parts_plastic
     assert all(p.grad is not None for p in model.parameters() if p.dim() == 2)
 
 
+def test_a_parameter_that_joins_the_nights_optimizer_later_is_stepped_at_its_parts_plasticity():
+    """A pathway the night forms (``connectome_training.form``: ``optim.attach_parameters``) joins the
+    optimizer after its rates were installed: it is stepped too, at the plasticity of the part it feeds."""
+    model = torch.nn.ModuleDict({"visual_cortex": torch.nn.Linear(4, 4), "prefrontal_cortex": torch.nn.Linear(4, 4)})
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.01, weight_decay=0.0)
+
+    class Trainer:
+        pass
+    trainer = Trainer()
+    trainer.optimizer, trainer._group_names = optimizer, [[n for n, _ in model.named_parameters()]]
+    install_night(trainer, Periods(spec="human"), 20.0, log=_quiet)
+    formed = torch.nn.Parameter(torch.zeros(4, 4))                   # a pathway into the senses, formed tonight
+    optimizer.param_groups[0]["params"].append(formed)
+    trainer._group_names = [trainer._group_names[0] + ["connectome.pathways.reading->senses.up.weight"]]
+    for parameter in list(model.parameters()) + [formed]:
+        parameter.grad = torch.ones_like(parameter)
+    optimizer.step()
+    assert float(formed.detach().abs().mean()) == pytest.approx(0.01 * Periods(spec="human").kind("senses", 20.0),
+                                                                rel=1e-3)
+
+
 # ------------------------------------------------------------------ born over-connected
 def test_a_newborn_has_every_candidate_pathway_open_weakly_and_a_small_pc_a_prioritised_subset(tiny):
     session = _session(tiny)
@@ -331,6 +352,57 @@ def test_the_memory_cell_the_attentions_and_the_tables_carry_day_traces_and_the_
     assert torch.equal(cell(x, h), torch._VF.gru_cell(x, h, cell.weight_ih, cell.weight_hh, cell.bias_ih,
                                                       cell.bias_hh))
     assert torch.equal(table(ids), table.weight[ids])
+
+
+def test_the_fused_layers_day_weights_are_not_made_again_for_every_call(tiny, monkeypatch):
+    """A moment's many calls (a reply's tokens, the slot attention's rounds) share one day weight: a GRU cell
+    reads its traces at its gates and makes none; an attention's ``W + F`` is made once each time its
+    traces or its weight change, and is what the trace and the weight now say."""
+    from brain.plasticity_layers import _Group
+
+    session = _session(tiny)
+    model = session.model
+    fast = FastConnections(model, FastSettings(held_every=0, budget=64 * 2**20, born_until=0), log=_quiet)
+    session.fast = fast
+    for line in LINES * 3:
+        session.perceive(line)
+    made = []
+    real = _Group.change
+    monkeypatch.setattr(_Group, "change", lambda self, index: made.append(index) or real(self, index))
+    cell, attention = model.hippocampus.memory_cell, model.language_production.blocks[0].attention
+    x, h = torch.randn(2, cell.input_size), torch.randn(2, cell.hidden_size)
+    q = torch.randn(1, 3, attention.embed_dim) if attention.batch_first else torch.randn(3, 1, attention.embed_dim)
+    with torch.no_grad():
+        for _ in range(20):
+            cell(x, h)
+            attention(q, q, q, need_weights=False)
+    assert made == []                                                     # no weight made a call
+
+    def plain():
+        delta = torch.cat([real(*fast.layers.where[f"language_production.blocks.0.attention.in_proj_weight.{p}"])
+                           for p in "qkv"])
+        with torch.no_grad():
+            return torch.nn.functional.multi_head_attention_forward(
+                q.transpose(0, 1) if attention.batch_first else q, *(q.transpose(0, 1) if attention.batch_first
+                                                                     else q,) * 2,
+                attention.embed_dim, attention.num_heads, attention.in_proj_weight + delta, attention.in_proj_bias,
+                None, None, False, 0.0, attention.out_proj.weight, attention.out_proj.bias, training=False,
+                need_weights=False)[0]
+
+    def got():
+        with torch.no_grad():
+            out = attention(q, q, q, need_weights=False)[0]
+        return out.transpose(0, 1) if attention.batch_first else out
+
+    with torch.no_grad():
+        attention.in_proj_weight.add_(0.1)                              # the weight changed (a day's step)
+    assert torch.allclose(got(), plain(), atol=1e-4)
+    attention(q, q, q, need_weights=False)                               # the next moment's write
+    fast.layers.write(1.0, 1.0, False)
+    assert torch.allclose(got(), plain(), atol=1e-4)
+    attention.in_proj_weight.grad = None
+    attention(q, q, q, need_weights=False)[0].sum().backward()           # a gradient still reaches it
+    assert attention.in_proj_weight.grad is not None and float(attention.in_proj_weight.grad.abs().sum()) > 0
 
 
 def test_a_night_makes_a_tables_trace_permanent_in_its_own_orientation(tiny):

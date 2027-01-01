@@ -236,6 +236,19 @@ def install_night(trainer, periods: Periods, age: float, log: Callable[[str], No
     original = getattr(optimizer, "_hbp_unscaled_step", None) or optimizer.step
     optimizer._hbp_unscaled_step = original
 
+    def rate_of_parameter(parameter) -> float:
+        """A parameter's plasticity; one that joined the optimizer since (a pathway the night formed, a
+        layer it grew: ``optim.attach_parameters``) found by its name in the trainer's groups now."""
+        found = rate_of.get(id(parameter))
+        if found is None:
+            found = 1.0
+            for group, group_names in zip(optimizer.param_groups, getattr(trainer, "_group_names", None) or ()):
+                for other, name in zip(group["params"], group_names):
+                    if other is parameter:
+                        found = round(periods.rate(name, age), 6)
+            rate_of[id(parameter)] = found
+        return found
+
     def step(closure=None):
         """One step of the night: each plasticity class in turn, at its rate (see ``install_night``)."""
         if closure is not None:
@@ -245,11 +258,9 @@ def install_night(trainer, periods: Periods, age: float, log: Callable[[str], No
         rates_before = [g["lr"] for g in optimizer.param_groups]
         result = None
         try:
-            for rate in classes:
-                if not any(rate_of.get(id(p), 1.0) == rate for p, _ in held):
-                    continue
+            for rate in sorted({rate_of_parameter(p) for p, _ in held}):
                 for parameter, grad in held:
-                    parameter.grad = grad if rate_of.get(id(parameter), 1.0) == rate else None
+                    parameter.grad = grad if rate_of_parameter(parameter) == rate else None
                 for group, before in zip(optimizer.param_groups, rates_before):
                     group["lr"] = before * rate
                 result = original()

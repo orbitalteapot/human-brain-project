@@ -263,6 +263,54 @@ def test_a_pathway_that_formed_before_is_distilled_into(tiny):
     assert float((after - wanted).detach().pow(2).sum() / (wanted - before).detach().pow(2).sum()) < 0.05
 
 
+def test_a_pathway_formed_and_then_distilled_into_by_nights_that_saved_nothing_comes_back_whole(tiny, tmp_path):
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    _taught(fast, "reading->hippocampus", related=True)
+    assert fast.night(step=3)["report"]["traces"]["reading->hippocampus"]["consolidated"]["kind"] == "exact"
+    fast.morning(saved=False)
+    _taught(fast, "reading->hippocampus", related=True, moments=96, seed=3)
+    how = fast.night(step=4)["report"]["traces"]["reading->hippocampus"]["consolidated"]
+    assert how["kind"] == "distilled"
+    fast.morning(saved=False)
+    pathway = session.model.connectome.pathways["reading->hippocampus"]
+    living = {k: v.clone() for k, v in pathway.state_dict().items()}
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    restart = _session(tiny)                                  # its checkpoint: from before both nights
+    again = FastConnections(restart.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    assert "formed again" in again.restore(kept)
+    for name, value in restart.model.connectome.pathways["reading->hippocampus"].state_dict().items():
+        assert torch.equal(value, living[name]), name         # the second night's distillation too
+
+
+def test_a_distillation_into_a_pathway_the_checkpoint_holds_survives_a_restart_after_a_night_that_saved_nothing(
+        tiny, tmp_path):
+    def born():
+        session = _session(tiny)
+        session.model.connectome.add("reading->hippocampus", 5, 0.1)
+        with torch.no_grad():
+            torch.manual_seed(3)
+            session.model.connectome.pathways["reading->hippocampus"].up.weight.normal_(0.0, 0.05)
+        return session                                             # what the checkpoint holds
+
+    session = born()
+    fast = FastConnections(session.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    for night, seed in enumerate((0, 3)):                           # two nights, neither saved
+        _taught(fast, "reading->hippocampus", related=True, moments=96, seed=seed)
+        how = fast.night(step=6 + night)["report"]["traces"]["reading->hippocampus"]["consolidated"]
+        assert how["kind"] == "distilled"
+        fast.morning(saved=False)
+    living = {k: v.clone() for k, v in session.model.connectome.pathways["reading->hippocampus"].state_dict().items()}
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    restart = born()
+    again = FastConnections(restart.model, FastSettings(held=256, layers="none"), log=_quiet_log)
+    assert "distilled into again" in again.restore(kept)
+    for name, value in restart.model.connectome.pathways["reading->hippocampus"].state_dict().items():
+        assert torch.equal(value, living[name]), name
+    again.restore(kept)                                            # already in it: not twice
+    assert torch.equal(restart.model.connectome.pathways["reading->hippocampus"].up.weight, living["up.weight"])
+
+
 def test_a_consolidation_the_battery_refuses_is_undone(tiny):
     session = _session(tiny)
     fast = FastConnections(session.model)
@@ -756,6 +804,63 @@ def test_layer_traces_survive_a_restart_and_an_unsaved_consolidation_is_added_ag
     assert torch.allclose(module.weight, consolidated, atol=1e-6)
     restart.restore(kept)                                   # already in it: not added twice
     assert torch.allclose(module.weight, consolidated, atol=1e-6)
+
+
+def test_layer_consolidations_of_two_nights_that_saved_nothing_are_both_added_again(tiny, tmp_path):
+    session = _session(tiny)
+    settings = FastSettings(held=256, layer_held=64, budget=64 * 2**20)
+    fast = FastConnections(session.model, settings, log=_quiet_log)
+    name = "hippocampus.retrieval_project"
+    _, _, module = _layer(fast, name)
+    original = module.weight.detach().clone()               # the checkpoint: before both nights
+    for night in range(2):
+        _taught_layers(fast, name, "hippocampus.retrieval_query")
+        assert name in fast.night()["report"]["layers"]["kept"]
+        if night == 0:
+            after_first = module.weight.detach().clone()
+        fast.morning(saved=False)                            # neither night saved a checkpoint
+    both = module.weight.detach().clone()
+    kept = fast.save(sidecar(tmp_path / "life.pt"))
+    with torch.no_grad():
+        module.weight.copy_(original)
+    restart = FastConnections(session.model, settings, log=_quiet_log)
+    assert "added again" in restart.restore(kept)
+    assert torch.allclose(module.weight, both, atol=1e-6)    # both nights' consolidations, once each
+    # A checkpoint that holds the first night's (a night saved it; its morning never came): the second's only.
+    with torch.no_grad():
+        module.weight.copy_(after_first)
+    FastConnections(session.model, settings, log=_quiet_log).restore(kept)
+    assert torch.allclose(module.weight, both, atol=1e-6)
+
+
+def test_a_consolidation_whose_entries_sum_to_nothing_is_not_taken_for_the_weight_before_it(tiny):
+    """A layer's change whose entries sum to zero (inputs after a norm are centred) leaves the sum of the
+    weight's entries as it was: a checkpoint that holds it is still known from one that does not, and
+    nothing is added twice. An older sidecar's fingerprint (the sum alone) is still read."""
+    from brain.plasticity_layers import fingerprint
+
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(budget=64 * 2**20), log=_quiet_log)
+    name = "hippocampus.retrieval_project"
+    _, _, module = _layer(fast, name)
+    with torch.no_grad():
+        module.weight[0, :2] = torch.tensor([0.25, 0.75])
+    A = torch.zeros(module.out_features, 1)
+    A[0, 0] = 0.125
+    B = torch.zeros(module.in_features, 1)
+    B[0, 0], B[1, 0] = 1.0, -1.0                                # its entries sum to nothing, exactly
+    weight = module.weight.detach().clone()
+    with torch.no_grad():
+        module.weight.add_(A @ B.T)                             # the checkpoint holds the night's change
+    held = module.weight.detach().clone()
+    step = {"A": A, "B": B, "before": fingerprint(weight), "fingerprint": fingerprint(held)}
+    assert fast._add_unsaved_layers({name: [step]}) == []
+    assert torch.equal(module.weight, held)                      # not added twice
+    with torch.no_grad():
+        module.weight.copy_(weight)                             # a checkpoint from before it: added again
+    old = {**step, "before": float(weight.double().sum()), "fingerprint": float(held.double().sum())}
+    assert fast._add_unsaved_layers({name: [old]}) == [name]      # an older sidecar's sums still read
+    assert torch.allclose(module.weight, held, atol=1e-6)
 
 
 def test_a_moments_layer_writing_keeps_within_its_time_and_the_rest_waits_its_turn(tiny):
