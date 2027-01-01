@@ -33,7 +33,7 @@
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
 #             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"press"|"control"|"catalogue"|"hello"|"house"|
-#             "snapshots", "id": n,
+#             "snapshots"|"house_state", "id": n,
 #             "token": T, ...}
 #             -> a reply of the same type (for evaluation and the owner; never sent to a being's
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
@@ -381,9 +381,12 @@ func _process(_delta: float) -> void:
 		for s in sessions:
 			if s.name != "":
 				names.append("%s (%s)" % [s.name, s.kind])
-		_status.text = "Realistic world  tick %d  day %d  %s  %s\nport %d  pace %s  connected: %s" % [
+		var kept := ""
+		if world.house_state != null and world.house_state.saved_at > 0.0:
+			kept = "  house kept %s UTC" % Time.get_time_string_from_unix_time(int(world.house_state.saved_at))
+		_status.text = "Realistic world  tick %d  day %d  %s  %s\nport %d  pace %s  connected: %s%s" % [
 			world.tick, world.day(), C.clock_words(world.clock()), "rain" if world.raining() else "",
-			port, pace, ", ".join(names) if not names.is_empty() else "nobody"]
+			port, pace, ", ".join(names) if not names.is_empty() else "nobody", kept]
 
 
 ## Lockstep's rule for when to tick: once every connected being has acted for the coming
@@ -1318,6 +1321,8 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["asr"] = asr_state
 			reply["voices"] = world.voices.status() if world.voices != null else {"state": "off"}
 			reply["house"] = House.info(world)      # which house, and today's variation (docs/houses.md)
+			# When the house was last kept (--house-state: scripts/house_state.gd), never where.
+			reply["house_state"] = world.house_state.status() if world.house_state != null else {"state": "off"}
 		"house":
 			reply["house"] = House.info(world)
 			reply["history"] = world.house.get("history", [])
@@ -1401,6 +1406,16 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"control":
 			reply.merge(world.activities.control(str(m.get("op", "")), str(m.get("player", "tv")), m.get("item", null),
 				m.get("seconds", null), m.get("volume", null), null), true)
+		"house_state":
+			# The house kept across restarts: where, when last, what was restored and skipped, what a
+			# save costs; "op": "save" keeps it now (house_state.gd).
+			if world.house_state == null:
+				reply["type"] = "error"
+				reply["error"] = "this world runs without --house-state"
+			else:
+				var kept: String = world.house_state.save() if str(m.get("op", "status")) == "save" else ""
+				reply.merge(world.house_state.status(true), true)
+				reply["ok"] = kept == ""
 		"snapshots":
 			if not world.has_node("Snapshots"):
 				reply["error"] = "this world runs without --snapshots"
