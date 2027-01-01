@@ -1083,6 +1083,7 @@ func set_season(view: Dictionary) -> void:
 	for slab in _snow_roof:
 		slab.visible = cover > 0.3
 	HouseProps.season(furniture_nodes, layout, str(view.get("date", "")), cover)    # the beds through the year
+	HouseProps.garden_season(root, str(view.get("date", "")), cover)              # the flowers along the house
 	for fall in _snowfall:
 		fall.emitting = bool(view.get("snowing", false))
 		fall.visible = fall.emitting

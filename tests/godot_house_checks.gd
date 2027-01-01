@@ -252,6 +252,24 @@ func _drawn() -> Dictionary:
 	out["sandbox"] = said
 	var man = world.builder.furniture_nodes["sandbox"].get_node_or_null("snowman")
 	out["snowman"] = man.get_child_count() if man != null else -1
+	# The flowers along the house (drawn above low quality): on their stems in summer, gone in winter.
+	var holder := Node3D.new()
+	var garden := Node3D.new()
+	garden.name = "Garden"
+	holder.add_child(garden)
+	for name in ["garden_flowers", "garden_stems", "garden_flowers"]:
+		var part := Node3D.new()
+		part.name = name
+		garden.add_child(part, true)
+	var seen := []
+	for when in [["2027-01-21", 1.0], ["2027-07-15", 0.0], ["2027-10-02", 0.0]]:
+		world.builder.HouseProps.garden_season(holder, when[0], when[1])
+		var shown := []
+		for part in garden.get_children():
+			shown.append(part.visible)
+		seen.append(shown)
+	out["garden_flowers"] = seen
+	holder.free()
 	return out
 
 

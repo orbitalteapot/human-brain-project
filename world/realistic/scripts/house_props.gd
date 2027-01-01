@@ -394,6 +394,18 @@ static func show_furniture(node: Node3D, furn: Dictionary, state: Dictionary, as
 			mm.set_instance_color(i, colour.lerp(Color(0.62, 0.5, 0.18), 0.75) if wilting else colour)
 
 
+## The flowers along the house through the year (builder.gd's set_season): in bloom, on their stems,
+## from May to September unless snow covers them (``cover`` half or more); with no date, summer.
+static func garden_season(root: Node, date: String, cover: float) -> void:
+	var month := int(date.split("-")[1]) if date.count("-") == 2 else 7
+	var garden := root.get_node_or_null("Garden")
+	if garden == null:
+		return
+	for child in garden.get_children():
+		if str(child.name).contains("garden_flowers") or str(child.name).contains("garden_stems"):
+			child.visible = month >= 5 and month <= 9 and cover < 0.5
+
+
 ## Draws a thing of a kind props.gd does not know under ``root`` (its bottom centre); false for a
 ## kind not drawn here.
 static func thing(t, root: Node3D, assets) -> bool:
@@ -497,16 +509,19 @@ static func garden(root: Node3D, layout, assets, high_quality: bool) -> int:
 			var j := 0
 			var y := y0 + 0.15
 			var blooms := []
+			var stems := []
 			var colours := []
 			while y < y1:
 				var x := x0 + 0.15
 				while x < x1:
 					blooms.append(placed(C.p2g(x, y, 0.3), Vector3(0.1, 0.1, 0.1)))
+					stems.append(placed(C.p2g(x, y, 0.13), Vector3(0.018, 0.26, 0.018)))   # each on its stem
 					colours.append(bloom[j % bloom.size()])
 					x += 0.3
 					j += 1
 				y += 0.3
-			many(node, unit("sphere"), Color.WHITE, 0.6, blooms, colours, 22.0)
+			many(node, unit("sphere"), Color.WHITE, 0.6, blooms, colours, 22.0).name = "garden_flowers"
+			many(node, unit("cylinder"), Color(0.25, 0.45, 0.18), 0.8, stems, [], 22.0).name = "garden_stems"
 			n += 1
 		for line in sc.get("stones", []):
 			var a := C.v2(line[0])

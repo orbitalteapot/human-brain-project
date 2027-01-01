@@ -14,6 +14,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -227,7 +228,9 @@ def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_ne
     cfg = _cfg("all")
     cfg["spark"]["anchors"] = ""
     conf = hbp.door_conf(cfg)
-    assert ":8800;" not in conf and ":47422;" not in conf
+    # No relay for the life to its world; the one upstream on the world's port is its share and call
+    # pages' (over TLS on 8801), at the world's own address on the life's network.
+    assert re.findall(r"[^ ]*:8800;", conf) == [f"http://{hbp.world_life_ip(cfg)}:8800;"] and ":47422;" not in conf
     env = hbp.compose_env(cfg, Path("/home/kari/.config/hbp"))
     assert env["HBP_WORLD_ALIAS"] == "world-relay"         # "world" is the world container itself
     assert "--asr http://asr:8300/v1" in env["HBP_WORLD_ARGS"]

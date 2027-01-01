@@ -304,7 +304,7 @@ func use_asr(url: String) -> void:
 		return
 	asr_target = target
 	asr_state = "on"
-	if world.activities != null:
+	if world != null and world.activities != null:
 		world.activities.calls.hears = true  # a caller's words too (video_call.gd)
 	print("Visitors' and callers' speech becomes words through %s/audio/transcriptions" % asr_url)
 
