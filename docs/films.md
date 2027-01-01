@@ -85,15 +85,20 @@ owner's responsibility** (their account, their choice, the service's terms).
   run its own script alone; no YouTube data passes through the house's code but the live picture
   and sound of your tab.
 * **Secure context.** Browsers share a screen only from `https://` (or `http://localhost` on the
-  world's own PC). With the world on its own PC, the main machine's door serves the page over TLS
-  at `https://MAIN:8801/share` (`./hbp`'s `WORLD_SHARE_PORT`; the console's *Talk* section links
-  it); see `docs/first-deployment.md`.
+  world's own PC). The main machine's door serves the page over TLS at `https://MAIN:8801/share`
+  (`./hbp`'s `WORLD_SHARE_PORT`; the console's *Talk* section links it), whether the world runs on
+  its own PC or beside the life on one machine; see `docs/first-deployment.md`. On one machine
+  the door reaches the world at its own address on the life's network (`.12`,
+  `deploy/compose.all.yaml`), from the door's own address there, and the world believes that one
+  address's `X-Forwarded-For` (`HBP_TRUSTED_PROXY`): each browser is checked as itself, and a
+  request from that address without one is not home. Nothing else is trusted that was not before.
 * **Both worlds** take shares: the reference world (`world/server.py`) and the Godot world (its
   door, `net_gate.gd`, serves the same page; `net_server.gd` takes the share; `activities.gd`
   draws its picture on the television's screen and gives it to the watchers).
 * **The television** shows it as a source beside films: `Media(source="screen",
-  item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle (no
-  speech recognition of it yet). A film that was playing pauses under it. The remote and the
+  item="shared:<who>", title="Shared screen: <who>")`, `duration` 0 (live), no subtitle: its
+  sound stays sound only (a call's voice goes through the speech recogniser, `docs/calls.md`; a
+  tab's is a film's dialogue and music, not one person talking). A film that was playing pauses under it. The remote and the
   being cannot change it; it ends when you stop, close the page, or no picture comes for 15 s.
   Its sound is heard as a film's (`world/screen_share.py`, `world/activities.py`).
 * **Nothing of it is kept.** The world holds the newest picture in memory while the share is on;

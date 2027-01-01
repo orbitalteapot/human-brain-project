@@ -1294,8 +1294,10 @@ func _do_grab(a, target) -> void:
 	_reach_anim(a, thing_position(obj))
 	if not skills.grasp_holds(a, obj):
 		return
+	var was_on = obj.on
 	obj.held_by = a.id
 	obj.on = null
+	pastimes.picked(obj, was_on)              # carrots off the patch: a harvest (pastimes.gd)
 	if a.holding == null:
 		a.holding = obj.id
 		if skills.two_handed(a, obj):
@@ -2111,7 +2113,8 @@ static func introduces(text: String, name_: String) -> bool:
 ## what is loud enough, else nothing. Words loud enough are heard as words (with who said
 ## them when the listener knows them; a speaker who introduces themselves is known from then
 ## on); quieter, only a voice. A speaker hears its own words (as its own microphones would),
-## and the people of the house are told what they heard.
+## and the people of the house are told what they heard; words for the beings alone (a caller's,
+## from the tablet) reach no one else.
 func _deliver() -> void:
 	var listeners = []
 	for a in agents.values():
@@ -2136,6 +2139,8 @@ func _deliver() -> void:
 	for s in _speech:
 		var speaker = agents.get(s["speaker"], null)
 		for l in listeners:
+			if bool(s.get("beings_only", false)) and l.kind != "being":
+				continue                         # a caller's words (video_call.gd): the household never hears a call
 			if l.id == s["speaker"]:
 				l.heard.append(_from(Sensors.own_voice(l, s["text"], float(s["loudness"])), s))
 				continue

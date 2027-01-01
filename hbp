@@ -203,7 +203,8 @@ PAGE_PORTS = {"console": 8070, "life": 8080, "research": 8090}
 #: The ports this machine's door and its parts take otherwise: a page may not take one of them.
 #: The door's port for the world's share page (world/screen_share.py: a screen or YouTube shared to the
 #: television; browsers share a screen from https only) and its call page (world/video_call.py: a video call
-#: through the house's tablet; a camera from https only too), when the world runs on another PC.
+#: through the house's tablet; a camera from https only too): the world PC's, or on one machine the world's
+#: beside the life (``share_target``).
 WORLD_SHARE_PORT = 8801
 FIXED_PORTS = {8800: "the world", WORLD_SHARE_PORT: "the world's share page", 18079: "the door's health check", 8071: "the page shown while it grows up",
                47470: "the console's manager", 47474: "the devices' beacon", 47475: "the device links",
@@ -661,6 +662,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_NET_LIFE": nets["life"], "HBP_LIFE_GW": life_gw, "HBP_LIFE_IP": life_ip,
         # The page shown while the life grows up (service progress), at its own address on the life's network.
         "HBP_PROGRESS_IP": progress_ip(cfg), "HBP_PROGRESS_PORT": PROGRESS_PORT,
+        # On one machine the world's own address on the life's network, where the door relays its share and
+        # call pages (compose.all.yaml; ``share_target``).
+        "HBP_WORLD_LIFE_IP": world_life_ip(cfg),
         "HBP_NET_PAGE": nets["page"], "HBP_PAGE_GW": page_gw, "HBP_PAGE_IP": page_ip,
         "HBP_NET_RECORD": nets["record"], "HBP_RECORD_GW": record_gw,
         "HBP_NET_WEB": nets["web"], "HBP_NET_WORLD": nets["world"],
@@ -771,8 +775,8 @@ def write_joins(cfg: dict, home: Path) -> List[Path]:
 
 def world_args(cfg: dict) -> str:
     """The world server's extra arguments (HBP_WORLD_ARGS): where it sends speech to be
-    recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none;
-    never for the reference world, which hears typed words only), its library, the household's voices
+    recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none:
+    the Godot world's visitors' voices and either world's callers' words), its library, the household's voices
     (the Godot world), lockstep and medium quality where the placement plan says so, and the owner's
     own ``world.args``."""
     world = cfg["world"]
@@ -780,7 +784,7 @@ def world_args(cfg: dict) -> str:
     asr = (world.get("asr") or "").strip()
     if "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg) and not asr:   # the ASR host here, beside the world
         asr = "http://asr:8300/v1"
-    if asr and world.get("kind") != "reference":           # the reference world hears typed words only
+    if asr:                                                # the reference world's for its callers alone
         if "://" not in asr:
             asr = f"http://{asr}" + ("" if ":" in asr else ":8300") + "/v1"
         words += ["--asr", asr]
@@ -1091,6 +1095,28 @@ def progress_ip(cfg: dict) -> str:
     return str(ipaddress.ip_network(cfg["nets"]["life"]).network_address + PROGRESS_HOST)
 
 
+#: On one machine the world is on the life's network too (deploy/compose.all.yaml), at an address of its own
+#: (.12), where the door reaches its share and call pages from its own address there, the life's gateway: the
+#: one address whose X-Forwarded-For the world believes (``HBP_TRUSTED_PROXY`` in compose.all.yaml).
+WORLD_LIFE_HOST = 12
+
+
+def world_life_ip(cfg: dict) -> str:
+    """The world's address on the life's network on one machine (.12; the life's is .10, the progress page's .11)."""
+    return str(ipaddress.ip_network(cfg["nets"]["life"]).network_address + WORLD_LIFE_HOST)
+
+
+def share_target(cfg: dict) -> str:
+    """Where the door relays the world's share and call pages (``WORLD_SHARE_PORT``): the world PC
+    (``world_target``); on one machine whose world runs beside the life, that world at its address on the
+    life's network (``world_life_ip``), which it is reached at from the door's own address there alone; else
+    "" (no world the door can reach)."""
+    target = world_target(cfg)
+    if not target and single(cfg) and world_here(cfg):
+        target = f"{world_life_ip(cfg)}:{WORLD_PORT}"
+    return target
+
+
 def life_page(cfg: dict, home: Path, path: str, body: Optional[dict] = None, timeout: float = 3.0) -> Dict[str, object]:
     """The life's page API (``live_in_world.life_routes``) on this machine, through the door over TLS (its own
     certificate trusted), with the owner's page token (never on a command line): ``GET path``, or ``POST`` with
@@ -1202,8 +1228,10 @@ def console_settings(cfg: dict, home: Path) -> Dict[str, object]:
 def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     """nginx's rules for the door (deploy/compose.yaml, service door). The pages that carry a token (the life's
     page and its research API, the research page, the console) are served over TLS with the door's certificate
-    (``DOOR_TLS``; a plain request to one is sent to its https address); the stream ports (the agents' link and
-    the device links, each TLS with a pre-shared key end to end) are as they were."""
+    (``DOOR_TLS``; a plain request to one is sent to its https address), and so are the world's share and call
+    pages wherever the door reaches the world (``share_target``: the world PC, or the world beside the life on one
+    machine); the stream ports (the agents' link and the device links, each TLS with a pre-shared key end to end)
+    are as they were."""
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
     _, page_ip = net_hosts(nets["page"])
@@ -1317,8 +1345,8 @@ http {{
   ssl_session_timeout 1h;
 {page(ports["life"], f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).", growing)}
 {page(ports["research"], f"{page_ip}:8090", "The research page (brain/research/page.py).")}
-{page(WORLD_SHARE_PORT, world_target(cfg), "The world's share and call pages (world/screen_share.py, world/video_call.py), "
-      "over TLS: browsers share a screen and lend a camera from https only.") if world_target(cfg) else ""}
+{page(WORLD_SHARE_PORT, share_target(cfg), "The world's share and call pages (world/screen_share.py, world/video_call.py), "
+      "over TLS: browsers share a screen and lend a camera from https only.") if share_target(cfg) else ""}
 {console_rule}
 
   # The container's own health check.

@@ -4,7 +4,11 @@
 # reads the HTTP upgrade request itself and lets a connection in only if
 #   * the peer is on the home network (minds.gd home_peer: the ranges of
 #     world/home_network.py's HOME_RANGES, Docker's own networks in HBP_NOT_HOME left out but
-#     the world's own clients' in HBP_HOME_NETS), checked on the socket's own address;
+#     the world's own clients' in HBP_HOME_NETS), checked on the socket's own address; but
+#     for the main machine's door on one machine (HBP_TRUSTED_PROXY: its own address on the
+#     life's network, deploy/compose.all.yaml), whose X-Forwarded-For names the browser it
+#     relays the share and call pages for, and that address is checked instead (a request
+#     from the door's address without one is not home), as uvicorn does for the Python world;
 #   * it asks for a WebSocket (Upgrade: websocket), in at most 8 KB, within 5 seconds;
 #   * a browser's request (one with an Origin; the visit client and the Python clients send
 #     none) comes from the server's own origin (Origin = http://<Host>) and names the server
@@ -53,6 +57,7 @@ class Door:
 	var host := ""
 	var upgrade := false             # it asked for a WebSocket
 	var full := false                # no room when it came: refused once its request is read
+	var relayed := false             # from the door's address: its X-Forwarded-For is checked
 
 	## Carries the peer's bytes to the WebSocketPeer's end of the loopback, holding at most
 	## IN_CAP at a time (a peer that sends faster than the world reads waits in its own
@@ -110,20 +115,27 @@ var _strays: Dictionary = {}         # loopback port -> [StreamPeerTCP, msec]: n
 var refused: Dictionary = {}         # why -> how many (for the owner's status)
 var not_home: Array = []             # HBP_NOT_HOME's ranges (minds.gd parse_range): Docker's own networks
 var own_nets: Array = []             # HBP_HOME_NETS': the networks of the world's own clients
+var door_address := PackedByteArray() # HBP_TRUSTED_PROXY's: the door's address, or none
 var api: Callable                    # /api/call's answer from a token (net_server.gd: video_call.gd's)
 
 
 ## Reads which private ranges are not home (HBP_NOT_HOME, and HBP_HOME_NETS' exceptions:
-## minds.gd home_peer, as world/home_network.py's) and opens the private loopback listener
-## on 127.0.0.1, on a port the system chooses. False, with the error said, when either
-## variable holds what is not an address range (never a silently wider home) or the
-## listener cannot open.
+## minds.gd home_peer, as world/home_network.py's), the door's address whose X-Forwarded-For
+## is believed (HBP_TRUSTED_PROXY: one address, or none) and opens the private loopback
+## listener on 127.0.0.1, on a port the system chooses. False, with the error said, when a
+## variable holds what is not an address range, or the door's what is not one address (never
+## a silently wider home), or the listener cannot open.
 func start() -> bool:
 	var ranges = Minds.ranges_of(OS.get_environment("HBP_NOT_HOME"))
 	var own = Minds.ranges_of(OS.get_environment("HBP_HOME_NETS"))
 	if ranges == null or own == null:
 		push_error("HBP_NOT_HOME (%s) or HBP_HOME_NETS (%s) holds what is not an address range: the world does not start" % [
 			OS.get_environment("HBP_NOT_HOME"), OS.get_environment("HBP_HOME_NETS")])
+		return false
+	var proxy := OS.get_environment("HBP_TRUSTED_PROXY").strip_edges()
+	door_address = Minds.address_bytes(proxy) if proxy != "" else PackedByteArray()
+	if proxy != "" and door_address.is_empty():
+		push_error("HBP_TRUSTED_PROXY (%s) is not an address: the world does not start" % proxy)
 		return false
 	not_home = ranges
 	own_nets = own
@@ -145,12 +157,14 @@ func _refuse(tcp: StreamPeerTCP, why: String, code: int = 403) -> void:
 	tcp.disconnect_from_host()
 
 
-## A new connection: off the home network, and it is closed at once; too many handshakes
-## being read already, and it is refused at once; no room in the world, and it is refused
-## once its request has been read (poll).
+## A new connection: off the home network, and it is closed at once (the door's own address
+## is let in to have its request read: whom it relays is checked then, ``poll``); too many
+## handshakes being read already, and it is refused at once; no room in the world, and it is
+## refused once its request has been read (poll).
 func knock(tcp: StreamPeerTCP, room: bool) -> void:
 	var peer := tcp.get_connected_host()
-	if not Minds.home_peer(peer, not_home, own_nets):
+	var relayed := not door_address.is_empty() and Minds.address_bytes(peer) == door_address
+	if not relayed and not Minds.home_peer(peer, not_home, own_nets):
 		refused["off the home network"] = int(refused.get("off the home network", 0)) + 1
 		tcp.disconnect_from_host()           # nothing is said to a stranger
 		return
@@ -160,6 +174,7 @@ func knock(tcp: StreamPeerTCP, room: bool) -> void:
 	var d := Door.new()
 	d.outside = tcp
 	d.peer = peer
+	d.relayed = relayed
 	d.since = Time.get_ticks_msec()
 	d.full = not room
 	waiting.append(d)
@@ -195,6 +210,13 @@ func poll(room: int = MAX_WAITING) -> Array:
 			else:
 				still.append(d)
 			continue
+		if d.relayed:                         # the door's: the browser it relays must be home
+			var client := forwarded_for(d.head.slice(0, end).get_string_from_utf8())
+			if client == "" or not Minds.home_peer(client, not_home, own_nets):
+				refused["off the home network"] = int(refused.get("off the home network", 0)) + 1
+				d.outside.disconnect_from_host()
+				continue
+			d.peer = client
 		var page := page_answer(d.head.slice(0, end).get_string_from_utf8())
 		if page.is_empty() and api.is_valid():
 			page = api_answer(d.head.slice(0, end).get_string_from_utf8(), api)
@@ -310,6 +332,22 @@ static func api_answer(request: String, said: Callable) -> PackedByteArray:
 	var out := ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % body.size()).to_utf8_buffer()
 	out.append_array(body)
 	return out
+
+
+## The client a request from the door names (its X-Forwarded-For: the door sets it to the
+## address it was reached from, alone; of a list, the last, which the door added), without
+## brackets; "" when it names none.
+static func forwarded_for(request: String) -> String:
+	var said := ""
+	var lines := request.split("\r\n")
+	for i in range(1, lines.size()):
+		var at := lines[i].find(":")
+		if at > 0 and lines[i].substr(0, at).strip_edges().to_lower() == "x-forwarded-for":
+			said = lines[i].substr(at + 1)
+	var parts := said.split(",", false)
+	if parts.is_empty():
+		return ""
+	return parts[parts.size() - 1].strip_edges().trim_prefix("[").trim_suffix("]")
 
 
 ## The length of the request's head (through its blank line), or -1 while incomplete.

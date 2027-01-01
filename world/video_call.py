@@ -37,10 +37,21 @@ whether a call is on (``told``). The page (and the console, from ``GET /api/call
 visitor the visitors file lists, with their own join token; never a guest, never without a
 token (as a shared screen's, ``world/screen_share.py``). One call at a time.
 
+**The caller's words** reach the being as anyone's voice in earshot does: their voice is cut into
+utterances (``Utterances``: a pause ends one), and each goes to the speech recogniser
+(``recogniser``: the reference world's ``--asr``, as the Godot world's visitors' voices go to its
+own), whose words are said from the tablet, unnamed, as speech with how sure the recogniser was
+(``Heard.source`` "speech", ``confidence``), heard by the beings in earshot alone. Without a
+recogniser the voice is sound only. **The being hangs up** by touching (or opening) the tablet
+while a call is on: it is told only that it touched the tablet, and the call ends (``why``
+"hung_up").
+
 **What is kept: nothing of it.** The caller's newest picture is held in memory while the call
 is on (and the eye-sized copy made of it for the being), and let go when the next comes and when
 the call ends; their voice is put into the ears of the beings in earshot of the tablet (never
-the household's: the people of the house do not hear a call) and not kept. The world's snapshots
+the household's: the people of the house do not hear a call) and not kept; an utterance waiting
+for the recogniser is held in memory until its words come (or the call ends), and its words are
+kept no more than any heard line is. The world's snapshots
 and history say *that* a call was on, with whom, who began it and for how long. The being's day
 frames during a call are archived black (``docs/data.md``), and its research record keeps who,
 when, how long and who began it (``Observation.call``, a field the brain never reads).
@@ -49,8 +60,12 @@ when, how long and who began it (``Observation.call``, a field the brain never r
 from __future__ import annotations
 
 import io
+import json
 import time
+import uuid
+import wave
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional, Tuple
 
@@ -59,8 +74,8 @@ import numpy as np
 from .api import TICK_SECONDS, Media
 from .screen_share import BUDGET, IDLE_SECONDS, check_audio, decode_picture, eye_frame
 
-__all__ = ["BUDGET", "IDLE_SECONDS", "PREFIX", "Call", "Calls", "Ring", "RingLimit", "admit", "bearer", "is_call",
-           "state_for", "told"]
+__all__ = ["BUDGET", "IDLE_SECONDS", "PREFIX", "Call", "Calls", "Ring", "RingLimit", "Utterances", "admit",
+           "bearer", "is_call", "recogniser", "state_for", "told"]
 
 #: The item a call is on the tablet as (``Media.item``): ``call:<who>``.
 PREFIX = "call:"
@@ -81,6 +96,18 @@ EYE_FPS = 5.0
 EYE_SIDE = 320
 #: What the caller is sent that has not gone yet (its voice, its words), at most.
 OUT_KEPT = 64
+#: The caller's voice cut into utterances for the recogniser (``Utterances``; video_call.gd the same): a
+#: piece this loud (its RMS, of full scale) is voice; an utterance ends after ``PAUSE_SECONDS`` of quiet, or
+#: at ``UTTERANCE_SECONDS``; one with less voice than ``VOICED_SECONDS`` (a cough, a click) is not sent.
+VOICE_RMS = 0.02
+PAUSE_SECONDS = 0.6
+UTTERANCE_SECONDS = 15.0
+VOICED_SECONDS = 0.3
+#: Utterances waiting for the recogniser at most (as a visitor's, net_server.gd ASR_WAITING): one more is
+#: heard as sound only.
+ASR_WAITING = 8
+#: The longest line the recogniser's words are said as (as a visitor's recognised line).
+WORDS_MAX = 300
 #: The call page's headers (``world/static/call.html``; both worlds serve it): its script from
 #: itself alone, its sockets to itself alone, nothing framed, the camera and the microphone for
 #: this page alone, and nothing cached.
@@ -157,6 +184,96 @@ def voice_message(pcm: bytes, rate: int) -> bytes:
     return b"A" + int(rate).to_bytes(4, "little") + bytes(pcm)
 
 
+class Utterances:
+    """A caller's voice cut into utterances, as a visitor's push-to-talk cuts theirs: a piece at least
+    ``VOICE_RMS`` loud begins one (quiet before it is not kept), quiet after it is kept until
+    ``PAUSE_SECONDS`` of it end the utterance, and one ``UTTERANCE_SECONDS`` long is cut there."""
+
+    def __init__(self, rate: int):
+        self.rate = int(rate)
+        self.pcm = bytearray()
+        self.voiced = 0.0
+        self.quiet = 0.0
+
+    def take(self, pcm: bytes) -> Optional[bytes]:
+        """A piece of the voice (PCM16 mono at ``rate``); the utterance it ends, or None."""
+        samples = np.frombuffer(bytes(pcm[: len(pcm) // 2 * 2]), "<i2").astype(np.float32) / 32768.0
+        if not len(samples):
+            return None
+        loud = float(np.sqrt(np.mean(samples * samples))) >= VOICE_RMS
+        if not loud and not self.pcm:
+            return None                                   # quiet, and nothing said yet
+        self.pcm += bytes(pcm[: len(samples) * 2])
+        seconds = len(samples) / self.rate
+        if loud:
+            self.voiced, self.quiet = self.voiced + seconds, 0.0
+        else:
+            self.quiet += seconds
+        if self.quiet >= PAUSE_SECONDS or len(self.pcm) / 2 / self.rate >= UTTERANCE_SECONDS:
+            return self.flush()
+        return None
+
+    def flush(self) -> Optional[bytes]:
+        """The utterance so far, ended (None when it had too little voice to be words); the next begins."""
+        done, voiced = bytes(self.pcm), self.voiced
+        self.pcm, self.voiced, self.quiet = bytearray(), 0.0, 0.0
+        return done if voiced >= VOICED_SECONDS else None
+
+
+def _wav(pcm: bytes, rate: int) -> bytes:
+    """PCM16 mono as a WAV file's bytes."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(int(rate))
+        file.writeframes(pcm)
+    return out.getvalue()
+
+
+def recogniser(url: str, timeout: float = 30.0) -> Callable[[bytes, int], Dict[str, object]]:
+    """The speech recogniser at ``url`` (``python -m world.asr_host``, or any OpenAI-compatible
+    ``/audio/transcriptions``), on the home network only (``home_network.check_url`` as each utterance
+    is sent, so a name not resolving yet is tried again next time; its requests through
+    ``home_network.opener``: no proxy, no redirect, every connection's address checked), as the Godot
+    world's ``--asr`` asks it: a function of (PCM16 mono, rate) giving ``{"text", "confidence"}``
+    (``confidence`` None where it says none). It keeps nothing. ValueError for what is not an http(s)
+    address."""
+    from urllib.parse import urlsplit
+
+    from .home_network import check_url, opener
+
+    parts = urlsplit(str(url))
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"the speech recogniser {url!r} is not an http(s) address")
+    base = str(url).rstrip("/")
+    ask = opener()
+
+    def recognise(pcm: bytes, rate: int) -> Dict[str, object]:
+        """The words of one utterance, and how sure the recogniser was."""
+        import urllib.request
+
+        check_url(base, "speech recogniser")
+
+        boundary = "----hbp" + uuid.uuid4().hex
+        body = io.BytesIO()
+        body.write(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
+                   f"Content-Type: audio/wav\r\n\r\n".encode())
+        body.write(_wav(pcm, rate))
+        for name, value in (("model", "whisper-1"), ("response_format", "verbose_json")):
+            body.write(f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}'.encode())
+        body.write(f"\r\n--{boundary}--\r\n".encode())
+        request = urllib.request.Request(f"{base}/audio/transcriptions", data=body.getvalue(), method="POST",
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        with ask.open(request, timeout=timeout) as answer:
+            said = json.loads(answer.read(1 << 20).decode("utf-8"))
+        sure = said.get("confidence") if isinstance(said, dict) else None
+        return {"text": str(said.get("text") or "") if isinstance(said, dict) else "",
+                "confidence": float(sure) if isinstance(sure, (int, float)) and np.isfinite(sure) else None}
+
+    return recognise
+
+
 class RingLimit:
     """At most ``per_hour`` rings in any hour of ``clock``'s time (the owner's real time)."""
 
@@ -214,6 +331,7 @@ class Call:
     out: Deque[Tuple[str, object]] = field(default_factory=lambda: deque(maxlen=OUT_KEPT))
     eye_at: float = 0.0
     _eyes: Dict[int, bytes] = field(default_factory=dict)
+    utterances: Optional[Utterances] = None          # their voice, cut for the recogniser
 
     @property
     def item(self) -> str:
@@ -241,10 +359,12 @@ class Call:
         return (time.monotonic() if now is None else now) - self.seen_at > IDLE_SECONDS
 
     def drop(self) -> None:
-        """Let go of the picture, its copies and what was not sent yet (the call has ended)."""
+        """Let go of the picture, its copies, what was not sent yet and the utterance being cut (the
+        call has ended)."""
         self.picture = None
         self._eyes.clear()
         self.out.clear()
+        self.utterances = None
 
 
 class Calls:
@@ -252,7 +372,9 @@ class Calls:
     ``start``, ``answer``, ``decline``, ``frame``, ``audio`` and ``stop`` from the server;
     ``touched`` from the being's hand; ``tick`` each tick; ``media``, ``thing_state`` and ``note``
     for what is perceived and recorded. ``notices`` holds what the people it rings must be told
-    (``("ring", Ring)``, ``("ring_end", why)``, ``("ended", what)``), taken by the server."""
+    (``("ring", Ring)``, ``("ring_end", why)``, ``("ended", what)``), taken by the server.
+    ``recognise`` (``hear_with``) is the speech recogniser a caller's utterances go to, or None
+    (their voice is then sound only)."""
 
     def __init__(self, world, rings_per_hour: int = RINGS_PER_HOUR, visitors: bool = False,
                  clock: Callable[[], float] = time.time):
@@ -264,6 +386,9 @@ class Calls:
         self.ring: Optional[Ring] = None
         self.notices: Deque[Tuple[str, object]] = deque(maxlen=32)
         self.history: Deque[Dict[str, object]] = deque(maxlen=200)
+        self.recognise: Optional[Callable[[bytes, int], Dict[str, object]]] = None
+        self._ear: Optional[ThreadPoolExecutor] = None
+        self._asked: Deque[Tuple[str, float, Future]] = deque()   # (who, began, its words to come), in order
 
     # ------------------------------------------------------------------ the tablet --
     def tablet(self):
@@ -311,7 +436,8 @@ class Calls:
         if self.ring is not None:
             by, being = "being", self.ring.by
             self._ring_over("answered")
-        self.call = Call(who, by, self._being(being), self.world.tick, self.clock(), rate)
+        self.call = Call(who, by, self._being(being), self.world.tick, self.clock(), rate,
+                         utterances=Utterances(rate) if self.recognise is not None else None)
         self._log(who, f"call ({by})")
         return {"ok": True, "calling": who, "item": self.call.item, "by": by}
 
@@ -339,10 +465,19 @@ class Calls:
             return str(error)
         return None
 
+    def hear_with(self, recognise: Optional[Callable[[bytes, int], Dict[str, object]]]) -> None:
+        """The speech recogniser a caller's utterances go to (``recogniser``; None: sound only). Its
+        answers are waited for on a thread of their own: the world never waits for them."""
+        self.recognise = recognise
+        if recognise is not None and self._ear is None:
+            self._ear = ThreadPoolExecutor(max_workers=1, thread_name_prefix="call-ear")
+
     def audio(self, who: str, pcm: bytes) -> Optional[str]:
         """A piece of ``who``'s voice: heard from the tablet by the beings in earshot (``World.audio``:
         as loud as it is where each one is, from where), never by the people of the house; a
-        sleeper only when it is loud enough to wake it. Not kept. Why it was refused, or None."""
+        sleeper only when it is loud enough to wake it; and cut into utterances for the recogniser
+        (``Utterances``, ``_ask``), whose words are said from the tablet. Not kept. Why it was
+        refused, or None."""
         from .world import AUDIO_KEEP, SOUND_LOUDNESS, WAKE_LOUDNESS, _r
 
         call = self.call
@@ -369,10 +504,55 @@ class Calls:
             heard.append(({"speaker": "", "rate": call.rate, "loudness": _r(level), "bearing": _r(bearing),
                            "distance": _r(distance), "voice": True}, pcm))
             del heard[:-AUDIO_KEEP]
+        if call.utterances is not None:
+            utterance = call.utterances.take(pcm)
+            if utterance:
+                self._ask(call, utterance)
         return None
 
+    def _ask(self, call: Call, utterance: bytes) -> None:
+        """One of ``call``'s utterances to the recogniser, behind those still waiting; past
+        ``ASR_WAITING`` of them it is heard as sound only."""
+        if self.recognise is None or self._ear is None or len(self._asked) >= ASR_WAITING:
+            return
+        self._asked.append((call.who, call.began, self._ear.submit(self.recognise, utterance, call.rate)))
+
+    def _answers(self) -> None:
+        """The recogniser's words that have come, in the order they were said: said from the tablet
+        while the call they were said in is still on (``_words``); a failed answer, or one for a
+        call that ended, is let go."""
+        while self._asked and self._asked[0][2].done():
+            who, began, answer = self._asked.popleft()
+            call = self.call
+            failed = "cancelled" if answer.cancelled() else (type(answer.exception()).__name__
+                                                              if answer.exception() is not None else "")
+            if failed:
+                print(f"ASR: the speech recogniser did not answer ({failed}): {who}'s utterance was heard as "
+                      "sound only", flush=True)
+                continue
+            if call is None or (call.who, call.began) != (who, began):
+                continue
+            said = answer.result() or {}
+            self._words(str(said.get("text") or ""), said.get("confidence"))
+
+    def _words(self, text: str, confidence) -> None:
+        """The caller's recognised words, said from the tablet at a call's loudness: heard as any voice
+        in earshot is (``World._deliver``), unnamed, as speech with how sure the recogniser was, by the
+        beings alone (the people of the house never hear a call)."""
+        from .world import Speech
+
+        text = " ".join(text.split())[:WORDS_MAX]
+        if not text:
+            return
+        sure = float(confidence) if isinstance(confidence, (int, float)) and np.isfinite(confidence) else None
+        x, y, z = self.where()
+        self.world._speech.append(Speech("", text, x, y, z, CALL_VOLUME, source="speech",
+                                         confidence=None if sure is None else round(min(max(sure, 0.0), 1.0), 3),
+                                         beings_only=True))
+
     def stop(self, who: str, why: str = "stopped") -> Optional[Dict[str, object]]:
-        """``who``'s call ends (``why``: stopped, left, idle): the picture let go. What it was (who,
+        """``who``'s call ends (``why``: stopped, left, idle, hung_up: the being touched the tablet): the
+        picture and any utterance waiting let go. What it was (who,
         who began it, when, for how many seconds, how many pictures), or None when none was on."""
         call = self.call
         if call is None or call.who != who:
@@ -389,10 +569,14 @@ class Calls:
 
     # ------------------------------------------------------------------ the being's side --
     def touched(self, agent) -> None:
-        """``touch`` (or ``open``) on the tablet: while no call is on and it is not ringing, it
-        rings, if the hour has a ring left; the being is told only that it touched the tablet."""
+        """``touch`` (or ``open``) on the tablet: the being is told only that it touched the tablet.
+        While a call is on, a being's touch ends it (``why`` "hung_up"); while no call is on and it is
+        not ringing, it rings, if the hour has a ring left."""
         world = self.world
         world._event(agent, "you touched the tablet")
+        if agent.kind == "being" and self.call is not None:
+            self.stop(self.call.who, "hung_up")              # it hangs up: as data, no words
+            return
         if agent.kind != "being" or self.call is not None or self.ring is not None:
             return
         if not self.limit.take():
@@ -410,7 +594,9 @@ class Calls:
 
     def tick(self) -> None:
         """One tick: a ring not answered in ``RING_SECONDS`` is missed, and rings meanwhile (its
-        tone, at the tablet); a call whose picture has not come for ``IDLE_SECONDS`` ends."""
+        tone, at the tablet); the recogniser's words that have come are said (``_answers``); a call
+        whose picture has not come for ``IDLE_SECONDS`` ends."""
+        self._answers()
         if self.ring is not None:
             if self.clock() - self.ring.since > RING_SECONDS:
                 self._log(self.ring.by, "missed")

@@ -5,9 +5,16 @@
 # is named here (a repeated alias is a list Compose may refuse).
 services:
   world:
+    # The door relays the world's share and call pages over TLS (./hbp door_conf, port 8801) to its own
+    # address here, from the door's own address on the life's network (the life's gateway): the one
+    # address whose X-Forwarded-For the world believes, so each browser is checked as itself
+    # (world/home_network.py, net_gate.gd). Anything else from that address without it is not home.
+    environment:
+      HBP_TRUSTED_PROXY: ${HBP_LIFE_GW:-10.231.1.1}
     networks:
       life:
         aliases: [world]
+        ipv4_address: ${HBP_WORLD_LIFE_IP:-10.231.1.12}
   asr:
     networks:
       life:

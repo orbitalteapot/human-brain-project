@@ -37,8 +37,9 @@ containers the pages see each client's own address from the door (``trusted_prox
 Docker's ranges are never home, so a client the door did not vouch for is refused.
 
 ``trusted_proxy()`` is the address a server takes ``X-Forwarded-For`` from
-(``HBP_TRUSTED_PROXY``, the door's address as the container sees it), or None: then the
-header is ignored, whoever sends it.
+(``HBP_TRUSTED_PROXY``, the door's address as the container sees it: the pages', and on one
+machine the world's, whose share and call pages the door relays from its own address on the
+life's network), or None: then the header is ignored, whoever sends it.
 
 This is the one implementation in Python; the realistic world's ``minds.gd``
 (``home_address``) checks the same ranges.

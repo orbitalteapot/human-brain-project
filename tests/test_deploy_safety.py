@@ -227,13 +227,22 @@ def test_the_door_serves_every_page_with_a_token_over_tls_and_sends_plain_http_t
     from brain.console import manager as M
 
     conf = hbp.door_conf(_spark_cfg(), ["172.18.0.0/16"])
-    for port in (8080, 8090, M.PORT, hbp.WORLD_SHARE_PORT):     # the world's share page too (world PC apart)
+    for port in (8080, 8090, M.PORT, hbp.WORLD_SHARE_PORT):     # the world's share and call pages too
         server = conf[conf.index(f"listen 0.0.0.0:{port} ssl;"):]
         server = server[:server.index("location")]
         assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server and "ssl_certificate_key /etc/hbp/tls/key.pem;" in server
         assert "error_page 497 =307 https://$http_host$request_uri;" in server
     assert "listen 0.0.0.0:8080;" not in conf and f"listen 0.0.0.0:{M.PORT};" not in conf
     assert conf.count("proxy_set_header X-Forwarded-Proto https;") == 4
+    # On one machine too: the world beside the life, at its own address on the life's network.
+    alone = _spark_cfg()
+    alone.update(roles=["all"], _home=str(tmp_path))
+    alone["spark"]["world"] = ""
+    conf_alone = hbp.door_conf(alone, ["172.18.0.0/16"])
+    server = conf_alone[conf_alone.index(f"listen 0.0.0.0:{hbp.WORLD_SHARE_PORT} ssl;"):]
+    assert "ssl_certificate /etc/hbp/tls/cert.pem;" in server[:server.index("location")]
+    assert f"proxy_pass http://{hbp.world_life_ip(alone)}:8800;" in server[:server.index("\n  }")]
+    assert conf_alone.count("proxy_set_header X-Forwarded-Proto https;") == 4
     # The agents' link and the device links are TLS with their own keys end to end: as they were.
     assert "listen 0.0.0.0:47477;" in conf and "listen 0.0.0.0:47475;" in conf
     compose = (REPO / "deploy" / "compose.yaml").read_text()

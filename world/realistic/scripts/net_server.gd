@@ -170,6 +170,7 @@ var _held := false
 # speaker's is transcribed at a time, so their words come in that order whichever the host
 # would have finished first, and a speaker cannot open request after request at the host.
 const ASR_WAITING := 8             # utterances a speaker may have waiting; more are heard as sound only
+const CALLER := "call:"             # a caller's utterances wait as this speaker's: "call:<who>" (video_call.gd)
 var _asr_waiting: Dictionary = {}  # speaker -> [[pcm, rate], ...]
 var _asr_busy: Dictionary = {}     # speaker -> true while one of theirs is at the ASR host
 
@@ -284,8 +285,9 @@ func start(the_world, options: Dictionary) -> bool:
 ## The ASR host the owner's voice goes to (--asr), if it may be used: an http address on the
 ## home network, its name resolved once here and every address it has checked (address.gd
 ## for_home); the requests go to that address with the name in their Host header, never to
-## whatever the name resolves to later. Otherwise visitors' voices are heard as sound only
-## (``asr_state`` "refused"; "off" with none given).
+## whatever the name resolves to later. A caller's utterances go there too (video_call.gd).
+## Otherwise visitors' and callers' voices are heard as sound only (``asr_state`` "refused";
+## "off" with none given).
 func use_asr(url: String) -> void:
 	asr_url = url.strip_edges().trim_suffix("/")
 	asr_target = {}
@@ -302,7 +304,9 @@ func use_asr(url: String) -> void:
 		return
 	asr_target = target
 	asr_state = "on"
-	print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
+	if world != null and world.activities != null:
+		world.activities.calls.hears = true  # a caller's words too (video_call.gd)
+	print("Visitors' and callers' speech becomes words through %s/audio/transcriptions" % asr_url)
 
 
 ## The admin token when none was given: the one in the owner's token file if there is
@@ -1163,12 +1167,15 @@ func _call_bytes(s, packet: PackedByteArray) -> void:
 
 
 ## After each tick: the tablet's rings to those listening who may be rung, the end of a call the
-## world ended to its caller, the being's words and voice, and (5 a second) a JPEG of its newest
-## view. Nothing of it is kept.
+## world ended to its caller, the caller's utterances to the ASR host (as a visitor's, under
+## "call:<who>": ``_transcribe``), the being's words and voice, and (5 a second) a JPEG of its
+## newest view. Nothing of it is kept.
 func _call_out() -> void:
 	if world.activities == null:
 		return
 	var calls = world.activities.calls
+	for u in calls.take_utterances():
+		_transcribe(CALLER + str(u[0]), u[1], int(u[2]))
 	for notice in calls.take_notices():
 		var message := {"type": "call"}
 		if notice[0] == "ended" and calls.call != null and str(calls.call["who"]) == str(notice[1]["with"]):
@@ -1440,7 +1447,8 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 ## faster-whisper-server, speaches, ...): the words become speech in the world, heard
 ## like any voice, marked as speech with how sure the host was ("confidence", when it
 ## says: another server's verbose_json has none, and the line then carries none). The
-## host has already dropped what it judged silence or a repetition loop.
+## host has already dropped what it judged silence or a repetition loop. A caller's words
+## ("call:<who>") are said from the tablet instead (video_call.gd words).
 ##
 ## The utterance waits behind the speaker's earlier ones (at most ASR_WAITING; one more is
 ## heard as sound only) and is sent when they are done (``_transcribe_next``); the world
@@ -1488,7 +1496,9 @@ func _transcribe_next(speaker: String) -> void:
 				var sure = parsed.get("confidence", null)
 				if typeof(sure) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(sure)):
 					line["confidence"] = snappedf(clampf(float(sure), 0.0, 1.0), 0.001)
-			if line["text"] != "":
+			if line["text"] != "" and speaker.begins_with(CALLER) and world.activities != null:
+				world.activities.calls.words(speaker.trim_prefix(CALLER), line)   # from the tablet
+			elif line["text"] != "":
 				for s in sessions:
 					if s.name == speaker and s.say.size() < VISITOR_SAYS:
 						s.say.append(line)

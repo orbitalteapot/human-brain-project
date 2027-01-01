@@ -119,16 +119,27 @@ picture), `play` `cards` deals a card to it and to whoever is near (the highest 
 crayons, `touch` or `play` the `paper` draws on it. Holding the watering can, `touch` the rain
 barrel or a tap fills it and `touch` a flower bed or the vegetable patch waters it; holding the
 bird seed, `touch` the bird feeder fills it (it empties over four days, and birds sing at it by
-day). `play` the swing, the sandbox (a sand castle, or a snowball when snow lies) and the sledge
-(only on snow). The beds and the patch follow the year: under snow, bare, growing, in flower,
-ripe in August and September. `Seen.state` says what each is now (`tower`, `pieces`, `marks`,
-`season`, `watered`, `seed`, `birds`, `swinging`, `castles`, `full`).
+day). `play` the swing, the sandbox (a sand castle; when snow lies, a snowman of its snow, a ball
+at a time: three make it, and it melts with the snow) and the sledge (only on snow). The beds and
+the patch follow the year: under snow, bare, growing, in flower, ripe in August and September.
+**Watered, they grow**: from April to October (no snow), each day a bed was watered it grows a
+quarter (`growth`, 0 to 1), and left dry two days or more it wilts (`wilting`), losing a tenth a
+day; the garden is tended (grown) when the house begins. The **carrots** on the vegetable patch are
+picked (`grab`) when grown: the patch then grows again from nothing, and watered over days (four,
+from nothing) a new crop is on it (`carrots`: `ready` or `growing`). `Seen.state` says what each is
+now (`tower`, `pieces`, `marks`, `season`, `watered`, `growth`, `wilting`, `carrots`, `seed`,
+`birds`, `swinging`, `castles`, `snowman`, `full`). The Godot world draws what changes, in the
+house's built-in look (`house_props.gd` `show_thing`, `show_furniture`): the tower as high as it
+is, the crayon marks on the paper, the snowman in the sandbox, and the beds' plants as grown
+(smaller, lower) and wilted (yellowed, drooping); `tests/test_garden_growth.py` plays the same
+garden in both worlds.
 
 **Exploring is logged** with the household's other life events (`household_life`'s log, the
 household status's `life`): `explored` the first time a being comes into a room, `found` each time
 it opens a container (which, what it is, the kinds of things in it, and whether it was the first
-time). The world's snapshot has `pastimes`: what was played, the toys' and the garden's state,
-and the rooms and containers each being has been in.
+time). The world's snapshot has `pastimes`: what was played, the toys' and the garden's state
+(the beds' growth, the crops picked, the snowmen), and the rooms and containers each being has
+been in.
 
 **The old house** is kept as the named house `small` (`world/realistic/data/houses/small.json`;
 `--home small` in both worlds, `world.place.load_place("small")`, `small_place()`): five rooms and

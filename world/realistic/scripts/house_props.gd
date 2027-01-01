@@ -174,6 +174,10 @@ static func furniture(kind: String, root: Node3D, furn: Dictionary, w: float, d:
 			near(P.sphere(0.12, assets.plain(col.darkened(0.1), 1.0), Vector3(0.3, top, 0.2), root, Vector3(1, 0.7, 1)))
 		"vegetable patch", "flower bed":
 			P.box(Vector3(w, top, d), assets.plain(col, 1.0), Vector3(0, top * 0.5, 0), root)
+			var snow_cap := P.box(Vector3(w + 0.04, 0.06, d + 0.04), assets.plain(Color(0.93, 0.94, 0.97), 0.9),
+				Vector3(0, top + 0.03, 0), root)              # the snow lying on it (``season``)
+			snow_cap.name = "bed_snow"
+			snow_cap.visible = false
 			var rows := maxi(1, int(minf(w, d) / 0.45))
 			var along_x := w >= d
 			var bloom := [Color(0.9, 0.25, 0.3), Color(0.95, 0.8, 0.2), Color(0.6, 0.35, 0.8), Color(0.95, 0.95, 0.9)]
@@ -287,7 +291,7 @@ static func _cabinet(kind: String, root: Node3D, col: Color, w: float, d: float,
 
 ## The flower beds and the vegetable patch through the year (builder.gd's set_season): their plants
 ## show from April to October unless snow covers them (``cover`` half or more), their flowers from
-## May to August; with no date, summer.
+## May to August; with no date, summer. Snow covering them lies on them too (``bed_snow``).
 static func season(nodes: Dictionary, layout, date: String, cover: float) -> void:
 	var month := int(date.split("-")[1]) if date.count("-") == 2 else 7
 	for fid in nodes:
@@ -301,6 +305,112 @@ static func season(nodes: Dictionary, layout, date: String, cover: float) -> voi
 			plants.visible = month >= 4 and month <= 10 and cover < 0.5
 		if flowers != null:
 			flowers.visible = month >= 5 and month <= 8 and cover < 0.5
+		var snow = node.find_child("bed_snow", true, false)
+		if snow != null:
+			snow.visible = cover >= 0.5
+
+
+## Takes the child called ``name`` out of ``node`` (what show_thing or show_furniture drew last), and
+## gives back a new empty one in its place, under ``node`` at ``at``.
+static func _redrawn(node: Node3D, name: String, at: Vector3 = Vector3.ZERO) -> Node3D:
+	var old := node.get_node_or_null(name)
+	if old != null:
+		node.remove_child(old)
+		old.queue_free()
+	var made := Node3D.new()
+	made.name = name
+	made.position = at
+	node.add_child(made)
+	return made
+
+
+## Draws a toy's state (pastimes.gd) on its body ``node`` (its bottom centre), whole each time: the
+## blocks' tower, ``tower`` blocks high beside their pile; the paper's ``marks``, crayon strokes in
+## the crayons' colours, each where it fell (the same strokes each time it is drawn).
+static func show_thing(node: Node3D, kind: String, state: Dictionary, assets) -> void:
+	var colours := [Color(0.9, 0.25, 0.2), Color(0.2, 0.5, 0.85), Color(0.95, 0.8, 0.2), Color(0.3, 0.7, 0.35)]
+	match kind:
+		"blocks":
+			var tower := _redrawn(node, "tower", Vector3(0.14, 0.0, 0.0))
+			for k in int(state.get("tower", 0)):
+				var block := P.box(Vector3(0.06, 0.06, 0.06), assets.plain(colours[k % colours.size()], 0.6),
+					Vector3(0.0, 0.03 + k * 0.061, 0.0), tower)
+				block.rotation.y = 0.12 * sin(k * 2.3)              # stacked by a hand, not a machine
+				near(block)
+		"paper":
+			var marks := _redrawn(node, "marks", Vector3(0.0, 0.0045, 0.0))
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 2027
+			for k in int(state.get("marks", 0)):
+				var stroke := P.box(Vector3(rng.randf_range(0.03, 0.09), 0.001, 0.006), assets.plain(colours[k % colours.size()], 0.95),
+					Vector3(rng.randf_range(-0.1, 0.1), 0.0, rng.randf_range(-0.07, 0.07)), marks)
+				stroke.rotation.y = rng.randf_range(0.0, PI)
+				near(stroke)
+
+
+## Draws the garden's state (pastimes.gd) on a piece of furniture's ``node`` (its footprint
+## centre on the ground; ``furn`` its description), whole each time: a bed's plants and flowers as
+## grown (``growth``: a quarter of their size at none, and lower) and wilted (``wilting``: yellowed,
+## drooping); the sandbox's snowman, a ball for each of its ``snowman`` snowballs on the sand, and
+## when it has its head, coal eyes and a carrot nose.
+static func show_furniture(node: Node3D, furn: Dictionary, state: Dictionary, assets) -> void:
+	var kind := str(furn.get("kind", ""))
+	if kind == "sandbox":
+		var man := _redrawn(node, "snowman", Vector3(0.0, float(furn.get("top", 0.25)) - 0.06, 0.0))
+		var snow = assets.plain(Color(0.94, 0.95, 0.97), 0.85)
+		var radii := [0.2, 0.15, 0.1]
+		var y := 0.0
+		for k in mini(int(state.get("snowman", 0)), radii.size()):
+			y += radii[k] * (0.85 if k > 0 else 1.0)
+			P.sphere(radii[k], snow, Vector3(0.0, y, 0.0), man)
+			y += radii[k] * 0.85
+		if int(state.get("snowman", 0)) >= radii.size():
+			var head: float = y - radii[2] * 0.85
+			for sx in [-1.0, 1.0]:
+				near(P.sphere(0.014, assets.plain(Color(0.05, 0.05, 0.05), 0.8), Vector3(sx * 0.035, head + 0.03, 0.085), man))
+			near(P.cyl(0.018, 0.09, assets.plain(Color(0.95, 0.5, 0.1), 0.7), Vector3(0.0, head, 0.13), man, 0.0,
+				Vector3(PI / 2.0, 0.0, 0.0)))
+		return
+	if kind != "flower bed" and kind != "vegetable patch":
+		return
+	var grown := clampf(float(state.get("growth", 1.0)), 0.0, 1.0)
+	var wilting := bool(state.get("wilting", false))
+	var size := 0.25 + 0.75 * grown
+	var tall := size * (0.6 if wilting else 1.0)
+	for part in ["plants", "flowers"]:
+		var mmi = node.find_child(part, true, false)
+		if mmi == null or not (mmi is MultiMeshInstance3D):
+			continue
+		var mm: MultiMesh = mmi.multimesh
+		if not mmi.has_meta("base"):                          # as it was built: grown, fresh
+			var base := []
+			var colours := []
+			for i in mm.instance_count:
+				base.append(mm.get_instance_transform(i))
+				colours.append(mm.get_instance_color(i))
+			mmi.set_meta("base", base)
+			mmi.set_meta("colours", colours)
+		var base: Array = mmi.get_meta("base")
+		var colours: Array = mmi.get_meta("colours")
+		for i in mm.instance_count:
+			var t: Transform3D = base[i]
+			# Each stays on the soil: a plant's bottom where it was, a flower on its plant's top.
+			var drop := (1.0 - tall) * (t.basis.get_scale().y * 0.5 if part == "plants" else 0.19)
+			mm.set_instance_transform(i, Transform3D(t.basis.scaled(Vector3(size, tall, size)), t.origin - Vector3(0, drop, 0)))
+			var colour: Color = colours[i]
+			mm.set_instance_color(i, colour.lerp(Color(0.62, 0.5, 0.18), 0.75) if wilting else colour)
+
+
+## The flowers along the house through the year (builder.gd's set_season): in bloom, on their stems,
+## from May to September unless snow covers them (``cover`` half or more); with no date, summer.
+static func garden_season(root: Node, date: String, cover: float) -> void:
+	var month := int(date.split("-")[1]) if date.count("-") == 2 else 7
+	var garden := root.get_node_or_null("Garden")
+	if garden == null:
+		return
+	for child in garden.get_children():
+		if str(child.name).contains("garden_flowers") or str(child.name).contains("garden_stems"):
+			child.visible = month >= 5 and month <= 9 and cover < 0.5
 
 
 ## Draws a thing of a kind props.gd does not know under ``root`` (its bottom centre); false for a
@@ -406,16 +516,19 @@ static func garden(root: Node3D, layout, assets, high_quality: bool) -> int:
 			var j := 0
 			var y := y0 + 0.15
 			var blooms := []
+			var stems := []
 			var colours := []
 			while y < y1:
 				var x := x0 + 0.15
 				while x < x1:
 					blooms.append(placed(C.p2g(x, y, 0.3), Vector3(0.1, 0.1, 0.1)))
+					stems.append(placed(C.p2g(x, y, 0.13), Vector3(0.018, 0.26, 0.018)))   # each on its stem
 					colours.append(bloom[j % bloom.size()])
 					x += 0.3
 					j += 1
 				y += 0.3
-			many(node, unit("sphere"), Color.WHITE, 0.6, blooms, colours, 22.0)
+			many(node, unit("sphere"), Color.WHITE, 0.6, blooms, colours, 22.0).name = "garden_flowers"
+			many(node, unit("cylinder"), Color(0.25, 0.45, 0.18), 0.8, stems, [], 22.0).name = "garden_stems"
 			n += 1
 		for line in sc.get("stones", []):
 			var a := C.v2(line[0])

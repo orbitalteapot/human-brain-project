@@ -913,7 +913,11 @@ func flicker(time: float) -> void:
 
 
 ## The roof when the description has one: two pitched slopes over the house's footprint
-## (``_roof_frame``), a ridge cap and the gable ends, all hidden from reflection cameras.
+## (``_roof_frame``), a ridge cap and the gable ends, all hidden from reflection cameras. Each
+## gable stands on its end wall's outer face (not its centre line, half a wall behind it, where
+## the rooms' ceilings end: their edge showed through as a light line over the wall, and the
+## wall's top as a step), reaching to the long walls' outer faces and a little down over the
+## wall's top, its sloping edges under the roof's slopes.
 func _roof() -> void:
 	var f := _roof_frame()
 	if f.is_empty():
@@ -933,15 +937,17 @@ func _roof() -> void:
 	var cap = Props.box(Vector3(long, 0.14, 0.32), mat, Vector3.ZERO, root)
 	cap.name = "roof_ridge"
 	_on_ridge(f, cap, ridge + 0.05)
-	# Gable ends.
+	# Gable ends, on the end walls' outer faces.
 	var b: Array = f["box"]
 	var ends: Array = [b[0], b[2]] if f["along_x"] else [b[1], b[3]]
+	var half_wall: float = layout.wall_thickness * 0.5
+	var low: float = H - tan(angle) * half_wall - 0.01      # under the slopes at the long walls' faces
 	for k in ends.size():
-		var e: float = ends[k]
+		var e: float = ends[k] + (half_wall if k == 1 else -half_wall)
 		var st = SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var p0 = C.p2g(e, b[1], H) if f["along_x"] else C.p2g(b[0], e, H)
-		var p1 = C.p2g(e, b[3], H) if f["along_x"] else C.p2g(b[2], e, H)
+		var p0 = C.p2g(e, b[1] - half_wall, low) if f["along_x"] else C.p2g(b[0] - half_wall, e, low)
+		var p1 = C.p2g(e, b[3] + half_wall, low) if f["along_x"] else C.p2g(b[2] + half_wall, e, low)
 		var p2 = C.p2g(e, f["cy"], ridge) if f["along_x"] else C.p2g(f["cx"], e, ridge)
 		for v in [p0, p2, p1, p0, p1, p2]:
 			st.add_vertex(v)
@@ -1077,6 +1083,7 @@ func set_season(view: Dictionary) -> void:
 	for slab in _snow_roof:
 		slab.visible = cover > 0.3
 	HouseProps.season(furniture_nodes, layout, str(view.get("date", "")), cover)    # the beds through the year
+	HouseProps.garden_season(root, str(view.get("date", "")), cover)              # the flowers along the house
 	for fall in _snowfall:
 		fall.emitting = bool(view.get("snowing", false))
 		fall.visible = fall.emitting
