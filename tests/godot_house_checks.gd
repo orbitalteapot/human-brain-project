@@ -36,6 +36,10 @@ func _main() -> void:
 			out = await _household()
 		"toys":
 			out = await _toys()
+		"garden":
+			out = await _garden()
+		"drawn":
+			out = await _drawn()
 		"cost":
 			out = await _cost(home)
 		_:
@@ -178,6 +182,77 @@ func _toys() -> Dictionary:
 	world.step()
 	return {"events": out, "seen": seen, "counts": world.snapshot()["pastimes"]["counts"],
 		"letter": str(world.things["letter"].on)}
+
+
+## The garden over days, as tests/test_garden_growth.py's GARDEN plays it in the reference world
+## (HBP_GARDEN: each step ["place", x, y, heading] | ["stand", fid] | ["act", verb, target] |
+## ["move", thing, to, x, y] | ["day", n] | ["state"]); the events of each act, the beds and the
+## crops at each state; then what is drawn of the toys, the snowman and the beds.
+func _garden() -> Dictionary:
+	var spec: Dictionary = JSON.parse_string(OS.get_environment("HBP_GARDEN"))
+	var world = await make_world({"date": str(spec["date"]), "start": "11:00"})
+	world.join("Ada", "being", 0)
+	var out := []
+	for step in spec["steps"]:
+		match str(step[0]):
+			"place":
+				world.place_agent("Ada", float(step[1]), float(step[2]), float(step[3]))
+			"stand":
+				stand_at(world, "Ada", str(step[1]))
+			"move":
+				world.move_thing(str(step[1]), str(step[2]), Vector2(float(step[3]), float(step[4])))
+			"act":
+				var action := {"verb": str(step[1])}
+				if step[2] != null:
+					action["target"] = str(step[2])
+				out.append(act(world, "Ada", action))
+			"day":
+				world.set_time(11.0, int(step[1]))
+				world.step()
+			"state":
+				var crops := []
+				for id in world.things:
+					if str(world.things[id].kind) == "carrots":
+						crops.append([str(id), str(world.things[id].on) if world.things[id].on != null else ""])
+				crops.sort()
+				out.append({"patch": world.pastimes.furniture_state(world.furniture["vegetable_patch"]),
+					"bed": world.pastimes.furniture_state(world.furniture["flower_bed"]), "crops": crops})
+	var drawn := {}
+	var nodes: Dictionary = world.builder.furniture_nodes
+	var plants = nodes["vegetable_patch"].find_child("plants", true, false)
+	drawn["plants_height"] = snappedf(plants.multimesh.get_instance_transform(0).basis.get_scale().y, 0.001)
+	drawn["plants_green"] = plants.multimesh.get_instance_color(0).g > plants.multimesh.get_instance_color(0).r
+	return {"steps": out, "drawn": drawn}
+
+
+## The toys' and the snowman's state drawn (house_props.gd show_thing, show_furniture) after the
+## being plays with them in the snow: the tower's blocks, the paper's strokes, the snowman's balls.
+func _drawn() -> Dictionary:
+	var world = await make_world({"date": "2027-01-21", "start": "11:00"})
+	world.join("Ada", "being", 0)
+	var out := {}
+	stand_at(world, "Ada", "toy_chest")
+	act(world, "Ada", {"verb": "open", "target": "toy_chest"})
+	for k in 3:
+		act(world, "Ada", {"verb": "play", "target": "blocks"})
+	var tower = world.things["blocks"].node.get_node_or_null("tower")
+	out["tower"] = tower.get_child_count() if tower != null else -1
+	out["tower_top"] = snappedf(tower.get_child(tower.get_child_count() - 1).position.y, 0.001) if tower != null else 0.0
+	stand_at(world, "Ada", "play_table")
+	act(world, "Ada", {"verb": "grab", "target": "crayons"})
+	for k in 2:
+		act(world, "Ada", {"verb": "play", "target": "paper"})
+	var marks = world.things["paper"].node.get_node_or_null("marks")
+	out["marks"] = marks.get_child_count() if marks != null else -1
+	act(world, "Ada", {"verb": "drop"})
+	stand_at(world, "Ada", "sandbox")
+	var said := []
+	for k in 4:
+		said.append(act(world, "Ada", {"verb": "play", "target": "sandbox"}))
+	out["sandbox"] = said
+	var man = world.builder.furniture_nodes["sandbox"].get_node_or_null("snowman")
+	out["snowman"] = man.get_child_count() if man != null else -1
+	return out
 
 
 ## The household's day in the new rooms: Marit waters the vegetable patch (from 10:25) and fetches

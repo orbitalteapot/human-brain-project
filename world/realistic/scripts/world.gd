@@ -1294,8 +1294,10 @@ func _do_grab(a, target) -> void:
 	_reach_anim(a, thing_position(obj))
 	if not skills.grasp_holds(a, obj):
 		return
+	var was_on = obj.on
 	obj.held_by = a.id
 	obj.on = null
+	pastimes.picked(obj, was_on)              # carrots off the patch: a harvest (pastimes.gd)
 	if a.holding == null:
 		a.holding = obj.id
 		if skills.two_handed(a, obj):

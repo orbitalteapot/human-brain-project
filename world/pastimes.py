@@ -19,10 +19,17 @@ exploring, logged (``docs/houses.md``, "The large house").
   fills it; it empties over ``FEEDER_DAYS`` days, and while it has seed birds come to it by
   day, heard as ``birdsong``. ``play`` ``swing`` swings (a creak), ``play`` ``sandbox`` builds
   a sand castle (a snowball when snow lies), ``play`` ``sledge`` rides it over the snow, and
-  ``play`` the ``football`` on the lawn kicks it, as the ball is kicked. The beds and the
-  patch follow the year (``Seen.state`` ``season``: under snow, bare, growing, in flower,
-  ripe; ``watered`` today or not). The post comes each morning at ``POST_HOUR``: a
-  letter taken out of the mailbox is back in it.
+  ``play`` the ``football`` on the lawn kicks it, as the ball is kicked. Under snow the
+  sandbox's snow makes a snowman, a ball at a time (``SNOWMAN`` of them; it melts when the
+  snow goes: ``Seen.state`` ``snowman``). The beds and the patch follow the year
+  (``Seen.state`` ``season``: under snow, bare, growing, in flower, ripe; ``watered`` today or
+  not) and grow when they are watered (``grow_days``): in the growing months (April to
+  October, no snow) each day one was watered it grows ``GROW`` (``growth``, 0 to 1), and one
+  left dry ``THIRSTY_DAYS`` days or more wilts (``wilting``), losing ``WILT`` a day. The
+  vegetable patch's carrots (``CROP``) are picked when grown: picking them off the patch
+  takes its growth back to nothing, and when it has grown again (watered over days) a new
+  crop is on it (``carrots``: ``ready`` or ``growing``). The post comes each morning at
+  ``POST_HOUR``: a letter taken out of the mailbox is back in it.
 * **The library's bookcases** hold the owner's books past the study shelf's, ``CASE_BOOKS``
   to a case: read, carried and put back like any book.
 * **Exploring.** The first time a being comes into a room, and every time it opens a
@@ -54,6 +61,14 @@ PLANTS = ("flower bed", "vegetable patch", "plant")
 CASE_BOOKS = 12             # the owner's books on each of the library's bookcases
 CARD_NAMES = ("ace", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "jack", "queen",
               "king")
+SNOWMAN = 3                 # snowballs: a snowman made in the sandbox's snow
+BEDS = ("flower bed", "vegetable patch")    # the garden's beds, which grow when watered
+GROW = 0.25                 # a bed watered on a day grows this much (from nothing, grown in 4)
+THIRSTY_DAYS = 2            # a bed not watered for this many days wilts
+WILT = 0.1                  # and loses this much growth each day it stays dry
+START_GROWTH = 1.0          # the garden is tended when the house begins
+GROWING_MONTHS = (4, 5, 6, 7, 8, 9, 10)
+CROP = "carrots"            # the vegetable patch's crop, picked when grown
 
 
 def season_of(kind: str, month: int, snow: bool) -> str:
@@ -81,6 +96,11 @@ class Pastimes:
         self.watered: Dict[str, int] = {}            # a bed's last day watered
         self.feeder: Dict[str, float] = {}           # a bird feeder: the seconds it was filled at
         self.swinging: Dict[str, int] = {}           # a swing: the tick it swings until
+        self.snowmen: Dict[str, int] = {}            # a sandbox: the snowballs of its snowman
+        self.growth: Dict[str, float] = {}           # a bed: how grown, 0..1 (``START_GROWTH`` unset)
+        self.crops: Dict[str, int] = {}              # a patch: the crops picked from it
+        self.first_day: Optional[int] = None         # a bed never watered is dry from the first day ticked
+        self.grew_day: Optional[int] = None          # the day the beds last grew (``grow_days``)
         self.post_day = 0
         self.last_at: Dict[str, tuple] = {}          # where each being was last tick
         self.shelve_more()
@@ -282,8 +302,15 @@ class Pastimes:
         self._noise("creak", obj.center, 0.25, obj.id)
 
     def _sandbox(self, agent, obj) -> None:
+        """A sand castle built in the sandbox; under snow, a snowball more on its snowman."""
         if self.world.snow_cm() >= 2.0:
-            self.world._event(agent, "you made a snowball in the snow")
+            balls = self.snowmen.get(obj.id, 0)
+            if balls >= SNOWMAN:
+                self.world._event(agent, "the snowman is finished")
+                return
+            self.snowmen[obj.id] = balls + 1
+            self.world._event(agent, ("you made a snowball in the snow", "you put a snowball on the first one",
+                                      "you put a head on it: you built a snowman")[balls])
             return
         castles = self._count(obj.id, 1)
         self.world._event(agent, f"you built a sand castle: {castles} in the sandbox")
@@ -294,9 +321,17 @@ class Pastimes:
         return date.month if date is not None else 7
 
     def furniture_state(self, furn) -> Dict[str, object]:
-        """``Seen.state`` of a bed or the patch (the season, watered today), the bird feeder
-        (its seed, birds at it), the swing (swinging), the sandbox (its castles)."""
+        """``Seen.state`` of a bed or the patch (the season, watered today, how grown, wilting;
+        the patch's carrots ready to pick or growing), the bird feeder (its seed, birds at it), the
+        swing (swinging), the sandbox (its castles, its snowman's snowballs)."""
         world = self.world
+        if furn.kind in BEDS:
+            state = {"season": season_of(furn.kind, self._month(), world.snow_cm() >= 2.0),
+                     "watered": self.watered.get(furn.id) == world.day,
+                     "growth": round(self.growth.get(furn.id, START_GROWTH), 2), "wilting": self.wilting(furn.id)}
+            if furn.kind == "vegetable patch":
+                state["carrots"] = "ready" if self.crop_on(furn.id) is not None else "growing"
+            return state
         if furn.kind in PLANTS:
             return {"season": season_of(furn.kind, self._month(), world.snow_cm() >= 2.0),
                     "watered": self.watered.get(furn.id) == world.day}
@@ -306,8 +341,75 @@ class Pastimes:
         if furn.kind == "swing":
             return {"swinging": world.tick <= self.swinging.get(furn.id, -1)}
         if furn.kind == "sandbox":
-            return {"castles": self.counts.get(furn.id, 0)}
+            return {"castles": self.counts.get(furn.id, 0), "snowman": self.snowmen.get(furn.id, 0)}
         return {}
+
+    # ------------------------------------------------------------- growing --
+    def growing(self) -> bool:
+        """Whether the beds grow (and wilt) now: in the growing months, with no snow lying."""
+        return self._month() in GROWING_MONTHS and self.world.snow_cm() < 2.0
+
+    def wilting(self, bed: str) -> bool:
+        """Whether a bed is wilting: in the growing months, not watered for ``THIRSTY_DAYS`` days."""
+        first = self.world.day if self.first_day is None else self.first_day
+        return self.growing() and self.world.day - self.watered.get(bed, first) >= THIRSTY_DAYS
+
+    def grow_days(self) -> None:
+        """Each day that has ended since the beds last grew: in the growing months, a bed watered that
+        day grows ``GROW``, one dry for ``THIRSTY_DAYS`` days or more loses ``WILT``; a patch grown
+        again with no crop on it has a new one (``_new_crop``)."""
+        world = self.world
+        if self.grew_day is None:
+            self.grew_day = self.first_day = world.day
+        if world.day - self.grew_day > 366:
+            self.grew_day = world.day - 366                # a jump of years: the last one's days
+        while self.grew_day < world.day:
+            day = self.grew_day
+            self.grew_day += 1
+            if not self.growing():
+                continue
+            for furn in world.place.furniture:
+                if furn.kind not in BEDS:
+                    continue
+                grown = self.growth.get(furn.id, START_GROWTH)
+                last = self.watered.get(furn.id, self.first_day)
+                if last == day:
+                    grown = min(1.0, grown + GROW)
+                elif day - last >= THIRSTY_DAYS:
+                    grown = max(0.0, grown - WILT)
+                self.growth[furn.id] = round(grown, 3)
+                if furn.kind == "vegetable patch" and grown >= 1.0 and self.crop_on(furn.id) is None:
+                    self._new_crop(furn.id)
+
+    def crop_on(self, patch: str):
+        """The crop lying on a vegetable patch (its carrots), or None."""
+        return next((t for t in self.world.things.values() if t.kind == CROP and t.on == patch and not t.held_by), None)
+
+    def picked(self, agent, thing, was_on: Optional[str]) -> None:
+        """``thing`` was picked up from where it lay (``was_on``): a crop off its patch is a harvest,
+        and the patch grows again from nothing."""
+        furn = self.world.furniture.get(was_on or "")
+        if thing.kind == CROP and furn is not None and furn.kind == "vegetable patch":
+            self.growth[furn.id] = 0.0
+            self.crops[furn.id] = self.crops.get(furn.id, 0) + 1
+
+    def _new_crop(self, patch: str) -> None:
+        """A new crop on the patch, as the house's first one was (its spec), under a name of its own
+        while the last one is still about."""
+        import dataclasses
+
+        from .world import Thing
+
+        world = self.world
+        spec = next((t for t in world.place.things if t.kind == CROP), None)
+        if spec is None:
+            return
+        name, n = spec.id, 1
+        while name in world.things:
+            n += 1
+            name = f"{spec.id}_{n}"
+        world.things[name] = Thing.from_spec(dataclasses.replace(spec, id=name, on=patch), 0.0)
+        world.move_thing(name, patch)
 
     def thing_state(self, thing) -> Dict[str, object]:
         """``Seen.state`` of the blocks (``tower``), the puzzle (``pieces``), the paper
@@ -345,9 +447,13 @@ class Pastimes:
         return self.visited.setdefault(agent.name, {"rooms": set(), "containers": set()})
 
     def tick(self) -> None:
-        """Each tick: a being's first time in a room is noted; the post and the birds."""
+        """Each tick: a being's first time in a room is noted; the post and the birds; the beds grow
+        each day (``grow_days``); a snowman melts when the snow is gone."""
         world = self.world
         self._garden()
+        self.grow_days()
+        if self.snowmen and world.snow_cm() < 2.0:
+            self.snowmen.clear()
         for agent in world.agents.values():
             if agent.kind != "being" or not agent.present:
                 continue
@@ -381,9 +487,10 @@ class Pastimes:
         household_life.note(self.world, event, **fields)
 
     def snapshot(self) -> Dict[str, object]:
-        """What has been played lately, the toys' and the garden's state, and where each
-        being has been."""
+        """What has been played lately, the toys' and the garden's state (the beds' growth, the
+        crops picked, the snowmen), and where each being has been."""
         return {"played": list(self.played[-10:]), "counts": dict(self.counts), "watered": dict(self.watered),
+                "growth": dict(self.growth), "crops": dict(self.crops), "snowmen": dict(self.snowmen),
                 "feeders": {fid: round(self.seed_left(fid), 3) for fid in self.feeder},
                 "visited": {name: {k: sorted(v) for k, v in seen.items()} for name, seen in self.visited.items()}}
 

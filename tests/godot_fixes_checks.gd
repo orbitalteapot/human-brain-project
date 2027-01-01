@@ -129,7 +129,7 @@ func _roof(home: String) -> Dictionary:
 			"rotation": [n.rotation.x, n.rotation.y, n.rotation.z],
 			"size": [n.mesh.size.x, n.mesh.size.y, n.mesh.size.z] if n.mesh is BoxMesh else null,
 			"visible": n.visible, "box": [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]})
-	return {"pieces": pieces, "wall_height": world.layout.wall_height}
+	return {"pieces": pieces, "wall_height": world.layout.wall_height, "wall_thickness": world.layout.wall_thickness}
 
 
 ## The reflection cameras' mask as eyes.gd gives it (its outer function and MirrorView's),

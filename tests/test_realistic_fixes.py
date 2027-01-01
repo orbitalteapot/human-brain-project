@@ -152,14 +152,24 @@ def test_the_designed_house_roof_is_where_it_always_was():
             assert piece["rotation"] == pytest.approx(list(rotation), abs=1e-5), name
             assert piece["size"] == pytest.approx(list(size), abs=1e-5), name
     gables = sorted(_pieces(out, "roof_gable"), key=lambda p: p["box"][0])
-    assert [g["box"] for g in gables] == [pytest.approx([x, 0.0, wall, x, 8.0, ridge], abs=1e-4) for x in (0.0, 12.0)]
+    half, low = out["wall_thickness"] / 2, _gable_low(out, ridge, 4.0)
+    assert [g["box"] for g in gables] == [pytest.approx([x, -half, low, x, 8.0 + half, ridge], abs=1e-4)
+                                          for x in (-half, 12.0 + half)]          # on the end walls' outer faces
     assert not any(p["visible"] for p in out["pieces"] if p["name"].startswith("roof_snow"))
+
+
+def _gable_low(out: dict, ridge: float, half_span: float) -> float:
+    """How low a gable's base is (builder.gd ``_roof``): under the slopes at the long walls' outer
+    faces, a centimetre over the wall's top."""
+    wall = float(out["wall_height"])
+    return wall - (ridge - wall) / half_span * out["wall_thickness"] / 2 - 0.01
 
 
 def _check_roof(out: dict, footprint: list, ridge: float, over: float) -> None:
     """The roof's pieces lie over ``footprint`` [x0, y0, x1, y1]: the slopes reach from the
     ridge (along the longer side, through the middle) past the eaves by the overhang and rise
-    toward the ridge, the cap is on the ridge, and the gables close its two ends."""
+    toward the ridge, the cap is on the ridge, and the gables close its two ends on the end
+    walls' outer faces (half a wall outside the footprint, where nothing inside shows through)."""
     x0, y0, x1, y1 = footprint
     along_x = x1 - x0 >= y1 - y0
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -179,9 +189,12 @@ def _check_roof(out: dict, footprint: list, ridge: float, over: float) -> None:
     assert cap["at"][:2] == pytest.approx([cx, cy], abs=1e-4)
     assert cap["rotation"][1] == pytest.approx(0.0 if along_x else math.pi / 2, abs=1e-5)
     gables = sorted(_pieces(out, "roof_gable"), key=lambda p: p["box"][0] if along_x else p["box"][1])
-    ends = [(x0, y0, x0, y1), (x1, y0, x1, y1)] if along_x else [(x0, y0, x1, y0), (x0, y1, x1, y1)]
+    h = out["wall_thickness"] / 2
+    ends = [(x0 - h, y0 - h, x0 - h, y1 + h), (x1 + h, y0 - h, x1 + h, y1 + h)] if along_x else \
+        [(x0 - h, y0 - h, x1 + h, y0 - h), (x0 - h, y1 + h, x1 + h, y1 + h)]
+    low = _gable_low(out, ridge, (y1 - y0) / 2 if along_x else (x1 - x0) / 2)
     for gable, (gx0, gy0, gx1, gy1) in zip(gables, ends):
-        assert gable["box"] == pytest.approx([gx0, gy0, out["wall_height"], gx1, gy1, ridge], abs=1e-3)
+        assert gable["box"] == pytest.approx([gx0, gy0, low, gx1, gy1, ridge], abs=1e-3)
 
 
 def _home_with_roof(tmp_path: Path, roof: dict) -> tuple:

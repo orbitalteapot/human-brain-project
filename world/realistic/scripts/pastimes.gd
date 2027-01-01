@@ -5,10 +5,14 @@
 # it opens a container (the container, what it is and the kinds of things in it). The toys (the
 # blocks' tower, the puzzle, cards, drawing on paper with the crayons) and the garden (the watering
 # can, the bird feeder, the swing, the sandbox, the sledge, the beds through the year, the post each
-# morning) as world/pastimes.py has them.
+# morning) as world/pastimes.py has them: the beds growing when watered over days and wilting when
+# left dry, the patch's carrots picked when grown and grown again, a snowman from the sandbox's snow.
+# What changes is drawn (house_props.gd show_*): the tower's height, the marks on the paper, the
+# snowman, the beds as grown and wilted.
 extends RefCounted
 
 const HL = preload("res://scripts/household_life.gd")
+const HP = preload("res://scripts/house_props.gd")
 const NOTES := ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "D5", "E5", "F5", "G5", "A5", "B5"]
 const LOUDNESS := {"piano": 0.6, "drum": 0.9}
 const TOWER := 8
@@ -23,6 +27,14 @@ const PLANTS := ["flower bed", "vegetable patch", "plant"]
 const CASE_BOOKS := 12            # the owner's books on each of the library's bookcases
 const CARD_NAMES := ["ace", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "jack",
 	"queen", "king"]
+const SNOWMAN := 3                # world/pastimes.py: SNOWMAN, BEDS, GROW, THIRSTY_DAYS, WILT, ...
+const BEDS := ["flower bed", "vegetable patch"]
+const GROW := 0.25
+const THIRSTY_DAYS := 2
+const WILT := 0.1
+const START_GROWTH := 1.0
+const GROWING_MONTHS := [4, 5, 6, 7, 8, 9, 10]
+const CROP := "carrots"
 
 var world
 var next_note := {}
@@ -33,6 +45,11 @@ var can := {}                     # a watering can's waterings left
 var watered := {}                 # a bed's last day watered
 var feeder := {}                  # a bird feeder: the seconds it was filled at
 var swinging := {}                # a swing: the tick it swings until
+var snowmen := {}                 # a sandbox: the snowballs of its snowman
+var growth := {}                  # a bed: how grown, 0..1 (START_GROWTH unset)
+var crops := {}                   # a patch: the crops picked from it
+var first_day := -1               # a bed never watered is dry from the first day ticked
+var grew_day := -1                # the day the beds last grew (grow_days)
 var post_day := 0
 
 
@@ -187,9 +204,11 @@ func _blocks(a, t) -> void:
 		counts[t.id] = 0
 		world._event(a, "the tower of blocks fell down")
 		_noise("crash", Vector2(t.x, t.y), 0.5, t.id)
+		_draw_thing(t)
 		return
 	world._event(a, "you put a block on the tower: %d high" % height)
 	_noise("click", Vector2(t.x, t.y), 0.1, t.id)
+	_draw_thing(t)
 
 
 ## A piece of the puzzle fitted; the whole picture done, played again: taken apart.
@@ -246,6 +265,7 @@ func _paper(a, t) -> void:
 	var marks := mini(_count(t.id, 1), MARKS)
 	counts[t.id] = marks
 	world._event(a, "you drew on the paper: %d mark%s" % [marks, "" if marks == 1 else "s"])
+	_draw_thing(t)
 
 
 ## The sledge ridden over the snow (none: it cannot be).
@@ -264,10 +284,18 @@ func _swing(a, f: Dictionary) -> void:
 	_noise("creak", f["center"], 0.25, str(f["id"]))
 
 
-## A sand castle built in the sandbox (a snowball when snow lies).
+## A sand castle built in the sandbox; under snow, a snowball more on its snowman.
 func _sandbox(a, f: Dictionary) -> void:
 	if world.snow_cm() >= 2.0:
-		world._event(a, "you made a snowball in the snow")
+		var id := str(f["id"])
+		var balls := int(snowmen.get(id, 0))
+		if balls >= SNOWMAN:
+			world._event(a, "the snowman is finished")
+			return
+		snowmen[id] = balls + 1
+		world._event(a, ["you made a snowball in the snow", "you put a snowball on the first one",
+			"you put a head on it: you built a snowman"][balls])
+		_draw_furniture(id)
 		return
 	var castles := _count(str(f["id"]), 1)
 	world._event(a, "you built a sand castle: %d in the sandbox" % castles)
@@ -300,11 +328,18 @@ func seed_left(fid: String) -> float:
 	return maxf(0.0, 1.0 - (world.seconds() - float(feeder[fid])) / (FEEDER_DAYS * 86400.0))
 
 
-## Seen.state of a bed or the patch (the season, watered today), the bird feeder (its seed, birds
-## at it), the swing (swinging), the sandbox (its castles).
+## Seen.state of a bed or the patch (the season, watered today, how grown, wilting; the patch's
+## carrots ready to pick or growing), the bird feeder (its seed, birds at it), the swing
+## (swinging), the sandbox (its castles, its snowman's snowballs).
 func furniture_state(f: Dictionary) -> Dictionary:
 	var kind := str(f["kind"])
 	var id := str(f["id"])
+	if kind in BEDS:
+		var state := {"season": season_of(kind, _month(), world.snow_cm() >= 2.0), "watered": watered.get(id, -1) == world.day(),
+			"growth": snappedf(float(growth.get(id, START_GROWTH)), 0.01), "wilting": wilting(id)}
+		if kind == "vegetable patch":
+			state["carrots"] = "ready" if crop_on(id) != null else "growing"
+		return state
 	if kind in PLANTS:
 		return {"season": season_of(kind, _month(), world.snow_cm() >= 2.0), "watered": watered.get(id, -1) == world.day()}
 	if kind == "bird feeder":
@@ -313,8 +348,109 @@ func furniture_state(f: Dictionary) -> Dictionary:
 	if kind == "swing":
 		return {"swinging": world.tick <= int(swinging.get(id, -1))}
 	if kind == "sandbox":
-		return {"castles": int(counts.get(id, 0))}
+		return {"castles": int(counts.get(id, 0)), "snowman": int(snowmen.get(id, 0))}
 	return {}
+
+
+## Whether the beds grow (and wilt) now: in the growing months, with no snow lying.
+func growing() -> bool:
+	return _month() in GROWING_MONTHS and world.snow_cm() < 2.0
+
+
+## Whether a bed is wilting: in the growing months, not watered for THIRSTY_DAYS days.
+func wilting(bed: String) -> bool:
+	var first: int = world.day() if first_day < 0 else first_day
+	return growing() and world.day() - int(watered.get(bed, first)) >= THIRSTY_DAYS
+
+
+## Each day that has ended since the beds last grew: in the growing months, a bed watered that day
+## grows GROW, one dry for THIRSTY_DAYS days or more loses WILT; a patch grown again with no crop on
+## it has a new one (``_new_crop``). Each bed is drawn as it is then.
+func grow_days() -> void:
+	var today: int = world.day()
+	if grew_day < 0:
+		grew_day = today
+		first_day = today
+		return
+	if today - grew_day > 366:
+		grew_day = today - 366                # a jump of years: the last one's days
+	var changed := grew_day < today
+	while grew_day < today:
+		var day := grew_day
+		grew_day += 1
+		if not growing():
+			continue
+		for fid in world.layout.furniture_order:
+			var f: Dictionary = world.furniture[fid]
+			if not str(f["kind"]) in BEDS:
+				continue
+			var grown := float(growth.get(fid, START_GROWTH))
+			var last := int(watered.get(fid, first_day))
+			if last == day:
+				grown = minf(1.0, grown + GROW)
+			elif day - last >= THIRSTY_DAYS:
+				grown = maxf(0.0, grown - WILT)
+			growth[fid] = snappedf(grown, 0.001)
+			if str(f["kind"]) == "vegetable patch" and grown >= 1.0 and crop_on(fid) == null:
+				_new_crop(fid)
+	if changed:
+		for fid in world.layout.furniture_order:
+			if str(world.furniture[fid]["kind"]) in BEDS:
+				_draw_furniture(fid)
+
+
+## The crop lying on a vegetable patch (its carrots), or null.
+func crop_on(patch: String):
+	for t in world.things.values():
+		if str(t.kind) == CROP and str(t.on) == patch and t.held_by == null:
+			return t
+	return null
+
+
+## ``t`` was picked up from where it lay (``was_on``): a crop off its patch is a harvest, and the
+## patch grows again from nothing.
+func picked(t, was_on) -> void:
+	var f = world.furniture.get(str(was_on), null) if was_on != null else null
+	if str(t.kind) == CROP and f != null and str(f["kind"]) == "vegetable patch":
+		growth[str(f["id"])] = 0.0
+		crops[str(f["id"])] = int(crops.get(str(f["id"]), 0)) + 1
+		_draw_furniture(str(f["id"]))
+
+
+## A new crop on the patch, as the house's first one was (its description), under a name of its
+## own while the last one is still about.
+func _new_crop(patch: String) -> void:
+	var spec = null
+	for s in world.layout.data.get("things", []):
+		if str(s.get("kind", "")) == CROP:
+			spec = s
+			break
+	if spec == null:
+		return
+	var name := str(spec["id"])
+	var n := 1
+	while world.things.has(name):
+		n += 1
+		name = "%s_%d" % [str(spec["id"]), n]
+	var made: Dictionary = spec.duplicate(true)
+	made["id"] = name
+	made["on"] = patch
+	var t = world._make_thing(made)
+	world.move_thing(t.id, patch)
+
+
+## Draws a toy's state on it (house_props.gd show_thing): the blocks' tower, the paper's marks.
+func _draw_thing(t) -> void:
+	if t.node != null:
+		HP.show_thing(t.node, str(t.kind), thing_state(t), world.assets)
+
+
+## Draws a piece of the garden's state on it (house_props.gd show_furniture): a bed as grown and
+## wilted, the sandbox's snowman.
+func _draw_furniture(fid: String) -> void:
+	var nodes: Dictionary = world.builder.furniture_nodes if world.builder != null else {}
+	if nodes.has(fid) and world.furniture.has(fid):
+		HP.show_furniture(nodes[fid], world.furniture[fid], furniture_state(world.furniture[fid]), world.assets)
 
 
 ## Seen.state of the blocks (tower), the puzzle (pieces), the paper (marks), a watering can (full).
@@ -347,9 +483,16 @@ func _seen(a) -> Dictionary:
 	return visited[a.name]
 
 
-## Each tick: a being's first time in a room is noted; the post and the birds.
+## Each tick: a being's first time in a room is noted; the post and the birds; the beds grow each
+## day (grow_days); a snowman melts when the snow is gone.
 func tick() -> void:
 	_garden()
+	grow_days()
+	if not snowmen.is_empty() and world.snow_cm() < 2.0:
+		var melted: Array = snowmen.keys()
+		snowmen.clear()
+		for fid in melted:
+			_draw_furniture(str(fid))
 	for a in world.agents.values():
 		if a.kind != "being" or not a.present:
 			continue
@@ -378,7 +521,8 @@ func opened(a, obj, is_thing: bool) -> void:
 		"things": inside, "first": first, "room": world.layout.zone_at(at)})
 
 
-## What has been played lately, the toys' and the garden's state, and where each being has been.
+## What has been played lately, the toys' and the garden's state (the beds' growth, the crops
+## picked, the snowmen), and where each being has been.
 func snapshot() -> Dictionary:
 	var seen := {}
 	for name in visited:
@@ -391,4 +535,5 @@ func snapshot() -> Dictionary:
 	for fid in feeder:
 		feeders[fid] = snappedf(seed_left(fid), 0.001)
 	return {"played": played.slice(maxi(0, played.size() - 10)), "counts": counts.duplicate(),
-		"watered": watered.duplicate(), "feeders": feeders, "visited": seen}
+		"watered": watered.duplicate(), "growth": growth.duplicate(), "crops": crops.duplicate(),
+		"snowmen": snowmen.duplicate(), "feeders": feeders, "visited": seen}

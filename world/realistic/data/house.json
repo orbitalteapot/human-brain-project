@@ -181,7 +181,7 @@
     {"id": "firewood", "kind": "firewood", "on": "woodpile", "at": [17.2, 15.15], "size": 0.4, "color": [0.55, 0.38, 0.22], "home": "woodpile", "model": ""},
     {"id": "sledge", "kind": "sledge", "on": "floor", "at": [15.6, 15.0], "size": 0.8, "color": [0.75, 0.15, 0.15], "home": "floor", "model": ""},
     {"id": "football", "kind": "football", "on": "floor", "at": [2.0, 22.8], "size": 0.22, "color": [0.95, 0.95, 0.95], "home": "floor", "model": ""},
-    {"id": "carrots", "kind": "carrots", "on": "vegetable_patch", "at": [1.8, 21.2], "size": 0.15, "color": [0.95, 0.5, 0.1], "home": "vegetable_patch", "model": "", "food": 0.15},
+    {"id": "carrots", "kind": "carrots", "on": "vegetable_patch", "at": [1.8, 20.35], "size": 0.15, "color": [0.95, 0.5, 0.1], "home": "vegetable_patch", "model": "", "food": 0.15},
     {"id": "letter", "kind": "letter", "on": "mailbox", "at": [7.4, -7.7], "size": 0.2, "color": [0.95, 0.95, 0.9], "home": "mailbox", "model": ""}
   ],
   "lights": [

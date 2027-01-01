@@ -1351,7 +1351,9 @@ class World(WorldClient):
             return
         if not self._grasp_holds(agent, obj):
             return
+        was_on = obj.on
         obj.held_by, obj.on = agent.id, None
+        self.pastimes.picked(agent, obj, was_on)          # carrots off the patch: a harvest (world/pastimes.py)
         if agent.holding is None:
             agent.holding = obj.id
             if agent.spec is not None and agent.spec.hands > 1 and self.mass_of(obj) > agent.spec.hand_payload:
