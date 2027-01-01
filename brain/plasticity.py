@@ -1449,11 +1449,10 @@ class FastConnections:
         now (its fingerprint), each in turn while the weight is as that one found it; kept beside the
         checkpoint until a night saves. A weight that changed since (a night trained it) is left as it
         is. The names added."""
-        from .plasticity_layers import fingerprint
+        from .plasticity_layers import fingerprint, same_print
 
         added = []
         where = self.layers.where if self.layers is not None else {}
-        close = lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))  # noqa: E731
         for name, how in unsaved.items():
             if name not in where:
                 continue
@@ -1461,17 +1460,16 @@ class FastConnections:
             weight = group.layers[i].weight
             steps = [dict(step) for step in _steps(how)]
             now = fingerprint(weight)
-            start = next((n for n, step in enumerate(steps) if close(now, float(step.get("before", float("nan"))))),
-                         None)
+            start = next((n for n, step in enumerate(steps) if same_print(now, step.get("before"))), None)
             if start is not None:
                 for step in steps[start:]:
-                    if not close(fingerprint(weight), float(step.get("before", float("nan")))):
+                    if not same_print(fingerprint(weight), step.get("before")):
                         break                         # the weight changed otherwise between those nights
                     delta = step["A"].to(weight.device) @ step["B"].to(weight.device).T
                     weight.data.add_(delta.to(weight.dtype))
                 added.append(name)
                 self.unsaved_layers[name] = steps
-            elif any(close(now, float(step.get("fingerprint", float("nan")))) for step in steps):
+            elif any(same_print(now, step.get("fingerprint")) for step in steps):
                 self.unsaved_layers[name] = steps
         return added
 

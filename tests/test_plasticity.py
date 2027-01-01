@@ -805,6 +805,36 @@ def test_layer_consolidations_of_two_nights_that_saved_nothing_are_both_added_ag
     assert torch.allclose(module.weight, both, atol=1e-6)
 
 
+def test_a_consolidation_whose_entries_sum_to_nothing_is_not_taken_for_the_weight_before_it(tiny):
+    """A layer's change whose entries sum to zero (inputs after a norm are centred) leaves the sum of the
+    weight's entries as it was: a checkpoint that holds it is still known from one that does not, and
+    nothing is added twice. An older sidecar's fingerprint (the sum alone) is still read."""
+    from brain.plasticity_layers import fingerprint
+
+    session = _session(tiny)
+    fast = FastConnections(session.model, FastSettings(budget=64 * 2**20), log=_quiet_log)
+    name = "hippocampus.retrieval_project"
+    _, _, module = _layer(fast, name)
+    with torch.no_grad():
+        module.weight[0, :2] = torch.tensor([0.25, 0.75])
+    A = torch.zeros(module.out_features, 1)
+    A[0, 0] = 0.125
+    B = torch.zeros(module.in_features, 1)
+    B[0, 0], B[1, 0] = 1.0, -1.0                                # its entries sum to nothing, exactly
+    weight = module.weight.detach().clone()
+    with torch.no_grad():
+        module.weight.add_(A @ B.T)                             # the checkpoint holds the night's change
+    held = module.weight.detach().clone()
+    step = {"A": A, "B": B, "before": fingerprint(weight), "fingerprint": fingerprint(held)}
+    assert fast._add_unsaved_layers({name: [step]}) == []
+    assert torch.equal(module.weight, held)                      # not added twice
+    with torch.no_grad():
+        module.weight.copy_(weight)                             # a checkpoint from before it: added again
+    old = {**step, "before": float(weight.double().sum()), "fingerprint": float(held.double().sum())}
+    assert fast._add_unsaved_layers({name: [old]}) == [name]      # an older sidecar's sums still read
+    assert torch.allclose(module.weight, held, atol=1e-6)
+
+
 def test_a_moments_layer_writing_keeps_within_its_time_and_the_rest_waits_its_turn(tiny):
     session = _session(tiny)
     fast = FastConnections(session.model, FastSettings(held_every=0, budget=64 * 2**20, layer_ms=1e-9),

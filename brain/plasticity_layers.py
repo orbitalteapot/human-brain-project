@@ -1134,9 +1134,37 @@ def adopt(model: nn.Module, prefix: str) -> List[str]:
     return layers.adopt(prefix) if layers is not None and layers.hooks else []
 
 
-def fingerprint(weight: torch.Tensor) -> float:
-    """A weight's fingerprint: the float64 sum of its entries (tells whether a consolidation is in it)."""
-    return float(weight.detach().to(torch.float64).sum())
+#: Entries of a weight its fingerprint's sample reads (evenly strided).
+PRINT_SAMPLE = 4096
+
+
+def fingerprint(weight: torch.Tensor) -> Tuple[float, float, int]:
+    """A weight's fingerprint (tells whether a consolidation is in it): the float64 sum of its entries,
+    the sum of their squares (a change whose entries sum to nothing still moves it) and a hash of the
+    exact bytes of ``PRINT_SAMPLE`` entries strided evenly through it."""
+    import hashlib
+
+    flat = weight.detach().reshape(-1)
+    wide = flat.to(torch.float64)
+    sample = flat[::max(flat.numel() // PRINT_SAMPLE, 1)][:PRINT_SAMPLE].cpu().contiguous()
+    digest = hashlib.blake2b(sample.view(torch.uint8).numpy().tobytes(), digest_size=8).digest()
+    return float(wide.sum()), float(wide.pow(2).sum()), int.from_bytes(digest, "little")
+
+
+def same_print(now, kept) -> bool:
+    """Whether a weight's fingerprint ``now`` is the one ``kept``: its sums alike (to 1e-9 of their size)
+    and its sample's hash the same. A fingerprint an older sidecar kept (its sum alone, a number) is
+    compared by the sum alone. False for none."""
+    if kept is None:
+        return False
+    now = tuple(now) if isinstance(now, (tuple, list)) else (now,)
+    kept = tuple(kept) if isinstance(kept, (tuple, list)) else (kept,)
+    close = lambda a, b: abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(a)), abs(float(b)))  # noqa: E731
+    if not now or len(kept) < 1 or not all(math.isfinite(float(x)) for x in now[:2] + kept[:2]):
+        return False
+    if not all(close(a, b) for a, b in zip(now[:2], kept[:2])):
+        return False
+    return len(now) < 3 or len(kept) < 3 or int(now[2]) == int(kept[2])
 
 
 # ---------------------------------------------------------------------- the speech guard
