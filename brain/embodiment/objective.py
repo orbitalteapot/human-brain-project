@@ -54,6 +54,17 @@ def window(batch, index: int, device) -> Dict[str, Dict[str, torch.Tensor]]:
     return {"world": {k: world[k][:, index].to(device) for k in INPUTS if k in world}}
 
 
+def perceived_window(model, batch, index: int, device, found: Dict[str, object]
+                     ) -> Dict[str, Dict[str, torch.Tensor]]:
+    """``window`` as ``model`` perceived that moment (``wiring.believed``: where it is and which way
+    it faces by its inner compass, ``found`` the moment's outputs, never its world's), for the world
+    model's target; nothing for a batch that was not lived in a world."""
+    out = window(batch, index, device)
+    if "world" in out:
+        out["world"] = wiring.believed(model, out["world"], found)
+    return out
+
+
 def target_tokens(regions, world) -> Dict[str, torch.Tensor]:
     """The scene as the EMA copy perceives it, for the world model's target."""
     if world is None or "scene_cortex" not in regions or "language_cortex" not in regions:

@@ -206,6 +206,13 @@
       <div class="events" id="world-events"></div>
     </section>
 
+    <!-- embodiment: its inner compass (brain/regions/compass.py); hidden without one -->
+    <section class="card c12" id="compass-card" hidden aria-labelledby="h-compass">
+      <h2 id="h-compass">Inner compass</h2>
+      <p class="sub">Which way it believes it faces and where it believes it is, in a frame of its own (where its life began), from its own moves and what it sees. Its world's own position and heading reach it nowhere.</p>
+      <table id="compass-parts"></table>
+    </section>
+
     <section class="card c12" aria-labelledby="h-body">
       <h2 id="h-body">Body</h2>
       <p class="sub">The parts it is made of — this machine and the devices you enrolled — what each offers it, and whether it can use each now. Measured, never read off a name. It knows them; it cannot enroll, start or command any of them.</p>
@@ -750,6 +757,7 @@ function drawTables(snap) {
     const priors = Object.entries(snap.choosing.innate || {}).map(([who, p]) => [`${who}${p.basis ? " (" + p.basis + ")" : ""}`, fmt(p.score, 3)]);
     if (priors.length) table("Advisors: innate prior (0–1)", priors);
   }
+  if (snap.compass) table("Inner compass", compassRows(snap.compass));
   if (snap.body) {
     const ch = snap.body.channels || {};
     table("Body", [["parts available", fmt(ch.parts_available, 3)], ["compute available", fmt(ch.compute_available, 3)],
@@ -778,6 +786,30 @@ function drawWorld(world) {
   for (const e of (world.events || []).slice(-6).reverse()) ev.appendChild(html("div", e, "row"));
 }
 
+// ---------------------------------------------------------------- the inner compass (embodiment)
+function compassRows(c) {
+  const rows = [
+    ["head direction", `${fmt(c.heading, 0)}° · certainty ${fmt(c.heading_certainty, 2)}`],
+    ["path integration", `${signed(c.x, 2)} m, ${signed(c.y, 2)} m from where its life began`],
+    ["places", `${c.places} known · at one ${fmt(c.at_known_place, 2)} · ${c.goals} goals remembered`],
+    ["way back", fmt(c.way_back, 2)],
+    ["its own moves, learned", `turning gain ${fmt(c.gain, 3)} · stride ${fmt(c.stride, 3)}`],
+  ];
+  if ((c.silenced || []).length) rows.push(["silenced", c.silenced.join(", ")]);
+  return rows;
+}
+function drawCompass(compass) {
+  const card = $("compass-card");
+  card.hidden = !compass;
+  if (!compass) return;
+  const t = $("compass-parts"); clear(t);
+  for (const [k, v] of compassRows(compass)) {
+    const tr = document.createElement("tr");
+    tr.appendChild(html("td", k)); tr.appendChild(html("td", v, "n"));
+    t.appendChild(tr);
+  }
+}
+
 // ---------------------------------------------------------------- loop
 function draw(snap) {
   last = snap;
@@ -786,7 +818,7 @@ function draw(snap) {
   $("meta").textContent = m ? `age ${fmt(m.age_years, 2)} years · ${m.episodes} episodes remembered` : "";
   drawBrain(snap); drawSelf(snap.self); drawChoosing(snap.choosing); drawThinking(snap.choosing); drawAdvisors(snap.choosing);
   drawGoal(snap.choosing, snap.self); drawDialogue(m); drawMemory(m); drawBody(snap.body, snap.choosing); drawTools(snap.tools);
-  drawWorld(snap.world);   // embodiment
+  drawWorld(snap.world); drawCompass(snap.compass);   // embodiment
   if (!$("table-view").hidden) drawTables(snap);
 }
 async function refresh() {

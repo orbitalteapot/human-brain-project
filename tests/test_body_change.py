@@ -13,8 +13,11 @@
   meaning;
 * in the reference world, the robot body moves as its file says, and who caused each
   change is kept for the measures;
-* agency and body ownership, learned in the human body, drop when the body changes and
-  recover with adaptation (seeded; the multi-seed version is ``BRAIN_SLOW_TESTS=1``);
+* agency, learned in the human body, drops when the body changes and recovers with
+  adaptation, and body ownership stays far above its control throughout (seeded; the
+  multi-seed version is ``BRAIN_SLOW_TESTS=1``). Ownership no longer drops with the body:
+  its body sense carries nothing of its world's position or heading, where the robot's
+  gait showed (``docs/body-change.md``);
 * identity and memory checks pass through the command line.
 """
 
@@ -506,11 +509,14 @@ def test_adaptation_trains_only_the_body():
     assert set(adaptation._phases) == {"company", "mirror", "hands"}
 
 
-def test_agency_and_ownership_drop_with_the_body_and_recover_by_adapting():
+def test_agency_drops_with_the_body_and_recovers_by_adapting_and_ownership_holds():
     """Seeded, one brain: learned in the human body (200 steps of babbling and
-    self-observation), its agency and body ownership in the reference world fall when it
-    is put in the robot body, and 50 steps of adapting there bring them back.
-    (Measured while building this, three seeds: docs/body-change.md.)"""
+    self-observation), its agency in the reference world falls when it is put in the robot
+    body, and 50 steps of adapting there bring it back; its body ownership stays far above
+    its shuffled control in both bodies. Ownership used to fall with the body too (35 to 6
+    on this seed), but what fell was its prediction of its world's own position and heading,
+    which its body sense no longer carries: on what its body does sense it is 17, 13 moved
+    and 25 adapted, its own-body error the same in both bodies (docs/body-change.md)."""
     brain, cfg = _lived_brain(0, 200)
     human = measure(brain, cfg, "human_adult", episodes=3)
     moved = measure(brain, cfg, ROBOT, episodes=3)
@@ -519,17 +525,19 @@ def test_agency_and_ownership_drop_with_the_body_and_recover_by_adapting():
     assert human["agency_auroc"] > human["agency_shuffled"] + 0.1
     assert human["ownership_ratio"] > 2 * human["ownership_shuffled"]
     assert moved["agency_auroc"] < human["agency_auroc"] - 0.1
-    assert moved["ownership_ratio"] < human["ownership_ratio"] / 2
-    assert moved["own_error"] > 1.5 * human["own_error"]
+    assert moved["ownership_ratio"] > 2 * moved["ownership_shuffled"]
     assert adapted["agency_auroc"] > moved["agency_auroc"] + 0.1
     assert adapted["agency_auroc"] > adapted["agency_shuffled"] + 0.1
-    assert adapted["ownership_ratio"] > 2 * moved["ownership_ratio"]
-    assert adapted["own_error"] < moved["own_error"] / 2
+    assert adapted["ownership_ratio"] > 2 * adapted["ownership_shuffled"]
+    assert adapted["own_error"] <= moved["own_error"]
 
 
 @pytest.mark.skipif(not os.environ.get("BRAIN_SLOW_TESTS"),
                     reason="three seeds, the whole curve (~3 min); set BRAIN_SLOW_TESTS=1")
 def test_the_drop_and_recovery_hold_across_seeds():
+    """Agency's drop with the body and its recovery by adapting, on three seeds; ownership above
+    its control in the moved body and after adapting (it no longer drops with the body: the
+    seeded test's docstring)."""
     drops, recoveries = [], []
     for seed in range(3):
         brain, cfg = _lived_brain(seed, 200)
@@ -538,9 +546,9 @@ def test_the_drop_and_recovery_hold_across_seeds():
         Adaptation(brain, cfg, ROBOT, seed=10 + seed).run(200)
         adapted = measure(brain, cfg, ROBOT)
         drops.append((human["agency_auroc"] - moved["agency_auroc"],
-                      human["ownership_ratio"] / moved["ownership_ratio"]))
+                      moved["ownership_ratio"] / moved["ownership_shuffled"]))
         recoveries.append((adapted["agency_auroc"] - moved["agency_auroc"],
-                           adapted["ownership_ratio"] / moved["ownership_ratio"],
+                           adapted["ownership_ratio"] / adapted["ownership_shuffled"],
                            adapted["agency_auroc"] - adapted["agency_shuffled"]))
     assert all(d[0] > 0.1 and d[1] > 2 for d in drops), drops
     assert all(r[0] > 0.1 and r[1] > 2 and r[2] > 0.1 for r in recoveries), recoveries

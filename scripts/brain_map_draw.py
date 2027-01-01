@@ -921,7 +921,10 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                          pair("entorhinal", "prefrontal_cortex")]),
                        ("↺ the compass's heading and position → itself, next moment", "next",
                         [pair("entorhinal", "entorhinal")])]
-                      if m.has("world", "entorhinal") else [])]),
+                      if m.has("world", "entorhinal") else []),
+                    *([("its heading and position, as it believes them, on the body sense the scene cortex "
+                        "reads: its world's own reach it nowhere", "in", [pair("entorhinal", "scene_cortex")])]
+                      if m.has("entorhinal", "scene_cortex") else [])]),
         dict(name="episodic_store", x=520, w=180, title="Episodic store", kind="store",
              lines=[(f"{store_shape[0]:,} × {store_shape[1]} episodes, a store, not parameters", "ink2"),
                     (f"in: an episode {D} at each boundary, and vision's key {dims(visual_key)}", "in",

@@ -60,7 +60,11 @@ the code, is [brain-map.md](brain-map.md); the regions' list is its table
   what already worked starts at zero or a gain of one for it; the self's tensors are carried
   to their regions' names when a checkpoint is read, and a life's self cortex begins as its
   own workspace's layers. A brain the old code made, loaded into this one, gives the old
-  code's numbers to the last bit on two moments (`tests/old_brain_before_anatomy.pt.xz`).
+  code's numbers to the last bit on two moments (`tests/old_brain_before_anatomy.pt.xz`),
+  given the body sense it had then. One change is meant to be felt: **no built-in GPS**
+  ([below](#no-built-in-gps)). Its body sense no longer carries its world's own position
+  and heading; an older life loads unchanged, feels its compass's belief there instead (zero
+  until its compass joins), and its layers adapt by day and at night.
 
 ## The audit
 
@@ -75,7 +79,7 @@ departure that mattered, and what was done.
 | `visual_cortex` | occipital, ventral stream | frozen DINOv2 patches → object slots | the feature host; context → slots to the thalamus and workspace | LGN → V1 → V2/V4 → IT; feedback from PFC and the amygdala | the encoder is frozen: by design |
 | `auditory_cortex` | temporal lobe (A1, belt) | frozen Whisper positions → frames | the feature host → frames to the thalamus and workspace | MGN → A1 → belt; feedback from PFC | as above |
 | `language_cortex` | Wernicke's area | reads words through the lexicon | tokens → word tokens to the workspace | A1/STG → Wernicke → arcuate → Broca | fine |
-| `scene_cortex` | dorsal stream, body schema | things, voices, its body, its last action as tokens | the world → the workspace | parietal and dorsal stream | fine |
+| `scene_cortex` | dorsal stream, body schema | things, voices, its body, its last action as tokens | the world (its body sense: where it is and which way it faces as the inner compass believes them, never its world's) → the workspace | parietal and dorsal stream | fine |
 | `social` | OFC/vmPFC: the value of a person | adds each person's bond to their token | bonds → the scene's tokens | OFC/vmPFC, amygdala, striatum | **two jobs lumped**: it also read how people feel (the TPJ's job); moved |
 | `thalamus` | thalamus (relay, VMpo, pulvinar) | relays the felt state; gain on the senses | the felt state → **now** the insula; context; **now** the last choice and acetylcholine | every sense but smell; VMpo → posterior insula; BG and cerebellum → VA/VL/MD; reticular nucleus gates | **relay went around the insula** (a copy straight into the workspace: the lesion study found the self redundant because of it); **loop missing**: the basal ganglia's output did not reach it; both fixed |
 | `brainstem` | brainstem | telemetry, drives, age as a token; with a body, its instincts (`instincts`: the perceived scene, the needs) | → workspace; instincts → motor cortex, locus coeruleus, amygdala | reticular formation, nuclei, superior colliculus | fine |
@@ -92,7 +96,7 @@ departure that mattered, and what was done.
 | `default_mode` | mPFC and PCC | the self-model; writes back | the self cortex → its predicted felt state; the self tokens, choice, speech | hubs of the DMN; mPFC ↔ hippocampus, striatum | **missing**; added |
 | `hippocampus` | hippocampus | the trace; recall; the episode at a boundary | the workspace → memory; the store → recalled tokens | entorhinal cortex in and out; ↔ mPFC; amygdala in | fine; the amygdala's tag on what it keeps was there (salience weights the episode written and kept) |
 | `narrative` | (no single structure) a slow timescale | where it is in a longer arc | events → a state → the workspace, the senses' context, the self cortex | DMN and hippocampus over minutes | not anatomical: kept as a timescale |
-| `entorhinal` | entorhinal and retrosplenial cortex (head direction, grid cells) with the hippocampus's place cells; the fly's central complex | the inner compass: which way it faces, where it is, the places it knows, the way back | the efference copy, its sensed speed and eyes' angle, what it sees, the needs → a workspace token, the way back to the motor cortex, the hippocampus's episode tags | postsubiculum and retrosplenial → MEC → hippocampus; to motor and parietal cortex (Taube 2007; Hafting et al. 2005) | **missing**; added ([below](#the-inner-compass)) |
+| `entorhinal` | entorhinal and retrosplenial cortex (head direction, grid cells) with the hippocampus's place cells; the fly's central complex | the inner compass: which way it faces, where it is, the places it knows, the way back | the efference copy, its sensed speed and eyes' angle, what it sees, the needs → a workspace token, the way back to the motor cortex, its heading and position on the body sense the scene cortex reads, the hippocampus's episode tags | postsubiculum and retrosplenial → MEC → hippocampus; to motor and parietal cortex (Taube 2007; Hafting et al. 2005) | **missing**; added ([below](#the-inner-compass)) |
 | `cerebellum` | cerebellum | predicts the next moment; the efference model | the trace of the place (the moment as perceived, carried as the anatomy's state) and memory → prediction (round six: the trace, a correction from memory); surprise → curiosity, boundaries, the LC | cortico-ponto-cerebellar loop, back via the thalamus | its surprise reached the self as a number; now also the locus coeruleus; its prediction read memory alone and missed every room it had not lived in ([training.md](training.md#round-six-the-world-model)) |
 | `hypothalamus` | hypothalamus | drives: curiosity, boredom, sleep pressure; **now** a pull on choosing and acting | memory → drive changes, expected progress; **now** drives and felt needs → the striatum, the motor state | reads the body; LH → VTA → ventral striatum | **its drives steered nothing** (the lesion study: hunger did not steer aim); fixed. It predicts progress, a second critic beside the striatum's: [kept](#what-is-not-made-more-human-like-and-why) |
 | `association` | association cortex | which word is about which object | slots and words → a binding | multimodal association cortex | a training objective; nothing in a moment reads it back (brain-map.md says why) |
@@ -889,14 +893,14 @@ same plan (``brain/regions/compass.py``, held by the brain as ``entorhinal``, on
 
 **Its pathways.** In: the efference copy of its last action (the motor cortex's), the body's sensed speed
 and the angle of its eyes (the scene's proprioception), the things it sees (bearing, nearness, colour,
-size, whether they glow: never a word, a kind or a name), the hypothalamus's needs. It does not read the
-world's own position or heading, which proprioception carries (``x``, ``y``, ``sin_heading``,
-``cos_heading``; a test changes them and nothing it computes changes). Out: a token in the workspace (the
+size, whether they glow: never a word, a kind or a name), the hypothalamus's needs. Never the world's own
+position or heading: no sense carries them ([below](#no-built-in-gps)). Out: a token in the workspace (the
 scene's span's last: the ring, the grid, its certainty, how much it is at a known place); the way back to
-the motor cortex (``compass_move``); and to the hippocampus, every episode written tagged with the heading
-it believed and where it was (``place_tag``: the conversation's store and the lived stretches'). Its state
-(the ring, the position) is carried from moment to moment in the anatomy's state and, in the practice
-life, from stretch to stretch.
+the motor cortex (``compass_move``); its heading and position, as it believes them, on the body sense the
+scene cortex reads (``wiring.believed``); and to the hippocampus, every episode written tagged with the
+heading it believed and where it was (``place_tag``: the conversation's store and the lived stretches').
+Its state (the ring, the position) is carried from moment to moment in the anatomy's state and, in the
+practice life, from stretch to stretch.
 
 **How it learns: by predicting what it will see after moving.** A newborn's turning gain and stride are
 zero: nothing of how far its body turns or steps is given. Each lived moment, from each thing it tracked
@@ -912,10 +916,10 @@ the same way.
 
 | | heading error (rad), walking on room to room |
 |---|---|
-| its first day learned, then its night | **0.29** |
-| the same, without its own moves (the ring and grid neither turned nor stepped) | 1.54 |
+| its first day learned, then its night | **0.27** |
+| the same, without its own moves (the ring and grid neither turned nor stepped) | 1.55 |
 | a newborn's compass on the same walk | 1.56 |
-| the same, without what it sees | 0.22 |
+| the same, without what it sees | 0.20 |
 | chance (a quarter turn) | 1.57 |
 
 Its learned gain and stride come within 1% and 1% of the world's (0.40 rad a tick at full turn, 0.60 m a
@@ -929,15 +933,59 @@ the truth: a compass that knows its body's turning scores 1.0 (cosine), a silenc
 **Not yet.** What it sees does not yet make its heading better in the large house: its doors and lamps
 look alike all round, and a sighting of the door opposite would turn it half round, so only sightings
 near what it believes pin it (the gate), weakly, from far things only; on a long walk they cost it a
-little (0.29 against 0.22 rad). Places are recognised by where path integration says it is, not yet by
+little (0.27 against 0.20 rad). Places are recognised by where path integration says it is, not yet by
 what it sees, so it does not re-find its position after a restart or correct its drift by sight; the
 place memories and goals are one life's (the first being of a practice batch). Its cost: 2.1 ms a moment
 on the CPU and 1.8 ms to learn from one (the tick is 200 ms); 110 KiB of memories and calibration, and the
 token's 360 KiB of weights in the tiny map's width (``test_what_a_moment_of_it_costs``).
 
 **A life that gains it** computes what it did: its token joins the workspace only once a night keeps what
-it learned (``joined``, zero for a life that gains it: ``checkpoint.QUIET_FOR_A_LIFE``); everything else
+it learned (``joined``, zero for a life that gains it: ``checkpoint.QUIET_FOR_A_LIFE``), and until then its
+body sense's heading and position channels stay zero, as they are in a brain without one; everything else
 it adds is read by nothing that was there before but the motor cortex's push.
+
+**On the mind page** (``/mind``, the console's mind section) it is the region "Inner compass", beside
+memory, with its pathways: its own moves (the motor cortex's efference copy, next moment) and the needs in;
+its token to the workspace, its way back to the motor cortex, its belief to the scene cortex out. A card
+reads each of its parts at the last moment (``Compass.readings``: the ring's heading and certainty, path
+integration's position, the places and goals it knows and whether it is at one, the way back's push, the
+gain and stride it learned, the parts silenced), and the research record's ``state`` rows carry the same
+readings as ``compass`` beside its activity in ``regions`` (``capture.RegionSampler``, ``PARTS_READ``).
+
+### No built-in GPS
+
+Its body sense used to hand it its world's own position (``x``, ``y``, ``z``) and heading (``sin_heading``,
+``cos_heading``) on five channels of proprioception: a map coordinate and a true north no child has. They
+are gone from everything the brain is given:
+
+| Where it reached the brain | Now |
+|---|---|
+| proprioception (``senses.proprioception``: the scene cortex's body token; the world tensors, ``objective.INPUTS``'s ``body``) | the five channels (``senses.ALLOCENTRIC``) are zero from the senses; the brain fills them with its compass's heading (cosine, sine) and position (in tens of metres, as before) in its own frame where its compass has joined, zero where it has none or has not joined (``wiring.believed``), before any region but the compass and the instincts reads the body; whatever a world put there is overwritten |
+| the world model's target (the scene as the EMA copy perceives it: ``Brain._perceived``, ``LifespanTrainer._world_moment``) | the same body sense as the online brain had: its compass's belief |
+| the cerebellum's efference model's target (``senses.body_change``: the body's change, with and without the action) | zero on those channels: no objective grades the brain against its world's position or heading |
+| the efference copy, the instincts, the motor cortex, the things it sees | never carried them: egocentric only (the action as sent; bearing, distance, elevation, size and colour from its eyes; its own felt speed and turning) |
+
+**What stays, and why.** Egocentric values: the bearing and distance of things from its body, its own felt
+speed, the eyes' angle in its head, its own last move. ``Perceiver._moved`` reads how far its world moved
+it in a tick (more than a body walks: it was put elsewhere, so everything it sees is new), a distance, never
+where it is, which no rigid move of its world changes. Its world's true position and heading stay in the
+observation as ground truth for measuring: the tests, the lesion study's ``heading`` probe, the research
+record's world snapshots. Outside the brain, the scripted helpers read them as the world's bookkeeping: the
+caregiver's guiding hand, the night's walk to bed by feel (``embodiment/night.py``), and the withdrawal
+reflex's memory of where it was stopped (``embodiment/reflex.py``, which acts on the motor output, not on
+what the brain perceives).
+
+**Measured** (``tests/test_compass.py``): its body sense is the same wherever its world says it is; a
+five-moment life with its whole world turned and moved under it (everything it senses from its body the
+same), and again with its world writing nonsense on those channels, computes every output of every moment
+bit for bit as it did (the workspace, memory, the compass, the motor cortex's choice), while the same life
+without its compass computes otherwise. Its navigation is what it was before the change, number for number:
+the compass's heading error and the way back to the food above, the ``heading`` probe (1.0 against chance
+-0.15), and the instincts' lesion numbers in the reference house (knocks 6 with withdrawal against 25 without;
+facing a voice 0.49 against 0.18; the flinch from a crash -0.77 against 0.03; near the food 0.50 against
+0.08; near a fire 0.58 against 0.33): neither the compass nor the instincts ever read those channels. Only
+the scene cortex's body token did, and what an older life's layers made of it they relearn by day and at
+night.
 
 ## The regions grow
 

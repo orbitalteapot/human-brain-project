@@ -11,7 +11,10 @@ with the hippocampus's place memories, wired into the brain.
   tags episodes with where it was, and a life that gains it computes what it did until a night keeps
   what it learned;
 * switching it off costs a hungry body the way back to the food it ate at, in the large house;
-* what a moment of it costs.
+* what a moment of it costs;
+* no built-in GPS: its senses carry nothing of its world's own position or heading, the brain fills
+  those channels of its body sense with what its compass believes, and a whole life moved and turned
+  in its world, everything it senses the same, computes exactly what it did.
 """
 
 from __future__ import annotations
@@ -33,7 +36,8 @@ from brain.brain import CARRY, Brain  # noqa: E402
 from brain.config import Config  # noqa: E402
 from brain.data.tokenizer import build_tokenizer  # noqa: E402
 from brain.embodiment.life import action_of  # noqa: E402
-from brain.embodiment.senses import PROPRIOCEPTION, Perceiver, stack  # noqa: E402
+from brain.embodiment.senses import (ALLOCENTRIC, PROPRIOCEPTION, Perceiver, body_change,  # noqa: E402
+                                     proprioception, stack)
 from brain.regions.compass import (CALIBRATED, PARTS, Compass, compass_of, place_tag,  # noqa: E402
                                    rotate)
 from world.api import Action, Body, Observation, Seen  # noqa: E402
@@ -465,3 +469,118 @@ def test_the_lesion_study_measures_its_heading_and_a_silenced_compass_loses_it()
           "chance", round(intact["chance"], 3))
     assert mean(intact) > 0.95 and mean(intact) > intact["chance"] + 0.1
     assert mean(silenced) == pytest.approx(silenced["chance"], abs=1e-4)
+
+
+# ------------------------------------------------------------------ no built-in GPS
+def test_its_body_sense_carries_nothing_of_where_its_world_says_it_is():
+    """Proprioception's channels of which way it faces and where it stands (``ALLOCENTRIC``) are zero
+    whatever its world says (``Body.position``, ``Body.heading``), so no body change it learns to predict
+    holds them either; everything else it senses is as it was."""
+    here = Body(position=(3.0, -4.0, 0.2), heading=1.1, gaze=(0.3, -0.1), speed=1.2, posture="standing")
+    there = Body(position=(-8.0, 6.5, 2.0), heading=-2.4, gaze=(0.3, -0.1), speed=1.2, posture="standing")
+    columns = [PROPRIOCEPTION.index(name) for name in ALLOCENTRIC]
+    assert all(proprioception(here)[c] == 0.0 for c in columns)
+    assert proprioception(here) == proprioception(there)
+    assert proprioception(here)[PROPRIOCEPTION.index("gaze_sin_yaw")] == pytest.approx(math.sin(0.3))
+    moment = Perceiver(CFG.scene_objects).moment(_obs(position=here.position, heading=here.heading))
+    assert all(v == 0.0 for v in body_change(moment, _obs(position=there.position, heading=there.heading)))
+
+
+def test_the_brain_feels_where_its_compass_says_it_is_and_never_what_a_world_put_there():
+    """``wiring.believed``: the body sense's world-frame channels hold the compass's heading and position
+    (in tens of metres, as the senses give a place) in a brain whose compass has joined; zero in one whose
+    compass has not (a life that gains it) or that has none; what a world put there is overwritten."""
+    from brain.embodiment.wiring import believed
+
+    torch.manual_seed(0)
+    brain = Brain(tiny()).eval()
+    world = stack([Perceiver(CFG.scene_objects).moment(_obs())], TOKENS, tiny())
+    world["body"][:, [PROPRIOCEPTION.index(name) for name in ALLOCENTRIC]] = 2.5     # a world's own frame
+    found = {"compass_heading": torch.tensor([[math.cos(0.7), math.sin(0.7)]]),
+             "compass_position": torch.tensor([[12.0, -50.0]])}
+    felt = believed(brain, world, found)["body"][0]
+    expected = {"sin_heading": math.sin(0.7), "cos_heading": math.cos(0.7), "x": 1.2, "y": -3.0, "z": 0.0}
+    for name, value in expected.items():
+        assert float(felt[PROPRIOCEPTION.index(name)]) == pytest.approx(value, abs=1e-6), name
+    others = [i for i, name in enumerate(PROPRIOCEPTION) if name not in ALLOCENTRIC]
+    assert torch.equal(felt[others], world["body"][0, others])
+    compass_of(brain).joined.zero_()                         # a life that gains it, nothing kept yet
+    assert float(believed(brain, world, found)["body"][0, PROPRIOCEPTION.index("x")]) == 0.0
+    brain.entorhinal = None                                  # no compass at all
+    assert float(believed(brain, world, found)["body"][0, PROPRIOCEPTION.index("cos_heading")]) == 0.0
+
+
+def _a_life_moved(brain, cfg, turned=0.0, shifted=(0.0, 0.0, 0.0), scribbled=False):
+    """The outputs of a copy of ``brain`` (each run keeps what its moments keep to itself) over five lived
+    moments, its world turned by ``turned`` radians about its origin
+    and shifted by ``shifted`` metres: its body's position and heading are its world's, everything it
+    senses egocentrically (what it sees, at the bearings and distances it sees it; its speed, its eyes,
+    its needs, what it did) is the same. ``scribbled``: the world also writes nonsense on its body sense's
+    world-frame channels."""
+    from brain.selfhood import InteroceptiveState
+
+    lamp = dict(id="lamp", kind="lamp", size=0.4, color=(0.9, 0.9, 0.8), state={"lit": True})
+    door = dict(id="door", kind="door", size=2.1, color=(0.55, 0.36, 0.2))
+    walk = [((1.0, 2.0), 0.3, 0.0), ((1.3, 2.2), 0.5, 0.9), ((1.6, 2.5), 0.8, 1.1), ((1.7, 2.9), 1.2, 0.7),
+            ((1.6, 3.3), 1.6, 0.4)]
+    actions = [Action(), Action(forward=0.8, turn=0.5), Action(forward=0.8, turn=0.6), Action(forward=0.6, turn=1.0),
+               Action(forward=0.5, turn=1.0)]
+    perceiver, brain = Perceiver(cfg.scene_objects), copy.deepcopy(brain)
+    batch, previous, memory, outputs = 1, None, None, []
+    torch.manual_seed(5)
+    for step, ((x, y), heading, speed) in enumerate(walk):
+        c, s = math.cos(turned), math.sin(turned)
+        position = (c * x - s * y + shifted[0], s * x + c * y + shifted[1], 0.1 + shifted[2])
+        seen = [Seen(bearing=0.6 - 0.2 * step, distance=4.0 - 0.3 * step, **lamp),
+                Seen(bearing=-0.9 + 0.1 * step, distance=3.0 - 0.2 * step, **door)]
+        obs = _obs(seen=seen, position=position, heading=heading + turned, speed=speed, gaze=(0.1 * step, 0.0),
+                   energy=0.4)
+        world = stack([perceiver.moment(obs, actions[step])], TOKENS, cfg)
+        if scribbled:
+            world["body"][:, [PROPRIOCEPTION.index(name) for name in ALLOCENTRIC]] = torch.rand(len(ALLOCENTRIC)) * 3
+        with torch.no_grad():
+            out = brain.moment(text_target=None, video=None, audio=None,
+                               text=torch.zeros(batch, cfg.text_tokens, dtype=torch.long),
+                               sensors=torch.zeros(batch, cfg.sensor_dim), telemetry=torch.zeros(batch, cfg.telemetry_dim),
+                               drives=torch.zeros(batch, cfg.drive_dim), age_fraction=torch.zeros(batch, 1),
+                               language_gate=torch.zeros(batch, 1), world=world, previous=previous, memory=memory,
+                               interoception=InteroceptiveState().to_tensor(batch, torch.device("cpu"), torch.float32))
+            out["act"] = brain.motor_cortex(out)
+        previous, memory = out["sources"], out["memory"]
+        outputs.append(out)
+    return outputs
+
+
+def _same(a, b, where=""):
+    """Every tensor in ``a`` equal to its place in ``b`` (dicts and lists walked); the first that is not
+    named."""
+    if torch.is_tensor(a):
+        assert torch.is_tensor(b) and torch.equal(a, b), where
+    elif isinstance(a, dict):
+        assert isinstance(b, dict) and set(a) == set(b), where
+        for key in a:
+            _same(a[key], b[key], f"{where}.{key}")
+    elif isinstance(a, (list, tuple)):
+        assert isinstance(b, (list, tuple)) and len(a) == len(b), where
+        for index, (x, y) in enumerate(zip(a, b)):
+            _same(x, y, f"{where}[{index}]")
+
+
+def test_a_life_moved_and_turned_in_its_world_computes_exactly_what_it_did():
+    """No built-in GPS: the same five moments of a life, its whole world turned and moved under it (its
+    body's position and heading its world's, everything it senses from its body the same), and again with
+    its world writing nonsense on its body sense's world-frame channels: every output of every moment is
+    what it was: the workspace, memory, the compass's belief and the motor cortex's choice. Its compass's
+    belief does reach its body sense: the same life without its compass computes otherwise."""
+    torch.manual_seed(0)
+    cfg = tiny()
+    brain = Brain(cfg).eval()
+    compass_of(brain).calibration.copy_(torch.tensor([TRUE_GAIN, TRUE_STRIDE]))
+    lived = _a_life_moved(brain, cfg)
+    assert any(float(out["compass_position"].abs().sum()) > 0.1 for out in lived)
+    for turned, shifted, scribbled in ((2.1, (40.0, -17.0, 3.0), False), (-0.8, (-5.0, 9.0, 0.0), True)):
+        _same(lived, _a_life_moved(brain, cfg, turned, shifted, scribbled), f"turned {turned}")
+    region, brain.entorhinal = brain.entorhinal, None
+    without = _a_life_moved(brain, cfg)
+    brain.entorhinal = region
+    assert not torch.equal(without[-1]["scene_body_token"], lived[-1]["scene_body_token"])

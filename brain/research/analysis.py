@@ -25,7 +25,7 @@ break carries ``verified=False``. A last line the life is still writing is not a
 sessions' ids joined by ``;``) and ``verified``): ``events`` (every row, flat data
 fields as ``data.<key>`` columns, others as JSON), ``utterances`` (heard and said),
 ``actions``, ``states`` (flattened: ``needs.*``, ``interoception.*``, ``policy.*``,
-``regions.*``, ``valence``, ``arousal`` ...), ``markers``, ``measures`` (``result.*``
+``regions.*``, ``compass.*``, ``valence``, ``arousal`` ...), ``markers``, ``measures`` (``result.*``
 flattened, with the code commit and checkpoint fingerprint in effect), ``sessions``
 (one row per session, from the chain's ``session.begin``/``session.end`` rows, and
 the session files only where the chain says nothing; ``ended_by`` says ``night``,
@@ -604,7 +604,7 @@ def _states(rows: List[Dict[str, Any]]) -> pd.DataFrame:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     for column in frame.columns:
         if column.split(".")[0] in ("needs", "interoception", "policy", "regions",
-                                    "bonds") and \
+                                    "bonds", "compass") and \
                 frame[column].dtype == object:
             numeric = pd.to_numeric(frame[column], errors="coerce")
             if numeric.notna().sum() == frame[column].notna().sum():

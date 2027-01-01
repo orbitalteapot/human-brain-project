@@ -198,6 +198,25 @@ that already moves the body is passed through unscaled.
 
 ## 4. Measured: agency and ownership drop with the body, and come back
 
+**Since its body sense lost its world's position and heading** ([brain-anatomy.md](brain-anatomy.md#no-built-in-gps)),
+body ownership no longer drops with the body. The table below was measured when proprioception
+still carried them, so the body's change its forward model predicts held how far its world moved
+it and turned it, and that is where the robot's slower gait showed. Measured again on seed 0
+(`tests/test_body_change.py`, 3 episodes a measure), before and after the change:
+
+| seed 0 | agency AUROC: human, robot, after 50 steps | ownership ratio: human, robot, after 50 steps | own-body error: human, robot, after 50 steps |
+|---|---|---|---|
+| with its world's position and heading in its body sense | 0.96, 0.76, 0.95 | 35.0, 6.1, 31.0 | 0.0114, 0.0391, 0.0045 |
+| without (now) | 0.96, 0.76, 0.95 | 17.1, 13.2, 24.7 | 0.0032, 0.0033, 0.0023 |
+
+Agency, read from how the things it sees change, drops and recovers as before. Ownership stays far
+above its shuffled control (about 1.2) in both bodies, but the robot's body changes little of what
+a body senses of itself (its posture, speed, eyes, what it holds and touches), so the forward model
+predicts it about as well as the human body's. Where a changed gait shows now is the inner compass:
+its learned turning gain and stride no longer predict where things are seen after moving, and it
+relearns them (not yet measured as ownership). The test asserts what holds; the table below is the
+record of what was measured then.
+
 Tiny brain (`model_dim` 64, text + scene), reference world, seeded. Its forward model
 first learns the human body (200 adaptation steps from birth), then the body changes.
 Agency is (c) of `brain/eval/embodied.py` — AUROC of its realized agency for changes it

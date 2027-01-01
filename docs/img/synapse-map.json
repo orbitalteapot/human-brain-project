@@ -20,7 +20,7 @@
   "settings": 1154919,
   "training_only": 123628072,
   "links": 80,
-  "input_links": 40,
+  "input_links": 41,
   "parameters": 8176326403
  },
  "parts": [
@@ -1816,7 +1816,7 @@
   {
    "from": "in:world",
    "to": "scene_cortex",
-   "synapses": 3498240,
+   "synapses": 3469226,
    "pair_count": 5,
    "pairs": [
     {
@@ -1843,16 +1843,16 @@
     {
      "from": "",
      "from_neurons": null,
-     "to": "proprioception.0.weight",
+     "to": "efference.0.weight",
      "to_neurons": 2560,
-     "synapses": 43520
+     "synapses": 42240
     },
     {
      "from": "",
      "from_neurons": null,
-     "to": "efference.0.weight",
+     "to": "proprioception.0.weight",
      "to_neurons": 2560,
-     "synapses": 42240
+     "synapses": 14506
     }
    ]
   },
@@ -3152,6 +3152,28 @@
    ]
   },
   {
+   "from": "in:action",
+   "to": "scene_cortex",
+   "synapses": 56747,
+   "pair_count": 2,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "efference.0.weight",
+     "to_neurons": 2560,
+     "synapses": 42240
+    },
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "proprioception.0.weight",
+     "to_neurons": 2560,
+     "synapses": 14507
+    }
+   ]
+  },
+  {
    "from": "in:world",
    "to": "parietal",
    "synapses": 52480,
@@ -3228,21 +3250,6 @@
      "from": "",
      "from_neurons": null,
      "to": "efference_in.weight",
-     "to_neurons": 2560,
-     "synapses": 42240
-    }
-   ]
-  },
-  {
-   "from": "in:action",
-   "to": "scene_cortex",
-   "synapses": 42240,
-   "pair_count": 1,
-   "pairs": [
-    {
-     "from": "",
-     "from_neurons": null,
-     "to": "efference.0.weight",
      "to_neurons": 2560,
      "synapses": 42240
     }
@@ -3630,6 +3637,21 @@
      "to": "bond",
      "to_neurons": 2560,
      "synapses": 15360
+    }
+   ]
+  },
+  {
+   "from": "in:body_state",
+   "to": "scene_cortex",
+   "synapses": 14507,
+   "pair_count": 1,
+   "pairs": [
+    {
+     "from": "",
+     "from_neurons": null,
+     "to": "proprioception.0.weight",
+     "to_neurons": 2560,
+     "synapses": 14507
     }
    ]
   },

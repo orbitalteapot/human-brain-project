@@ -237,13 +237,14 @@ class Brain(nn.Module):
         return self.hippocampus.initial_memory(batch_size, device)
 
     # ------------------------------------------------------------------ a moment
-    def _perceived(self, senses: Dict[str, object], target_regions: Optional[nn.Module]
-                   ) -> Optional[torch.Tensor]:
+    def _perceived(self, senses: Dict[str, object], target_regions: Optional[nn.Module],
+                   found: Dict[str, object]) -> Optional[torch.Tensor]:
         """This moment as the world model is trained to predict it (``LifespanTrainer``'s
         target: ``continuity.perceived_target``): the senses and the scene through
         ``target_regions`` (the EMA copy; None: this brain's own modules), the workspace over
-        perception alone. None where it cannot be had (borrowed senses, or a moment without
-        the brainstem's inputs)."""
+        perception alone; the world as the brain had it (``embodied.believed``: where it is and
+        which way it faces by its compass, from ``found``, this moment's outputs). None where it
+        cannot be had (borrowed senses, or a moment without the brainstem's inputs)."""
         from .interface.continuity import perceived_target
 
         needed = ("text", "sensors", "telemetry", "drives", "age_fraction", "language_gate")
@@ -253,7 +254,7 @@ class Brain(nn.Module):
             self, self.cfg, video=senses.get("video"), audio=senses.get("audio"), text=senses["text"],
             sensors=senses["sensors"], telemetry=senses["telemetry"], drives=senses["drives"],
             age_fraction=senses["age_fraction"], language_gate=senses["language_gate"],
-            regions=target_regions, world=senses.get("world"))
+            regions=target_regions, world=embodied.believed(self, senses.get("world"), found))
 
     def moment(
         self,
@@ -333,7 +334,7 @@ class Brain(nn.Module):
         # This moment as the world model is trained to predict it is also what the trace of the
         # place takes in (``Cerebellum.place``, carried in ``sources`` as the anatomy's state):
         # the next moment is predicted from where it is lived (docs/training.md, round six).
-        actual = self._perceived(senses, target_regions)
+        actual = self._perceived(senses, target_regions, outputs)
         if actual is None or actual.shape != outputs["workspace"].shape:
             actual = outputs["workspace"]
         carried = _carried(senses.get("previous"), int(memory.shape[0]))
@@ -734,9 +735,9 @@ class Brain(nn.Module):
             text_padding = torch.zeros(batch, text.shape[1], dtype=torch.bool, device=device)
             language = {"tokens": text_tokens, "latent": text_latent}
 
-        # >>> embodiment: the scene, and the body felt (brain/embodiment/wiring.py)
-        scene, interoception, drives = embodied.sense(self, world, interoception, drives)
-        scene = social.sense(self, scene, world)          # friendship: each person's bond
+        # >>> embodiment: the body felt (brain/embodiment/wiring.py); the scene, once its inner
+        # compass has said where it is (below)
+        interoception, drives = embodied.feel(self, world, interoception, drives)
         # <<< embodiment
 
         # >>> anatomy: what the last moment left (its choice, its control, what the self
@@ -759,6 +760,12 @@ class Brain(nn.Module):
         compass = embodied.compass(self, world, None if interoception is None else
                                    self.hypothalamus.needs_of(interoception, batch, device, dtype),
                                    carried.get("compass"))
+        # >>> embodiment: the world as it has it (where it is and which way it faces: its compass's
+        # belief, never its world's), and the scene from that
+        world = embodied.believed(self, world, compass)
+        scene = embodied.sense(self, world)
+        scene = social.sense(self, scene, world)          # friendship: each person's bond
+        # <<< embodiment
         scene = embodied.join_compass(self, scene, compass)
         dopamine = self.vta.level(interoception)
         noradrenaline = self.locus_coeruleus.level(interoception)

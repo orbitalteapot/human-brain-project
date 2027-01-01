@@ -72,7 +72,12 @@ fields they do not know, and the writer may add more):
 * ``state`` — its inside, sampled: ``{"needs": {name: value}, "interoception":
   {channel: value}, "valence", "arousal", "confidence", "disturbance",
   "policy": {action: probability}, "regions": {region: activity}, "asleep": bool,
-  "night": str, "place", "posture", "holding"}``.
+  "night": str, "place", "posture", "holding"}``; a body's also ``"compass"``: its inner
+  compass's parts' readings (``Compass.readings``: ``heading`` in degrees and
+  ``heading_certainty``, ``x`` and ``y`` in metres, all in its own frame where its life
+  began, ``at_known_place``, ``places``, ``goals``, ``way_back``, ``gain``, ``stride``,
+  ``silenced``). Its world's true position and heading are ground truth for measuring it
+  (a world's snapshots, ``replay``), never anything the brain was given.
 * ``world`` — something that happened in the world: ``{"text"*, "kind"}``.
 * ``request`` — friendship (``docs/friendship.md``): a line said to it that looks like a
   request, labelled for the record only (nothing in its brain reads it), ``{"direction":

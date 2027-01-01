@@ -135,11 +135,14 @@ CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "c
             "curiosity_drive", "boredom_drive", "sleep_pressure", "parts_available",
             "compute_available", "disturbance")
 
-# >>> embodiment: a brain with a body (``brain/embodiment/``) has two more regions on its
-# map — what it sees of the world, and what moves it — drawn only for such a brain.
+# >>> embodiment: a brain with a body (``brain/embodiment/``) has three more regions on its
+# map — what it sees of the world, what moves it, and its inner compass (the entorhinal cortex,
+# beside memory: which way it faces and where it is, by its own moves and what it sees) — drawn
+# only for such a brain.
 EMBODIED_REGIONS: Dict[str, Dict[str, object]] = {
     "scene_cortex": {"label": "Scene", "x": 0.18, "y": 0.06, "group": "sense"},
     "motor_cortex": {"label": "Motor", "x": 0.97, "y": 0.06, "group": "choose"},
+    "entorhinal": {"label": "Inner compass", "x": 0.36, "y": 0.80, "group": "memory"},
 }
 EMBODIED_EDGES: List[List[str]] = [
     ["scene_cortex", "prefrontal_cortex"], ["prefrontal_cortex", "motor_cortex"],
@@ -154,6 +157,11 @@ EMBODIED_EDGES: List[List[str]] = [
     ["cerebellum", "thalamus"], ["cerebellum", "prefrontal_cortex"],
     # the brainstem's instincts (regions/instincts.py): their push on acting, and a startle's arousal
     ["brainstem", "motor_cortex"], ["brainstem", "locus_coeruleus"], ["brainstem", "amygdala"],
+    # the inner compass (regions/compass.py): its own moves in (the efference copy, next moment) and the
+    # needs pressing on its way back; its token to the workspace, its way back to acting, and where it
+    # believes it is and which way it faces to the body sense the scene cortex reads (wiring.believed)
+    ["motor_cortex", "entorhinal"], ["hypothalamus", "entorhinal"],
+    ["entorhinal", "prefrontal_cortex"], ["entorhinal", "motor_cortex"], ["entorhinal", "scene_cortex"],
 ]
 WORLD_CHANNELS = ("energy", "rest", "warmth", "pain", "health")
 
@@ -452,6 +460,19 @@ class MindView:
         } for r in rows], "updated": status.get("time")}
 
     # >>> embodiment
+    def _compass(self) -> Optional[Dict[str, object]]:
+        """Its inner compass's readings by part (``Compass.readings``) at the session's last moment:
+        which way it believes it faces and how surely, where it believes it is, the places and goals it
+        knows, its way back, what it learned of its own moves. None without a compass or a moment of it."""
+        from ..regions.compass import compass_of
+
+        model = getattr(self.session, "model", None) if self.session is not None else None
+        region = compass_of(model) if model is not None else None
+        outputs = getattr(self.session, "last_outputs", None)
+        if region is None or not isinstance(outputs, dict):
+            return None
+        return region.readings(outputs) or None
+
     def _world(self) -> Optional[Dict[str, object]]:
         """Its body in a world, as the live loop (``live_in_world.py``) last set it on the
         session: the action it sent, what it aimed at, its needs, the agency its
@@ -464,7 +485,8 @@ class MindView:
     def snapshot(self) -> Dict[str, object]:
         """Everything the ``/mind`` page draws, read now: the region map (with the regions it was made
         without marked absent), each region's activity, the connections it formed, and the self,
-        choosing, tools, memory, devices and body panels. A panel with nothing behind it is None."""
+        choosing, tools, memory, devices and body panels, and a body's world and inner compass. A panel
+        with nothing behind it is None."""
         regions = self.probe.snapshot() if self.probe is not None else {}
         # Regions this brain was made without are absent, which the page draws as such
         # — not as idle, and not as "not running now".
@@ -480,6 +502,7 @@ class MindView:
             "map": {"regions": regions_of(getattr(self.session, "model", None)),     # embodiment
                     "edges": edges_of(getattr(self.session, "model", None)), "absent": absent},
             "world": self._world(),                                                # embodiment
+            "compass": self._compass(),                                            # embodiment
             "activity": regions,
             "connections": self._connections(),
             "self": self._self(),

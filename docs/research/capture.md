@@ -264,6 +264,7 @@ tick computed (no extra forward pass):
 | `valence`, `arousal`, `confidence`, `disturbance` | the same state's channels, as the contract names them |
 | `policy` | the motor cortex's distribution it sampled this tick's action from: `{verb: p}` over `world.api.VERBS` (sums to 1) and `speak: p` |
 | `regions` | each region's activity on that tick: the mean absolute value of what the region and its direct parts output during the tick's forward passes — raw, not normalised as `/mind` draws it; absent when nothing ran the brain |
+| `compass` | a body's inner compass (`entorhinal`), read part by part on that tick (`Compass.readings`): the head-direction ring's `heading` (degrees) and `heading_certainty`; path integration's `x`, `y` (metres); both in its own frame, where its life began, never its world's; how much it is `at_known_place`, how many `places` and `goals` it knows, its `way_back` push, the `gain` and `stride` it learned of its own moves, the parts `silenced`; absent when nothing ran the brain |
 | `asleep`, `night`, `place`, `posture`, `holding` | the body; the night's state (`awake`, `bedtime`, `sleeping`, `waking`); the place its life memory says it is in |
 | **+** `body` | the world body's felt channels (`energy`, `rest`, `warmth`, `pain`, `health`) |
 | **+** `value`, `agency` | the motor critic's value of the moment; the agency its cerebellum felt for its last action |

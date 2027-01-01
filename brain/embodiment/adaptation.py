@@ -49,6 +49,7 @@ from world.api import Action
 from . import bodies
 from .forward import efference_loss
 from .life import Actor, Being, sent_and_felt, target_kind
+from .wiring import believed
 from .senses import CHANGE, Perceiver, body_change, change, efference, stack
 
 #: The body's own parameters: what a change of body adapts (``change_body.py``).
@@ -212,7 +213,8 @@ class Adaptation:
             options = [moment.option_of(a.target) if a.target else o
                        for (a, o), moment in zip(plans, moments)]
             feel = sent_and_felt(self.model, outputs, moments, actions)
-            world = stack(moments, self.actor.tokenizer, cfg)
+            # As the brain had it: where it is and which way it faces by its inner compass.
+            world = believed(self.model, stack(moments, self.actor.tokenizer, cfg), outputs)
             afters = [being.send(action, target_kind(option))
                       for being, action, option in zip(beings, actions, options)]
             feel(beings, list(zip(moments, afters)))

@@ -53,9 +53,10 @@ def test_the_map_is_whole():
     import brain_map
 
     # Every region of the brain map's table a conversation runs, the self's regions among them
-    # (docs/brain-anatomy.md); not the body's, the scene's or bonds, nor the narrative or the
+    # (docs/brain-anatomy.md); not the body's (the scene's, the motor cortex, the inner compass: on
+    # the map of a brain with a body, ``EMBODIED_REGIONS``) or bonds, nor the narrative or the
     # learnt pathways, which are no one region's work.
-    unwatched = {"narrative", "connectome", "social", "scene_cortex", "motor_cortex"}
+    unwatched = {"narrative", "connectome", "social", "scene_cortex", "motor_cortex", "entorhinal"}
     assert set(REGIONS) == set(brain_map.CATALOGUE) - unwatched, set(REGIONS) ^ set(brain_map.CATALOGUE)
     for a, b in EDGES:
         assert a in REGIONS and b in REGIONS

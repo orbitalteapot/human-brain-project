@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1759" viewBox="0 0 1440 1759" role="img" aria-labelledby="t d"><title id="t">The brain's map as a human brain</title><desc id="d">The brain's map drawn as a human brain, read from docs/img/brain-map.json. On the left side of the brain: Visual cortex, Auditory cortex, Wernicke's area, Broca's area, Prefrontal cortex, Insula, Parietal cortex, Angular gyrus, Motor cortex, Temporoparietal junction. Cut down the middle: Primary visual cortex, Thalamus, Brainstem, Hippocampus, Basal ganglia, Hypothalamus, Amygdala, Anterior cingulate, VTA and substantia nigra, Locus coeruleus, Cerebellum, Paracentral lobule, Entorhinal cortex, Basal forebrain, Posterior cingulate, Medial prefrontal cortex, Precuneus. Its eyes, ears and mouth, and the frozen DINOv2 and Whisper, are outside it. Not at one place: Inquiry, Scene cortex, Connectome, Bonds, Shared lexicon, Life memory, Episodic store, Event boundaries, Curiosity. Every traced connection is a line between its regions, its kind by colour and dash.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1776" viewBox="0 0 1440 1776" role="img" aria-labelledby="t d"><title id="t">The brain's map as a human brain</title><desc id="d">The brain's map drawn as a human brain, read from docs/img/brain-map.json. On the left side of the brain: Visual cortex, Auditory cortex, Wernicke's area, Broca's area, Prefrontal cortex, Insula, Parietal cortex, Angular gyrus, Motor cortex, Temporoparietal junction. Cut down the middle: Primary visual cortex, Thalamus, Brainstem, Hippocampus, Basal ganglia, Hypothalamus, Amygdala, Anterior cingulate, VTA and substantia nigra, Locus coeruleus, Cerebellum, Paracentral lobule, Entorhinal cortex, Basal forebrain, Posterior cingulate, Medial prefrontal cortex, Precuneus. Its eyes, ears and mouth, and the frozen DINOv2 and Whisper, are outside it. Not at one place: Inquiry, Scene cortex, Connectome, Bonds, Shared lexicon, Life memory, Episodic store, Event boundaries, Curiosity. Every traced connection is a line between its regions, its kind by colour and dash.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#e76624" stroke-width="1.4" stroke-opacity="0.35"/></pattern><marker id="a338ced" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><marker id="ae24d8b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e24d8b"/></marker><marker id="a7d8590" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="a0aac23" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0aac23"/></marker><marker id="af0f6fc" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0f6fc"/></marker></defs>
-<rect x="0.5" y="0.5" width="1439" height="1758" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="1439" height="1775" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#f0f6fc" text-anchor="start">Its brain, drawn as a human brain</text>
-<text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor: its 29 regions at the places in a human brain they stand for, and the 249 connections a moment makes between them, as 162 tracts. Read from the code (docs/img/brain-map.json); the outlines</text>
+<text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor: its 29 regions at the places in a human brain they stand for, and the 250 connections a moment makes between them, as 163 tracts. Read from the code (docs/img/brain-map.json); the outlines</text>
 <text x="28.0" y="85.0" font-size="13.5" fill="#9198a1" text-anchor="start">follow general anatomy. Front is to the left in both views.</text>
 <rect x="12.0" y="98.0" width="616.8" height="525.0" rx="10" fill="#1b222c"/>
 <rect x="638.8" y="98.0" width="789.2" height="684.6" rx="10" fill="#1b222c"/>
@@ -111,7 +111,7 @@
 <g><path d="M28.0,1190.6 L68.0,1190.6" fill="none" stroke="#7d8590" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
 <text x="78.0" y="1194.6" font-size="12.5" fill="#9198a1" text-anchor="start">onward: from the senses inward, and on from the workspace (78)</text>
 <g><path d="M28.0,1209.6 L68.0,1209.6" fill="none" stroke="#e24d8b" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
-<text x="78.0" y="1213.6" font-size="12.5" fill="#9198a1" text-anchor="start">feedback, top-down: the thalamus's gain, drives on the brainstem (12)</text>
+<text x="78.0" y="1213.6" font-size="12.5" fill="#9198a1" text-anchor="start">feedback, top-down: the thalamus's gain, drives on the brainstem (13)</text>
 <g><path d="M28.0,1228.6 L68.0,1228.6" fill="none" stroke="#0aac23" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
 <text x="78.0" y="1232.6" font-size="12.5" fill="#9198a1" text-anchor="start">to action and speech (25)</text>
 <g><path d="M28.0,1247.6 L68.0,1247.6" fill="none" stroke="#338ced" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
@@ -139,9 +139,9 @@
 <text x="778.0" y="1276.6" font-size="12.5" fill="#9198a1" text-anchor="start">frozen, borrowed, off the Spark</text>
 <ellipse cx="760.0" cy="1291.6" rx="10" ry="6.5" fill="none" stroke-dasharray="4 3" stroke="#9198a1" stroke-width="1.2"/>
 <text x="778.0" y="1295.6" font-size="12.5" fill="#9198a1" text-anchor="start">dashed: deep, drawn where it lies beneath the view</text>
-<rect x="12.0" y="1358.6" width="1416.0" height="387.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="1358.6" width="1416.0" height="404.0" rx="10" fill="#1b222c"/>
 <text x="24.0" y="1384.6" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="start">NO SINGLE PLACE IN THE BRAIN</text>
-<text x="24.0" y="1561.6" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="start">KEPT BESIDE THE BRAIN: STORES AND PROCESSES</text>
+<text x="24.0" y="1578.6" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="start">KEPT BESIDE THE BRAIN: STORES AND PROCESSES</text>
 <g data-pairs="action->cerebellum" data-kind="memory"><title>the action sent → cerebellum: action 33</title><path d="M1131.7,748.9 C1126.9,749.6 1109.5,762.9 1102.8,753.2 C1096.0,743.5 1086.9,707.5 1091.2,690.7 C1095.5,673.9 1117.2,662.8 1128.7,652.2 C1140.2,641.6 1150.5,633.5 1160.2,627.1 C1170.0,620.7 1182.7,616.1 1187.2,613.8" fill="none" stroke="#338ced" stroke-width="1.46" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
 <g data-pairs="action->entorhinal" data-kind="memory"><title>the action sent → entorhinal cortex: world.efference 33 (from the last moment)</title><path d="M1131.7,748.9 C1126.9,749.6 1109.5,762.9 1102.8,753.2 C1096.0,743.5 1098.0,710.6 1091.2,690.7 C1084.4,670.8 1070.0,650.4 1062.0,633.7 C1054.1,617.0 1048.2,602.9 1043.5,590.3 C1038.8,577.7 1035.4,563.5 1033.8,558.2" fill="none" stroke="#338ced" stroke-width="1.46" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
 <g data-pairs="amygdala->locus_coeruleus" data-kind="topdown"><title>amygdala → locus coeruleus: felt 514</title><path d="M1002.6,516.7 C1006.6,516.8 1018.3,516.9 1026.3,517.2 C1034.3,517.5 1042.4,517.7 1050.7,518.6 C1059.0,519.5 1067.8,521.3 1076.1,522.7 C1084.4,524.2 1096.4,526.4 1100.5,527.2" fill="none" stroke="#e24d8b" stroke-width="1.81" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
@@ -459,27 +459,28 @@
 <text x="34.0" y="1117.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Wernicke's area</text>
 <text x="68.0" y="1132.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to basal ganglia</text>
 <g data-node="inquiry" data-view="margin">
-<rect x="24.0" y="1394.6" width="270.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="1394.6" width="270.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+<rect x="24.0" y="1394.6" width="270.4" height="164.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="1394.6" width="270.4" height="164.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
 </g>
 <text x="34.0" y="1412.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Inquiry</text>
 <text x="34.0" y="1427.6" font-size="11.5" fill="#9198a1" text-anchor="start">turns the most uncertain slot into a question</text>
 <text x="68.0" y="1442.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from hippocampus, visual cortex</text>
 <g data-node="scene_cortex" data-view="margin">
-<rect x="304.4" y="1394.6" width="270.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="304.4" y="1394.6" width="270.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+<rect x="304.4" y="1394.6" width="270.4" height="164.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="304.4" y="1394.6" width="270.4" height="164.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
 </g>
 <text x="314.4" y="1412.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Scene cortex</text>
 <text x="314.4" y="1427.6" font-size="11.5" fill="#9198a1" text-anchor="start">each thing, voice, sound and its own body</text>
 <text x="314.4" y="1442.6" font-size="11.5" fill="#9198a1" text-anchor="start">as a token</text>
 <text x="348.4" y="1457.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world</text>
-<text x="348.4" y="1474.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from the action sent</text>
-<text x="348.4" y="1491.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with shared lexicon</text>
-<text x="348.4" y="1508.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, prefrontal cortex</text>
-<text x="348.4" y="1525.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to motor cortex</text>
+<text x="348.4" y="1474.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from entorhinal cortex</text>
+<text x="348.4" y="1491.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from the action sent</text>
+<text x="348.4" y="1508.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with shared lexicon</text>
+<text x="348.4" y="1525.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, prefrontal cortex</text>
+<text x="348.4" y="1542.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to motor cortex</text>
 <g data-node="connectome" data-view="margin">
-<rect x="584.8" y="1394.6" width="270.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="584.8" y="1394.6" width="270.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+<rect x="584.8" y="1394.6" width="270.4" height="164.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="584.8" y="1394.6" width="270.4" height="164.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
 </g>
 <text x="594.8" y="1412.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Connectome</text>
 <text x="594.8" y="1427.6" font-size="11.5" fill="#9198a1" text-anchor="start">long-range white matter. The pathways the</text>
@@ -489,55 +490,55 @@
 <text x="594.8" y="1487.6" font-size="11.5" fill="#9198a1" text-anchor="start">to region (39); 27 more have an end in this</text>
 <text x="594.8" y="1502.6" font-size="11.5" fill="#9198a1" text-anchor="start">box or in the other view.</text>
 <g data-node="social" data-view="margin">
-<rect x="865.2" y="1394.6" width="270.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="865.2" y="1394.6" width="270.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+<rect x="865.2" y="1394.6" width="270.4" height="164.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="865.2" y="1394.6" width="270.4" height="164.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
 </g>
 <text x="875.2" y="1412.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Bonds</text>
 <text x="875.2" y="1427.6" font-size="11.5" fill="#9198a1" text-anchor="start">bonds: the value of a person</text>
 <text x="909.2" y="1442.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world</text>
 <text x="909.2" y="1459.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, prefrontal cortex</text>
 <g data-node="lexicon" data-view="margin">
-<rect x="24.0" y="1571.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="1588.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 </g>
-<text x="34.0" y="1589.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Shared lexicon</text>
-<text x="34.0" y="1604.6" font-size="11.5" fill="#9198a1" text-anchor="start">one table: reading, writing (the tied head)</text>
-<text x="34.0" y="1619.6" font-size="11.5" fill="#9198a1" text-anchor="start">and the scene's words</text>
-<text x="68.0" y="1634.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world, words</text>
-<text x="68.0" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with scene cortex, Wernicke's area</text>
-<text x="68.0" y="1668.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with Broca's area</text>
-<text x="68.0" y="1685.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, temporoparietal</text>
-<text x="68.0" y="1700.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">junction</text>
-<text x="68.0" y="1717.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to basal ganglia</text>
+<text x="34.0" y="1606.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Shared lexicon</text>
+<text x="34.0" y="1621.6" font-size="11.5" fill="#9198a1" text-anchor="start">one table: reading, writing (the tied head)</text>
+<text x="34.0" y="1636.6" font-size="11.5" fill="#9198a1" text-anchor="start">and the scene's words</text>
+<text x="68.0" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world, words</text>
+<text x="68.0" y="1668.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with scene cortex, Wernicke's area</text>
+<text x="68.0" y="1685.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with Broca's area</text>
+<text x="68.0" y="1702.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, temporoparietal</text>
+<text x="68.0" y="1717.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">junction</text>
+<text x="68.0" y="1734.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to basal ganglia</text>
 <g data-node="life_memory" data-view="margin">
-<rect x="304.4" y="1571.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="304.4" y="1588.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 </g>
-<text x="314.4" y="1589.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Life memory</text>
-<text x="314.4" y="1604.6" font-size="11.5" fill="#9198a1" text-anchor="start">the person it is with and moments it recalls</text>
-<text x="314.4" y="1619.6" font-size="11.5" fill="#9198a1" text-anchor="start">(recollection.py)</text>
-<text x="348.4" y="1634.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to hippocampus</text>
+<text x="314.4" y="1606.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Life memory</text>
+<text x="314.4" y="1621.6" font-size="11.5" fill="#9198a1" text-anchor="start">the person it is with and moments it recalls</text>
+<text x="314.4" y="1636.6" font-size="11.5" fill="#9198a1" text-anchor="start">(recollection.py)</text>
+<text x="348.4" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to hippocampus</text>
 <g data-node="episodic_store" data-view="margin">
-<rect x="584.8" y="1571.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="584.8" y="1588.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 </g>
-<text x="594.8" y="1589.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Episodic store</text>
-<text x="594.8" y="1604.6" font-size="11.5" fill="#9198a1" text-anchor="start">episode vectors written at event boundaries</text>
-<text x="628.8" y="1619.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from event boundaries, itself, visual</text>
-<text x="628.8" y="1634.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">cortex</text>
-<text x="628.8" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with hippocampus</text>
+<text x="594.8" y="1606.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Episodic store</text>
+<text x="594.8" y="1621.6" font-size="11.5" fill="#9198a1" text-anchor="start">episode vectors written at event boundaries</text>
+<text x="628.8" y="1636.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from event boundaries, itself, visual</text>
+<text x="628.8" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">cortex</text>
+<text x="628.8" y="1668.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">with hippocampus</text>
 <g data-node="event_segmenter" data-view="margin">
-<rect x="865.2" y="1571.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="865.2" y="1588.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 </g>
-<text x="875.2" y="1589.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Event boundaries</text>
-<text x="875.2" y="1604.6" font-size="11.5" fill="#9198a1" text-anchor="start">surprise above its own 85th percentile</text>
-<text x="875.2" y="1619.6" font-size="11.5" fill="#9198a1" text-anchor="start">closes an episode</text>
-<text x="909.2" y="1634.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
-<text x="909.2" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to episodic store</text>
+<text x="875.2" y="1606.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Event boundaries</text>
+<text x="875.2" y="1621.6" font-size="11.5" fill="#9198a1" text-anchor="start">surprise above its own 85th percentile</text>
+<text x="875.2" y="1636.6" font-size="11.5" fill="#9198a1" text-anchor="start">closes an episode</text>
+<text x="909.2" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
+<text x="909.2" y="1668.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">to episodic store</text>
 <g data-node="curiosity" data-view="margin">
-<rect x="1145.6" y="1571.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="1145.6" y="1588.6" width="270.4" height="162.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 </g>
-<text x="1155.6" y="1589.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Curiosity</text>
-<text x="1155.6" y="1604.6" font-size="11.5" fill="#9198a1" text-anchor="start">learning progress: how fast surprise is</text>
-<text x="1155.6" y="1619.6" font-size="11.5" fill="#9198a1" text-anchor="start">falling</text>
-<text x="1189.6" y="1634.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
+<text x="1155.6" y="1606.6" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Curiosity</text>
+<text x="1155.6" y="1621.6" font-size="11.5" fill="#9198a1" text-anchor="start">learning progress: how fast surprise is</text>
+<text x="1155.6" y="1636.6" font-size="11.5" fill="#9198a1" text-anchor="start">falling</text>
+<text x="1189.6" y="1651.6" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
 <text x="616.8" y="115.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE LEFT SIDE, FROM OUTSIDE</text>
 <text x="1416.0" y="115.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">CUT DOWN THE MIDDLE</text>
 <g data-leader="mouth"><path d="M79.2,400.0 L79.2,439.0" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="79.2" cy="439.0" r="2.2" fill="#9198a1"/></g>
@@ -735,21 +736,22 @@
 <text x="1416.0" y="1375.6" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">NOT AT ONE PLACE</text>
 <g data-pairs="hippocampus->inquiry visual_cortex->inquiry" data-kind="output" data-stub="margin"><title>hippocampus → inquiry: state 2048; visual cortex → inquiry: entity 2048</title><path d="M60.0,1438.6 L34.0,1438.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
 <g data-pairs="world->scene_cortex" data-kind="onward" data-stub="margin"><title>its world → scene cortex: world.words 16 × 8; world.names 16 × 8; world.features 16 × 31; world.types 16; world.build 22; world.body 17; …</title><path d="M340.4,1453.6 L314.4,1453.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
-<g data-pairs="action->scene_cortex" data-kind="memory" data-stub="margin"><title>the action sent → scene cortex: world.efference 33 (from the last moment)</title><path d="M340.4,1470.6 L314.4,1470.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
-<g data-pairs="lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M314.4,1487.6 L340.4,1487.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
-<g data-pairs="scene_cortex->cerebellum scene_cortex->prefrontal_cortex" data-kind="onward" data-stub="margin"><title>scene cortex → cerebellum: things 16 × 2048; body 2048; scene cortex → prefrontal cortex: extra_tokens 19 × 2048; extra_padding 19</title><path d="M314.4,1504.6 L340.4,1504.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
-<g data-pairs="scene_cortex->motor_cortex" data-kind="output" data-stub="margin"><title>scene cortex → motor cortex: outputs.scene_thing_mask 16</title><path d="M314.4,1521.6 L340.4,1521.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="entorhinal->scene_cortex" data-kind="topdown" data-stub="margin"><title>entorhinal cortex → scene cortex: world.body 17</title><path d="M340.4,1470.6 L314.4,1470.6" fill="none" stroke="#e24d8b" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="action->scene_cortex" data-kind="memory" data-stub="margin"><title>the action sent → scene cortex: world.efference 33 (from the last moment)</title><path d="M340.4,1487.6 L314.4,1487.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M314.4,1504.6 L340.4,1504.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
+<g data-pairs="scene_cortex->cerebellum scene_cortex->prefrontal_cortex" data-kind="onward" data-stub="margin"><title>scene cortex → cerebellum: things 16 × 2048; body 2048; scene cortex → prefrontal cortex: extra_tokens 19 × 2048; extra_padding 19</title><path d="M314.4,1521.6 L340.4,1521.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="scene_cortex->motor_cortex" data-kind="output" data-stub="margin"><title>scene cortex → motor cortex: outputs.scene_thing_mask 16</title><path d="M314.4,1538.6 L340.4,1538.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
 <g data-pairs="world->social" data-kind="onward" data-stub="margin"><title>its world → bonds: bonds 16 × 6</title><path d="M901.2,1438.6 L875.2,1438.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
 <g data-pairs="social->cerebellum social->prefrontal_cortex" data-kind="onward" data-stub="margin"><title>bonds → cerebellum: things 16 × 2048; bonds → prefrontal cortex: extra_tokens 19 × 2048</title><path d="M875.2,1455.6 L901.2,1455.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
-<g data-pairs="text->lexicon world->lexicon" data-kind="onward" data-stub="margin"><title>words → shared lexicon: input 256; its world → shared lexicon: input 16 × 32</title><path d="M60.0,1630.6 L34.0,1630.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
-<g data-pairs="language_cortex->lexicon lexicon->language_cortex lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>Wernicke's area ↔ shared lexicon: input 256; back: → out 256 × 2048; shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M34.0,1647.6 L60.0,1647.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
-<g data-pairs="language_production->lexicon lexicon->language_production" data-kind="output" data-stub="margin"><title>Broca's area ↔ shared lexicon: input 1; back: → out 2048</title><path d="M34.0,1664.6 L60.0,1664.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)" marker-start="url(#a0aac23)"/></g>
-<g data-pairs="lexicon->cerebellum lexicon->temporoparietal" data-kind="onward" data-stub="margin"><title>shared lexicon → cerebellum: words 2048; shared lexicon → temporoparietal junction: words 16 × 2048</title><path d="M34.0,1681.6 L60.0,1681.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
-<g data-pairs="lexicon->basal_ganglia" data-kind="output" data-stub="margin"><title>shared lexicon → basal ganglia: words 256 × 2048</title><path d="M34.0,1713.6 L60.0,1713.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
-<g data-pairs="life_memory->hippocampus" data-kind="memory" data-stub="margin"><title>life memory → hippocampus: input 3 × 2048</title><path d="M314.4,1630.6 L340.4,1630.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
-<g data-pairs="episodic_store->episodic_store event_segmenter->episodic_store visual_cortex->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store → episodic store: store 1,000,000 × 2048 (from the last moment); event boundaries → episodic store: boundary 1; visual cortex → episodic store: visual 128</title><path d="M620.8,1615.6 L594.8,1615.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
-<g data-pairs="episodic_store->hippocampus hippocampus->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store ↔ hippocampus: store 1,000,000 × 2048; store 1,000,000 × 2048 (from the last moment); back: episode 2048</title><path d="M594.8,1647.6 L620.8,1647.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)" marker-start="url(#a338ced)"/></g>
-<g data-pairs="cerebellum->event_segmenter" data-kind="memory" data-stub="margin"><title>cerebellum → event boundaries: surprise 1</title><path d="M901.2,1630.6 L875.2,1630.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
-<g data-pairs="event_segmenter->episodic_store" data-kind="memory" data-stub="margin"><title>event boundaries → episodic store: boundary 1</title><path d="M875.2,1647.6 L901.2,1647.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
-<g data-pairs="cerebellum->curiosity" data-kind="onward" data-stub="margin"><title>cerebellum → curiosity: surprise 1</title><path d="M1181.6,1630.6 L1155.6,1630.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="text->lexicon world->lexicon" data-kind="onward" data-stub="margin"><title>words → shared lexicon: input 256; its world → shared lexicon: input 16 × 32</title><path d="M60.0,1647.6 L34.0,1647.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="language_cortex->lexicon lexicon->language_cortex lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>Wernicke's area ↔ shared lexicon: input 256; back: → out 256 × 2048; shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M34.0,1664.6 L60.0,1664.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
+<g data-pairs="language_production->lexicon lexicon->language_production" data-kind="output" data-stub="margin"><title>Broca's area ↔ shared lexicon: input 1; back: → out 2048</title><path d="M34.0,1681.6 L60.0,1681.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)" marker-start="url(#a0aac23)"/></g>
+<g data-pairs="lexicon->cerebellum lexicon->temporoparietal" data-kind="onward" data-stub="margin"><title>shared lexicon → cerebellum: words 2048; shared lexicon → temporoparietal junction: words 16 × 2048</title><path d="M34.0,1698.6 L60.0,1698.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="lexicon->basal_ganglia" data-kind="output" data-stub="margin"><title>shared lexicon → basal ganglia: words 256 × 2048</title><path d="M34.0,1730.6 L60.0,1730.6" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="life_memory->hippocampus" data-kind="memory" data-stub="margin"><title>life memory → hippocampus: input 3 × 2048</title><path d="M314.4,1647.6 L340.4,1647.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="episodic_store->episodic_store event_segmenter->episodic_store visual_cortex->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store → episodic store: store 1,000,000 × 2048 (from the last moment); event boundaries → episodic store: boundary 1; visual cortex → episodic store: visual 128</title><path d="M620.8,1632.6 L594.8,1632.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="episodic_store->hippocampus hippocampus->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store ↔ hippocampus: store 1,000,000 × 2048; store 1,000,000 × 2048 (from the last moment); back: episode 2048</title><path d="M594.8,1664.6 L620.8,1664.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)" marker-start="url(#a338ced)"/></g>
+<g data-pairs="cerebellum->event_segmenter" data-kind="memory" data-stub="margin"><title>cerebellum → event boundaries: surprise 1</title><path d="M901.2,1647.6 L875.2,1647.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="event_segmenter->episodic_store" data-kind="memory" data-stub="margin"><title>event boundaries → episodic store: boundary 1</title><path d="M875.2,1664.6 L901.2,1664.6" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="cerebellum->curiosity" data-kind="onward" data-stub="margin"><title>cerebellum → curiosity: surprise 1</title><path d="M1181.6,1647.6 L1155.6,1647.6" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
 </svg>

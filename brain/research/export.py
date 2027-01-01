@@ -261,6 +261,7 @@ _PREFIXES = {
     "interoception.": "Interoceptive channel '{rest}' (state.interoception).",
     "policy.": "Probability its policy gave action '{rest}' (state.policy).",
     "regions.": "Activity of brain region '{rest}' (state.regions).",
+    "compass.": "Its inner compass's reading '{rest}' (state.compass: in its own frame, where its life began).",
     "result.": "Result field '{rest}' of the measure.",
 }
 _TABLE_NOTES = {

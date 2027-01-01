@@ -36,10 +36,10 @@ held by the brain as ``entorhinal`` (``docs/brain-anatomy.md``, "The inner compa
 **What it reads.** Only what its body senses and did: the efference copy, its proprioceptive speed
 and the angle of its eyes in its head (``gaze``), the things it sees (bearing, nearness, colour,
 size, whether they glow: never a word, never a kind or a name), and its needs. Never the world's
-position or heading: proprioception carries them (``senses.PROPRIOCEPTION``'s ``x``, ``y``,
-``sin_heading``, ``cos_heading``) and this region does not read those channels. No map is given:
-every place and every view is laid down by living, in a frame of its own whose origin and north are
-where it started.
+position or heading: no sense carries them (proprioception's ``senses.ALLOCENTRIC`` channels are
+zero), and the brain fills those channels with what this region believes (``wiring.believed``), its
+heading and position, for every region after it. No map is given: every place and every view is laid
+down by living, in a frame of its own whose origin and north are where it started.
 
 **How it learns** (``learn``, by day; ``night``, at night). Self-supervised, by predicting what it will
 see after moving: from each thing's bearing and nearness a moment ago, its own turn and step (the
@@ -458,6 +458,25 @@ class Compass(Float32Scales, nn.Module):
         move[:, LOCOMOTION.index("turn")] = weight * HOME_TURN * torch.tanh(2.0 * torch.sin(0.5 * angle))
         move[:, LOCOMOTION.index("forward")] = weight * HOME_GO * torch.cos(angle).clamp(min=0.0) * (far / 1.5).clamp(max=1.0)
         return move
+
+    def readings(self, outputs: Dict[str, object], row: int = LIFE) -> Dict[str, object]:
+        """What each of its parts reads at a moment (``outputs``: the moment's, its own ``forward``'s or
+        the brain's), for being ``row``: the head-direction ring's heading (degrees, in its own frame) and
+        certainty; path integration's position (``x``, ``y``: metres from where its life began, in its
+        own frame); the place memories: how much it is at one it knows, how many it knows, how many goals
+        it remembers; the way back's push on locomotion (its size); the self-motion calibration it
+        learned (``gain``, ``stride``); the parts silenced. What the research record's ``state`` rows
+        (``capture.RegionSampler``) and the mind page show. Empty without a moment of it."""
+        tag = place_tag(outputs, row)
+        if not tag:
+            return {}
+        move = outputs.get("compass_move")
+        push = round(float(move[row].float().norm()), 4) if torch.is_tensor(move) and move.shape[0] > row else None
+        return {"heading": tag["heading"], "heading_certainty": tag["heading_certainty"],
+                "x": tag["position"][0], "y": tag["position"][1], "at_known_place": tag["at_known_place"],
+                "places": int((self.place_seen > 0).sum()), "goals": int((self.goal_strength > 0).sum()),
+                "way_back": push, "gain": round(float(self.calibration[0]), 4),
+                "stride": round(float(self.calibration[1]), 4), "silenced": sorted(self.silenced)}
 
     def workspace_token(self, code: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
         """Its token for the workspace ``[B, D]``: the code (``compass_code``) through ``token``, with

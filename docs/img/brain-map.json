@@ -7503,298 +7503,6 @@
    ]
   },
   {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.words",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    8
-   ],
-   "shapes": {
-    "1": [
-     16,
-     8
-    ],
-    "2": [
-     16,
-     8
-    ]
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "scene_cortex",
-   "to": "lexicon",
-   "via": "Embedding (embedding)",
-   "arg": "input",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    8
-   ],
-   "shapes": {
-    "1": [
-     16,
-     8
-    ],
-    "2": [
-     16,
-     8
-    ]
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "lexicon",
-   "to": "scene_cortex",
-   "via": "Embedding (embedding)",
-   "arg": "\u2192 out",
-   "delayed": false,
-   "return": true,
-   "shape": [
-    16,
-    8,
-    2048
-   ],
-   "shapes": {
-    "1": [
-     16,
-     8,
-     2048
-    ],
-    "2": [
-     16,
-     8,
-     2048
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.names",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    8
-   ],
-   "shapes": {
-    "1": [
-     16,
-     8
-    ],
-    "2": [
-     16,
-     8
-    ]
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.features",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    31
-   ],
-   "shapes": {
-    "1": [
-     16,
-     31
-    ],
-    "2": [
-     16,
-     31
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.types",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16
-   ],
-   "shapes": {
-    "1": [
-     16
-    ],
-    "2": [
-     16
-    ]
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.build",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    22
-   ],
-   "shapes": {
-    "1": [
-     22
-    ],
-    "2": [
-     22
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.body",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    17
-   ],
-   "shapes": {
-    "1": [
-     17
-    ],
-    "2": [
-     17
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.efference",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    33
-   ],
-   "shapes": {
-    "1": [
-     33
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1
-   ]
-  },
-  {
-   "from": "world",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.mask",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16
-   ],
-   "shapes": {
-    "1": [
-     16
-    ],
-    "2": [
-     16
-    ]
-   },
-   "batched": true,
-   "dtype": "bool",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "world",
-   "to": "social",
-   "via": "SocialCortex.bond_tokens",
-   "arg": "bonds",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    16,
-    6
-   ],
-   "shapes": {
-    "1": [
-     16,
-     6
-    ],
-    "2": [
-     16,
-     6
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
    "from": "body_state",
    "to": "insula",
    "via": "Insula.carry",
@@ -8183,6 +7891,323 @@
    },
    "batched": true,
    "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "scene_cortex",
+   "via": "Embedding (embedding)",
+   "arg": "\u2192 out",
+   "delayed": false,
+   "return": true,
+   "shape": [
+    16,
+    8,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8,
+     2048
+    ],
+    "2": [
+     16,
+     8,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.names",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.features",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    31
+   ],
+   "shapes": {
+    "1": [
+     16,
+     31
+    ],
+    "2": [
+     16,
+     31
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.types",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.build",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    22
+   ],
+   "shapes": {
+    "1": [
+     22
+    ],
+    "2": [
+     22
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "entorhinal",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17
+   ],
+   "shapes": {
+    "1": [
+     17
+    ],
+    "2": [
+     17
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17
+   ],
+   "shapes": {
+    "1": [
+     17
+    ],
+    "2": [
+     17
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.efference",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "1": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.mask",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "social",
+   "via": "SocialCortex.bond_tokens",
+   "arg": "bonds",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    6
+   ],
+   "shapes": {
+    "1": [
+     16,
+     6
+    ],
+    "2": [
+     16,
+     6
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
    "moments": [
     1,
     2
@@ -12356,27 +12381,6 @@
    ]
   },
   {
-   "from": "action",
-   "to": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "arg": "world.efference",
-   "delayed": true,
-   "return": false,
-   "shape": [
-    33
-   ],
-   "shapes": {
-    "2": [
-     33
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    2
-   ]
-  },
-  {
    "from": "insula",
    "to": "insula",
    "via": "Insula.carry",
@@ -12443,6 +12447,27 @@
    "from": "action",
    "to": "entorhinal",
    "via": "Compass.forward",
+   "arg": "world.efference",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "2": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "action",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
    "arg": "world.efference",
    "delayed": true,
    "return": false,
@@ -14132,45 +14157,6 @@
    }
   },
   {
-   "region": "scene_cortex",
-   "via": "SceneCortex.forward",
-   "outputs": {
-    "tokens": [
-     16,
-     2048
-    ],
-    "things": [
-     16
-    ],
-    "body": [
-     2048
-    ],
-    "efference": [
-     2048
-    ],
-    "workspace": [
-     18,
-     2048
-    ],
-    "padding": [
-     18
-    ],
-    "latent": [
-     2048
-    ]
-   }
-  },
-  {
-   "region": "social",
-   "via": "SocialCortex.bond_tokens",
-   "outputs": {
-    "out": [
-     16,
-     2048
-    ]
-   }
-  },
-  {
    "region": "insula",
    "via": "Insula.carry",
    "outputs": {}
@@ -14267,6 +14253,45 @@
      3
     ],
     "compass_evidence.own": []
+   }
+  },
+  {
+   "region": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "outputs": {
+    "tokens": [
+     16,
+     2048
+    ],
+    "things": [
+     16
+    ],
+    "body": [
+     2048
+    ],
+    "efference": [
+     2048
+    ],
+    "workspace": [
+     18,
+     2048
+    ],
+    "padding": [
+     18
+    ],
+    "latent": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "social",
+   "via": "SocialCortex.bond_tokens",
+   "outputs": {
+    "out": [
+     16,
+     2048
+    ]
    }
   },
   {
@@ -14978,7 +15003,7 @@
   }
  ],
  "meta_answers": {
-  "a number read as 1": 38,
+  "a number read as 1": 42,
   "a yes/no read as no": 18,
   "the log-mel measured on the CPU from a silent window": 2,
   "unique() of the decoded frames returned as they are": 2
@@ -15038,46 +15063,6 @@
     24,
     48
    ],
-   "world->scene_cortex|SceneCortex.forward|world.words|0|0": [
-    9,
-    2
-   ],
-   "scene_cortex->lexicon|Embedding (embedding)|input|0|0": [
-    9,
-    2
-   ],
-   "lexicon->scene_cortex|Embedding (embedding)|\u2192 out|0|1": [
-    9,
-    2,
-    48
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.names|0|0": [
-    9,
-    2
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.features|0|0": [
-    9,
-    31
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.types|0|0": [
-    9
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.build|0|0": [
-    22
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.body|0|0": [
-    17
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.efference|0|0": [
-    33
-   ],
-   "world->scene_cortex|SceneCortex.forward|world.mask|0|0": [
-    9
-   ],
-   "world->social|SocialCortex.bond_tokens|bonds|0|0": [
-    9,
-    6
-   ],
    "body_state->insula|Insula.carry|state|0|0": [
     24
    ],
@@ -15127,6 +15112,49 @@
    ],
    "world->entorhinal|Compass.forward|world.types|0|0": [
     9
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.words|0|0": [
+    9,
+    2
+   ],
+   "scene_cortex->lexicon|Embedding (embedding)|input|0|0": [
+    9,
+    2
+   ],
+   "lexicon->scene_cortex|Embedding (embedding)|\u2192 out|0|1": [
+    9,
+    2,
+    48
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.names|0|0": [
+    9,
+    2
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.features|0|0": [
+    9,
+    31
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.types|0|0": [
+    9
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.build|0|0": [
+    22
+   ],
+   "entorhinal->scene_cortex|SceneCortex.forward|world.body|0|0": [
+    17
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.body|0|0": [
+    17
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.efference|0|0": [
+    33
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.mask|0|0": [
+    9
+   ],
+   "world->social|SocialCortex.bond_tokens|bonds|0|0": [
+    9,
+    6
    ],
    "body_state->vta|VentralTegmental.level|felt|0|0": [
     24
@@ -15642,9 +15670,6 @@
     25,
     48
    ],
-   "action->scene_cortex|SceneCortex.forward|world.efference|1|0": [
-    33
-   ],
    "insula->insula|Insula.carry|state|1|0": [
     24
    ],
@@ -15655,6 +15680,9 @@
     8
    ],
    "action->entorhinal|Compass.forward|world.efference|1|0": [
+    33
+   ],
+   "action->scene_cortex|SceneCortex.forward|world.efference|1|0": [
     33
    ],
    "insula->vta|VentralTegmental.level|felt|1|0": [

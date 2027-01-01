@@ -17,8 +17,11 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
 * ``faces``  ``[N]``  a face turned towards it (``face_of``), read only by its instincts
   (``brain/regions/instincts.py``); a voice or sound that began this moment is ``new``, as a thing
   first seen is;
-* ``body``  ``[P]``  proprioception: posture, speed, holding, touching, gaze, heading,
-  where it stands, asleep, a mark felt;
+* ``body``  ``[P]``  proprioception: posture, speed, holding, touching, gaze, asleep, a mark
+  felt. Its channels of which way it faces and where it stands in its world's frame
+  (``ALLOCENTRIC``) are never filled from the world: no body senses its world's own position
+  or heading. They are zero here, and the brain fills them with what its inner compass
+  believes (``wiring.believed``: its own heading and path integration, in a frame of its own);
 * ``efference``  ``[E]``  the action that led here (its own last action, as it sent it);
 * ``interoception``  ``[5]``  energy, rest, warmth, pain, health
   (``brain/selfhood/interoception.py``'s world-body channels);
@@ -86,6 +89,12 @@ POSTURES = ("standing", "sitting", "lying", "fallen")
 PROPRIOCEPTION = POSTURES + ("speed", "holding", "touching", "gaze_sin_yaw", "gaze_cos_yaw",
                              "gaze_pitch", "sin_heading", "cos_heading", "x", "y", "z",
                              "asleep", "mark_felt")
+#: Proprioception's channels of which way it faces and where it is in a frame: never its world's
+#: (``proprioception`` leaves them zero), only what its inner compass believes, in its own frame
+#: (``wiring.believed``). Kept, so every brain's body token reads as many channels as it did.
+ALLOCENTRIC = ("sin_heading", "cos_heading", "x", "y", "z")
+#: How a position is given on those channels: tens of metres, clipped to ``PLACE_CLIP``.
+PLACE_SCALE, PLACE_CLIP = 10.0, 3.0
 LOCOMOTION = ("forward", "strafe", "turn", "look_yaw", "look_pitch")
 #: Pointer options before the things: no target, and its own body.
 POINTER_PREFIX = ("none", "self")
@@ -137,18 +146,18 @@ def interoception(body: Body) -> List[float]:
 
 
 def proprioception(body: Body) -> List[float]:
-    """Where and how its body is (``PROPRIOCEPTION``): posture, speed, holding, touching, gaze,
-    heading, position (in tens of metres, clipped), asleep and a mark felt."""
+    """How its body is (``PROPRIOCEPTION``): posture, speed, holding, touching, the eyes' angle in
+    the head, asleep and a mark felt. Which way it faces and where it stands in its world's frame
+    (``ALLOCENTRIC``) are zero: its world knows them (``Body.position``, ``Body.heading``), its body
+    does not sense them. The brain fills them with its inner compass's belief (``wiring.believed``)."""
     posture = [1.0 if body.posture == p else 0.0 for p in POSTURES]
     yaw, pitch = (tuple(body.gaze) + (0.0, 0.0))[:2]
-    position = (tuple(body.position) + (0.0, 0.0, 0.0))[:3]
     return posture + [
         min(float(body.speed), 3.0) / 3.0,
         1.0 if body.holding else 0.0,
         min(len(body.touching), 3) / 3.0,
         math.sin(yaw), math.cos(yaw), float(pitch),
-        math.sin(body.heading), math.cos(body.heading),
-        *[max(min(float(p) / 10.0, 3.0), -3.0) for p in position],
+        *[0.0] * len(ALLOCENTRIC),
         1.0 if body.asleep else 0.0,
         1.0 if body.marks else 0.0,
     ]
@@ -467,7 +476,9 @@ class Perceiver:
         """A body its world moved (put somewhere else: farther in a tick than any body walks,
         ``MOVED`` metres) sees a new place: every thing in it is new, none moved by how far it was from
         the place it left. Without this a thing seen before the move and after it seemed to rush at it
-        (its instincts' looming, ``regions/instincts.py``)."""
+        (its instincts' looming, ``regions/instincts.py``). Only how far it went in a tick is read
+        (as a body feels being carried off), never where it is: the brain is given nothing of its
+        world's frame."""
         position = tuple(obs.body.position)[:2] if obs.body is not None else ()
         if len(position) < 2:
             return
@@ -568,7 +579,8 @@ def change(moment: Moment, following: Observation) -> Tuple[List[List[float]], L
 
 def body_change(moment: Moment, following: Observation) -> List[float]:
     """How its body changed from ``moment`` to ``following``: the difference of the two
-    proprioceptions, scaled by ``BODY_SCALE``."""
+    proprioceptions, scaled by ``BODY_SCALE``. Its world-frame channels (``ALLOCENTRIC``) are zero
+    in both, so nothing of its world's position or heading is ever a target."""
     return [k * (a - b) for k, a, b in
             zip(BODY_SCALE, proprioception(following.body), moment.body)]
 

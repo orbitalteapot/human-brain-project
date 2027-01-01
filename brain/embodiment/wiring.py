@@ -8,10 +8,13 @@ made — parameter for parameter, random draw for random draw — exactly as bef
 pushes the motor cortex adds to what it chooses and whose startle raises noradrenaline and the
 amygdala's salience. So does ``compass``: the inner compass (``regions/compass.py``, the entorhinal
 cortex with its head-direction ring and the hippocampus's place memories), whose token joins the
-scene's span of the workspace (``join_compass``) and whose way back the motor cortex adds to its push. ``sense`` runs inside ``Brain.encode`` before the workspace: the scene's tokens, the
-body felt as interoception (its world-body channels set per being, from ``Body``) and
-as drives (sleep pressure from its rest). ``finish`` runs after it: the workspace's
-tokens of the things and of its body, which the motor cortex aims with.
+scene's span of the workspace (``join_compass``) and whose way back the motor cortex adds to its push.
+Inside ``Brain.encode``, before the workspace: ``feel``, the body felt as interoception (its
+world-body channels set per being, from ``Body``) and as drives (sleep pressure from its rest);
+then the instincts and the compass; then ``believed``, the world as the brain has it (its
+proprioception's channels of where it is and which way it faces hold its compass's belief, never
+its world's); then ``sense``, the scene's tokens from that. ``finish`` runs after it: the
+workspace's tokens of the things and of its body, which the motor cortex aims with.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ import torch
 
 from .. import modalities
 from ..selfhood.interoception import CHANNEL_INDEX
-from .senses import INTEROCEPTION, NEEDS
+from .senses import ALLOCENTRIC, INTEROCEPTION, NEEDS, PLACE_CLIP, PLACE_SCALE, PROPRIOCEPTION
 from .scene import SceneCortex
 
 #: Hypothalamic drives (``regions/hypothalamus.py``) a body's needs press on.
@@ -98,13 +101,12 @@ def _pad_id(brain) -> int:
     return int(embedding.padding_idx) if embedding.padding_idx is not None else 0
 
 
-def sense(brain, world: Optional[Dict[str, torch.Tensor]], interoception, drives
-          ) -> Tuple[Optional[Dict[str, torch.Tensor]], Optional[torch.Tensor], torch.Tensor]:
-    """``(scene, interoception, drives)`` for this moment. Without a body or a world,
-    nothing at all changes."""
+def feel(brain, world: Optional[Dict[str, torch.Tensor]], interoception, drives
+         ) -> Tuple[Optional[torch.Tensor], torch.Tensor]:
+    """``(interoception, drives)`` for this moment: the body's channels its world gives, per being,
+    and sleep pressure from its rest. Without a body or a world, nothing at all changes."""
     if world is None or getattr(brain, "scene_cortex", None) is None:
-        return None, interoception, drives
-    scene = brain.scene_cortex(world, brain.language_cortex.embedding, pad=_pad_id(brain))
+        return interoception, drives
     felt = world.get("interoception")
     if felt is not None and interoception is not None:
         # The world body's channels, per being: its energy, rest, warmth, pain, health
@@ -121,7 +123,39 @@ def sense(brain, world: Optional[Dict[str, torch.Tensor]], interoception, drives
         pressure = torch.maximum(drives[:, SLEEP_PRESSURE], fatigue)
         drives = torch.cat([drives[:, :SLEEP_PRESSURE], pressure.unsqueeze(1),
                             drives[:, SLEEP_PRESSURE + 1:]], dim=1)
-    return scene, interoception, drives
+    return interoception, drives
+
+
+def sense(brain, world: Optional[Dict[str, torch.Tensor]]) -> Optional[Dict[str, torch.Tensor]]:
+    """The scene's tokens for this moment (``SceneCortex``), from ``world`` as the brain has it
+    (``believed``). None without a body or a world."""
+    if world is None or getattr(brain, "scene_cortex", None) is None:
+        return None
+    return brain.scene_cortex(world, brain.language_cortex.embedding, pad=_pad_id(brain))
+
+
+def believed(brain, world: Optional[Dict[str, torch.Tensor]], found: Optional[Dict[str, object]]
+             ) -> Optional[Dict[str, torch.Tensor]]:
+    """``world`` as the brain has it: its proprioception's channels of which way it faces and where it
+    is (``senses.ALLOCENTRIC``) hold what its inner compass believes (``found``, the compass's moment:
+    ``compass_heading``, ``compass_position``, in its own frame, a position as the senses give one:
+    ``PLACE_SCALE``, ``PLACE_CLIP``; no height) once the compass has joined (``Compass.joined``), and
+    zero otherwise: no compass, or a life that gains one and has kept nothing yet, which so computes
+    what it did. Whatever a world put on those channels is never read: no body senses its world's own
+    frame. A world without a body is returned as it is."""
+    if not isinstance(world, dict) or "body" not in world:
+        return world
+    body = world["body"]
+    filled = torch.zeros(body.shape[0], len(ALLOCENTRIC), device=body.device, dtype=torch.float32)
+    region = getattr(brain, "entorhinal", None)
+    if isinstance(found, dict) and region is not None and torch.is_tensor(found.get("compass_heading")) \
+            and float(region.joined.reshape(-1)[0]) > 0.0:
+        heading = found["compass_heading"].to(body.device).float()
+        position = (found["compass_position"].to(body.device).float() / PLACE_SCALE).clamp(-PLACE_CLIP, PLACE_CLIP)
+        filled = torch.stack([heading[:, 1], heading[:, 0], position[:, 0], position[:, 1],
+                              torch.zeros_like(position[:, 0])], dim=-1)
+    columns = torch.tensor([PROPRIOCEPTION.index(name) for name in ALLOCENTRIC], device=body.device)
+    return {**world, "body": body.index_copy(1, columns, filled.to(body.dtype))}
 
 
 def instincts(brain, world: Optional[Dict[str, torch.Tensor]], age_fraction: Optional[torch.Tensor],

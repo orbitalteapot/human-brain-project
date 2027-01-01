@@ -181,7 +181,9 @@ A brain trained before API 3 keeps what it learned: `brain/checkpoint.py`
 weights into the longer verb list (the new verbs start neutral). The brain perceives the
 skill state through the events and its body tokens; `busy`, `progress` and `hands` are in
 the observation for it and for the researchers, not yet in its proprioception vector
-(`brain/embodiment/senses.py`), which would need another migration.
+(`brain/embodiment/senses.py`), which would need another migration. Its own `position` and
+`heading` are in the observation too, and never in what the brain is given: proprioception's
+channels for them hold what its inner compass believes ([world.md](world.md)).
 
 ## The sensors and the battery
 

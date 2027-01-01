@@ -237,9 +237,13 @@ def test_no_parameter_is_dead_in_an_embodied_brain(made, video_file, text_dir, s
     # Bonds and reading how someone feels learn only from moments she is in view; she comes
     # into view as she and it move, a few ticks sooner or later as its choices go. And what each
     # action of mind is worth, zero at first, learns only once a choice has earned something
-    # (``BasalGanglia.worth``): a situation met, a few ticks sooner or later as its choices go.
-    waiting = ("social.", "temporoparietal.", "basal_ganglia.action_values.", "basal_ganglia.word_values.")
-    for _ in range(8):
+    # (``BasalGanglia.worth``): a situation met, a few ticks sooner or later as its choices go. And
+    # what its own voice will sound like (``cerebellum.speech``) learns only from moments it is
+    # speaking (the sound it expects is taken from what it hears then: ``wiring.discharge``), which
+    # a newborn's choice to speak decides too.
+    waiting = ("social.", "temporoparietal.", "basal_ganglia.action_values.", "basal_ganglia.word_values.",
+               "cerebellum.speech.")
+    for _ in range(16):
         if all(seen for name, seen in reached.items() if name.startswith(waiting)):
             break
         model.zero_grad(set_to_none=True)
@@ -567,6 +571,9 @@ def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkey
     snap = view.snapshot()
     assert "motor_cortex" in snap["map"]["regions"] and "scene_cortex" in snap["map"]["regions"]
     assert "motor_cortex" in snap["activity"]
+    # Its inner compass: on the map, measured, and each of its parts read (``Compass.readings``).
+    assert snap["map"]["regions"]["entorhinal"]["label"] == "Inner compass" and "entorhinal" in snap["activity"]
+    assert {"heading", "heading_certainty", "x", "y", "places", "way_back"} <= set(snap["compass"])
     world = snap["world"]
     assert world["name"] == "Kit" and set(world["needs"]) >= {"hunger", "fatigue"}
     assert world["action"]["verb"] in __import__("world.api", fromlist=["VERBS"]).VERBS

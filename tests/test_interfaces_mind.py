@@ -318,3 +318,46 @@ def test_the_mind_page_draws_the_connections_the_code_has_and_no_others():
     between = {(a, b) for a, b in traced if a in regions and b in regions and a != b}
     assert between <= set(drawn), sorted(between - set(drawn))
     assert ("association", "prefrontal_cortex") not in drawn
+
+
+def test_a_body_s_mind_page_draws_its_inner_compass_and_reads_its_parts():
+    """A brain with a body has its inner compass on the page (``entorhinal``, labelled so, beside memory),
+    with the pathways the map traces for it: its own moves in (the motor cortex's efference copy, next
+    moment) and the needs, its token to the workspace, its way back to acting, and its belief of where it
+    is to the body sense the scene cortex reads. The compass panel reads each of its parts at the
+    session's last moment; a brain without a body has neither."""
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from brain.interface.mindview import EMBODIED_EDGES, REGIONS, MindView, edges_of, regions_of
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_compass import _brain_moment, _obs
+    from test_embodiment import tiny
+
+    from brain.data.tokenizer import build_tokenizer
+    from brain.embodiment.senses import Perceiver, stack
+
+    compass = {"label": "Inner compass", "group": "memory"}
+    torch.manual_seed(0)
+    cfg = tiny()
+    body = Brain(cfg).eval()
+    assert {k: regions_of(body)["entorhinal"][k] for k in compass} == compass
+    memory = REGIONS["hippocampus"]
+    assert abs(regions_of(body)["entorhinal"]["x"] - memory["x"]) < 0.15     # beside memory
+    for edge in (["motor_cortex", "entorhinal"], ["hypothalamus", "entorhinal"], ["entorhinal", "prefrontal_cortex"],
+                 ["entorhinal", "motor_cortex"], ["entorhinal", "scene_cortex"]):
+        assert edge in EMBODIED_EDGES and edge in edges_of(body), edge
+    talker = Brain(dataclasses.replace(Config(), modalities="text", model_dim=64, transformer_heads=4))
+    assert "entorhinal" not in regions_of(talker)
+    world = stack([Perceiver(cfg.scene_objects).moment(_obs(energy=0.3))], build_tokenizer("byte"), cfg)
+    out, _ = _brain_moment(body, world)
+    view = MindView()
+    view.session = SimpleNamespace(model=body, last_outputs=out)
+    panel = view._compass()
+    assert {"heading", "heading_certainty", "x", "y", "at_known_place", "places", "goals", "way_back", "gain",
+            "stride", "silenced"} <= set(panel)
+    assert panel["heading"] == 0.0 and panel["heading_certainty"] == pytest.approx(1.0, abs=1e-3)   # where it began
+    view.session = SimpleNamespace(model=talker, last_outputs={})
+    assert view._compass() is None

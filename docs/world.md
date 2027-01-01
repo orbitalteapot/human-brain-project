@@ -244,9 +244,21 @@ colour, distance and direction from its eyes, what they rest on or are in, wheth
 are open or lit; a label within 2.5 m, a title within 1.5 m; people's posture, which
 way they face, what they hold, a wave or a point and at what, whether they are
 speaking, a mark on a face within 3 m; itself in a mirror; words within earshot, who
-said them if it knows their voice; sounds and where they come from; its own position,
-heading, gaze, posture, speed, what it holds and touches, its needs; what its actions
-did (`events`); marks on its own skin, by touching.
+said them if it knows their voice; sounds and where they come from; its own gaze,
+posture, speed, what it holds and touches, its needs; what its actions did (`events`);
+marks on its own skin, by touching.
+
+Its own `position` and `heading` are in the observation (`Body`), for the world's
+bookkeeping, the researchers and the scripted helpers outside the brain, but **the brain
+is never given them**: no body senses its world's own frame. The senses
+(`brain/embodiment/senses.py`, `proprioception`) leave proprioception's `sin_heading`,
+`cos_heading`, `x`, `y` and `z` channels at zero, and the brain fills them with what its
+inner compass believes (`brain/embodiment/wiring.py`, `believed`: its heading and where it
+is, in a frame of its own whose origin and north are where its life began, from its own
+moves and what it sees; [brain-anatomy.md](brain-anatomy.md#the-inner-compass)). Nothing
+it learns is graded against them either (the body's change it predicts holds zero there).
+They stay ground truth for measuring it: the tests, the lesion study's `heading` probe and
+the research record's world snapshots.
 
 It **cannot** sense anything behind a wall or a closed door, behind its head, in the
 dark, inside a closed box, too far or too quiet; anyone's thoughts or beliefs; a

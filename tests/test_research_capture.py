@@ -105,6 +105,12 @@ def test_a_life_writes_what_it_lived_and_the_chain_verifies(tmp_path, monkeypatc
     assert set(data["policy"]) == set(VERBS) | {"speak"}
     assert abs(sum(p for v, p in data["policy"].items() if v != "speak") - 1.0) < 1e-2
     assert "motor_cortex" in data["regions"] and data["night"] == "awake"
+    # Its inner compass: its activity, and what each of its parts read (in its own frame).
+    assert "entorhinal" in data["regions"]
+    compass = data["compass"]
+    assert {"heading", "heading_certainty", "x", "y", "at_known_place", "places", "goals", "way_back",
+            "gain", "stride", "silenced"} <= set(compass), compass
+    assert -180.0 <= compass["heading"] <= 180.0 and 0.0 <= compass["heading_certainty"] <= 1.0
     assert state["who"] == "entity" and state["tick"] is not None
     assert any(row["data"]["kind"] == "event" for row in rows(root, kinds=["world"]))
 

@@ -100,7 +100,14 @@ def _inputs(cfg, batch=2, seed=0):
 
 
 # ------------------------------------------------------------------ an old life
-def test_a_life_from_before_the_anatomy_computes_exactly_what_it_did(tiny_map):
+def test_a_life_from_before_the_anatomy_computes_exactly_what_it_did(tiny_map, monkeypatch):
+    # Its moments were recorded when proprioception still carried its world's own position and
+    # heading. A brain now replaces those channels with its compass's belief (``wiring.believed``: zero
+    # in a life that gained one and kept nothing yet), so an old life in a world no longer computes
+    # what it did there, by design; what this checks is the anatomy, given the body as it was recorded.
+    from brain.embodiment import wiring
+
+    monkeypatch.setattr(wiring, "believed", lambda brain, world, found: world)
     data = torch.load(io.BytesIO(lzma.decompress(FIXTURE.read_bytes())), weights_only=False)
     state = {k: (q.float() * scale if kind == "int8" else q) for k, (kind, q, scale) in data["state"].items()}
     assert any(k.startswith("self_system.") for k in state)          # it is an old life

@@ -87,7 +87,7 @@ Every table except `sessions` has these columns:
 | `events` | record row | `kind`, `who`, `tick`, `forgotten` (personal fields erased on request). Each data field is a `data.<key>` column: a flat value as it is, a nested one as JSON. |
 | `utterances` | `heard` or `said` row | `kind` (heard/said), `speaker` (a person, `entity`, or a film character), `to`, `text`, `media` (a film's line), `said_as` (reply/speech/thought), `distance`, `loudness`, `source` (a heard line's: typed, speech, household, world; `""` when the row names none), `confidence` (a heard speech line's: how sure the ASR host was; a reply's: the Mind's own) |
 | `actions` | `action` row | `who`, `verb`, `target`, `move`, `turn`, `guided`, `behaviour` (the verb; `move`/`turn` when it only moved or turned; `none`) |
-| `states` | `state` row | `valence`, `arousal`, `confidence`, `disturbance`, `asleep`, `place`, `posture`, `holding`, `needs.*`, `interoception.*`, `policy.*`, `regions.*` |
+| `states` | `state` row | `valence`, `arousal`, `confidence`, `disturbance`, `asleep`, `place`, `posture`, `holding`, `needs.*`, `interoception.*`, `policy.*`, `regions.*`, `compass.*` (a body's) |
 | `markers` | `marker` row | `who`, `label`, `note` |
 | `measures` | `measure` row | `name`, `version`, `fork`, `result.*` (flattened), `provenance` (its own, as JSON), plus the `commit` and `checkpoint_fingerprint` in effect when it was written |
 | `sessions` | session | `id`, `title`, `protocol`, `participant_names`, `participant_roles`, `learn`, `live`, `started`, `ended`, `duration_s`, `end_reason`, `ended_by`, `open`, `rows`, `source` |

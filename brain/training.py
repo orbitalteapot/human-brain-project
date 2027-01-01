@@ -573,11 +573,12 @@ class LifespanTrainer:
         )["latent"]
 
     def _world_moment(self, window: int, video, audio, text, sensors, telemetry, age, window_drives,
-                      perceive_text: float, features, batch, dtype) -> torch.Tensor:
+                      perceive_text: float, features, batch, dtype, found) -> torch.Tensor:
         """The moment ``window`` as the world model is trained to predict it: as the EMA copy
-        perceives it under the drives it was perceived under (no graph). Every window's: the one
-        before is what the trace of the place takes in and the next is predicted from
-        (``Cerebellum.place``)."""
+        perceives it under the drives it was perceived under (no graph), its world as the brain
+        had it (``found``, the window's outputs: where it is and which way it faces by its inner
+        compass). Every window's: the one before is what the trace of the place takes in and the
+        next is predicted from (``Cerebellum.place``)."""
         batch_size = text.shape[0]
         return self._target_workspace(
             window=window,
@@ -590,7 +591,7 @@ class LifespanTrainer:
             age_fraction=age.to(dtype),
             language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
             features=sources.window(features, window),
-            **embodied.window(batch, window, self.device),    # embodiment
+            **embodied.perceived_window(self.model, batch, window, self.device, found),   # embodiment
         )
 
     def objective_total(self, terms: Dict[str, torch.Tensor]) -> torch.Tensor:
@@ -1466,7 +1467,7 @@ class LifespanTrainer:
                 # the memory after the last window and the trace of the place with that window
                 # taken in (``read``, made below as the window was perceived).
                 target = self._world_moment(index, video, audio, text, sensors, telemetry, age,
-                                            window_drives, perceive_text, features, batch, dtype)
+                                            window_drives, perceive_text, features, batch, dtype, current)
                 perceived.append(target)
                 if read is not None:
                     predicted = self.model.cerebellum.predict_next_passive(read)

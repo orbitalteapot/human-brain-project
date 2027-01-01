@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="2634" viewBox="0 0 1280 2634" role="img" aria-labelledby="t d"><title id="t">The brain's map, 2 of 4: from the workspace to choosing and acting</title><desc id="d">Read from the code by scripts/brain_map.py: memory, the narrative, prediction, the self, drives, choosing, speaking and the motor cortex, what each moment carries to the next, the instruments the policy picks up, and the pathways the night may form.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="2682" viewBox="0 0 1280 2682" role="img" aria-labelledby="t d"><title id="t">The brain's map, 2 of 4: from the workspace to choosing and acting</title><desc id="d">Read from the code by scripts/brain_map.py: memory, the narrative, prediction, the self, drives, choosing, speaking and the motor cortex, what each moment carries to the next, the instruments the policy picks up, and the pathways the night may form.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#e76624" stroke-width="1.4" stroke-opacity="0.35"/></pattern><marker id="m7d8590" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="m338ced" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><marker id="me24d8b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e24d8b"/></marker><marker id="me76624" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e76624"/></marker></defs>
-<rect x="0.5" y="0.5" width="1279" height="2633" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="1279" height="2681" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#f0f6fc" text-anchor="start">The mind: from the workspace to choosing and acting</text>
 <text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor · each arrow is a traced connection, labelled with what it carries for one moment</text>
 <text x="28.0" y="85.0" font-size="13.5" fill="#9198a1" text-anchor="start">Blue: what a moment hands the next. Picture 2 of 4.</text>
@@ -20,27 +20,27 @@
 <text x="1082.0" y="66.0" font-size="12" fill="#9198a1" text-anchor="start">top-down context</text>
 <text x="1082.0" y="84.0" font-size="12" fill="#9198a1" text-anchor="start">instrument / training only</text>
 <rect x="12.0" y="114.0" width="1256.0" height="64.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="238.0" width="1256.0" height="282.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="550.0" width="1256.0" height="301.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="889.0" width="1256.0" height="282.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="1201.0" width="1256.0" height="233.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="1464.0" width="1256.0" height="218.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="1712.0" width="1256.0" height="197.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="1939.0" width="1256.0" height="153.0" rx="10" fill="#1b222c"/>
-<rect x="12.0" y="2126.0" width="1256.0" height="494.0" rx="10" fill="#1b222c"/>
-<text x="28.0" y="2148.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Sources (last moment) × targets (an input this moment): 73 pathways it may form, no cap; none at birth</text>
+<rect x="12.0" y="238.0" width="1256.0" height="330.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="598.0" width="1256.0" height="301.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="937.0" width="1256.0" height="282.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="1249.0" width="1256.0" height="233.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="1512.0" width="1256.0" height="218.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="1760.0" width="1256.0" height="197.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="1987.0" width="1256.0" height="153.0" rx="10" fill="#1b222c"/>
+<rect x="12.0" y="2174.0" width="1256.0" height="494.0" rx="10" fill="#1b222c"/>
+<text x="28.0" y="2196.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Sources (last moment) × targets (an input this moment): 73 pathways it may form, no cap; none at birth</text>
 <g><path d="M1044.0,26.0 L1074.0,26.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g><path d="M1044.0,44.0 L1074.0,44.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g><path d="M1044.0,62.0 L1074.0,62.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
 <g><path d="M1044.0,80.0 L1074.0,80.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
 <g data-pairs="prefrontal_cortex->hippocampus"><path d="M1214.0,168.0 L1214.0,194.0 L178.0,194.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round"/></g>
 <g data-pairs="prefrontal_cortex->hippocampus"><path d="M300.0,194.0 L300.0,263.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="prefrontal_cortex->cerebellum"><path d="M178.0,194.0 L178.0,575.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="cerebellum->prefrontal_cortex cerebellum->thalamus"><path d="M120.0,576.0 L120.0,169.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
-<g data-pairs="prefrontal_cortex->motor_cortex"><path d="M912.0,194.0 L912.0,941.0 L927.0,941.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="prefrontal_cortex->language_production"><path d="M896.0,168.0 L896.0,945.0 L885.0,945.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="prefrontal_cortex->motor_cortex scene_cortex->motor_cortex"><path d="M520.6,168.0 L520.6,178.0 L1252.0,178.0 L1252.0,961.0 L1237.0,961.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="prefrontal_cortex->temporoparietal"><path d="M1252.0,961.0 L1252.0,1251.0 L1237.0,1251.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->cerebellum"><path d="M178.0,194.0 L178.0,623.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="cerebellum->prefrontal_cortex cerebellum->thalamus"><path d="M120.0,624.0 L120.0,169.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
+<g data-pairs="prefrontal_cortex->motor_cortex"><path d="M912.0,194.0 L912.0,989.0 L927.0,989.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->language_production"><path d="M896.0,168.0 L896.0,993.0 L885.0,993.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->motor_cortex scene_cortex->motor_cortex"><path d="M520.6,168.0 L520.6,178.0 L1252.0,178.0 L1252.0,1009.0 L1237.0,1009.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->temporoparietal"><path d="M1252.0,1009.0 L1252.0,1299.0 L1237.0,1299.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="life_memory->hippocampus"><path d="M164.0,288.0 L191.0,288.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="episodic_store->hippocampus"><path d="M520.0,298.0 L493.0,298.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="hippocampus->episodic_store"><path d="M492.0,320.0 L519.0,320.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
@@ -49,26 +49,26 @@
 <g data-pairs="episodic_store->episodic_store"><path d="M670.0,264.0 L670.0,255.0 L686.0,255.0 L686.0,263.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g data-pairs="narrative->narrative narrative->prefrontal_cortex narrative->thalamus"><path d="M1178.0,264.0 L1178.0,255.0 L1194.0,255.0 L1194.0,263.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g data-pairs="hippocampus->narrative"><path d="M468.0,264.0 L468.0,250.0 L958.0,250.0 L958.0,263.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->cerebellum"><path d="M250.0,510.0 L250.0,575.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->basal_ganglia"><path d="M338.0,510.0 L338.0,945.0 L325.0,945.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->hypothalamus"><path d="M466.0,510.0 L466.0,560.0 L960.0,560.0 L960.0,575.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->inquiry"><path d="M492.0,498.0 L506.0,498.0 L506.0,945.0 L493.0,945.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->language_production"><path d="M506.0,965.0 L519.0,965.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="hippocampus->motor_cortex"><path d="M506.0,901.0 L940.0,901.0 L940.0,914.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="cerebellum->curiosity"><path d="M324.0,628.0 L351.0,628.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="cerebellum->event_segmenter"><path d="M310.0,576.0 L310.0,542.0 L804.0,542.0 L804.0,350.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="motor_cortex->action"><path d="M998.0,1145.0 L998.0,1226.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="action->scene_cortex"><path d="M1038.0,1227.0 L1038.0,1218.0 L1054.0,1218.0 L1054.0,1226.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
-<g data-pairs="action->cerebellum lexicon->cerebellum scene_cortex->cerebellum social->cerebellum world->cerebellum"><path d="M948.0,1227.0 L948.0,1186.0 L16.0,1186.0 L16.0,606.0 L23.0,606.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g><path d="M84.0,1161.0 L84.0,1175.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4"/></g>
-<g><path d="M84.0,1175.0 L454.0,1175.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4"/></g>
-<g><path d="M106.0,1175.0 L106.0,1226.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
-<g><path d="M280.0,1175.0 L280.0,1226.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
-<g><path d="M454.0,1175.0 L454.0,1226.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
-<g><path d="M802.0,1227.0 L802.0,1093.5" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
-<g data-pairs="cerebellum->cerebellum"><path d="M224.0,576.0 L224.0,567.0 L240.0,567.0 L240.0,575.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
-<g data-pairs="insula->insula insula->thalamus"><path d="M820.0,576.0 L820.0,567.0 L836.0,567.0 L836.0,575.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
-<g data-pairs="hypothalamus->brainstem hypothalamus->hypothalamus"><path d="M1038.0,576.0 L1038.0,567.0 L1054.0,567.0 L1054.0,575.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
+<g data-pairs="hippocampus->cerebellum"><path d="M250.0,558.0 L250.0,623.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->basal_ganglia"><path d="M338.0,558.0 L338.0,993.0 L325.0,993.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->hypothalamus"><path d="M466.0,558.0 L466.0,608.0 L960.0,608.0 L960.0,623.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->inquiry"><path d="M492.0,546.0 L506.0,546.0 L506.0,993.0 L493.0,993.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->language_production"><path d="M506.0,1013.0 L519.0,1013.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="hippocampus->motor_cortex"><path d="M506.0,949.0 L940.0,949.0 L940.0,962.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="cerebellum->curiosity"><path d="M324.0,676.0 L351.0,676.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="cerebellum->event_segmenter"><path d="M310.0,624.0 L310.0,590.0 L804.0,590.0 L804.0,350.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="motor_cortex->action"><path d="M998.0,1193.0 L998.0,1274.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="action->scene_cortex"><path d="M1038.0,1275.0 L1038.0,1266.0 L1054.0,1266.0 L1054.0,1274.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
+<g data-pairs="action->cerebellum lexicon->cerebellum scene_cortex->cerebellum social->cerebellum world->cerebellum"><path d="M948.0,1275.0 L948.0,1234.0 L16.0,1234.0 L16.0,654.0 L23.0,654.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g><path d="M84.0,1209.0 L84.0,1223.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4"/></g>
+<g><path d="M84.0,1223.0 L454.0,1223.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4"/></g>
+<g><path d="M106.0,1223.0 L106.0,1274.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
+<g><path d="M280.0,1223.0 L280.0,1274.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
+<g><path d="M454.0,1223.0 L454.0,1274.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
+<g><path d="M802.0,1275.0 L802.0,1141.5" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
+<g data-pairs="cerebellum->cerebellum"><path d="M224.0,624.0 L224.0,615.0 L240.0,615.0 L240.0,623.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
+<g data-pairs="insula->insula insula->thalamus"><path d="M820.0,624.0 L820.0,615.0 L836.0,615.0 L836.0,623.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
+<g data-pairs="hypothalamus->brainstem hypothalamus->hypothalamus"><path d="M1038.0,624.0 L1038.0,615.0 L1054.0,615.0 L1054.0,623.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <rect x="40.0" y="140.0" width="127.3" height="28.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
 <text x="103.7" y="158.5" font-size="12" fill="#f0f6fc" text-anchor="middle">12 object slots</text>
 <rect x="169.3" y="140.0" width="170.5" height="28.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
@@ -96,8 +96,8 @@
 <text x="35.0" y="338.0" font-size="12" fill="#9198a1" text-anchor="start">moments it recalls</text>
 </g>
 <g data-node="hippocampus">
-<rect x="192.0" y="264.0" width="300.0" height="246.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="192.0" y="264.0" width="300.0" height="246.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<rect x="192.0" y="264.0" width="300.0" height="294.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="192.0" y="264.0" width="300.0" height="294.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
 <text x="203.0" y="288.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Memory · hippocampus</text>
 <text x="203.0" y="305.0" font-size="12" fill="#f0f6fc" text-anchor="start">memory cell: GRU 2048 → 2816</text>
 <text x="203.0" y="321.5" font-size="12" fill="#f0f6fc" text-anchor="start">recall: a query 2048 picks the top 8 of the</text>
@@ -123,6 +123,15 @@
 </g>
 <g data-pairs="entorhinal->entorhinal">
 <text x="203.0" y="499.0" font-size="11.5" fill="#338ced" text-anchor="start">next moment</text>
+</g>
+<g data-pairs="entorhinal->scene_cortex">
+<text x="203.0" y="515.0" font-size="11.5" fill="#9198a1" text-anchor="start">its heading and position, as it believes them, on</text>
+</g>
+<g data-pairs="entorhinal->scene_cortex">
+<text x="203.0" y="531.0" font-size="11.5" fill="#9198a1" text-anchor="start">the body sense the scene cortex reads: its</text>
+</g>
+<g data-pairs="entorhinal->scene_cortex">
+<text x="203.0" y="547.0" font-size="11.5" fill="#9198a1" text-anchor="start">world's own reach it nowhere</text>
 </g>
 </g>
 <g data-node="episodic_store">
@@ -164,588 +173,588 @@
 <text x="939.0" y="386.5" font-size="11.5" fill="#338ced" text-anchor="start">senses' context, next moment</text>
 </g>
 <g data-node="cerebellum">
-<rect x="24.0" y="576.0" width="300.0" height="183.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="576.0" width="300.0" height="183.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="35.0" y="600.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Prediction · cerebellum</text>
-<text x="35.0" y="617.0" font-size="12" fill="#f0f6fc" text-anchor="start">forward model: 2 × (LayerNorm, MLP 2816 →</text>
-<text x="35.0" y="633.5" font-size="12" fill="#f0f6fc" text-anchor="start">11264 → 2816)</text>
-<text x="35.0" y="650.0" font-size="12" fill="#f0f6fc" text-anchor="start">passive world model: MLP 2816 → 2816 →</text>
-<text x="35.0" y="666.5" font-size="12" fill="#f0f6fc" text-anchor="start">2048: the next workspace</text>
-<text x="35.0" y="683.0" font-size="12" fill="#f0f6fc" text-anchor="start">efference model (34.3M): what its action will</text>
-<text x="35.0" y="699.5" font-size="12" fill="#f0f6fc" text-anchor="start">change, per thing</text>
-<text x="35.0" y="716.0" font-size="12" fill="#9198a1" text-anchor="start">slot dynamics (33.6M): training only</text>
-<text x="35.0" y="732.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">213.2M · grown</text>
-<text x="35.0" y="748.5" font-size="11.5" fill="#338ced" text-anchor="start">↺ this prediction 2048 → next moment's surprise</text>
+<rect x="24.0" y="624.0" width="300.0" height="183.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="624.0" width="300.0" height="183.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="35.0" y="648.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Prediction · cerebellum</text>
+<text x="35.0" y="665.0" font-size="12" fill="#f0f6fc" text-anchor="start">forward model: 2 × (LayerNorm, MLP 2816 →</text>
+<text x="35.0" y="681.5" font-size="12" fill="#f0f6fc" text-anchor="start">11264 → 2816)</text>
+<text x="35.0" y="698.0" font-size="12" fill="#f0f6fc" text-anchor="start">passive world model: MLP 2816 → 2816 →</text>
+<text x="35.0" y="714.5" font-size="12" fill="#f0f6fc" text-anchor="start">2048: the next workspace</text>
+<text x="35.0" y="731.0" font-size="12" fill="#f0f6fc" text-anchor="start">efference model (34.3M): what its action will</text>
+<text x="35.0" y="747.5" font-size="12" fill="#f0f6fc" text-anchor="start">change, per thing</text>
+<text x="35.0" y="764.0" font-size="12" fill="#9198a1" text-anchor="start">slot dynamics (33.6M): training only</text>
+<text x="35.0" y="780.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">213.2M · grown</text>
+<text x="35.0" y="796.5" font-size="11.5" fill="#338ced" text-anchor="start">↺ this prediction 2048 → next moment's surprise</text>
 </g>
 <g data-node="curiosity">
-<rect x="352.0" y="576.0" width="140.0" height="85.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="352.0" y="576.0" width="140.0" height="85.0" rx="9" fill="#d28e05" stroke="#d28e05" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="363.0" y="600.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Curiosity</text>
-<text x="363.0" y="617.0" font-size="12" fill="#9198a1" text-anchor="start">learning progress:</text>
-<text x="363.0" y="633.5" font-size="12" fill="#9198a1" text-anchor="start">how fast surprise</text>
-<text x="363.0" y="650.0" font-size="12" fill="#9198a1" text-anchor="start">falls</text>
+<rect x="352.0" y="624.0" width="140.0" height="85.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="352.0" y="624.0" width="140.0" height="85.0" rx="9" fill="#d28e05" stroke="#d28e05" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="363.0" y="648.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Curiosity</text>
+<text x="363.0" y="665.0" font-size="12" fill="#9198a1" text-anchor="start">learning progress:</text>
+<text x="363.0" y="681.5" font-size="12" fill="#9198a1" text-anchor="start">how fast surprise</text>
+<text x="363.0" y="698.0" font-size="12" fill="#9198a1" text-anchor="start">falls</text>
 </g>
 <g data-node="insula">
-<rect x="520.0" y="576.0" width="364.0" height="181.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="520.0" y="576.0" width="364.0" height="181.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="531.0" y="600.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula · the felt state</text>
-<text x="531.0" y="617.0" font-size="12" fill="#f0f6fc" text-anchor="start">its monitor: 24 measured channels → 5 feeling tokens</text>
-<text x="531.0" y="633.5" font-size="12" fill="#f0f6fc" text-anchor="start">(21.1M); the anterior insula's felt vector 2048 (4.2M)</text>
+<rect x="520.0" y="624.0" width="364.0" height="181.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="520.0" y="624.0" width="364.0" height="181.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="531.0" y="648.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula · the felt state</text>
+<text x="531.0" y="665.0" font-size="12" fill="#f0f6fc" text-anchor="start">its monitor: 24 measured channels → 5 feeling tokens</text>
+<text x="531.0" y="681.5" font-size="12" fill="#f0f6fc" text-anchor="start">(21.1M); the anterior insula's felt vector 2048 (4.2M)</text>
 <g data-pairs="anterior_cingulate->insula body_state->insula thalamus->insula world->insula">
-<text x="531.0" y="649.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Thalamus, world</text>
+<text x="531.0" y="697.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Thalamus, world</text>
 </g>
 <g data-pairs="insula->amygdala insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
-<text x="531.0" y="665.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Cingulate, Acetylcholine, Default mode, Drives,</text>
+<text x="531.0" y="713.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Cingulate, Acetylcholine, Default mode, Drives,</text>
 </g>
 <g data-pairs="insula->amygdala insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
-<text x="531.0" y="681.5" font-size="11.5" fill="#9198a1" text-anchor="start">Noradrenaline, Parietal, Workspace, Self cortex, Self and</text>
+<text x="531.0" y="729.5" font-size="11.5" fill="#9198a1" text-anchor="start">Noradrenaline, Parietal, Workspace, Self cortex, Self and</text>
 </g>
 <g data-pairs="insula->amygdala insula->anterior_cingulate insula->basal_forebrain insula->default_mode insula->hypothalamus insula->locus_coeruleus insula->parietal insula->prefrontal_cortex insula->self_cortex insula->temporoparietal insula->thalamus insula->vta">
-<text x="531.0" y="697.5" font-size="11.5" fill="#9198a1" text-anchor="start">other, Thalamus, Dopamine</text>
+<text x="531.0" y="745.5" font-size="11.5" fill="#9198a1" text-anchor="start">other, Thalamus, Dopamine</text>
 </g>
-<text x="531.0" y="714.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">25.3M · grown</text>
-<text x="531.0" y="730.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the felt state → its tokens, the relay and the nuclei, next</text>
-<text x="531.0" y="746.0" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
+<text x="531.0" y="762.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">25.3M · grown</text>
+<text x="531.0" y="778.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the felt state → its tokens, the relay and the nuclei, next</text>
+<text x="531.0" y="794.0" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
 </g>
 <g data-node="hypothalamus">
-<rect x="928.0" y="576.0" width="150.0" height="265.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="928.0" y="576.0" width="150.0" height="265.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="939.0" y="600.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Drives ·</text>
-<text x="939.0" y="619.0" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">hypothalamus</text>
-<text x="939.0" y="635.5" font-size="12" fill="#9198a1" text-anchor="start">curiosity, boredom,</text>
-<text x="939.0" y="652.0" font-size="12" fill="#9198a1" text-anchor="start">sleep pressure; with</text>
-<text x="939.0" y="668.5" font-size="12" fill="#9198a1" text-anchor="start">the felt needs, a pull</text>
-<text x="939.0" y="685.0" font-size="12" fill="#9198a1" text-anchor="start">on choosing and</text>
-<text x="939.0" y="701.5" font-size="12" fill="#9198a1" text-anchor="start">acting</text>
+<rect x="928.0" y="624.0" width="150.0" height="265.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="928.0" y="624.0" width="150.0" height="265.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="939.0" y="648.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Drives ·</text>
+<text x="939.0" y="667.0" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">hypothalamus</text>
+<text x="939.0" y="683.5" font-size="12" fill="#9198a1" text-anchor="start">curiosity, boredom,</text>
+<text x="939.0" y="700.0" font-size="12" fill="#9198a1" text-anchor="start">sleep pressure; with</text>
+<text x="939.0" y="716.5" font-size="12" fill="#9198a1" text-anchor="start">the felt needs, a pull</text>
+<text x="939.0" y="733.0" font-size="12" fill="#9198a1" text-anchor="start">on choosing and</text>
+<text x="939.0" y="749.5" font-size="12" fill="#9198a1" text-anchor="start">acting</text>
 <g data-pairs="body_state->hypothalamus insula->hypothalamus world->hypothalamus">
-<text x="939.0" y="717.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula,</text>
+<text x="939.0" y="765.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula,</text>
 </g>
 <g data-pairs="body_state->hypothalamus insula->hypothalamus world->hypothalamus">
-<text x="939.0" y="733.5" font-size="11.5" fill="#9198a1" text-anchor="start">world</text>
+<text x="939.0" y="781.5" font-size="11.5" fill="#9198a1" text-anchor="start">world</text>
 </g>
 <g data-pairs="hypothalamus->basal_ganglia hypothalamus->entorhinal hypothalamus->motor_cortex">
-<text x="939.0" y="749.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Choosing,</text>
+<text x="939.0" y="797.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Choosing,</text>
 </g>
 <g data-pairs="hypothalamus->basal_ganglia hypothalamus->entorhinal hypothalamus->motor_cortex">
-<text x="939.0" y="765.5" font-size="11.5" fill="#9198a1" text-anchor="start">Compass, Motor</text>
+<text x="939.0" y="813.5" font-size="11.5" fill="#9198a1" text-anchor="start">Compass, Motor</text>
 </g>
 <g data-pairs="hypothalamus->basal_ganglia hypothalamus->entorhinal hypothalamus->motor_cortex">
-<text x="939.0" y="781.5" font-size="11.5" fill="#9198a1" text-anchor="start">cortex</text>
+<text x="939.0" y="829.5" font-size="11.5" fill="#9198a1" text-anchor="start">cortex</text>
 </g>
-<text x="939.0" y="798.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">404.9k · grown</text>
-<text x="939.0" y="814.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the change → next</text>
-<text x="939.0" y="830.0" font-size="11.5" fill="#338ced" text-anchor="start">moment's drives</text>
+<text x="939.0" y="846.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">404.9k · grown</text>
+<text x="939.0" y="862.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ the change → next</text>
+<text x="939.0" y="878.0" font-size="11.5" fill="#338ced" text-anchor="start">moment's drives</text>
 </g>
 <g data-node="association">
-<rect x="1092.0" y="576.0" width="144.0" height="165.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="1092.0" y="576.0" width="144.0" height="165.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="1103.0" y="600.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Association</text>
-<text x="1103.0" y="617.0" font-size="12" fill="#9198a1" text-anchor="start">which word is about</text>
-<text x="1103.0" y="633.5" font-size="12" fill="#9198a1" text-anchor="start">which object</text>
+<rect x="1092.0" y="624.0" width="144.0" height="165.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="1092.0" y="624.0" width="144.0" height="165.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="1103.0" y="648.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Association</text>
+<text x="1103.0" y="665.0" font-size="12" fill="#9198a1" text-anchor="start">which word is about</text>
+<text x="1103.0" y="681.5" font-size="12" fill="#9198a1" text-anchor="start">which object</text>
 <g data-pairs="language_cortex->association visual_cortex->association">
-<text x="1103.0" y="649.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: slots 8 × 12 ×</text>
+<text x="1103.0" y="697.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: slots 8 × 12 ×</text>
 </g>
 <g data-pairs="language_cortex->association visual_cortex->association">
-<text x="1103.0" y="665.5" font-size="11.5" fill="#9198a1" text-anchor="start">2048 (vision), words</text>
+<text x="1103.0" y="713.5" font-size="11.5" fill="#9198a1" text-anchor="start">2048 (vision), words</text>
 </g>
 <g data-pairs="language_cortex->association visual_cortex->association">
-<text x="1103.0" y="681.5" font-size="11.5" fill="#9198a1" text-anchor="start">256 × 2048 (reading)</text>
+<text x="1103.0" y="729.5" font-size="11.5" fill="#9198a1" text-anchor="start">256 × 2048 (reading)</text>
 </g>
-<text x="1103.0" y="697.5" font-size="11.5" fill="#9198a1" text-anchor="start">scored; read by</text>
-<text x="1103.0" y="713.5" font-size="11.5" fill="#9198a1" text-anchor="start">nothing this moment</text>
-<text x="1103.0" y="730.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">21.0M · grown</text>
+<text x="1103.0" y="745.5" font-size="11.5" fill="#9198a1" text-anchor="start">scored; read by</text>
+<text x="1103.0" y="761.5" font-size="11.5" fill="#9198a1" text-anchor="start">nothing this moment</text>
+<text x="1103.0" y="778.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">21.0M · grown</text>
 </g>
 <g data-node="basal_ganglia">
-<rect x="24.0" y="915.0" width="300.0" height="246.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="915.0" width="300.0" height="246.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="35.0" y="939.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Choosing · basal ganglia</text>
-<text x="35.0" y="956.0" font-size="12" fill="#f0f6fc" text-anchor="start">action head: MLP 2816 → 1408 → 8 · value</text>
-<text x="35.0" y="972.5" font-size="12" fill="#f0f6fc" text-anchor="start">head: 2816 → 704 → 1</text>
-<text x="35.0" y="989.0" font-size="12" fill="#9198a1" text-anchor="start">8 actions: attend, ask, consult, use_tool, read,</text>
-<text x="35.0" y="1005.5" font-size="12" fill="#9198a1" text-anchor="start">replay, report, think</text>
+<rect x="24.0" y="963.0" width="300.0" height="246.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="963.0" width="300.0" height="246.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="35.0" y="987.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Choosing · basal ganglia</text>
+<text x="35.0" y="1004.0" font-size="12" fill="#f0f6fc" text-anchor="start">action head: MLP 2816 → 1408 → 8 · value</text>
+<text x="35.0" y="1020.5" font-size="12" fill="#f0f6fc" text-anchor="start">head: 2816 → 704 → 1</text>
+<text x="35.0" y="1037.0" font-size="12" fill="#9198a1" text-anchor="start">8 actions: attend, ask, consult, use_tool, read,</text>
+<text x="35.0" y="1053.5" font-size="12" fill="#9198a1" text-anchor="start">replay, report, think</text>
 <g data-pairs="basal_ganglia->motor_cortex prefrontal_cortex->basal_ganglia">
-<text x="35.0" y="1021.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the 17 options the body could aim at, from the</text>
-</g>
-<g data-pairs="basal_ganglia->motor_cortex prefrontal_cortex->basal_ganglia">
-<text x="35.0" y="1037.5" font-size="11.5" fill="#9198a1" text-anchor="start">workspace, 17 × 2048; out: a value for each, to</text>
+<text x="35.0" y="1069.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the 17 options the body could aim at, from the</text>
 </g>
 <g data-pairs="basal_ganglia->motor_cortex prefrontal_cortex->basal_ganglia">
-<text x="35.0" y="1053.5" font-size="11.5" fill="#9198a1" text-anchor="start">the motor cortex</text>
+<text x="35.0" y="1085.5" font-size="11.5" fill="#9198a1" text-anchor="start">workspace, 17 × 2048; out: a value for each, to</text>
+</g>
+<g data-pairs="basal_ganglia->motor_cortex prefrontal_cortex->basal_ganglia">
+<text x="35.0" y="1101.5" font-size="11.5" fill="#9198a1" text-anchor="start">the motor cortex</text>
 </g>
 <g data-pairs="language_cortex->basal_ganglia lexicon->basal_ganglia text->lexicon">
-<text x="35.0" y="1069.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: which words it heard, its attention over the</text>
+<text x="35.0" y="1117.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: which words it heard, its attention over the</text>
 </g>
 <g data-pairs="language_cortex->basal_ganglia lexicon->basal_ganglia text->lexicon">
-<text x="35.0" y="1085.5" font-size="11.5" fill="#9198a1" text-anchor="start">lexicon's 256 × 2048 rows of the words said</text>
+<text x="35.0" y="1133.5" font-size="11.5" fill="#9198a1" text-anchor="start">lexicon's 256 × 2048 rows of the words said</text>
 </g>
 <g data-pairs="language_cortex->basal_ganglia lexicon->basal_ganglia text->lexicon">
-<text x="35.0" y="1101.5" font-size="11.5" fill="#9198a1" text-anchor="start">(where they end, from reading), each against its</text>
+<text x="35.0" y="1149.5" font-size="11.5" fill="#9198a1" text-anchor="start">(where they end, from reading), each against its</text>
 </g>
 <g data-pairs="language_cortex->basal_ganglia lexicon->basal_ganglia text->lexicon">
-<text x="35.0" y="1117.5" font-size="11.5" fill="#9198a1" text-anchor="start">sentence, into its input and what each action is</text>
+<text x="35.0" y="1165.5" font-size="11.5" fill="#9198a1" text-anchor="start">sentence, into its input and what each action is</text>
 </g>
 <g data-pairs="language_cortex->basal_ganglia lexicon->basal_ganglia text->lexicon">
-<text x="35.0" y="1133.5" font-size="11.5" fill="#9198a1" text-anchor="start">worth (zero at first)</text>
+<text x="35.0" y="1181.5" font-size="11.5" fill="#9198a1" text-anchor="start">worth (zero at first)</text>
 </g>
-<text x="35.0" y="1150.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">13.6M · grown</text>
+<text x="35.0" y="1198.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">13.6M · grown</text>
 </g>
 <g data-node="inquiry">
-<rect x="352.0" y="915.0" width="140.0" height="150.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="352.0" y="915.0" width="140.0" height="150.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="363.0" y="939.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Inquiry</text>
-<text x="363.0" y="956.0" font-size="12" fill="#9198a1" text-anchor="start">its most uncertain</text>
-<text x="363.0" y="972.5" font-size="12" fill="#9198a1" text-anchor="start">slot → a question</text>
-<text x="363.0" y="989.0" font-size="12" fill="#9198a1" text-anchor="start">prompt and its</text>
-<text x="363.0" y="1005.5" font-size="12" fill="#9198a1" text-anchor="start">worth</text>
+<rect x="352.0" y="963.0" width="140.0" height="150.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="352.0" y="963.0" width="140.0" height="150.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="363.0" y="987.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Inquiry</text>
+<text x="363.0" y="1004.0" font-size="12" fill="#9198a1" text-anchor="start">its most uncertain</text>
+<text x="363.0" y="1020.5" font-size="12" fill="#9198a1" text-anchor="start">slot → a question</text>
+<text x="363.0" y="1037.0" font-size="12" fill="#9198a1" text-anchor="start">prompt and its</text>
+<text x="363.0" y="1053.5" font-size="12" fill="#9198a1" text-anchor="start">worth</text>
 <g data-pairs="visual_cortex->inquiry">
-<text x="363.0" y="1021.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: that slot 2048</text>
+<text x="363.0" y="1069.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: that slot 2048</text>
 </g>
 <g data-pairs="visual_cortex->inquiry">
-<text x="363.0" y="1037.5" font-size="11.5" fill="#9198a1" text-anchor="start">(vision)</text>
+<text x="363.0" y="1085.5" font-size="11.5" fill="#9198a1" text-anchor="start">(vision)</text>
 </g>
-<text x="363.0" y="1054.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">17.8M · grown</text>
+<text x="363.0" y="1102.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">17.8M · grown</text>
 </g>
 <g data-node="language_production">
-<rect x="520.0" y="915.0" width="364.0" height="177.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="520.0" y="915.0" width="364.0" height="177.5" rx="9" fill="#9887ef" stroke="#9887ef" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="531.0" y="939.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Speaking · Broca's area</text>
-<text x="531.0" y="956.0" font-size="12" fill="#f0f6fc" text-anchor="start">24 × hybrid block · d 2048 · 18 DeltaNet (16 k / 16 v</text>
-<text x="531.0" y="972.5" font-size="12" fill="#f0f6fc" text-anchor="start">heads) · 6 attention (8 heads / 2 KV × 256) · FFN 6144</text>
-<text x="531.0" y="989.0" font-size="12" fill="#f0f6fc" text-anchor="start">SwiGLU</text>
-<text x="531.0" y="1005.5" font-size="12" fill="#9198a1" text-anchor="start">prefix: the workspace's 99 tokens and its state, then the</text>
-<text x="531.0" y="1022.0" font-size="12" fill="#9198a1" text-anchor="start">words · logits 257 × 248,320</text>
+<rect x="520.0" y="963.0" width="364.0" height="177.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="520.0" y="963.0" width="364.0" height="177.5" rx="9" fill="#9887ef" stroke="#9887ef" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="531.0" y="987.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Speaking · Broca's area</text>
+<text x="531.0" y="1004.0" font-size="12" fill="#f0f6fc" text-anchor="start">24 × hybrid block · d 2048 · 18 DeltaNet (16 k / 16 v</text>
+<text x="531.0" y="1020.5" font-size="12" fill="#f0f6fc" text-anchor="start">heads) · 6 attention (8 heads / 2 KV × 256) · FFN 6144</text>
+<text x="531.0" y="1037.0" font-size="12" fill="#f0f6fc" text-anchor="start">SwiGLU</text>
+<text x="531.0" y="1053.5" font-size="12" fill="#9198a1" text-anchor="start">prefix: the workspace's 99 tokens and its state, then the</text>
+<text x="531.0" y="1070.0" font-size="12" fill="#9198a1" text-anchor="start">words · logits 257 × 248,320</text>
 <g data-pairs="language_production->lexicon lexicon->language_production text->language_production">
-<text x="531.0" y="1038.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: the words, 256 ids, through the shared lexicon 248,320 ×</text>
+<text x="531.0" y="1086.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: the words, 256 ids, through the shared lexicon 248,320 ×</text>
 </g>
 <g data-pairs="language_production->lexicon lexicon->language_production text->language_production">
-<text x="531.0" y="1054.0" font-size="11.5" fill="#9198a1" text-anchor="start">2048 (its head is tied to it)</text>
+<text x="531.0" y="1102.0" font-size="11.5" fill="#9198a1" text-anchor="start">2048 (its head is tied to it)</text>
 </g>
-<text x="531.0" y="1070.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">1.89B: 1.88B inherited, 8.6M grown</text>
-<rect x="531.0" y="1083.5" width="340.4" height="4.0" rx="1.5" fill="#9887ef"/>
-<rect x="871.4" y="1083.5" width="1.6" height="4.0" rx="1.5" fill="#00a888"/>
+<text x="531.0" y="1118.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">1.89B: 1.88B inherited, 8.6M grown</text>
+<rect x="531.0" y="1131.5" width="340.4" height="4.0" rx="1.5" fill="#9887ef"/>
+<rect x="871.4" y="1131.5" width="1.6" height="4.0" rx="1.5" fill="#00a888"/>
 </g>
 <g data-node="motor_cortex">
-<rect x="928.0" y="915.0" width="308.0" height="230.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="928.0" y="915.0" width="308.0" height="230.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="939.0" y="939.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
-<text x="939.0" y="956.0" font-size="12" fill="#f0f6fc" text-anchor="start">aims: one of 18 (nothing, its body, 16 things)</text>
-<text x="939.0" y="972.5" font-size="12" fill="#f0f6fc" text-anchor="start">moves: 5 (forward, strafe, turn, look_yaw,</text>
-<text x="939.0" y="989.0" font-size="12" fill="#f0f6fc" text-anchor="start">look_pitch) · acts: 23 verbs · speaks or not · a</text>
-<text x="939.0" y="1005.5" font-size="12" fill="#f0f6fc" text-anchor="start">critic of its own</text>
+<rect x="928.0" y="963.0" width="308.0" height="230.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="928.0" y="963.0" width="308.0" height="230.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="939.0" y="987.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
+<text x="939.0" y="1004.0" font-size="12" fill="#f0f6fc" text-anchor="start">aims: one of 18 (nothing, its body, 16 things)</text>
+<text x="939.0" y="1020.5" font-size="12" fill="#f0f6fc" text-anchor="start">moves: 5 (forward, strafe, turn, look_yaw,</text>
+<text x="939.0" y="1037.0" font-size="12" fill="#f0f6fc" text-anchor="start">look_pitch) · acts: 23 verbs · speaks or not · a</text>
+<text x="939.0" y="1053.5" font-size="12" fill="#f0f6fc" text-anchor="start">critic of its own</text>
 <g data-pairs="world->motor_cortex">
-<text x="939.0" y="1021.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: which body it is in, 22 numbers</text>
+<text x="939.0" y="1069.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: which body it is in, 22 numbers</text>
 </g>
 <g data-pairs="basal_ganglia->motor_cortex">
-<text x="939.0" y="1037.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: choosing's value for each of its 18 aims (the</text>
+<text x="939.0" y="1085.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: choosing's value for each of its 18 aims (the</text>
 </g>
 <g data-pairs="basal_ganglia->motor_cortex">
-<text x="939.0" y="1053.5" font-size="11.5" fill="#9198a1" text-anchor="start">striatum's)</text>
+<text x="939.0" y="1101.5" font-size="11.5" fill="#9198a1" text-anchor="start">striatum's)</text>
 </g>
 <g data-pairs="brainstem->motor_cortex">
-<text x="939.0" y="1069.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the brainstem's instincts, a push on how it</text>
+<text x="939.0" y="1117.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the brainstem's instincts, a push on how it</text>
 </g>
 <g data-pairs="brainstem->motor_cortex">
-<text x="939.0" y="1085.5" font-size="11.5" fill="#9198a1" text-anchor="start">moves and what it aims at</text>
+<text x="939.0" y="1133.5" font-size="11.5" fill="#9198a1" text-anchor="start">moves and what it aims at</text>
 </g>
 <g data-pairs="entorhinal->motor_cortex">
-<text x="939.0" y="1101.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the inner compass's way back to a place it</text>
+<text x="939.0" y="1149.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: the inner compass's way back to a place it</text>
 </g>
 <g data-pairs="entorhinal->motor_cortex">
-<text x="939.0" y="1117.5" font-size="11.5" fill="#9198a1" text-anchor="start">remembers</text>
+<text x="939.0" y="1165.5" font-size="11.5" fill="#9198a1" text-anchor="start">remembers</text>
 </g>
-<text x="939.0" y="1134.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">31.6M · grown</text>
+<text x="939.0" y="1182.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">31.6M · grown</text>
 </g>
 <g data-node="advisers">
-<rect x="24.0" y="1227.0" width="164.0" height="116.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="24.0" y="1227.0" width="164.0" height="116.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
-<text x="35.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Advisers</text>
-<text x="35.0" y="1268.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">consult</text>
-<text x="35.0" y="1284.0" font-size="11.5" fill="#9198a1" text-anchor="start">enrolled devices: small</text>
-<text x="35.0" y="1300.0" font-size="11.5" fill="#9198a1" text-anchor="start">models on phones and</text>
-<text x="35.0" y="1316.0" font-size="11.5" fill="#9198a1" text-anchor="start">PCs, a larger one on a</text>
-<text x="35.0" y="1332.0" font-size="11.5" fill="#9198a1" text-anchor="start">GPU PC</text>
+<rect x="24.0" y="1275.0" width="164.0" height="116.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="24.0" y="1275.0" width="164.0" height="116.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
+<text x="35.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Advisers</text>
+<text x="35.0" y="1316.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">consult</text>
+<text x="35.0" y="1332.0" font-size="11.5" fill="#9198a1" text-anchor="start">enrolled devices: small</text>
+<text x="35.0" y="1348.0" font-size="11.5" fill="#9198a1" text-anchor="start">models on phones and</text>
+<text x="35.0" y="1364.0" font-size="11.5" fill="#9198a1" text-anchor="start">PCs, a larger one on a</text>
+<text x="35.0" y="1380.0" font-size="11.5" fill="#9198a1" text-anchor="start">GPU PC</text>
 </g>
 <g data-node="tools">
-<rect x="198.0" y="1227.0" width="164.0" height="68.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="198.0" y="1227.0" width="164.0" height="68.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
-<text x="209.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Tools</text>
-<text x="209.0" y="1268.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">use_tool</text>
-<text x="209.0" y="1284.0" font-size="11.5" fill="#9198a1" text-anchor="start">the Spark, in a sandbox</text>
+<rect x="198.0" y="1275.0" width="164.0" height="68.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="198.0" y="1275.0" width="164.0" height="68.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
+<text x="209.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Tools</text>
+<text x="209.0" y="1316.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">use_tool</text>
+<text x="209.0" y="1332.0" font-size="11.5" fill="#9198a1" text-anchor="start">the Spark, in a sandbox</text>
 </g>
 <g data-node="computer">
-<rect x="372.0" y="1227.0" width="164.0" height="68.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="372.0" y="1227.0" width="164.0" height="68.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
-<text x="383.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Its computer</text>
-<text x="383.0" y="1268.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">use_tool, at its desk</text>
-<text x="383.0" y="1284.0" font-size="11.5" fill="#9198a1" text-anchor="start">the gateway PC</text>
+<rect x="372.0" y="1275.0" width="164.0" height="68.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="372.0" y="1275.0" width="164.0" height="68.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
+<text x="383.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Its computer</text>
+<text x="383.0" y="1316.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">use_tool, at its desk</text>
+<text x="383.0" y="1332.0" font-size="11.5" fill="#9198a1" text-anchor="start">the gateway PC</text>
 </g>
 <g data-node="code_writer">
-<rect x="546.0" y="1227.0" width="164.0" height="84.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="546.0" y="1227.0" width="164.0" height="84.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
-<text x="557.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Code writer</text>
-<text x="557.0" y="1268.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">the night's improve</text>
-<text x="557.0" y="1284.0" font-size="11.5" fill="#9198a1" text-anchor="start">the gateway PC, at night</text>
-<text x="557.0" y="1300.0" font-size="11.5" fill="#9198a1" text-anchor="start">only</text>
+<rect x="546.0" y="1275.0" width="164.0" height="84.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="546.0" y="1275.0" width="164.0" height="84.0" rx="9" fill="#e24d8b" stroke="#e24d8b" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
+<text x="557.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Code writer</text>
+<text x="557.0" y="1316.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">the night's improve</text>
+<text x="557.0" y="1332.0" font-size="11.5" fill="#9198a1" text-anchor="start">the gateway PC, at night</text>
+<text x="557.0" y="1348.0" font-size="11.5" fill="#9198a1" text-anchor="start">only</text>
 </g>
 <g data-node="teacher">
-<rect x="720.0" y="1227.0" width="164.0" height="86.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="720.0" y="1227.0" width="164.0" height="86.5" rx="9" fill="#e76624" stroke="#e76624" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
-<text x="731.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Teacher ·</text>
-<text x="731.0" y="1270.0" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Qwen3.5-9B</text>
-<text x="731.0" y="1286.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">training only</text>
-<text x="731.0" y="1302.5" font-size="11.5" fill="#9198a1" text-anchor="start">GPU PC (12 GB)</text>
+<rect x="720.0" y="1275.0" width="164.0" height="86.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="720.0" y="1275.0" width="164.0" height="86.5" rx="9" fill="#e76624" stroke="#e76624" stroke-width="1.2" stroke-dasharray="5 4" fill-opacity="0.22"/>
+<text x="731.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Teacher ·</text>
+<text x="731.0" y="1318.0" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Qwen3.5-9B</text>
+<text x="731.0" y="1334.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">training only</text>
+<text x="731.0" y="1350.5" font-size="11.5" fill="#9198a1" text-anchor="start">GPU PC (12 GB)</text>
 </g>
 <g data-node="action">
-<rect x="928.0" y="1227.0" width="150.0" height="116.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="928.0" y="1227.0" width="150.0" height="116.5" rx="9" fill="#d28e05" stroke="#d28e05" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="939.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">The action sent</text>
-<text x="939.0" y="1268.0" font-size="12" fill="#9198a1" text-anchor="start">its efference copy,</text>
-<text x="939.0" y="1284.5" font-size="12" fill="#9198a1" text-anchor="start">33 numbers</text>
-<text x="939.0" y="1300.5" font-size="11.5" fill="#338ced" text-anchor="start">↺ → its scene's</text>
-<text x="939.0" y="1316.5" font-size="11.5" fill="#338ced" text-anchor="start">last-action token, next</text>
-<text x="939.0" y="1332.5" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
+<rect x="928.0" y="1275.0" width="150.0" height="116.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="928.0" y="1275.0" width="150.0" height="116.5" rx="9" fill="#d28e05" stroke="#d28e05" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="939.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">The action sent</text>
+<text x="939.0" y="1316.0" font-size="12" fill="#9198a1" text-anchor="start">its efference copy,</text>
+<text x="939.0" y="1332.5" font-size="12" fill="#9198a1" text-anchor="start">33 numbers</text>
+<text x="939.0" y="1348.5" font-size="11.5" fill="#338ced" text-anchor="start">↺ → its scene's</text>
+<text x="939.0" y="1364.5" font-size="11.5" fill="#338ced" text-anchor="start">last-action token, next</text>
+<text x="939.0" y="1380.5" font-size="11.5" fill="#338ced" text-anchor="start">moment</text>
 </g>
 <g data-node="social">
-<rect x="1092.0" y="1227.0" width="144.0" height="197.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="1092.0" y="1227.0" width="144.0" height="197.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="1103.0" y="1251.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Bonds</text>
-<text x="1103.0" y="1268.0" font-size="12" fill="#9198a1" text-anchor="start">what each person is</text>
-<text x="1103.0" y="1284.5" font-size="12" fill="#9198a1" text-anchor="start">to it: their bond,</text>
-<text x="1103.0" y="1301.0" font-size="12" fill="#9198a1" text-anchor="start">added to their token</text>
+<rect x="1092.0" y="1275.0" width="144.0" height="197.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="1092.0" y="1275.0" width="144.0" height="197.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="1103.0" y="1299.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Bonds</text>
+<text x="1103.0" y="1316.0" font-size="12" fill="#9198a1" text-anchor="start">what each person is</text>
+<text x="1103.0" y="1332.5" font-size="12" fill="#9198a1" text-anchor="start">to it: their bond,</text>
+<text x="1103.0" y="1349.0" font-size="12" fill="#9198a1" text-anchor="start">added to their token</text>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1317.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: the bonds 16 × 6;</text>
+<text x="1103.0" y="1365.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: the bonds 16 × 6;</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1333.0" font-size="11.5" fill="#9198a1" text-anchor="start">how they feel is the</text>
+<text x="1103.0" y="1381.0" font-size="11.5" fill="#9198a1" text-anchor="start">how they feel is the</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1349.0" font-size="11.5" fill="#9198a1" text-anchor="start">temporoparietal</text>
+<text x="1103.0" y="1397.0" font-size="11.5" fill="#9198a1" text-anchor="start">temporoparietal</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1365.0" font-size="11.5" fill="#9198a1" text-anchor="start">junction's (below):</text>
+<text x="1103.0" y="1413.0" font-size="11.5" fill="#9198a1" text-anchor="start">junction's (below):</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1381.0" font-size="11.5" fill="#9198a1" text-anchor="start">what they said, 16 ×</text>
+<text x="1103.0" y="1429.0" font-size="11.5" fill="#9198a1" text-anchor="start">what they said, 16 ×</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1397.0" font-size="11.5" fill="#9198a1" text-anchor="start">32 ids through the</text>
+<text x="1103.0" y="1445.0" font-size="11.5" fill="#9198a1" text-anchor="start">32 ids through the</text>
 </g>
 <g data-pairs="lexicon->temporoparietal world->lexicon world->social world->temporoparietal">
-<text x="1103.0" y="1413.0" font-size="11.5" fill="#9198a1" text-anchor="start">lexicon, their cues</text>
+<text x="1103.0" y="1461.0" font-size="11.5" fill="#9198a1" text-anchor="start">lexicon, their cues</text>
 </g>
 </g>
 <g data-node="amygdala">
-<rect x="24.0" y="1490.0" width="290.0" height="182.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="1490.0" width="290.0" height="182.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="35.0" y="1514.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Amygdala</text>
-<text x="35.0" y="1531.0" font-size="12" fill="#9198a1" text-anchor="start">fast: how salient the percepts are, which</text>
-<text x="35.0" y="1547.5" font-size="12" fill="#9198a1" text-anchor="start">carry it; slow: the appraisal into valence,</text>
-<text x="35.0" y="1564.0" font-size="12" fill="#9198a1" text-anchor="start">arousal, salience (what memory keeps) and</text>
-<text x="35.0" y="1580.5" font-size="12" fill="#9198a1" text-anchor="start">the senses' gain</text>
+<rect x="24.0" y="1538.0" width="290.0" height="182.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="1538.0" width="290.0" height="182.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="35.0" y="1562.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Amygdala</text>
+<text x="35.0" y="1579.0" font-size="12" fill="#9198a1" text-anchor="start">fast: how salient the percepts are, which</text>
+<text x="35.0" y="1595.5" font-size="12" fill="#9198a1" text-anchor="start">carry it; slow: the appraisal into valence,</text>
+<text x="35.0" y="1612.0" font-size="12" fill="#9198a1" text-anchor="start">arousal, salience (what memory keeps) and</text>
+<text x="35.0" y="1628.5" font-size="12" fill="#9198a1" text-anchor="start">the senses' gain</text>
 <g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1596.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Brainstem, Memory,</text>
+<text x="35.0" y="1644.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Cingulate, body state, Brainstem, Memory,</text>
 </g>
 <g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1612.5" font-size="11.5" fill="#9198a1" text-anchor="start">Insula, Noradrenaline, Parietal, Workspace, Self</text>
+<text x="35.0" y="1660.5" font-size="11.5" fill="#9198a1" text-anchor="start">Insula, Noradrenaline, Parietal, Workspace, Self</text>
 </g>
 <g data-pairs="anterior_cingulate->amygdala body_state->amygdala brainstem->amygdala hippocampus->amygdala insula->amygdala locus_coeruleus->amygdala parietal->amygdala prefrontal_cortex->amygdala temporoparietal->amygdala vta->amygdala world->amygdala">
-<text x="35.0" y="1628.5" font-size="11.5" fill="#9198a1" text-anchor="start">and other, Dopamine, world</text>
+<text x="35.0" y="1676.5" font-size="11.5" fill="#9198a1" text-anchor="start">and other, Dopamine, world</text>
 </g>
 <g data-pairs="amygdala->locus_coeruleus amygdala->self_cortex amygdala->thalamus">
-<text x="35.0" y="1644.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Noradrenaline, Self cortex, Thalamus</text>
+<text x="35.0" y="1692.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Noradrenaline, Self cortex, Thalamus</text>
 </g>
-<text x="35.0" y="1661.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">7.0M · grown</text>
+<text x="35.0" y="1709.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">7.0M · grown</text>
 </g>
 <g data-node="anterior_cingulate">
-<rect x="330.0" y="1490.0" width="290.0" height="181.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="330.0" y="1490.0" width="290.0" height="181.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="341.0" y="1514.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Anterior cingulate</text>
-<text x="341.0" y="1531.0" font-size="12" fill="#9198a1" text-anchor="start">metacognition: is its answer right; the sense</text>
-<text x="341.0" y="1547.5" font-size="12" fill="#9198a1" text-anchor="start">that something is off; conflict; control to the</text>
-<text x="341.0" y="1564.0" font-size="12" fill="#9198a1" text-anchor="start">striatum now and the workspace next</text>
+<rect x="330.0" y="1538.0" width="290.0" height="181.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="330.0" y="1538.0" width="290.0" height="181.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="341.0" y="1562.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Anterior cingulate</text>
+<text x="341.0" y="1579.0" font-size="12" fill="#9198a1" text-anchor="start">metacognition: is its answer right; the sense</text>
+<text x="341.0" y="1595.5" font-size="12" fill="#9198a1" text-anchor="start">that something is off; conflict; control to the</text>
+<text x="341.0" y="1612.0" font-size="12" fill="#9198a1" text-anchor="start">striatum now and the workspace next</text>
 <g data-pairs="basal_ganglia->anterior_cingulate body_state->anterior_cingulate hippocampus->anterior_cingulate insula->anterior_cingulate language_production->anterior_cingulate prefrontal_cortex->anterior_cingulate world->anterior_cingulate">
-<text x="341.0" y="1580.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, body state, Memory, Insula,</text>
+<text x="341.0" y="1628.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, body state, Memory, Insula,</text>
 </g>
 <g data-pairs="basal_ganglia->anterior_cingulate body_state->anterior_cingulate hippocampus->anterior_cingulate insula->anterior_cingulate language_production->anterior_cingulate prefrontal_cortex->anterior_cingulate world->anterior_cingulate">
-<text x="341.0" y="1596.0" font-size="11.5" fill="#9198a1" text-anchor="start">Speaking, Workspace, world</text>
+<text x="341.0" y="1644.0" font-size="11.5" fill="#9198a1" text-anchor="start">Speaking, Workspace, world</text>
 </g>
 <g data-pairs="anterior_cingulate->amygdala anterior_cingulate->basal_ganglia anterior_cingulate->insula anterior_cingulate->prefrontal_cortex anterior_cingulate->self_cortex">
-<text x="341.0" y="1612.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Choosing, Insula, Workspace,</text>
+<text x="341.0" y="1660.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Choosing, Insula, Workspace,</text>
 </g>
 <g data-pairs="anterior_cingulate->amygdala anterior_cingulate->basal_ganglia anterior_cingulate->insula anterior_cingulate->prefrontal_cortex anterior_cingulate->self_cortex">
-<text x="341.0" y="1628.0" font-size="11.5" fill="#9198a1" text-anchor="start">Self cortex</text>
+<text x="341.0" y="1676.0" font-size="11.5" fill="#9198a1" text-anchor="start">Self cortex</text>
 </g>
 <g data-pairs="anterior_cingulate->anterior_cingulate">
-<text x="341.0" y="1644.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ and itself, next moment</text>
+<text x="341.0" y="1692.0" font-size="11.5" fill="#338ced" text-anchor="start">↺ and itself, next moment</text>
 </g>
-<text x="341.0" y="1660.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">12.5M · grown</text>
+<text x="341.0" y="1708.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">12.5M · grown</text>
 </g>
 <g data-node="parietal">
-<rect x="636.0" y="1490.0" width="290.0" height="149.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="636.0" y="1490.0" width="290.0" height="149.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="647.0" y="1514.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Parietal · body and agency</text>
-<text x="647.0" y="1531.0" font-size="12" fill="#9198a1" text-anchor="start">what its choice changes (two predictions:</text>
-<text x="647.0" y="1547.5" font-size="12" fill="#9198a1" text-anchor="start">with it and without); its body schema and last</text>
-<text x="647.0" y="1564.0" font-size="12" fill="#9198a1" text-anchor="start">choice as a token</text>
+<rect x="636.0" y="1538.0" width="290.0" height="149.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="636.0" y="1538.0" width="290.0" height="149.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="647.0" y="1562.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Parietal · body and agency</text>
+<text x="647.0" y="1579.0" font-size="12" fill="#9198a1" text-anchor="start">what its choice changes (two predictions:</text>
+<text x="647.0" y="1595.5" font-size="12" fill="#9198a1" text-anchor="start">with it and without); its body schema and last</text>
+<text x="647.0" y="1612.0" font-size="12" fill="#9198a1" text-anchor="start">choice as a token</text>
 <g data-pairs="action->parietal basal_ganglia->parietal body_state->parietal hippocampus->parietal insula->parietal world->parietal">
-<text x="647.0" y="1580.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: action, Choosing, body state, Memory,</text>
+<text x="647.0" y="1628.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: action, Choosing, body state, Memory,</text>
 </g>
 <g data-pairs="action->parietal basal_ganglia->parietal body_state->parietal hippocampus->parietal insula->parietal world->parietal">
-<text x="647.0" y="1596.0" font-size="11.5" fill="#9198a1" text-anchor="start">Insula, world</text>
+<text x="647.0" y="1644.0" font-size="11.5" fill="#9198a1" text-anchor="start">Insula, world</text>
 </g>
 <g data-pairs="parietal->amygdala parietal->self_cortex">
-<text x="647.0" y="1612.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Self cortex</text>
+<text x="647.0" y="1660.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Self cortex</text>
 </g>
-<text x="647.0" y="1628.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">4.7M · grown</text>
+<text x="647.0" y="1676.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">4.7M · grown</text>
 </g>
 <g data-node="temporoparietal">
-<rect x="942.0" y="1490.0" width="294.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="942.0" y="1490.0" width="294.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="953.0" y="1514.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Temporoparietal junction</text>
-<text x="953.0" y="1531.0" font-size="12" fill="#9198a1" text-anchor="start">the other as seen from the self, and how they</text>
-<text x="953.0" y="1547.5" font-size="12" fill="#9198a1" text-anchor="start">differ; how someone feels</text>
+<rect x="942.0" y="1538.0" width="294.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="942.0" y="1538.0" width="294.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="953.0" y="1562.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Temporoparietal junction</text>
+<text x="953.0" y="1579.0" font-size="12" fill="#9198a1" text-anchor="start">the other as seen from the self, and how they</text>
+<text x="953.0" y="1595.5" font-size="12" fill="#9198a1" text-anchor="start">differ; how someone feels</text>
 <g data-pairs="insula->temporoparietal lexicon->temporoparietal prefrontal_cortex->temporoparietal world->temporoparietal">
-<text x="953.0" y="1563.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Insula, lexicon, Workspace, world</text>
+<text x="953.0" y="1611.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Insula, lexicon, Workspace, world</text>
 </g>
 <g data-pairs="temporoparietal->amygdala temporoparietal->self_cortex">
-<text x="953.0" y="1579.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Self cortex</text>
+<text x="953.0" y="1627.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Self cortex</text>
 </g>
-<text x="953.0" y="1596.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">16.8M · grown</text>
+<text x="953.0" y="1644.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">16.8M · grown</text>
 </g>
 <g data-node="self_cortex">
-<rect x="24.0" y="1738.0" width="600.0" height="161.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="1738.0" width="600.0" height="161.0" rx="9" fill="#9887ef" stroke="#9887ef" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="35.0" y="1762.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Self cortex · the default-mode and salience networks' cortex</text>
-<text x="35.0" y="1779.0" font-size="12" fill="#f0f6fc" text-anchor="start">16 × hybrid block · d 2048 · 12 DeltaNet (16 k / 16 v heads) · 4 attention (8 heads / 2 KV × 256) ·</text>
-<text x="35.0" y="1795.5" font-size="12" fill="#f0f6fc" text-anchor="start">FFN 6144 SwiGLU</text>
-<text x="35.0" y="1812.0" font-size="12" fill="#9198a1" text-anchor="start">one causal sequence: the workspace pooled to 16, memory, the narrative, the five regions' tokens,</text>
-<text x="35.0" y="1828.5" font-size="12" fill="#9198a1" text-anchor="start">then 5 queries</text>
+<rect x="24.0" y="1786.0" width="600.0" height="161.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="1786.0" width="600.0" height="161.0" rx="9" fill="#9887ef" stroke="#9887ef" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="35.0" y="1810.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Self cortex · the default-mode and salience networks' cortex</text>
+<text x="35.0" y="1827.0" font-size="12" fill="#f0f6fc" text-anchor="start">16 × hybrid block · d 2048 · 12 DeltaNet (16 k / 16 v heads) · 4 attention (8 heads / 2 KV × 256) ·</text>
+<text x="35.0" y="1843.5" font-size="12" fill="#f0f6fc" text-anchor="start">FFN 6144 SwiGLU</text>
+<text x="35.0" y="1860.0" font-size="12" fill="#9198a1" text-anchor="start">one causal sequence: the workspace pooled to 16, memory, the narrative, the five regions' tokens,</text>
+<text x="35.0" y="1876.5" font-size="12" fill="#9198a1" text-anchor="start">then 5 queries</text>
 <g data-pairs="amygdala->self_cortex anterior_cingulate->self_cortex hippocampus->self_cortex insula->self_cortex narrative->self_cortex parietal->self_cortex prefrontal_cortex->self_cortex temporoparietal->self_cortex">
-<text x="35.0" y="1844.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, Cingulate, Memory, Insula, Narrative, Parietal, Workspace, Self and other</text>
+<text x="35.0" y="1892.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, Cingulate, Memory, Insula, Narrative, Parietal, Workspace, Self and other</text>
 </g>
 <g data-pairs="self_cortex->default_mode">
-<text x="35.0" y="1860.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Default mode</text>
+<text x="35.0" y="1908.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Default mode</text>
 </g>
-<text x="35.0" y="1877.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">932.4M: 915.5M inherited, 16.9M grown</text>
-<rect x="35.0" y="1890.0" width="567.5" height="4.0" rx="1.5" fill="#9887ef"/>
-<rect x="602.5" y="1890.0" width="10.5" height="4.0" rx="1.5" fill="#00a888"/>
+<text x="35.0" y="1925.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">932.4M: 915.5M inherited, 16.9M grown</text>
+<rect x="35.0" y="1938.0" width="567.5" height="4.0" rx="1.5" fill="#9887ef"/>
+<rect x="602.5" y="1938.0" width="10.5" height="4.0" rx="1.5" fill="#00a888"/>
 </g>
 <g data-node="default_mode">
-<rect x="640.0" y="1738.0" width="596.0" height="133.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="640.0" y="1738.0" width="596.0" height="133.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="651.0" y="1762.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Default mode · medial prefrontal and posterior cingulate</text>
-<text x="651.0" y="1779.0" font-size="12" fill="#9198a1" text-anchor="start">the self-model: its own coming felt state (5 queries → 24 channels); writes into the self tokens</text>
-<text x="651.0" y="1795.5" font-size="12" fill="#9198a1" text-anchor="start">(next moment), the choice and speech, from zero; full strength at rest or thinking, half while</text>
-<text x="651.0" y="1812.0" font-size="12" fill="#9198a1" text-anchor="start">engaged</text>
+<rect x="640.0" y="1786.0" width="596.0" height="133.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="640.0" y="1786.0" width="596.0" height="133.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="651.0" y="1810.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Default mode · medial prefrontal and posterior cingulate</text>
+<text x="651.0" y="1827.0" font-size="12" fill="#9198a1" text-anchor="start">the self-model: its own coming felt state (5 queries → 24 channels); writes into the self tokens</text>
+<text x="651.0" y="1843.5" font-size="12" fill="#9198a1" text-anchor="start">(next moment), the choice and speech, from zero; full strength at rest or thinking, half while</text>
+<text x="651.0" y="1860.0" font-size="12" fill="#9198a1" text-anchor="start">engaged</text>
 <g data-pairs="basal_ganglia->default_mode body_state->default_mode insula->default_mode self_cortex->default_mode world->default_mode">
-<text x="651.0" y="1828.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, body state, Insula, Self cortex, world</text>
+<text x="651.0" y="1876.0" font-size="11.5" fill="#9198a1" text-anchor="start">in: Choosing, body state, Insula, Self cortex, world</text>
 </g>
 <g data-pairs="default_mode->basal_ganglia default_mode->language_production default_mode->prefrontal_cortex">
-<text x="651.0" y="1844.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Choosing, Speaking, Workspace</text>
+<text x="651.0" y="1892.0" font-size="11.5" fill="#9198a1" text-anchor="start">→ Choosing, Speaking, Workspace</text>
 </g>
-<text x="651.0" y="1860.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">14.9M · grown</text>
+<text x="651.0" y="1908.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">14.9M · grown</text>
 </g>
 <g data-node="vta">
-<rect x="24.0" y="1965.0" width="390.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="24.0" y="1965.0" width="390.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="35.0" y="1989.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Dopamine · VTA and substantia nigra</text>
-<text x="35.0" y="2006.0" font-size="12" fill="#9198a1" text-anchor="start">the reward prediction error: valence's anchor; × (1 + vigor ·</text>
-<text x="35.0" y="2022.5" font-size="12" fill="#9198a1" text-anchor="start">DA) on the striatum's input</text>
+<rect x="24.0" y="2013.0" width="390.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="2013.0" width="390.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="35.0" y="2037.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Dopamine · VTA and substantia nigra</text>
+<text x="35.0" y="2054.0" font-size="12" fill="#9198a1" text-anchor="start">the reward prediction error: valence's anchor; × (1 + vigor ·</text>
+<text x="35.0" y="2070.5" font-size="12" fill="#9198a1" text-anchor="start">DA) on the striatum's input</text>
 <g data-pairs="body_state->vta insula->vta world->vta">
-<text x="35.0" y="2038.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, world</text>
+<text x="35.0" y="2086.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, world</text>
 </g>
 <g data-pairs="vta->amygdala vta->basal_ganglia">
-<text x="35.0" y="2054.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Choosing</text>
+<text x="35.0" y="2102.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Choosing</text>
 </g>
-<text x="35.0" y="2071.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">2,816 · grown</text>
+<text x="35.0" y="2119.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">2,816 · grown</text>
 </g>
 <g data-node="locus_coeruleus">
-<rect x="430.0" y="1965.0" width="390.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="430.0" y="1965.0" width="390.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="441.0" y="1989.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Noradrenaline · locus coeruleus</text>
-<text x="441.0" y="2006.0" font-size="12" fill="#9198a1" text-anchor="start">surprise against its baseline: arousal's anchor; gain per</text>
-<text x="441.0" y="2022.5" font-size="12" fill="#9198a1" text-anchor="start">workspace stream; exploration's temperature</text>
+<rect x="430.0" y="2013.0" width="390.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="430.0" y="2013.0" width="390.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="441.0" y="2037.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Noradrenaline · locus coeruleus</text>
+<text x="441.0" y="2054.0" font-size="12" fill="#9198a1" text-anchor="start">surprise against its baseline: arousal's anchor; gain per</text>
+<text x="441.0" y="2070.5" font-size="12" fill="#9198a1" text-anchor="start">workspace stream; exploration's temperature</text>
 <g data-pairs="amygdala->locus_coeruleus body_state->locus_coeruleus brainstem->locus_coeruleus cerebellum->locus_coeruleus insula->locus_coeruleus world->locus_coeruleus">
-<text x="441.0" y="2038.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, body state, Brainstem, Prediction, Insula, world</text>
+<text x="441.0" y="2086.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: Amygdala, body state, Brainstem, Prediction, Insula, world</text>
 </g>
 <g data-pairs="locus_coeruleus->amygdala locus_coeruleus->prefrontal_cortex">
-<text x="441.0" y="2054.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Workspace</text>
+<text x="441.0" y="2102.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Amygdala, Workspace</text>
 </g>
-<text x="441.0" y="2071.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">526 · grown</text>
+<text x="441.0" y="2119.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">526 · grown</text>
 </g>
 <g data-node="basal_forebrain">
-<rect x="836.0" y="1965.0" width="400.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="836.0" y="1965.0" width="400.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="847.0" y="1989.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Acetylcholine · basal forebrain</text>
-<text x="847.0" y="2006.0" font-size="12" fill="#9198a1" text-anchor="start">expected uncertainty (1 − its felt confidence): the precision of</text>
-<text x="847.0" y="2022.5" font-size="12" fill="#9198a1" text-anchor="start">what the thalamus relays</text>
+<rect x="836.0" y="2013.0" width="400.0" height="117.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="836.0" y="2013.0" width="400.0" height="117.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="847.0" y="2037.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Acetylcholine · basal forebrain</text>
+<text x="847.0" y="2054.0" font-size="12" fill="#9198a1" text-anchor="start">expected uncertainty (1 − its felt confidence): the precision of</text>
+<text x="847.0" y="2070.5" font-size="12" fill="#9198a1" text-anchor="start">what the thalamus relays</text>
 <g data-pairs="body_state->basal_forebrain insula->basal_forebrain visual_cortex->basal_forebrain world->basal_forebrain">
-<text x="847.0" y="2038.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, Visual cortex, world</text>
+<text x="847.0" y="2086.5" font-size="11.5" fill="#9198a1" text-anchor="start">in: body state, Insula, Visual cortex, world</text>
 </g>
 <g data-pairs="basal_forebrain->prefrontal_cortex basal_forebrain->thalamus">
-<text x="847.0" y="2054.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Workspace, Thalamus</text>
+<text x="847.0" y="2102.5" font-size="11.5" fill="#9198a1" text-anchor="start">→ Workspace, Thalamus</text>
 </g>
-<text x="847.0" y="2071.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">5 · grown</text>
+<text x="847.0" y="2119.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">5 · grown</text>
 </g>
 <g data-node="connectome">
-<text x="142.0" y="2249.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">vision 2048</text>
-<rect x="153.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="183.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="213.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="219.0" y="2239.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="243.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2233.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2279.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">hearing 2048</text>
-<rect x="153.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="183.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="213.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="243.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2263.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2309.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">reading 2048</text>
-<rect x="153.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="219.0" y="2299.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="243.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="279.0" y="2299.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="303.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2293.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2339.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">workspace 2048</text>
-<rect x="153.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="189.0" y="2329.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="213.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="243.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="273.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="303.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="363.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="393.0" y="2323.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<text x="142.0" y="2369.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">memory 2048</text>
-<rect x="153.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="183.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="243.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="273.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="303.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="333.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="339.0" y="2359.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="363.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="393.0" y="2353.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<text x="142.0" y="2399.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">narrative 2048</text>
-<rect x="153.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="183.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="243.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="393.0" y="2383.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2429.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">prediction 2048</text>
-<rect x="153.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="243.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="273.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="363.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2413.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2459.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">self 2048</text>
-<rect x="153.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="183.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="213.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="219.0" y="2449.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="243.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="303.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="363.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="369.0" y="2449.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="393.0" y="2443.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="399.0" y="2449.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<text x="142.0" y="2489.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">choice 9</text>
-<rect x="153.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="243.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="303.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="363.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2473.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2519.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">drives 4</text>
-<rect x="153.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="213.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="243.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="333.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="363.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2503.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="142.0" y="2549.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">scene 2048</text>
-<rect x="153.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="213.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="219.0" y="2539.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<rect x="243.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="273.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2533.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<text x="142.0" y="2579.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">body 2048</text>
-<rect x="153.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="183.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="213.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="243.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<rect x="273.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="303.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="333.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="363.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<rect x="393.0" y="2563.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<rect x="460.0" y="2225.0" width="16.0" height="16.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
-<text x="484.0" y="2238.0" font-size="12" fill="#f0f6fc" text-anchor="start">may form, where the day's evidence says it would help</text>
-<rect x="460.0" y="2249.0" width="16.0" height="16.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
-<text x="484.0" y="2262.0" font-size="12" fill="#f0f6fc" text-anchor="start">wired already (the anatomy): never a candidate</text>
-<rect x="460.0" y="2273.0" width="16.0" height="16.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
-<text x="484.0" y="2286.0" font-size="12" fill="#f0f6fc" text-anchor="start">within one region: never a candidate</text>
-<rect x="464.0" y="2301.0" width="8.0" height="8.0" rx="2" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
-<text x="484.0" y="2310.0" font-size="12" fill="#f0f6fc" text-anchor="start">a fast connection by day: kept at night where it helped</text>
-<text x="460.0" y="2346.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">One pathway, e.g. vision → hippocampus:</text>
-<text x="460.0" y="2364.0" font-size="12" fill="#f0f6fc" text-anchor="start">  norm.weight  2048</text>
-<text x="460.0" y="2382.0" font-size="12" fill="#f0f6fc" text-anchor="start">  norm.bias  2048</text>
-<text x="460.0" y="2400.0" font-size="12" fill="#f0f6fc" text-anchor="start">  down.weight  64 × 2048</text>
-<text x="460.0" y="2418.0" font-size="12" fill="#f0f6fc" text-anchor="start">  up.weight  2048 × 64</text>
-<text x="460.0" y="2436.0" font-size="12" fill="#f0f6fc" text-anchor="start">  = 266,240 parameters (the largest 315,392)</text>
-<text x="460.0" y="2454.0" font-size="12" fill="#9198a1" text-anchor="start">LayerNorm(source) → down to rank 64 → up to the target's width;</text>
-<text x="460.0" y="2472.0" font-size="12" fill="#9198a1" text-anchor="start">up starts at zero: born silent, it changes nothing until it learns a use.</text>
-<text x="460.0" y="2490.0" font-size="12" fill="#9198a1" text-anchor="start">It carries the source's last moment into the target's input now.</text>
-<text x="460.0" y="2508.0" font-size="12" fill="#9198a1" text-anchor="start">Formed at night (01:00-05:00) where the gradient evidence is several times</text>
-<text x="460.0" y="2526.0" font-size="12" fill="#9198a1" text-anchor="start">above chance; pruned when it never comes to matter (brain/connectome_training.py).</text>
-<text x="460.0" y="2544.0" font-size="12" fill="#9198a1" text-anchor="start">By day the same frame carries fast connections: low-rank traces written every</text>
-<text x="460.0" y="2562.0" font-size="12" fill="#9198a1" text-anchor="start">moment, decaying in hours, kept at night where they helped (brain/plasticity.py).</text>
+<text x="142.0" y="2297.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">vision 2048</text>
+<rect x="153.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="183.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="213.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2287.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="243.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2281.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2327.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">hearing 2048</text>
+<rect x="153.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="183.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="213.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="243.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2311.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2357.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">reading 2048</text>
+<rect x="153.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2347.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="243.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="279.0" y="2347.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="303.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2341.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2387.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">workspace 2048</text>
+<rect x="153.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="189.0" y="2377.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="213.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="243.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="273.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="303.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="363.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="393.0" y="2371.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<text x="142.0" y="2417.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">memory 2048</text>
+<rect x="153.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="183.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="243.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="273.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="303.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="333.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="339.0" y="2407.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="363.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="393.0" y="2401.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<text x="142.0" y="2447.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">narrative 2048</text>
+<rect x="153.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="183.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="243.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="393.0" y="2431.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2477.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">prediction 2048</text>
+<rect x="153.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="243.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="273.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="363.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2461.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2507.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">self 2048</text>
+<rect x="153.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="183.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="213.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2497.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="243.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="303.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="363.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="369.0" y="2497.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="393.0" y="2491.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="399.0" y="2497.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<text x="142.0" y="2537.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">choice 9</text>
+<rect x="153.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="243.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="303.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="363.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2521.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2567.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">drives 4</text>
+<rect x="153.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="213.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="243.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="333.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="363.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2551.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="142.0" y="2597.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">scene 2048</text>
+<rect x="153.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="213.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="219.0" y="2587.0" width="12.0" height="12.0" rx="3" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<rect x="243.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="273.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2581.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<text x="142.0" y="2627.0" font-size="11.5" fill="#f0f6fc" text-anchor="end">body 2048</text>
+<rect x="153.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="183.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="213.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="243.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<rect x="273.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="303.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="333.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="363.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<rect x="393.0" y="2611.0" width="24.0" height="24.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<rect x="460.0" y="2273.0" width="16.0" height="16.0" rx="4" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.18"/>
+<text x="484.0" y="2286.0" font-size="12" fill="#f0f6fc" text-anchor="start">may form, where the day's evidence says it would help</text>
+<rect x="460.0" y="2297.0" width="16.0" height="16.0" rx="4" fill="#7d8590" stroke="#7d8590" stroke-width="1" fill-opacity="0.55"/>
+<text x="484.0" y="2310.0" font-size="12" fill="#f0f6fc" text-anchor="start">wired already (the anatomy): never a candidate</text>
+<rect x="460.0" y="2321.0" width="16.0" height="16.0" rx="4" fill="#0d1117" stroke="#7d8590" stroke-width="1"/>
+<text x="484.0" y="2334.0" font-size="12" fill="#f0f6fc" text-anchor="start">within one region: never a candidate</text>
+<rect x="464.0" y="2349.0" width="8.0" height="8.0" rx="2" fill="#0aac23" stroke="#0aac23" stroke-width="1" fill-opacity="0.7"/>
+<text x="484.0" y="2358.0" font-size="12" fill="#f0f6fc" text-anchor="start">a fast connection by day: kept at night where it helped</text>
+<text x="460.0" y="2394.0" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">One pathway, e.g. vision → hippocampus:</text>
+<text x="460.0" y="2412.0" font-size="12" fill="#f0f6fc" text-anchor="start">  norm.weight  2048</text>
+<text x="460.0" y="2430.0" font-size="12" fill="#f0f6fc" text-anchor="start">  norm.bias  2048</text>
+<text x="460.0" y="2448.0" font-size="12" fill="#f0f6fc" text-anchor="start">  down.weight  64 × 2048</text>
+<text x="460.0" y="2466.0" font-size="12" fill="#f0f6fc" text-anchor="start">  up.weight  2048 × 64</text>
+<text x="460.0" y="2484.0" font-size="12" fill="#f0f6fc" text-anchor="start">  = 266,240 parameters (the largest 315,392)</text>
+<text x="460.0" y="2502.0" font-size="12" fill="#9198a1" text-anchor="start">LayerNorm(source) → down to rank 64 → up to the target's width;</text>
+<text x="460.0" y="2520.0" font-size="12" fill="#9198a1" text-anchor="start">up starts at zero: born silent, it changes nothing until it learns a use.</text>
+<text x="460.0" y="2538.0" font-size="12" fill="#9198a1" text-anchor="start">It carries the source's last moment into the target's input now.</text>
+<text x="460.0" y="2556.0" font-size="12" fill="#9198a1" text-anchor="start">Formed at night (01:00-05:00) where the gradient evidence is several times</text>
+<text x="460.0" y="2574.0" font-size="12" fill="#9198a1" text-anchor="start">above chance; pruned when it never comes to matter (brain/connectome_training.py).</text>
+<text x="460.0" y="2592.0" font-size="12" fill="#9198a1" text-anchor="start">By day the same frame carries fast connections: low-rank traces written every</text>
+<text x="460.0" y="2610.0" font-size="12" fill="#9198a1" text-anchor="start">moment, decaying in hours, kept at night where they helped (brain/plasticity.py).</text>
 </g>
 <text x="1256.0" y="131.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">WORKSPACE (PICTURE 1)</text>
 <text x="1256.0" y="255.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">MEMORY</text>
-<text x="1256.0" y="567.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">SELF AND PREDICTION</text>
-<text x="1256.0" y="906.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">CHOOSING AND OUTPUT</text>
-<text x="1256.0" y="1218.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">INSTRUMENTS, TEACHER · WHAT IT SENDS</text>
-<text x="126.0" y="562.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">its own voice, expected:</text>
-<text x="126.0" y="575.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">taken from what it hears</text>
+<text x="1256.0" y="615.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">SELF AND PREDICTION</text>
+<text x="1256.0" y="954.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">CHOOSING AND OUTPUT</text>
+<text x="1256.0" y="1266.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">INSTRUMENTS, TEACHER · WHAT IT SENDS</text>
+<text x="126.0" y="610.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">its own voice, expected:</text>
+<text x="126.0" y="623.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">taken from what it hears</text>
 <text x="320.0" y="188.0" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">the readout, LayerNorm(CLS): 2048 → memory, prediction, motor; its tokens → the self's regions (below)</text>
 <text x="184.0" y="209.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">what surprise</text>
 <text x="184.0" y="222.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">is measured against</text>
@@ -753,27 +762,27 @@
 <text x="1246.0" y="214.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">things 16 × 2048, its body 2048 → motor</text>
 <text x="1246.0" y="227.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">all 99 × 2048 → self and other</text>
 <text x="730.0" y="245.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">an event 2048: memory, summarised</text>
-<text x="256.0" y="525.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory 2816</text>
-<text x="966.0" y="555.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory 2816</text>
-<text x="946.0" y="896.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory's readout 2048</text>
-<text x="512.0" y="896.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory's readout 2048: what it asks,</text>
-<text x="512.0" y="909.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">speaks and acts from</text>
+<text x="256.0" y="573.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory 2816</text>
+<text x="966.0" y="603.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory 2816</text>
+<text x="946.0" y="944.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory's readout 2048</text>
+<text x="512.0" y="944.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">memory's readout 2048: what it asks,</text>
+<text x="512.0" y="957.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">speaks and acts from</text>
 <text x="810.0" y="364.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">surprise (1 number)</text>
-<text x="1004.0" y="1160.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">raw 5, a verb, a target, speak?</text>
-<text x="30.0" y="1201.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">efference copy 33 → the cerebellum's efference model (with the scene's things and its body); what it said, through the lexicon, and when → its own voice expected</text>
-<text x="90.0" y="1174.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">consult, use_tool: two of its eight actions</text>
-<text x="808.0" y="1107.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">its top-k tokens (distillation)</text>
-<text x="1256.0" y="1481.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S REGIONS</text>
-<text x="1256.0" y="1729.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S CORTEX</text>
-<text x="1256.0" y="1956.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">NEUROMODULATORS: A BROADCAST, READ FROM THE FELT STATE</text>
-<text x="1256.0" y="2143.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">BY DAY FAST, KEPT AT NIGHT: THE PATHWAYS IT MAY FORM (CONNECTOME)</text>
-<text transform="rotate(-50 169.0 2220.0)" x="169.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">senses</text>
-<text transform="rotate(-50 199.0 2220.0)" x="199.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">thalamus</text>
-<text transform="rotate(-50 229.0 2220.0)" x="229.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">memory</text>
-<text transform="rotate(-50 259.0 2220.0)" x="259.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">prediction</text>
-<text transform="rotate(-50 289.0 2220.0)" x="289.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">choosing</text>
-<text transform="rotate(-50 319.0 2220.0)" x="319.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">drives</text>
-<text transform="rotate(-50 349.0 2220.0)" x="349.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">self</text>
-<text transform="rotate(-50 379.0 2220.0)" x="379.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">production</text>
-<text transform="rotate(-50 409.0 2220.0)" x="409.0" y="2220.0" font-size="11" fill="#f0f6fc" text-anchor="start">motor</text>
+<text x="1004.0" y="1208.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">raw 5, a verb, a target, speak?</text>
+<text x="30.0" y="1249.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">efference copy 33 → the cerebellum's efference model (with the scene's things and its body); what it said, through the lexicon, and when → its own voice expected</text>
+<text x="90.0" y="1222.0" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">consult, use_tool: two of its eight actions</text>
+<text x="808.0" y="1155.5" font-size="11" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#e76624" text-anchor="start">its top-k tokens (distillation)</text>
+<text x="1256.0" y="1529.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S REGIONS</text>
+<text x="1256.0" y="1777.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE SELF'S CORTEX</text>
+<text x="1256.0" y="2004.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">NEUROMODULATORS: A BROADCAST, READ FROM THE FELT STATE</text>
+<text x="1256.0" y="2191.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">BY DAY FAST, KEPT AT NIGHT: THE PATHWAYS IT MAY FORM (CONNECTOME)</text>
+<text transform="rotate(-50 169.0 2268.0)" x="169.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">senses</text>
+<text transform="rotate(-50 199.0 2268.0)" x="199.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">thalamus</text>
+<text transform="rotate(-50 229.0 2268.0)" x="229.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">memory</text>
+<text transform="rotate(-50 259.0 2268.0)" x="259.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">prediction</text>
+<text transform="rotate(-50 289.0 2268.0)" x="289.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">choosing</text>
+<text transform="rotate(-50 319.0 2268.0)" x="319.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">drives</text>
+<text transform="rotate(-50 349.0 2268.0)" x="349.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">self</text>
+<text transform="rotate(-50 379.0 2268.0)" x="379.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">production</text>
+<text transform="rotate(-50 409.0 2268.0)" x="409.0" y="2268.0" font-size="11" fill="#f0f6fc" text-anchor="start">motor</text>
 </svg>

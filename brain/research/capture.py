@@ -312,12 +312,19 @@ def mind_policy(mind) -> Dict[str, Optional[float]]:
 
 
 # ------------------------------------------------------------------ regions
+#: Regions whose parts are read on a sampled tick beside their activity (``RegionSampler``), and the
+#: ``state`` row's key they go under: the inner compass (``regions/compass.py``'s ``readings``).
+PARTS_READ = {"entorhinal": "compass"}
+
+
 class RegionSampler:
     """Each region's activity on a sampled tick: the mean absolute value of what the
     region and its direct parts output during that tick's forward passes (raw, not
-    normalised as the ``/mind`` page draws it). The hooks are on only while armed (the
-    parts are those the regions had when the sampler was made), so the ticks between
-    samples run the brain as if nothing watched it."""
+    normalised as the ``/mind`` page draws it); and, for a region of ``PARTS_READ``, what each
+    of its parts read (its ``readings`` of its own output: the inner compass's heading,
+    certainty, position, places, way back). The hooks are on only while armed (the parts are
+    those the regions had when the sampler was made), so the ticks between samples run the
+    brain as if nothing watched it."""
 
     def __init__(self, model):
         from ..instrumentation import _mean_abs
@@ -326,18 +333,33 @@ class RegionSampler:
         self._mean_abs = _mean_abs
         self.armed = False
         self.values: Dict[str, float] = {}
+        #: Each ``PARTS_READ`` region's parts' readings this sample, by its ``state`` row key.
+        self.readings: Dict[str, Dict[str, Any]] = {}
         self._handles = []
         self._parts = []
+        self._read = []
         for name in regions_of(model):
             module = getattr(model, name, None)
             if module is None or not hasattr(module, "register_forward_hook"):
                 continue
             for part in [module, *module.children()]:
                 self._parts.append((name, part))
+            if name in PARTS_READ and callable(getattr(module, "readings", None)):
+                self._read.append((PARTS_READ[name], module))
 
     def _attach(self) -> None:
         if not self._handles:
             self._handles = [part.register_forward_hook(self._hook(name)) for name, part in self._parts]
+            self._handles += [module.register_forward_hook(self._reading(key, module)) for key, module in self._read]
+
+    def _reading(self, key: str, module):
+        """The hook that keeps ``module``'s parts' readings of its output under ``key`` while armed."""
+        def hook(_module, _inputs, output) -> None:
+            if self.armed and isinstance(output, dict):
+                found = module.readings(output)
+                if found:
+                    self.readings[key] = plain(found)
+        return hook
 
     def _hook(self, name: str):
         def hook(_module, _inputs, output) -> None:
@@ -351,11 +373,13 @@ class RegionSampler:
     def arm(self) -> None:
         """Start a sample: the next forward passes' activity is kept, region by region."""
         self.values = {}
+        self.readings = {}
         self.armed = True
         self._attach()
 
     def take(self) -> Dict[str, Optional[float]]:
-        """Finish the sample: each region's activity (rounded), and the hooks off again."""
+        """Finish the sample: each region's activity (rounded), and the hooks off again. The parts'
+        readings it kept stay in ``readings`` until the next ``arm``."""
         self.armed = False
         self._detach()
         values, self.values = self.values, {}
@@ -613,11 +637,13 @@ class Capture:
 
     def state(self, data: Dict[str, Any], tick: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """A ``state`` row; the regions measured since ``state_due`` armed the hooks are
-        added (none when nothing ran the brain, as while it sleeps)."""
+        added (none when nothing ran the brain, as while it sleeps), with the parts' readings
+        of the regions that have them (``PARTS_READ``: ``compass``)."""
         if self.sampler is not None and self.sampler.armed:
             regions = self.sampler.take()
             if regions:
                 data = {**data, "regions": regions}
+            data = {**data, **self.sampler.readings}
         row = self.write("state", data, who="entity", tick=tick)
         if row is not None:
             self.newest_state = row
