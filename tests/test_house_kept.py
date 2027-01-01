@@ -251,6 +251,31 @@ def test_a_corrupt_file_falls_back_to_the_one_before_then_to_a_fresh_house(tmp_p
 
 
 @needs_godot
+def test_a_whole_file_cut_before_its_move_is_taken_in_place(tmp_path):
+    """Cut between moving the last file to .prev and the new one in place: the new one, whole in
+    PATH.tmp, is read at the next start (a half-written .tmp beside a whole file is not)."""
+    state = tmp_path / "house-state.json"
+    server = _start(state)
+    try:
+        client = server.client(timeout=60)
+        client.join("Ada")
+        client.place("Ada", 6.0, 4.0, 0.5)
+        ada = _agent(client.snapshot(), "Ada")
+        _keep(client)
+    finally:
+        _stop(server)
+    state.rename(f"{state}.tmp")
+    server = _start(state)
+    try:
+        snap = server.client(timeout=60).snapshot()
+    finally:
+        said = _stop(server)
+    assert "the one written last (house-state.json.tmp) taken in place" in said and "restored from it" in said
+    assert (_agent(snap, "Ada")["x"], _agent(snap, "Ada")["y"]) == (ada["x"], ada["y"])
+    assert state.exists() and not Path(f"{state}.tmp").exists()
+
+
+@needs_godot
 def test_what_no_longer_fits_the_house_is_skipped_and_said(tmp_path):
     state = tmp_path / "house-state.json"
     server = _start(state)
