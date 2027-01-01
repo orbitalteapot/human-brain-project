@@ -321,6 +321,9 @@ def test_the_call_page_and_its_api_are_served_with_their_policy():
     world.join("Ada")
     world.activities.calls.touched(world.agent("Ada"))
     assert client.get("/api/call").json() == {"ringing": True, "on": False}    # whether it rings: no one's name
+    # The console asks every world when it kept the house: this one keeps none, and says so.
+    assert client.get("/api/house").json() == {"state": "off", "why": "the reference world keeps no house across "
+                                                                      "restarts: it starts as designed"}
 
 
 def _tick(ws, seconds=5.0):

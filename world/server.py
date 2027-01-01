@@ -114,6 +114,9 @@ The owner (the admin token) or a listed visitor (their own join token), never a 
     -> {"type": "call", "op": "listen" | "answer" | "decline", "name", "token"}   the being rings:
     <- {"type": "call", "ring": {"by", "since"}} ... {"type": "call", "ring": null, "why": ...}
 
+``GET /api/house`` says this world keeps no house across restarts (``NO_HOUSE_KEPT``: it starts as
+designed each time; the Godot world keeps one with ``--house-state``), for the owner's console.
+
 ``GET /api/call`` says whether it rings and who is on a call (never a picture or a sound): the
 console's notice. ``--rings-per-hour`` (4) bounds its rings; ``--call-visitors`` lets it ring
 the listed visitors too. ``--asr URL`` (a speech recogniser on the home network: ``python -m
@@ -211,6 +214,9 @@ LOCKSTEP_PATIENCE = 30.0
 ADMIN = ("hello", "scenario", "scenario_result", "ask", "advance", "snapshot", "set_time", "log",
          "say_as", "mark", "cover_mirror", "place", "needs", "control", "catalogue", "household",
          "snapshots")
+#: What ``GET /api/house`` says here: this world keeps no house across restarts (the Godot world's
+#: ``--house-state`` does; ``world/realistic/scripts/house_state.gd``).
+NO_HOUSE_KEPT = {"state": "off", "why": "the reference world keeps no house across restarts: it starts as designed"}
 
 
 class Hub:
@@ -653,6 +659,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         async with hub.lock:
             said = calls.snapshot() if calls is not None else {"ringing": None, "on": None}
         return JSONResponse(said if rules.is_admin(video_call.bearer(request.headers)) else video_call.told(said))
+
+    @app.get("/api/house")
+    async def house_state() -> JSONResponse:
+        # The owner's console asks every world when it last kept the house (the Godot world's
+        # --house-state); this one keeps none, and says so rather than not answering.
+        return JSONResponse(NO_HOUSE_KEPT)
 
     @app.get("/api/map")
     async def plan() -> JSONResponse:

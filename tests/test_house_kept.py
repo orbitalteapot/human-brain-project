@@ -114,7 +114,8 @@ def test_the_garden_a_moved_thing_a_door_and_a_person_survive_a_restart(tmp_path
         ada = _agent(after, "Ada")
         assert ada is not None and (ada["x"], ada["y"], ada["heading"]) == (2.5, 19.4, pytest.approx(math.pi / 2, abs=1e-3))
         assert ada["holding"] == "watering_can"
-        assert client.hello()["house_state"]["restored_from"] == "file"
+        said = client.hello()["house_state"]
+        assert said["restored_from"] == "file" and said["same_house"] is True
         obs = client.join("Ada")                              # the life joins it again
         assert obs.body.position[:2] == pytest.approx((2.5, 19.4), abs=1e-3) and obs.body.holding == "watering_can"
     finally:
@@ -373,6 +374,7 @@ def test_a_house_kept_in_another_house_puts_back_no_places(tmp_path):
     try:
         client = server.client(timeout=60)
         snap = client.snapshot()
+        assert client.hello()["house_state"]["same_house"] is False    # the console says so
         _keep(client)                        # this house's saves never write over the earlier home's
         _keep(client)
     finally:
@@ -561,6 +563,14 @@ def test_hbp_world_says_when_the_house_was_kept_and_asks_the_world_for_a_fresh_o
     assert "The house was last kept " in out and "set aside before: house-state.json.fresh-20270101-052300" in out
     monkeypatch.setattr(hbp, "exec_in", lambda *a: subprocess.CompletedProcess(a[-1], 1, "", "not running"))
     assert hbp.main(["world"]) == 1 and "did not answer" in capsys.readouterr().err
+    # The reference world keeps no house: it says so, and asks it nothing.
+    cfg = hbp.load(tmp_path / "hbp")
+    cfg["world"]["kind"] = "reference"
+    monkeypatch.setattr(hbp, "load", lambda *a, **k: cfg)
+    monkeypatch.setattr(hbp, "exec_in", lambda *a: pytest.fail("the reference world was asked of a kept house"))
+    assert hbp.main(["world"]) == 0 and "keeps no house" in capsys.readouterr().out
+    assert hbp.main(["world", "fresh", "--yes"]) == 1 and "keeps no house" in capsys.readouterr().err
+    assert hbp.console_settings(cfg, tmp_path / "hbp")["world"]["kind"] == "reference"
 
 
 def test_the_console_says_when_the_house_was_kept_and_starts_it_fresh_behind_a_typed_word(tmp_path, monkeypatch):
@@ -574,7 +584,7 @@ def test_the_console_says_when_the_house_was_kept_and_starts_it_fresh_behind_a_t
     asked = []
     monkeypatch.setattr(M, "world_json", lambda url: asked.append(url) or {
         "state": "on", "saved_at": 1798781106.5, "saved": "2027-01-01 05:25:06 UTC", "every": 60.0,
-        "restored_from": "file", "path": "/srv/hbp/world/house-state.json"})
+        "restored_from": "file", "same_house": False, "path": "/srv/hbp/world/house-state.json"})
     monkeypatch.setattr(M, "hbp_module", lambda: type("H", (), {"load": staticmethod(lambda home: {}),
                                                                 "world_target": staticmethod(lambda cfg: "")}))
     backend = M.Backend(tmp_path)
@@ -582,12 +592,17 @@ def test_the_console_says_when_the_house_was_kept_and_starts_it_fresh_behind_a_t
     assert asked == ["http://127.0.0.1:8800/api/house"] and house["saved_at"] == 1798781106.5
     assert "path" not in house                                # never where it is kept
     manager = M.Manager(backend, "t" * 32, M.A.Log(tmp_path / "log.jsonl"))
-    assert manager.get("/api/house", {})["restored_from"] == "file"
+    assert manager.get("/api/house", {})["restored_from"] == "file" and house["same_house"] is False
     backend.forget()
     monkeypatch.setattr(M, "world_json", lambda url: (_ for _ in ()).throw(OSError("down")))
     assert backend.world_house()["error"].startswith("the world did not answer")
     script = (ROOT / "brain" / "console" / "static" / "console.js").read_text()
-    assert 'act("world_fresh"' in script and 'api("/api/house")' in script
+    assert 'act("world_fresh"' in script and 'api("/api/house")' in script and "house.same_house === false" in script
+    assert "house.why" in script                              # the reference world's "keeps none", in its words
+    assert 'world.kind !== "reference"' in script             # and no fresh house to start there
+    monkeypatch.setattr(M, "world_json", lambda url: {"state": "off", "why": "it starts as designed"})
+    backend.forget()
+    assert backend.world_house() == {"state": "off", "why": "it starts as designed"}
 
 
 @needs_godot

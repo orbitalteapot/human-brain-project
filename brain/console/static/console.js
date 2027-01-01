@@ -628,9 +628,12 @@ async function houseKept(el) {
     } else if (house.state === "on") {
       el.textContent = `The house is kept every ${Math.round(house.every)} s across restarts: not yet since the world started (${KEPT_FROM[house.restored_from] || house.restored_from}).`;
     } else if (house.state === "off") {
-      el.textContent = "The world keeps no house across restarts (it runs without --house-state).";
+      el.textContent = house.why ? `The world keeps no house: ${house.why}.` : "The world keeps no house across restarts (it runs without --house-state).";
     } else {
       el.textContent = `When the house was last kept: ${house.error || "the world did not answer"}.`;
+    }
+    if (house.state === "on" && house.same_house === false) {
+      el.textContent += " It was kept in another house (the world started with another --home): the things, the doors, the lamps and where everyone was are as this house has them, and that house's file is set aside in the world's volume, renamed, never deleted.";
     }
   } catch (e) {
     el.textContent = "When the house was last kept: the world did not answer.";
@@ -663,7 +666,7 @@ function houseCards(view) {
   const kept = h("p", { class: "secondary", text: "The house kept across restarts: asking the world ..." });
   wc.append(kept);
   houseKept(kept);
-  if (world.here) {
+  if (world.here && world.kind !== "reference") {      // the reference world keeps no house to start fresh
     wc.append(h("div", { class: "row" }, h("button", { class: "danger", text: "Start the house fresh",
       title: "The world sets the house it kept aside (renamed, never deleted) and starts again with a fresh one",
       onclick: () => act("world_fresh", {}, () => h("p", { text: "The garden as new, every thing where the house puts it, the doors and lamps as they are built, the people where their day has them; the being's body comes back when the life joins. The house kept until now is renamed in the world's volume, not deleted." }), "Start the house fresh") })));

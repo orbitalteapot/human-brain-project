@@ -383,16 +383,16 @@ class Backend:
 
     def world_house(self) -> Dict[str, object]:
         """When the world last kept the house it keeps across restarts (``world/realistic/scripts/house_state.gd``):
-        the world's ``/api/house``, where the life reaches it, as ``world_call``: when, how often, and where the
-        house came from at its start (file, prev or fresh), never where it is kept; ``{"state": None, "error":
-        why}`` when the world does not answer."""
+        the world's ``/api/house``, where the life reaches it, as ``world_call``: when, how often, where the
+        house came from at its start (file, prev or fresh) and whether its places were this house's
+        (``same_house``), never where it is kept; ``{"state": None, "error": why}`` when the world does not answer."""
         def make():
             try:
                 H = hbp_module()
                 target = H.world_target(H.load(self.home)) or "127.0.0.1:8800"
                 said = world_json(f"http://{target}/api/house")
-                return {k: said.get(k) for k in ("state", "saved_at", "saved", "every", "restored_from", "error")
-                        if k in said}
+                return {k: said.get(k) for k in ("state", "saved_at", "saved", "every", "restored_from", "same_house",
+                                                 "why", "error") if k in said}
             except Exception as error:  # noqa: BLE001 — the console says why, and asks again later
                 return {"state": None, "error": f"the world did not answer: {type(error).__name__}"}
         return self._kept("house", make)

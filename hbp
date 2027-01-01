@@ -1209,12 +1209,14 @@ def cmd_life(args) -> int:
 
 def console_settings(cfg: dict, home: Path) -> Dict[str, object]:
     """What the console shows of this machine's settings beside what runs (``./hbp status --json``): who writes
-    its code changes (``writer_status``), the world's library and person-runner, the household's models and
-    where each person's mind points, and the anchors' machine with the key to let in there (a public key)."""
+    its code changes (``writer_status``), the world's kind (godot or reference), library and person-runner, the
+    household's models and where each person's mind points, and the anchors' machine with the key to let in
+    there (a public key)."""
     key = home / "anchor-key.pub"
     entry = people_entry(cfg)
     return {"writer": writer_status(cfg, home),
-            "world": {"here": "world" in roles_of(cfg), "library": cfg["world"].get("library") or "",
+            "world": {"here": "world" in roles_of(cfg), "kind": cfg["world"].get("kind") or "godot",
+                      "library": cfg["world"].get("library") or "",
                       "people": people_runner_on(cfg) if "world" in roles_of(cfg) else None,
                       "people_chosen": cfg["world"].get("people") if isinstance(cfg["world"].get("people"), bool)
                       else None},
@@ -5718,6 +5720,10 @@ def cmd_world(args) -> int:
     cfg, home, docker = prepared(args)
     if not world_here(cfg):
         raise SystemExit("The world does not run on this machine: ./hbp world there, on the machine it runs on.")
+    if cfg["world"].get("kind") == "reference":
+        print("The reference world keeps no house across restarts: it starts as designed each time (the Godot "
+              "world keeps one: ./hbp setup world --world-kind godot).", file=sys.stderr if args.what == "fresh" else sys.stdout)
+        return 1 if args.what == "fresh" else 0
     if args.what == "fresh":
         if not args.yes:
             print("./hbp world fresh --yes: the world sets the house it kept aside (the garden, where things were "

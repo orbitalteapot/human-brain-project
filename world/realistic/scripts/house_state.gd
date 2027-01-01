@@ -261,10 +261,12 @@ func _write(text: String) -> String:
 	return ""
 
 
-## When it was last kept, for the world's hello (anyone's: no path), and with the admin token
-## (``full``) where, what was restored and skipped, and what saving costs.
+## When it was last kept, for the world's hello (anyone's: no path), whether the kept places were this
+## house's (``same_house``: false when it was kept in another house and set aside), and with the admin
+## token (``full``) where, what was restored and skipped, and what saving costs.
 func status(full: bool = false) -> Dictionary:
 	var out := {"state": "off" if off else "on", "every": every, "saves": saves, "restored_from": source,
+		"same_house": _same_house,
 		"saved_at": saved_at if saved_at > 0.0 else null,
 		"saved": (Time.get_datetime_string_from_unix_time(int(saved_at), true) + " UTC") if saved_at > 0.0 else null,
 		"cost": cost.duplicate()}

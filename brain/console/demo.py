@@ -320,7 +320,7 @@ def _settings(writes: str, gateway: str, people: Optional[Dict[str, str]], world
                        "gateway": "local" if gateway == "here" else "relay", "where": gateway if gateway != "here" else
                        "this machine", "key_here": False, "home": advisor, "home_possible": advisor, "home_chosen": True,
                        "writes": writes, "words": words},
-            "world": {"here": world, "library": "", "people": world, "people_chosen": None},
+            "world": {"here": world, "kind": "godot", "library": "", "people": world, "people_chosen": None},
             "people": dict(people or {"machine": "", "card": "", "url": ""}),
             "anchors": {"target": "", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEMOnotarealkey0000000000000000 hbp-anchor"},
             "gateway": {"mode": "local" if gateway == "here" else "relay", "here": gateway == "here",

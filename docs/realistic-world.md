@@ -218,7 +218,8 @@ writes it about once a minute of real time (`--house-state-every SECONDS`) and w
 The container keeps it in the world's own volume, `/srv/hbp/world/house-state.json`
 (`hbp_world-home`, which a rebuild keeps and the nightly backup copies); the systemd unit in
 `~/.local/state/hbp/house-state.json`. Without the option nothing is kept, as before (the
-tests' worlds).
+tests' worlds). The Python reference world (`world.kind = reference`) keeps no house: it starts
+as designed each time, and its `GET /api/house` says so to the console.
 
 What it keeps (`world/realistic/scripts/house_state.gd`):
 
@@ -262,8 +263,9 @@ house state: skipped: the door cellar_door: not in this house
 ```
 
 `hello` says when it was last kept (`house_state`: `saved`, `saves`, `every`, `restored_from`:
-`file`, `prev` or `fresh`; never where), and so does `GET /api/house` at the world's door, for
-the owner's console. The admin message `house_state` says where, what was restored and
+`file`, `prev` or `fresh`, and `same_house`, false when the kept places were another house's and
+set aside; never where), and so does `GET /api/house` at the world's door, for the owner's
+console, whose World card says so. The admin message `house_state` says where, what was restored and
 skipped and what a save cost; with `"op": "save"` it keeps the house at once. A save of the
 designed house is about 8 KB and 2 ms (gathered between ticks, on the world's own thread, and
 written to disk), once a minute: `tests/test_house_kept.py` measures it.
