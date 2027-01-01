@@ -78,8 +78,8 @@ by the phrases the region table uses for it: an anatomical area, a title, or wha
 does. For example, `see` looks for "visual cortex" and `feel` looks for "insula". A probe whose
 part is not on the map is not run, and the matrix lists it as **waiting** for that part.
 The `heading` probe (which way it faces, kept by the inner compass: [brain-anatomy.md](brain-anatomy.md#the-inner-compass))
-came after the committed study ran; that study's brain had no compass, so its matrix lists `heading` as
-waiting, with a note, until the study is run again.
+came after round eight's study, whose brain had no compass; it waited until
+[the eleventh round](#the-study-on-todays-brain-the-inner-compass-and-instincts-the-eleventh-round) ran it.
 
 Every probe is scored on items it builds itself. The items are the same for every lesion, so
 each item's value under a lesion is paired with its value intact. A probe reads the brain's
@@ -104,6 +104,7 @@ moments, varying one stream and holding the rest still.
 | `speak` | producing the words it read, teacher-forced, attending the workspace that read them (Broca's area) | token accuracy | the best constant answer |
 | `recall` | an episode it lived, cued by its first moment again without the words (hippocampus) | which stored episode the recalled memory resembles most | 1/episodes |
 | `predict` | its next moment: the cerebellum's prediction against the next moment as its world model is trained to predict it (perception and the scene through the EMA copy, no memory or self tokens; `continuity.perceived_target`), as the life grades its surprise (cerebellum); **on eight days of the bench's kind from the eighth round (post hoc), see below**: 1,472 moments | R² against the mean | 0 |
+| `heading` | which way it faces, kept by its inner compass from its own turns and steps and what it sees: over the lived day, each being's believed heading from its first tick against how far it truly turned (its world's own heading, never an input to it) (entorhinal cortex; head direction) | cosine of the error | a heading that never moves: the cosine of how far it truly turned |
 | `choose` | its choice following the situation (basal ganglia) | identification from its policy and value | 1/16 |
 | `drive` | hunger steering its aim: an apple in view, hungry and fed (hypothalamus) | P(aim at food \| hungry) − P(aim at food \| fed) | 0 |
 | `act` | aiming at the thing the caregiver meant (motor cortex) | probability of that target among those it could aim at | 1/options |
@@ -462,6 +463,85 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## The study on today's brain: the inner compass and instincts (the eleventh round)
+
+Since round eight's study the brain has gained instincts from birth, held by the brainstem
+(withdrawal, orienting, startle and seeking); an inner compass, the entorhinal cortex's head
+direction, path integration and places, whose calibration it learns by living; a body that knows
+where it is only by that compass (no built-in GPS); a fast trace on every weight matrix; wiring born
+over-connected, with sensitive periods and spontaneous waves; and no scripted words. The study's
+brain was trained again on today's code (9e09fc7): 300 rounds, seed 0, 2,058,113 parameters
+(2,054,273 before), 564 s of training and 7,493 s in all. It is now
+[`img/lesions.json`](img/lesions.json) and the heatmap above. No probe changed; `heading` ran for
+the first time.
+
+A first run (9c987c9) found a gap in the study, not in the brain: its life had no day learner, and
+the compass and the instincts learn from lived moments only while a day learns. Its compass kept
+birth's gain of 0, its heading never moved, and `heading` read exactly chance (−0.20). The study's
+life now lets both learn by their own rules, as a deployed life does (`Living` in the study
+script); the day learner's fast weights and its nights stay out of the study, as in every round
+before. Bold: above chance.
+
+| Probe | Round eight's study brain | Today's | Chance |
+|---|---|---|---|
+| `see` | **0.78** | **0.94** | 0.06 |
+| `hear` | **0.81** | **1.00** | 0.12 |
+| `read` | **1.00** | **0.54** | 0.08 |
+| `speak` | 0.15 | 0.16 | 0.16 |
+| `recall` | 0.02 | 0.02 | 0.02 |
+| `predict` | −0.47 | −0.62 | 0.00 |
+| `heading` | — | **1.00** | −0.20 |
+| `choose` | **1.00** | **1.00** | 0.06 |
+| `drive` | **0.03** | **0.08** | 0.00 |
+| `act` | **0.71** | **0.71** | 0.23 |
+| `feel` | **1.00** | **0.41** | 0.06 |
+| `salience` | **1.00** | **1.00** | 0.50 |
+| `monitor` | 0.63 | **0.78** | 0.50 |
+| `empathy` | **0.19** | −0.04 | 0.00 |
+| `selfother` | **0.95** | 0.70 | 0.50 |
+| `selfref` | **1.00** | 0.70 | 0.50 |
+| `selfmodel` | **0.64** | **0.61** | 0.12 |
+| `selfreport` | 0.59 | 0.46 | 0.50 |
+| `continuity` | 0.38 | 0.25 | 0.12 |
+| `agency` | **0.71** | **0.85** | 0.50 |
+| `learning` | **0.12** | **0.08** | 0.00 |
+| `learning_stability` | **0.88** | **0.88** | 0.50 |
+| `surprise` | 0.51 | 0.53 | 0.50 |
+| `gain` | **0.22** | **0.41** | 0.06 |
+
+- *`heading` is the entorhinal cortex's own job.* 0.999 [0.999, 0.999] against chance −0.20, over
+  184 moments of eight beings. With the entorhinal cortex silenced it is back to chance (deficit
+  1.00, q 0.008), and no other part's lesion costs it anything (0.00 in every other row), so it
+  dissociates doubly from every other job counted. The room turns a body exactly as far as it
+  asks, with no slip, so the gain it learned keeps the heading by itself: the view's correction,
+  which a real floor needs, is not tested on this bench.
+- *Ten own jobs* (eleven before): the visual, auditory and language cortices; the VTA
+  (`learning_stability`; it costs `learning` too, deficit 0.34, q 0.022, but not by the margin over
+  its other costs); the amygdala (`salience`); the parietal cortex (`agency`); the entorhinal cortex
+  (`heading`, new); the hypothalamus (`drive`); the basal ganglia (`choose`); and the motor cortex
+  (`act`). Not the insula (`feel` 0.41; silenced, 0.13, q 0.060) and not the temporoparietal
+  junction (`empathy` at chance, −0.04; 0.19 before).
+- *`drive` is cost by the brainstem now* (deficit 0.55, q 0.008; 0.00 before), beside the
+  hypothalamus, the insula, the scene cortex, the motor cortex, the workspace and the basal ganglia.
+  The brainstem holds the instincts, and their seeking walks a hungry body up to ripe food.
+- *`feel`* fell to 0.41 from 1.00, and from 1.00 on 9c987c9's run, whose compass never learned.
+  The probe's states do not touch where it is or which way it faces; only training differs, through
+  what the compass and the instincts learned. One seed cannot tell a cost from the swing `feel` has
+  shown before (0.22 to 1.00 over round eight's three seeds). `read` is 0.54 (1.00; 0.79 on
+  9c987c9's run), still the language cortex's own job.
+
+**The experiment's measures.** 18 rows pass and 4 fail (17 and 3 before). **Self-state is above
+chance on the study's brain for the first time:** 0.087 of its choices change with neutral self
+tokens (p 0.004; 0.035 before). It is carried by the insula (silenced, 0.00) and by the default
+mode, so its insula and basal-ganglia rows, untestable before, now pass. The same three fail as
+before (the embodied measures do not move with the visual or the motor cortex; self/other not with
+the language cortex), and one more: self/other (0.58) does not move with Broca's area. The
+embodied sense of agency and ownership is still carried by the parietal cortex, and recognising
+its own voice by the auditory cortex, the insula and the cerebellum.
+
+**Left.** One seed at 300 rounds. The three 900-round seeds that round eight had are not yet run on
+today's code, so the changes in `feel`, `read` and `empathy` are one brain's.
+
 ## Results after round eight: salience's pathways, the readout's balance, its own voice (the tenth round)
 
 Round eight ([training.md](training.md#round-eight-saliences-pathways-the-readouts-balance-its-own-voice))
@@ -589,7 +669,8 @@ and 12).
   voice comes from, nearest).
 
 **The study's brain at 300 rounds** (seed 0; 955 s of training, 7,697 s in all, on a shared
-machine) is now [`img/lesions.json`](img/lesions.json) and the heatmap above:
+machine) was [`img/lesions.json`](img/lesions.json) and the heatmap above until
+[the eleventh round](#the-study-on-todays-brain-the-inner-compass-and-instincts-the-eleventh-round):
 
 | Probe | The merged code's study brain (300 rounds) | Round eight's | Chance |
 |---|---|---|---|
@@ -2140,7 +2221,7 @@ keep the senses (training.md), and the third round's objective does.
 Do the experiment's measures see the parts they should, and ignore the parts they should not?
 Each measure was run through `brain/research/batteries.py` on a fresh session, intact and under
 twelve lesions, on the rewired brain's 300-round brain (the third round's are summarised above;
-[round eight](#results-after-round-eight-saliences-pathways-the-readouts-balance-its-own-voice-the-tenth-round)'s rows are in [`img/lesions.json`](img/lesions.json) now, merged round six's were before). A row is **pass** when the measure moved as it should.
+[round eight](#results-after-round-eight-saliences-pathways-the-readouts-balance-its-own-voice-the-tenth-round)'s rows were in [`img/lesions.json`](img/lesions.json) until [the eleventh round](#the-study-on-todays-brain-the-inner-compass-and-instincts-the-eleventh-round)'s, merged round six's before them). A row is **pass** when the measure moved as it should.
 "Moved" means its verdict changed, or its number moved by more than 0.2. A row is
 **untestable** when the measure should have changed but the intact brain was at chance, so
 there was nothing to lose.

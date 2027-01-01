@@ -934,7 +934,10 @@ tick per unit of sensed speed). **The lesion check:** a body that ate at the kit
 added: back within 1.5 m of the apple in 150 moments on 3 of 6 trips with its compass, 0 of 6 with it
 switched off; the nearest it came, 1.7 m on average against 3.1 m. In the lesion study, a probe
 (``heading``, homed on ``entorhinal`` by the table) scores the heading it keeps over the lived day against
-the truth: a compass that knows its body's turning scores 1.0 (cosine), a silenced one is at chance.
+the truth: a compass that knows its body's turning scores 1.0 (cosine), a silenced one is at chance. On
+the study's own brain (300 rounds, [the eleventh round](lesions.md#the-study-on-todays-brain-the-inner-compass-and-instincts-the-eleventh-round))
+it is the entorhinal cortex's own job: 0.999 against chance −0.20, back to chance with it silenced
+(q 0.008), and untouched by every other part's lesion.
 
 **Not yet.** What it sees does not yet make its heading better in the large house: its doors and lamps
 look alike all round, and a sighting of the door opposite would turn it half round, so only sightings

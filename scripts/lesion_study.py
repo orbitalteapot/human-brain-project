@@ -744,11 +744,18 @@ def draw(data: Dict[str, Any], theme: str) -> str:
         x = left + cell_w * j + cell_w / 2
         probe = data["probes"][name]
         flag = "" if probe.get("above_chance") else " (at chance)"
-        svg.text(x, top - 30, name, 11.5, weight=700, anchor="middle")
+        # A name wider than its column breaks at its underscores onto two lines, so it never runs
+        # into its neighbour's (learning_stability beside learning).
+        lines = [name]
+        if bd.tw(name, 11.5, bold=True) > cell_w - 4 and "_" in name:
+            head, _, tail = name.rpartition("_")
+            lines = [head + "_", tail]
+        for k, line in enumerate(lines):
+            svg.text(x, top - 30 - 12 * (len(lines) - 1 - k), line, 11.5, weight=700, anchor="middle")
         svg.text(x, top - 14, f"{probe['intact']:.2f}/{probe['chance']:.2f}" if probe.get("intact") is not None
                  else "", 9.5, fill=t["ink2"], anchor="middle")
         if flag:
-            svg.text(x, top - 44, "at chance", 9, fill=svg.hue("red"), anchor="middle")
+            svg.text(x, top - 44 - 12 * (len(lines) - 1), "at chance", 9, fill=svg.hue("red"), anchor="middle")
     for i, key in enumerate(parts):
         y = top + cell_h * i
         part = data["parts"][key]
