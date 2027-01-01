@@ -134,6 +134,79 @@ def test_the_garden_a_moved_thing_a_door_and_a_person_survive_a_restart(tmp_path
 
 
 @needs_godot
+def test_a_real_clocks_days_go_on_and_another_clock_moves_the_kept_days(tmp_path):
+    """A real clock's day 1 stays the day the house was first kept (here three days ago), so the days
+    the garden counts by go on; a simulated clock given a house kept by a real one moves them along."""
+    state = tmp_path / "house-state.json"
+    server = _start(state, "--clock", "real")
+    try:
+        _keep(server.client(timeout=60))
+    finally:
+        _stop(server)
+    kept = json.loads(state.read_text())
+    assert kept["clock"]["mode"] == "real" and kept["clock"]["day"] == 1
+    kept["clock"]["real_start_day"] -= 3                          # first kept three days ago
+    kept["pastimes"].update(watered={"flower_bed": 2}, grew_day=2, first_day=1)
+    state.write_text(json.dumps(kept))
+    server = _start(state, "--clock", "real")
+    try:
+        client = server.client(timeout=60)
+        snap = client.snapshot()
+        _keep(client)
+    finally:
+        said = _stop(server)
+    assert snap["day"] in (4, 5)                                  # (5: a midnight passed while it ran)
+    assert snap["pastimes"]["watered"] == {"flower_bed": 2}
+    assert f"day {snap['day']})" in next(x for x in said.splitlines() if "restored from it" in x)
+    server = _start(state)                                        # a simulated clock, from day 1
+    try:
+        again = server.client(timeout=60).snapshot()
+    finally:
+        said = _stop(server)
+    shift = again["day"] - snap["day"]
+    assert again["pastimes"]["watered"] == {"flower_bed": 2 + shift}    # as many days before today as it was
+    assert f"the clock: kept as real, now sim: the kept days move by {shift}" in said
+
+
+@needs_godot
+def test_a_visitor_is_never_kept_nor_named(tmp_path):
+    """A visitor's body, their name and what they held: none of it is written; the cup they held is
+    kept where their hand was, and after a restart lies there on the floor."""
+    from websockets.sync.client import connect
+
+    state = tmp_path / "house-state.json"
+    server = _start(state, "--allow-guests")
+    try:
+        client = server.client(timeout=60)
+        client.join("Ada")
+        with connect(server.url, max_size=None) as guest:
+            guest.send(json.dumps({"type": "join", "name": "Sam", "kind": "visitor"}))
+            joined = json.loads(guest.recv(timeout=30))
+            assert joined["type"] == "joined" and joined["guest"]
+            name = joined["name"]
+            client.place(name, 8.5, 6.8, math.pi / 2)
+            guest.send(json.dumps({"type": "verb", "verb": "grab", "target": "cup"}))
+            for _ in range(5):
+                client.act("Ada", Action())                      # the being's acts tick the world
+            cup = _thing(client.snapshot(), "cup")
+            assert cup["held_by"] is not None
+            _keep(client)
+    finally:
+        _stop(server)
+    text = state.read_text()
+    assert name not in text and "Sam" not in text and "visitor" not in text
+    kept = json.loads(text)["things"]["cup"]
+    assert "held_by" not in kept and (kept["x"], kept["y"]) == (round(cup["x"], 4), round(cup["y"], 4))
+    server = _start(state)
+    try:
+        after = _thing(server.client(timeout=60).snapshot(), "cup")
+    finally:
+        _stop(server)
+    assert after["on"] == "floor" and after["held_by"] is None
+    assert math.hypot(after["x"] - cup["x"], after["y"] - cup["y"]) < 0.5
+
+
+@needs_godot
 def test_a_corrupt_file_falls_back_to_the_one_before_then_to_a_fresh_house(tmp_path):
     state = tmp_path / "house-state.json"
     server = _start(state)

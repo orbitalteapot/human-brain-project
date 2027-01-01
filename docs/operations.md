@@ -385,7 +385,9 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
   shard: `./hbp add NAME --roles core ...` prints the one line to run on it, with the core
   link's options.
 - **The world PC**: `systemctl --user status hbp-world` there. When the world is back,
-  check the life's log; restart the life if it does not live again.
+  check the life's log; restart the life if it does not live again. The house comes back as
+  it was left (its start says `house state: ... restored from it`; `./hbp world` says when it
+  was last kept; [realistic-world.md](realistic-world.md), "The house kept across restarts").
 - **A person's model** (a phone): the world talks for that person with templates and
   tries the model again every five minutes. Charge the phone, check it is on the home
   Wi-Fi.
