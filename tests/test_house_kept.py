@@ -8,12 +8,16 @@ it, stops the world the way a crash does (a signal, nothing written then), and s
 on the same file. A file that cannot be read falls back to the one before it, then to a fresh
 house; a part the house no longer has is skipped and said; keeping the house costs a few
 milliseconds, away from the tick; a stop or a fresh house can be asked for by a file beside it.
+The deployment keeps it in the world's own volume.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -287,3 +291,43 @@ def test_a_stop_and_a_fresh_house_are_asked_for_by_files_beside_it(tmp_path):
     assert "a fresh house, as asked (the one kept before is set aside: house-state.json.fresh-" in said
     assert len(list(tmp_path.glob("house-state.json.fresh-*"))) == 2
 
+
+# ------------------------------------------------------------------ the deployment --
+def test_the_deployment_keeps_the_house_in_the_worlds_own_volume():
+    """The world's container keeps it in its home, the world-home volume (which a rebuild keeps and
+    the nightly backup copies); a stop asks the world to keep the house first; the unit does the same."""
+    script = (ROOT / "deploy" / "container" / "world.sh").read_text()
+    assert '--house-state "$STATE"' in script and 'STATE="$HOME/house-state.json"' in script
+    compose = (ROOT / "deploy" / "compose.yaml").read_text()
+    world = compose[compose.index("\n  world:\n"):compose.index("\n  voices:\n")]
+    assert "HOME: /srv/hbp/world" in world and "- world-home:/srv/hbp/world" in world
+    assert "stop_grace_period: 30s" in world
+    backup = (ROOT / "deploy" / "compose.backup-world.yaml").read_text()
+    assert "world-home:/srv/hbp/backup-sources/world-home:ro" in backup
+    unit = (ROOT / "deploy" / "systemd" / "hbp-world.service").read_text()
+    assert "--house-state %h/.local/state/hbp/house-state.json" in unit
+    assert "ExecStop=" in unit and "house-state.json.stop" in unit
+
+
+def test_a_stop_asks_the_world_to_keep_the_house_and_waits_for_it(tmp_path):
+    """world.sh's keep_house: a TERM makes STATE.stop, and it waits for the world to quit (here a
+    stand-in that keeps a file and quits when it sees it), with the world's own exit status."""
+    script = (ROOT / "deploy" / "container" / "world.sh").read_text()
+    body = re.search(r"^keep_house\(\) \{\n.*?^\}\n", script, re.S | re.M)
+    assert body is not None
+    stand_in = tmp_path / "world.py"
+    stand_in.write_text(
+        "import pathlib, sys, time\n"
+        "state = pathlib.Path(sys.argv[1])\n"
+        "while not pathlib.Path(str(state) + '.stop').exists():\n"
+        "    time.sleep(0.05)\n"
+        "state.write_text('kept')\n"
+        "sys.exit(3)\n")
+    runner = tmp_path / "run.sh"
+    runner.write_text(f'STATE="{tmp_path}/house-state.json"\n{body.group(0)}\n'
+                      f'keep_house "{sys.executable}" "{stand_in}" "$STATE"\n')
+    process = subprocess.Popen(["sh", str(runner)])
+    time.sleep(1.0)
+    process.terminate()
+    assert process.wait(timeout=30) == 3
+    assert (tmp_path / "house-state.json").read_text() == "kept"

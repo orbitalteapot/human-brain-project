@@ -3,6 +3,9 @@
 # On Windows run the same command from a shortcut in the Startup folder instead.
 # WORLD_ARGS in ~/.config/hbp/world.env (optional) adds options, e.g. the ASR host that
 # turns visitors' speech into words: WORLD_ARGS=--asr http://192.168.1.30:8300/v1
+# The house is kept in ~/.local/state/hbp/house-state.json across restarts (the garden, where
+# things were left, the doors and lamps, where the people and the being were); a stop asks the
+# world to keep it first, by the file it looks for beside it, and waits for it to quit.
 [Unit]
 Description=Human Brain Project: the realistic world (Godot)
 After=graphical-session.target network-online.target
@@ -12,7 +15,9 @@ Type=simple
 WorkingDirectory=%h/human-brain-project
 Environment=DISPLAY=:0
 EnvironmentFile=-%h/.config/hbp/world.env
-ExecStart=/bin/sh -c 'exec "$(%h/human-brain-project/.venv/bin/python world/realistic/get_godot.py --print)" --path world/realistic -- --server --port 8800 --quality high $$WORLD_ARGS'
+ExecStart=/bin/sh -c 'exec "$(%h/human-brain-project/.venv/bin/python world/realistic/get_godot.py --print)" --path world/realistic -- --server --port 8800 --quality high --house-state %h/.local/state/hbp/house-state.json $$WORLD_ARGS'
+ExecStop=/bin/sh -c 'touch %h/.local/state/hbp/house-state.json.stop; i=0; while kill -0 $$MAINPID 2>/dev/null && [ $$i -lt 250 ]; do i=$$((i + 1)); sleep 0.1; done'
+TimeoutStopSec=30
 Restart=always
 RestartSec=10
 
