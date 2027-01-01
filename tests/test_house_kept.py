@@ -292,6 +292,40 @@ def test_what_no_longer_fits_the_house_is_skipped_and_said(tmp_path):
 
 
 @needs_godot
+def test_what_was_eaten_stays_gone_and_what_the_house_made_is_made_again(tmp_path):
+    """The apple eaten stays eaten; a meal the stove made is made again where it was; a book of the
+    library's waits for the library to shelve it (none here: it waits)."""
+    state = tmp_path / "house-state.json"
+    server = _start(state)
+    try:
+        _keep(server.client(timeout=60))
+    finally:
+        _stop(server)
+    kept = json.loads(state.read_text())
+    kept["gone"].append("apple")
+    kept["things"].pop("apple")
+    kept["things"]["meal"] = {"kind": "meal", "on": "table", "x": 9.2, "y": 5.4, "open": True, "lit": False, "full": False,
+                              "made": {"id": "meal", "kind": "meal", "size": 0.2, "color": [0.85, 0.6, 0.3], "food": 0.6,
+                                       "home": "", "model": "", "movable": True}}
+    kept["things"]["library_book_7"] = {"kind": "book", "on": "table", "x": 9.0, "y": 5.6,
+                                        "made": {"id": "library_book_7", "kind": "book", "title": "A Book", "home": "shelf"}}
+    state.write_text(json.dumps(kept))
+    server = _start(state)
+    try:
+        client = server.client(timeout=60)
+        snap = client.snapshot()
+        status = client._call("house_state")
+    finally:
+        said = _stop(server)
+    ids = {t["id"] for t in snap["things"]}
+    assert "apple" not in ids and "library_book_7" not in ids
+    meal = _thing(snap, "meal")
+    assert meal["on"] == "table" and meal["kind"] == "meal"
+    assert status["waiting"] == ["library_book_7"] and status["restored"]["made"] == 1
+    assert "(1 eaten or used up, 1 made again, 1 waiting for the library)" in said
+
+
+@needs_godot
 def test_a_house_kept_in_another_house_puts_back_no_places(tmp_path):
     """--home changed: the kept places mean nothing in this house; the being comes back where a being
     appears, with its needs, and what is not a place (the clock, the garden by the ids it has) is kept."""

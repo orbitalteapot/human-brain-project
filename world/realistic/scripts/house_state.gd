@@ -783,11 +783,7 @@ func _things(data: Dictionary) -> void:
 			if not (spec is Dictionary):
 				skipped.append("the %s %s: not in this house" % [e.get("kind", "thing"), id])
 				continue
-			var fresh: Dictionary = spec.duplicate(true)
-			fresh["id"] = str(id)
-			fresh["on"] = "floor"
-			fresh["at"] = [_num(e.get("x", 0.0)), _num(e.get("y", 0.0))]
-			var t = w._make_thing(fresh)
+			var t = w._make_thing(_made_spec(str(id), spec, e))
 			w._settle_thing(t)
 			made += 1
 		elif str(w.things[id].kind) != str(e.get("kind", w.things[id].kind)):
@@ -819,6 +815,21 @@ func _things(data: Dictionary) -> void:
 	restored["gone"] = gone
 	restored["made"] = made
 	restored["waiting"] = _waiting.size()
+
+
+## The description a thing the house made is made again from (world.gd _make_thing), from what was
+## kept of it, each value of its own type (a slip of a hand that edited the file cannot stop it);
+## on the floor where it was until it is put back.
+func _made_spec(id: String, spec: Dictionary, e: Dictionary) -> Dictionary:
+	var c = spec.get("color", null)
+	var color := [_num(c[0], 0.5), _num(c[1], 0.5), _num(c[2], 0.5)] if c is Array and c.size() >= 3 else [0.5, 0.5, 0.5]
+	return {"id": id, "kind": str(spec.get("kind", e.get("kind", "thing"))), "on": "floor",
+		"at": [_num(e.get("x", 0.0)), _num(e.get("y", 0.0))], "size": _num(spec.get("size", 0.1), 0.1), "color": color,
+		"movable": _flag(spec.get("movable", true), true), "food": _num(spec.get("food", 0.0)),
+		"container": _flag(spec.get("container", false)), "lid": _flag(spec.get("lid", false)),
+		"open": _flag(e.get("open", true), true), "label": str(spec.get("label", "")), "light": _num(spec.get("light", 0.0)),
+		"lit": _flag(e.get("lit", false)), "title": str(spec.get("title", "")), "home": str(spec.get("home", "")),
+		"ingredient": _num(spec.get("ingredient", 0.0)), "model": str(spec.get("model", ""))}
 
 
 ## Puts one thing where its kept entry says (see ``_things``); "" or why it stayed where the
