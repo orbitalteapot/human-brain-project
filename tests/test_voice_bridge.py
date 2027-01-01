@@ -236,3 +236,31 @@ def test_the_nights_judgement_of_the_bridge_is_what_the_night_keeps_beside_its_f
     finally:
         living.trainer = None
         living.close()
+
+
+def test_a_bridge_attached_again_lets_go_of_the_one_before(tmp_path):
+    """Each time a voice of another width is attached, its new bridge is traced and the old bridge's
+    traces, hooks and bytes are let go of: a life that changes its voice does not keep every old one."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_plasticity import _quiet_log
+
+    from brain.plasticity import FastConnections, FastSettings
+
+    brain = Brain(tiny())
+    fast = FastConnections(brain, FastSettings(held_every=0, budget=64 * 2**20), log=_quiet_log)
+    groups, planned = len(fast.layers.groups), fast.layers.plan.bytes
+    first = VB.attach(brain, voice())
+    assert "voice_bridge.project" in fast.layers.where
+    once = (len(fast.layers.groups), fast.layers.plan.bytes)
+    for width in (48, 64, 32):
+        local = voice()
+        local.hidden_size = width                           # a voice of another width: a new bridge
+        VB.attach(brain, local)
+    assert brain.voice_bridge is not first and brain.voice_bridge.voice_dim == 32
+    assert (len(fast.layers.groups), fast.layers.plan.bytes) == once and once[0] > groups and once[1] > planned
+    assert not first.project._forward_hooks and not first.project._forward_pre_hooks   # the old one let go
+    assert fast.layers.where["voice_bridge.project"][0].modules[0] is brain.voice_bridge.project
+

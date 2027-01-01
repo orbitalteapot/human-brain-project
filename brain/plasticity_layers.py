@@ -541,6 +541,7 @@ class LayerTraces:
         self.groups: List[_Group] = []
         self.where: Dict[str, Tuple[_Group, int]] = {}
         self.hooks = []
+        self._by_module: Dict[int, List[object]] = {}    # each hooked module's hooks (``_keep``, ``adopt``)
         self._overridden: List[nn.Module] = []
         #: Each traced attention's day weight ``W + F`` as last made, by (module, parameter): made once each
         #: time its traces or weight change (``_fused_weight``); what this moment's making took; how often a
@@ -579,12 +580,39 @@ class LayerTraces:
                 if layer.kind in ("cell", "attention"):
                     fused.setdefault(id(layer.module), []).append((group, i, layer))
                 elif layer.kind == "embedding":
-                    self.hooks.append(layer.module.register_forward_hook(self._embedding(group, i)))
+                    self._keep(layer.module, layer.module.register_forward_hook(self._embedding(group, i)))
                 else:
-                    self.hooks.append(layer.module.register_forward_hook(self._hook(group, i)))
+                    self._keep(layer.module, layer.module.register_forward_hook(self._hook(group, i)))
         for members in fused.values():
             self._override(members)
         self._tie(layers)
+
+    def _keep(self, module: nn.Module, handle) -> None:
+        """A hook put on ``module``: kept to be taken off (``remove``, and ``adopt`` for a module let go)."""
+        self.hooks.append(handle)
+        self._by_module.setdefault(id(module), []).append(handle)
+
+    def _let_go(self, modules: Sequence[nn.Module]) -> None:
+        """Modules the brain no longer has (a bridge attached again in their place, ``adopt``): their hooks
+        taken off, and each group whose every layer is one of theirs let go of (its bytes back in the
+        budget), so a part attached again and again does not keep every one it had."""
+        gone = {id(module) for module in modules}
+        for key in gone:
+            for handle in self._by_module.pop(key, []):
+                handle.remove()
+                if handle in self.hooks:
+                    self.hooks.remove(handle)
+            for fused in [k for k in self._fused if k[0] == key]:
+                del self._fused[fused]
+        self._overridden = [m for m in self._overridden if id(m) not in gone]
+        for group in [g for g in self.groups if all(id(m) in gone for m in g.modules)]:
+            self.groups.remove(group)
+            for layer in group.layers:
+                if layer in self.plan.layers:
+                    self.plan.layers.remove(layer)
+                self.plan.bytes -= trace_bytes(layer.d_in, layer.d_out, self.plan.rank, self.plan.held, layer.kind)
+                if self.where.get(layer.name, (None,))[0] is group:
+                    del self.where[layer.name]
 
     def _tie(self, layers: Sequence[Layer]) -> None:
         """Each embedding whose table is the weight of one of ``layers`` (a head tied to it) reads that
@@ -604,7 +632,7 @@ class LayerTraces:
                     VS, Ut = group.factors(output.dtype)[i]                 # F[id, :] = U[id] (V S)^T
                     return output + Ut.transpose(0, 1)[args[0]] @ VS.transpose(0, 1)
                 return None
-            self.hooks.append(module.register_forward_hook(hook))
+            self._keep(module, module.register_forward_hook(hook))
 
     def _override(self, members: Sequence[Tuple[_Group, int, Layer]]) -> None:
         """The hooks of one fused module (a GRU cell, an attention). What each layer saw is noted after
@@ -659,8 +687,8 @@ class LayerTraces:
             if cell and not owner.silent and torch.is_tensor(output):
                 return _gru(module, members, args, kwargs, output)
             return None
-        self.hooks.append(module.register_forward_pre_hook(before, with_kwargs=True))
-        self.hooks.append(module.register_forward_hook(after, with_kwargs=True))
+        self._keep(module, module.register_forward_pre_hook(before, with_kwargs=True))
+        self._keep(module, module.register_forward_hook(after, with_kwargs=True))
 
     def _fused_weight(self, module: nn.Module, attr: str, weight: torch.Tensor,
                       parts: Sequence[Tuple[_Group, int, Layer]]) -> torch.Tensor:
@@ -733,9 +761,10 @@ class LayerTraces:
         """The layers of a part attached to the brain after the day's traces were planned (a voice's
         bridge, ``regions/voice_bridge.py``), traced at once, within what is left of the budget: their
         groups made and hooked as the rest were. A layer under ``prefix`` traced before on a module the
-        brain no longer has is no longer read. Returns the names traced."""
+        brain no longer has is no longer read, and that module's hooks and groups are let go of
+        (``_let_go``). Returns the names traced."""
         layers, _ = eligible(self.model)
-        fresh = []
+        fresh, gone = [], []
         for layer in layers:
             if not layer.name.startswith(prefix) or layer.weight.device.type == "meta":
                 continue
@@ -745,7 +774,9 @@ class LayerTraces:
             if old is not None:
                 old[0].reading[old[1]] = 0.0
                 old[0]._cast = {}
+                gone.append(old[0].modules[old[1]])
             fresh.append(layer)
+        self._let_go(gone)
         if self.settings.layers == "parts":
             fresh = [layer for layer in fresh if not layer.language]
         room = self.plan.budget - self.plan.bytes
@@ -799,7 +830,7 @@ class LayerTraces:
         call's ``W + F`` a failed call left on a fused module."""
         for handle in self.hooks:
             handle.remove()
-        self.hooks = []
+        self.hooks, self._by_module = [], {}
         for module in getattr(self, "_overridden", ()):
             _restore(module)
         self._overridden = []
