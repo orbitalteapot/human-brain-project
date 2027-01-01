@@ -89,7 +89,7 @@ Sizes per day are for one life on the Spark at 448 px, from the soak measurement
 | The nightly backup's own outcome | `~/.config/hbp/backup/status.json`, `history.jsonl` | a line a night | — | kept | nothing |
 | **Backups** | another machine of the house: `<PATH>/<night>/` | what changed (a night's brain, its new frames, its new rows) | by hand only (`./hbp backup DIR`) | **every night, checked**, the last 30 kept (below) | (a) the owner's 30 nights (so a withdrawal reaches every backup within a month) |
 | On a trip | the rented machine | — | the copy there cleared once the life is home and checked | the same: (a). The frames and the checkpoints' history stay home and are never overwritten by what comes back | (a) the owner, after a checked return |
-| The world's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | where the world runs on the life's machine (`./hbp setup all`), the nightly backup holds them; on a machine of its own, that machine backs them up itself every night, to the same backup machine, under the same rules (below, "The world on a machine of its own") | (a) a withdrawal |
+| The house as it was left (`house-state.json`: the garden, where things are, the doors and lamps, where the people and the being were), the world's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | where the world runs on the life's machine (`./hbp setup all`), the nightly backup holds them; on a machine of its own, that machine backs them up itself every night, to the same backup machine, under the same rules (below, "The world on a machine of its own") | (a) a withdrawal |
 
 ## What it saw: the day's frames
 

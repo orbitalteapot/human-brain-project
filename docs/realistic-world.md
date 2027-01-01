@@ -192,6 +192,8 @@ Server options (after `--`):
 | `--being PATH` | how a being looks: the being file (default `world/being.json`, which the reference world reads too: fair skin, blond hair, blue eyes, the owner's choice) |
 | `--home NAME` | an imported scan of the owner's home (`homes/NAME/house.json`, made by `python -m world.realistic.import_home`) instead of the designed house (`docs/houses.md`) |
 | `--vary [--vary-seed N] [--vary-level 0..1] [--vary-every day\|start]` | the house varied each world day: light, materials, furniture places, clutter, doors, curtains (`variation.json`; the same record the reference world computes; reported in `hello` as `house`) |
+| `--house-state PATH [--house-state-every SECONDS]` | the house kept across restarts in a file: written about once a minute and when the world quits, read back at start (see "The house kept across restarts" below; the container and the systemd unit give it) |
+| `--fresh-house` | start with a fresh house: the one kept in `--house-state` is set aside (renamed, never deleted) and not read |
 
 **The being's eyes need a GPU display.** `--headless` runs the whole world, including
 people, physics, sight, hearing and scenarios, but renders nothing, so observations come
@@ -203,6 +205,74 @@ but renders on the CPU: with `--rendering-driver opengl3`, which is how the test
 or with `--rendering-driver vulkan` on Mesa's software Vulkan (lavapipe), Godot's full
 renderer, slower, which is how the pictures in the docs were made
 (`scripts/house_pictures.py`, `scripts/screenshots.py`; `--renderer` chooses).
+
+### The house kept across restarts
+
+```bash
+$GODOT --path world/realistic -- --server --house-state ~/.local/state/hbp/house-state.json
+```
+
+With `--house-state PATH` the world keeps what lasts in the house in a file and reads it back
+when it starts, so an update, a crash or a power cut does not make the house forget. It
+writes it about once a minute of real time (`--house-state-every SECONDS`) and when it quits.
+The container keeps it in the world's own volume, `/srv/hbp/world/house-state.json`
+(`hbp_world-home`, which a rebuild keeps and the nightly backup copies); the systemd unit in
+`~/.local/state/hbp/house-state.json`. Without the option nothing is kept, as before (the
+tests' worlds).
+
+What it keeps (`world/realistic/scripts/house_state.gd`):
+
+- the clock's count of days: a real clock's day 1 stays the day the house was first kept, and
+  the days the world was away pass in the garden too (a bed left dry wilts); a simulated clock
+  goes on from where it was (its `--day` and `--start` are a fresh house's);
+- every thing: on which furniture, in which container, in whose hand, its lid, lamp and water.
+  What was eaten or used up stays gone; what the house made (a crop grown again, a meal) is
+  made again; a book of the library's goes back where it was once the library shelves it;
+- the doors (open, and locked), the rooms' lamps, the fires, the fridge's door, the mirrors'
+  covers;
+- the garden and the toys: the beds' growth and waterings, the carrots picked, the snowmen, the
+  bird feeders' seed, the watering can, the tower of blocks, the crayon marks, the puzzle, and
+  the days the garden counts by;
+- where each person was, with the rest of their plan, when their day is still at the part it
+  was at (otherwise they are where their day has them, as at any start); and the being's body
+  where it was, with its needs and its body: it waits there as after a dropped connection, and
+  the life joins it again by its name;
+- whose names each knows, the household's greetings and what it has told the being (and asked
+  of it), where the being is in each book, and the rooms and containers it has explored.
+
+It keeps nothing of conversations, lines waiting to be said, calls, shared screens, sounds,
+what the television or the radio plays, marks and scenarios' doings, or visitors (a thing in a
+visitor's hand is kept where they held it): no picture, no sound, no one's words.
+
+The file is JSON with a `version`. It is written whole beside the file and moved in place, the
+one before kept as `PATH.prev`, so a cut at any moment leaves one of them whole. A file that
+cannot be read (or is of a newer version) is set aside, renamed `PATH.unread-<time>` and never
+deleted, and `PATH.prev` is read instead; if that cannot be read either, the house starts
+fresh. Each part is put back only where it still fits the house as it is now (an imported
+home, a varied one, an edited `house.json`): an id it no longer has is skipped. The world says
+at start where the house is kept, what it restored and each thing it skipped:
+
+```
+house state: kept in /srv/hbp/world/house-state.json, every 60 s: restored from it (saved 2027-01-01 05:25:06 UTC, day 47): 48 things (2 eaten or used up), 13 doors, 16 lamps, the garden (1 bed as grown, 1 crop picked, 0 snowmen), 4 of 4 people where they were, the being Ada
+house state: skipped: the door cellar_door: not in this house
+```
+
+`hello` says when it was last kept (`house_state`: `saved`, `saves`, `every`, `restored_from`:
+`file`, `prev` or `fresh`; never where), and so does `GET /api/house` at the world's door, for
+the owner's console. The admin message `house_state` says where, what was restored and
+skipped and what a save cost; with `"op": "save"` it keeps the house at once. A save of the
+designed house is about 8 KB and 2 ms (gathered between ticks, on the world's own thread, and
+written to disk), once a minute: `tests/test_house_kept.py` measures it.
+
+**A stop, and a fresh house.** Godot dies on a signal without a word, so a stop is asked by a
+file: once a second the world looks beside the kept house for `PATH.stop` (keep the house now
+and quit) and `PATH.fresh` (set the kept house aside, renamed `PATH.fresh-<time>`, and quit,
+to start again fresh). The container's script makes `PATH.stop` when the container is stopped
+and waits up to 25 s for the world (`deploy/container/world.sh`); the systemd unit does the
+same. To start the house fresh: `--fresh-house` when starting the world by hand;
+`./hbp world fresh --yes` on the machine the world runs on (`./hbp world` says when the house
+was last kept and which kept houses were set aside), or the console's World card, behind a
+typed confirmation. To have a set-aside house again, stop the world and rename it back.
 
 ### In a container
 
