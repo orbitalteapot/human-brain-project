@@ -13,7 +13,7 @@ gateway and the house's SearXNG, the one part with the internet: the 32 GB GPU P
 default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors' log on
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
-The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
+The rest: down, status, logs, check, offline, enrol, body, participants, visitors, world, visit, pair, add,
 grow, fit, place, move, console, agent, resume, life, code-writer, as-life, owner, record, update, backup,
 restore, trip, build, config, compose. `./hbp
 COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
@@ -5675,6 +5675,84 @@ def cmd_visitors(args) -> int:
     return code
 
 
+#: The house the world keeps across restarts, in its own volume (deploy/container/world.sh;
+#: world/realistic/scripts/house_state.gd): the garden, where things were left, the doors and lamps, where
+#: the people and the being were.
+HOUSE_STATE = "/srv/hbp/world/house-state.json"
+#: What ``./hbp world`` reads in the world's container: when the house was last kept (the time it says, else
+#: its file's), its size, and the kept houses set aside beside it (renamed, never deleted).
+HOUSE_PROBE = ("import json, os, sys\n"
+               "p = sys.argv[1]\n"
+               "out = {'kept': os.path.exists(p), 'asked': os.path.exists(p + '.fresh'), 'aside': sorted(\n"
+               "    n for n in os.listdir(os.path.dirname(p)) if n.startswith(os.path.basename(p) + '.')\n"
+               "    and ('.fresh-' in n or '.unread-' in n))}\n"
+               "if out['kept']:\n"
+               "    out['bytes'] = os.path.getsize(p)\n"
+               "    out['saved_at'] = os.path.getmtime(p)\n"
+               "    try:\n"
+               "        out['saved_at'] = float(json.load(open(p)).get('saved_at') or out['saved_at'])\n"
+               "    except (OSError, ValueError, AttributeError):\n"
+               "        out['unreadable'] = True\n"
+               "print(json.dumps(out))\n")
+
+
+def world_house(cfg: dict, home: Path, docker: Docker) -> Optional[dict]:
+    """What the world here keeps of the house (``HOUSE_PROBE``), or None when its container does not answer."""
+    done = exec_in(cfg, home, docker, "world", ["python", "-c", HOUSE_PROBE, HOUSE_STATE])
+    if done.returncode != 0:
+        return None
+    for line in reversed((done.stdout or "").splitlines()):
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                return None
+    return {} if docker.dry else None
+
+
+def cmd_world(args) -> int:
+    """./hbp world [status] | fresh --yes: the house the world keeps across restarts, in its own volume
+    (``HOUSE_STATE``). ``status`` says when it was last kept and which kept houses were set aside; ``fresh``
+    asks the world to set the kept house aside (renamed with the time, never deleted) and start again with a
+    fresh house. On the machine the world runs on."""
+    cfg, home, docker = prepared(args)
+    if not world_here(cfg):
+        raise SystemExit("The world does not run on this machine: ./hbp world there, on the machine it runs on.")
+    if args.what == "fresh":
+        if not args.yes:
+            print("./hbp world fresh --yes: the world sets the house it kept aside (the garden, where things were "
+                  "left, the doors and lamps, where the people and the being were; renamed in its volume, never "
+                  "deleted) and starts again with a fresh house.", file=sys.stderr)
+            return 1
+        done = exec_in(cfg, home, docker, "world", ["sh", "-c", ': >"$1.fresh"', "sh", HOUSE_STATE])
+        if done.returncode != 0:
+            print("The world's container did not answer (./hbp status): start it (./hbp up), then ask again.",
+                  file=sys.stderr)
+            return 1
+        print(f"Asked: within a few seconds the world sets the kept house aside ({HOUSE_STATE}.fresh-<time> in its "
+              "volume) and starts again with a fresh house (./hbp logs world says so).")
+        return 0
+    said = world_house(cfg, home, docker)
+    if said is None:
+        print("The world's container did not answer (./hbp status).", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(said, sort_keys=True))
+        return 0
+    if said.get("kept"):
+        when = dt.datetime.fromtimestamp(float(said.get("saved_at") or 0)).strftime("%Y-%m-%d %H:%M:%S")
+        print(f"The house was last kept {when} ({int(said.get('bytes') or 0) // 1024} KB, {HOUSE_STATE}"
+              + ("; it cannot be read: the world reads the one before it at its next start" if said.get("unreadable")
+                 else "") + ").")
+    else:
+        print(f"No house kept yet ({HOUSE_STATE}): the world keeps it about once a minute once it runs.")
+    if said.get("asked"):
+        print("A fresh house is asked for: the world starts again with one within a few seconds.")
+    for name in said.get("aside") or []:
+        print(f"  set aside before: {name}")
+    return 0
+
+
 def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     """A researcher's two files (their join token, the research token), owner-only, into DIR."""
     if len(words) != 2:
@@ -10218,6 +10296,12 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     v = common(sub.add_parser("visitors", help="the world's visitors file, written again and copied out"))
     v.add_argument("--install", action="store_true", help="world PC: install ~/.config/hbp/visitors.json")
     v.set_defaults(func=cmd_visitors)
+    wo = common(sub.add_parser("world", help="the house the world keeps across restarts: when it was last kept, or "
+                                             "start it fresh (fresh --yes)"))
+    wo.add_argument("what", nargs="?", choices=["status", "fresh"], default="status")
+    wo.add_argument("--yes", action="store_true", help="fresh: set the kept house aside and start a fresh one")
+    wo.add_argument("--json", action="store_true", help="status: as JSON")
+    wo.set_defaults(func=cmd_world)
     vi = common(sub.add_parser("visit", help="visit it in its world: the Godot visit client here, with your join "
                                              "token (anything after -- goes to the client)"))
     vi.add_argument("world", nargs="?", default="",

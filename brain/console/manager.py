@@ -71,7 +71,7 @@ MAX_UPLOAD = max(largest for _, largest in A.UPLOAD_KINDS.values())
 JOB_LINES = 2000
 #: How long a read of ``./hbp`` is kept before it is asked again (seconds).
 FRESH = {"status": 10.0, "nights": 120.0, "research": 60.0, "changes": 30.0, "grow": 300.0, "fit": 1800.0,
-         "backups": 60.0, "participants": 60.0, "call": 4.0}
+         "backups": 60.0, "participants": 60.0, "call": 4.0, "house": 15.0}
 #: The page's files: the only routes without the token (they hold no data).
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"),
          "/console.js": ("console.js", "text/javascript; charset=utf-8")}
@@ -381,6 +381,22 @@ class Backend:
                 return {"ringing": None, "on": None, "error": f"the world did not answer: {type(error).__name__}"}
         return self._kept("call", make)
 
+    def world_house(self) -> Dict[str, object]:
+        """When the world last kept the house it keeps across restarts (``world/realistic/scripts/house_state.gd``):
+        the world's ``/api/house``, where the life reaches it, as ``world_call``: when, how often, and where the
+        house came from at its start (file, prev or fresh), never where it is kept; ``{"state": None, "error":
+        why}`` when the world does not answer."""
+        def make():
+            try:
+                H = hbp_module()
+                target = H.world_target(H.load(self.home)) or "127.0.0.1:8800"
+                said = world_json(f"http://{target}/api/house")
+                return {k: said.get(k) for k in ("state", "saved_at", "saved", "every", "restored_from", "error")
+                        if k in said}
+            except Exception as error:  # noqa: BLE001 — the console says why, and asks again later
+                return {"state": None, "error": f"the world did not answer: {type(error).__name__}"}
+        return self._kept("house", make)
+
     def main_info(self) -> Dict[str, object]:
         """What this machine knows of the main machine (``rediscover.main_of``: ``main.json``)."""
         from . import rediscover as R
@@ -605,6 +621,9 @@ class Manager:
         if name == "world_settings" and not roles & {"world", "all"}:
             raise A.Refused("the world does not run on this machine: set its library and its person-runner on the "
                             "world PC (./hbp setup world there)")
+        if name == "world_fresh" and not roles & {"world", "all"}:
+            raise A.Refused("the world does not run on this machine: start its house fresh on the world PC "
+                            "(./hbp world fresh --yes there)")
         if name == "anchors" and not roles & {"spark", "all"}:
             raise A.Refused("the anchors' machine is the main machine's setting: this is not the main machine")
         if name == "main":
@@ -689,7 +708,7 @@ class Manager:
             "/api/log": lambda: {"lines": self.log.last(100)}, "/api/backups": self.backend.backups,
             "/api/page-token": lambda: {"token": self.backend.page_token()},
             "/api/settings": self.settings, "/api/participants": self.backend.participants,
-            "/api/call": self.backend.world_call,
+            "/api/call": self.backend.world_call, "/api/house": self.backend.world_house,
         }
         if path == "/api/scale":
             return self.scale(query)
@@ -714,7 +733,7 @@ class Manager:
 
 # ------------------------------------------------------------------ moves: the control socket, the agents
 def world_json(url: str, timeout: float = 2.0) -> Dict[str, object]:
-    """A small JSON answer of the world's (``/api/call``), from the home network; ValueError for
+    """A small JSON answer of the world's (``/api/call``, ``/api/house``), from the home network; ValueError for
     anything but a JSON object."""
     import urllib.request
 

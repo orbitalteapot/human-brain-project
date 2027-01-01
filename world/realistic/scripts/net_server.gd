@@ -63,6 +63,9 @@
 #             <- {"type": "call", "ring": {"by", "since"}} ... {"type": "call", "ring": null, "why"}
 #             The page is served at /call, and GET /api/call says who rings and who is on a call.
 #
+# GET /api/house (the door, as /api/call): when the house was last kept (--house-state,
+# house_state.gd: hello's "house_state", never where), for the owner's console.
+#
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
 # view, the observation saying how many ("frames": n). A visitor (the owner) has the remote:
@@ -251,6 +254,8 @@ func start(the_world, options: Dictionary) -> bool:
 	if world.activities != null:
 		world.activities.calls.configure(int(options.get("rings_per_hour", 4)), bool(options.get("call_visitors", false)))
 		gate.api = func(token: String): return world.activities.calls.snapshot() if join.is_admin(token) else world.activities.calls.told()
+	# When the house was last kept, for the owner's console (GET /api/house), as hello says it.
+	gate.house = func(_token: String): return world.house_state.status() if world.house_state != null else {"state": "off"}
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
 	timing_every = maxi(int(options.get("timing", 0)), 0)
 	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)

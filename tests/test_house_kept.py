@@ -331,3 +331,103 @@ def test_a_stop_asks_the_world_to_keep_the_house_and_waits_for_it(tmp_path):
     process.terminate()
     assert process.wait(timeout=30) == 3
     assert (tmp_path / "house-state.json").read_text() == "kept"
+
+
+# ------------------------------------------------------------------ ./hbp and the owner's console --
+def _hbp(tmp_path, monkeypatch):
+    """./hbp as a module, its docker dry (every command recorded), its settings in ``tmp_path``: the world's
+    machine set up. Returns (the module, the commands it ran)."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("hbp_house_kept", str(ROOT / "hbp"))
+    spec = importlib.util.spec_from_loader("hbp_house_kept", loader)
+    hbp = importlib.util.module_from_spec(spec)
+    sys.modules["hbp_house_kept"] = hbp
+    loader.exec_module(hbp)
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    assert hbp.main(["setup", "world", "--yes", "--owner-name", "Owner", "--no-build", "--cpu", "--owner-uid", "1000"]) == 0
+    return hbp, ran
+
+
+def test_hbp_world_says_when_the_house_was_kept_and_asks_the_world_for_a_fresh_one(tmp_path, monkeypatch, capsys):
+    hbp, ran = _hbp(tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    def execs():
+        return [c[c.index("exec"):] for d in ran for c in d.ran if "exec" in c]
+
+    assert hbp.main(["world", "fresh"]) == 1 and not execs()                        # not without --yes
+    assert "--yes" in capsys.readouterr().err
+    assert hbp.main(["world", "fresh", "--yes"]) == 0
+    assert execs() == [["exec", "-T", "world", "sh", "-c", ': >"$1.fresh"', "sh", "/srv/hbp/world/house-state.json"]]
+    assert "starts again with a fresh house" in capsys.readouterr().out
+    # What it reads in the world's container, run here on a folder like its volume.
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    (volume / "house-state.json").write_text(json.dumps({"version": 1, "saved_at": 1798781106.5}))
+    (volume / "house-state.json.prev").write_text("{}")
+    (volume / "house-state.json.fresh-20270101-052300").write_text("{}")
+    (volume / "house-state.json.prev.unread-20270101-052301").write_text("{")
+    said = json.loads(subprocess.run([sys.executable, "-c", hbp.HOUSE_PROBE, str(volume / "house-state.json")],
+                                     capture_output=True, text=True, check=True).stdout)
+    assert said["kept"] and said["saved_at"] == 1798781106.5 and not said["asked"]
+    assert said["aside"] == ["house-state.json.fresh-20270101-052300", "house-state.json.prev.unread-20270101-052301"]
+    monkeypatch.setattr(hbp, "exec_in", lambda cfg, home, docker, service, command:
+                        subprocess.CompletedProcess(command, 0, json.dumps(said) + "\n", ""))
+    assert hbp.main(["world"]) == 0
+    out = capsys.readouterr().out
+    assert "The house was last kept " in out and "set aside before: house-state.json.fresh-20270101-052300" in out
+    monkeypatch.setattr(hbp, "exec_in", lambda *a: subprocess.CompletedProcess(a[-1], 1, "", "not running"))
+    assert hbp.main(["world"]) == 1 and "did not answer" in capsys.readouterr().err
+
+
+def test_the_console_says_when_the_house_was_kept_and_starts_it_fresh_behind_a_typed_word(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT))
+    from brain.console import actions as A
+    from brain.console import manager as M
+
+    action, args, words = A.command("world_fresh", {})
+    assert words == ["world", "fresh", "--yes"] and action.typed(args) == "fresh house"
+    assert "never deleted" in action.takes_back
+    asked = []
+    monkeypatch.setattr(M, "world_json", lambda url: asked.append(url) or {
+        "state": "on", "saved_at": 1798781106.5, "saved": "2027-01-01 05:25:06 UTC", "every": 60.0,
+        "restored_from": "file", "path": "/srv/hbp/world/house-state.json"})
+    monkeypatch.setattr(M, "hbp_module", lambda: type("H", (), {"load": staticmethod(lambda home: {}),
+                                                                "world_target": staticmethod(lambda cfg: "")}))
+    backend = M.Backend(tmp_path)
+    house = backend.world_house()
+    assert asked == ["http://127.0.0.1:8800/api/house"] and house["saved_at"] == 1798781106.5
+    assert "path" not in house                                # never where it is kept
+    manager = M.Manager(backend, "t" * 32, M.A.Log(tmp_path / "log.jsonl"))
+    assert manager.get("/api/house", {})["restored_from"] == "file"
+    backend.forget()
+    monkeypatch.setattr(M, "world_json", lambda url: (_ for _ in ()).throw(OSError("down")))
+    assert backend.world_house()["error"].startswith("the world did not answer")
+    script = (ROOT / "brain" / "console" / "static" / "console.js").read_text()
+    assert 'act("world_fresh"' in script and 'api("/api/house")' in script
+
+
+@needs_godot
+def test_the_worlds_door_says_when_the_house_was_kept(tmp_path):
+    """GET /api/house, as /api/call: on the home network, no token, never where the house is kept."""
+    import urllib.request
+
+    state = tmp_path / "house-state.json"
+    server = _start(state)
+    try:
+        _keep(server.client(timeout=60))
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/api/house", timeout=10) as answer:
+            said = json.loads(answer.read())
+    finally:
+        _stop(server)
+    assert said["state"] == "on" and said["saves"] == 1 and said["saved"].endswith(" UTC") and "path" not in said
