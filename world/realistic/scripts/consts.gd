@@ -201,3 +201,34 @@ static func clock_words(hours: float) -> String:
 static func blank(code: int) -> bool:
 	return code < 32 or (code >= 127 and code <= 0x9F) or (code >= 0x2000 and code <= 0x200A) \
 		or code in [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+
+
+## A picture's size as its own header says it (a PNG's IHDR, a JPEG's frame header), read before
+## anything of it is decoded, as world/screen_share.py's decode_picture reads it: a call's and a shared
+## screen's pictures too large are refused before a few hundred bytes can make the world hold hundreds
+## of megabytes. Vector2i(0, 0) when it is neither, or no header says.
+static func picture_size(data: PackedByteArray) -> Vector2i:
+	if data.size() >= 24 and data[0] == 0x89 and data[1] == 0x50 and data.slice(12, 16).get_string_from_ascii() == "IHDR":
+		return Vector2i((data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19],
+			(data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23])
+	if data.size() < 4 or data[0] != 0xFF or data[1] != 0xD8:
+		return Vector2i(0, 0)
+	var i := 2
+	while i + 3 < data.size():
+		if data[i] != 0xFF:
+			return Vector2i(0, 0)
+		var marker: int = data[i + 1]
+		if marker == 0xFF:
+			i += 1                             # a fill byte
+			continue
+		if marker == 0x01 or (marker >= 0xD0 and marker <= 0xD8):
+			i += 2                             # a marker with no length
+			continue
+		if marker == 0xDA or marker == 0xD9:
+			return Vector2i(0, 0)              # the scan (or the end) before any frame header
+		if marker >= 0xC0 and marker <= 0xCF and marker != 0xC4 and marker != 0xC8 and marker != 0xCC:
+			if i + 8 >= data.size():
+				return Vector2i(0, 0)
+			return Vector2i((data[i + 7] << 8) | data[i + 8], (data[i + 5] << 8) | data[i + 6])
+		i += 2 + ((data[i + 2] << 8) | data[i + 3])
+	return Vector2i(0, 0)

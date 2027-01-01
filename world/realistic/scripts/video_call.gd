@@ -137,6 +137,11 @@ func frame(who: String, data: PackedByteArray) -> String:
 		return "you are not on a call (start first)"
 	if data.is_empty() or data.size() > MAX_FRAME:
 		return "a picture is at most %d KB" % (MAX_FRAME / 1024)
+	var side := C.picture_size(data)         # its size from its header, before anything is decoded
+	if side.x <= 0 or side.y <= 0:
+		return "a picture is a JPEG or a PNG"
+	if side.x > MAX_SIDE or side.y > MAX_SIDE:
+		return "a picture is at most %d pixels a side" % MAX_SIDE
 	var image := Image.new()
 	var err := ERR_FILE_UNRECOGNIZED
 	if data.size() > 3 and data[0] == 0xFF and data[1] == 0xD8:

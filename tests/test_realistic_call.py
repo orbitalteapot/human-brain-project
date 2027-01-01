@@ -144,3 +144,72 @@ def test_the_being_rings_the_owner_who_answers(godot_world):
         caller.send(json.dumps({"type": "call", "op": "stop"}))
         assert _reply(caller, lambda m: "ended" in m)["ended"]["by"] == "being"
     world.close()
+
+
+#: A call's picture and a shared screen's taken by the Godot world's own scripts, each a picture whose
+#: header says how large it is and whose data is not all there: how large the memory grew to, and what
+#: was said of it.
+HEADER_CHECK = """extends SceneTree
+func _initialize() -> void:
+	var out := {}
+	for path in OS.get_cmdline_user_args():
+		var data := FileAccess.get_file_as_bytes(path)
+		var calls = load("res://scripts/video_call.gd").new()
+		calls.call = {"who": "Owner"}
+		var before := OS.get_static_memory_peak_usage()
+		var said: String = calls.frame("Owner", data)
+		var grew := OS.get_static_memory_peak_usage() - before
+		var screens = load("res://scripts/activities.gd").new()
+		screens.shares["tv"] = {"who": "Owner"}
+		before = OS.get_static_memory_peak_usage()
+		var shared: String = screens.share_frame("Owner", data)
+		out[path.get_file()] = {"call": said, "share": shared, "grew_mb": (maxi(grew, OS.get_static_memory_peak_usage()
+			- before)) / 1048576.0}
+	print("CHECKS ", JSON.stringify(out))
+	quit(0)
+"""
+
+
+def _huge(kind: str) -> bytes:
+    """A picture of a few hundred bytes whose header says it is 8000 pixels a side (its data cut short):
+    a PNG or a JPEG."""
+    import struct
+    import zlib
+
+    if kind == "png":
+        def chunk(name: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        header = struct.pack(">IIBBBBB", 8000, 8000, 8, 6, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00" * 32001 * 4))
+                + chunk(b"IEND", b""))
+    small = _jpeg((10, 10, 10), (16, 16))
+    at = small.index(b"\xff\xc0")                        # its frame header: height, then width
+    return small[:at + 5] + struct.pack(">HH", 8000, 8000) + small[at + 9:]            # its scan a 16-pixel one
+
+
+@needs_godot
+def test_a_picture_too_large_is_refused_from_its_header_before_anything_is_decoded(tmp_path):
+    """The reference world reads a picture's size from its header and refuses one over 1920 pixels a
+    side before decoding it (``screen_share.decode_picture``); so does the Godot world, for a call's
+    picture and a shared screen's: a few hundred bytes never make it hold hundreds of megabytes."""
+    import subprocess
+
+    from test_realistic_world import PROJECT
+    from world.screen_share import decode_picture
+
+    paths = []
+    for kind in ("png", "jpg"):
+        path = tmp_path / f"huge.{kind}"
+        path.write_bytes(_huge(kind))
+        paths.append(str(path))
+        with pytest.raises(ValueError, match="pixels a side"):
+            decode_picture(path.read_bytes())
+    script = tmp_path / "header_check.gd"
+    script.write_text(HEADER_CHECK)
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(script), "--", *paths],
+                          capture_output=True, text=True, timeout=300)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, (done.stdout + done.stderr)[-4000:]
+    for kind, checks in json.loads(line[len("CHECKS "):]).items():
+        assert "pixels a side" in checks["call"] and "pixels a side" in checks["share"], (kind, checks)
+        assert checks["grew_mb"] < 16, (kind, checks)

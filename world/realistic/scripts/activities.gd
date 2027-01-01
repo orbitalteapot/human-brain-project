@@ -1802,6 +1802,11 @@ func share_frame(who: String, data: PackedByteArray) -> String:
 		return "you are not sharing a screen (start first)"
 	if data.is_empty() or data.size() > SHARE_MAX_FRAME:
 		return "a shared picture is at most %d KB" % (SHARE_MAX_FRAME / 1024)
+	var side := C.picture_size(data)         # its size from its header, before anything is decoded
+	if side.x <= 0 or side.y <= 0:
+		return "a shared picture is a JPEG or a PNG"
+	if side.x > SHARE_MAX_SIDE or side.y > SHARE_MAX_SIDE:
+		return "a shared picture is at most %d pixels a side" % SHARE_MAX_SIDE
 	var image := Image.new()
 	var err := ERR_FILE_UNRECOGNIZED
 	if data.size() > 3 and data[0] == 0xFF and data[1] == 0xD8:
