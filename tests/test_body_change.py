@@ -558,9 +558,12 @@ def test_the_drop_and_recovery_hold_across_seeds():
                     reason="two brains practised in both bodies (~3 min); set BRAIN_SLOW_TESTS=1")
 def test_with_the_descriptor_one_brain_keeps_both_bodies(monkeypatch):
     """Lived in the human body, moved to the robot's, then practised in both: with the
-    descriptor it predicts each body as well as it did when that was its only one; with
-    the descriptor blinded (every body reads as the human body) it can only average
-    them. (Measured: docs/body-change.md, "one brain, two bodies".)"""
+    descriptor it predicts each body better than it did when that was its only one; with
+    the descriptor blinded (every body reads as the human body) it can only average them:
+    its summed error over the two is about 1.4 times higher (0.0013 against 0.0019 on this
+    seed) and its ownership lower in each body. The gap was 2.7-3.1 times while its body
+    sense carried its world's position and heading, where the robot's gait showed most.
+    (Measured: docs/body-change.md, "one brain, two bodies".)"""
     def practised():
         brain, cfg = _lived_brain(0, 200)
         Adaptation(brain, cfg, ROBOT, seed=20).run(100)
@@ -574,7 +577,8 @@ def test_with_the_descriptor_one_brain_keeps_both_bodies(monkeypatch):
         blind = practised()
     error = {arm: sum(r["own_error"] for r in rows.values())
              for arm, rows in (("seen", seen), ("blind", blind))}
-    assert error["seen"] < 0.6 * error["blind"], (seen, blind)
+    assert error["seen"] < 0.8 * error["blind"], (seen, blind)
+    assert all(seen[b]["ownership_ratio"] > blind[b]["ownership_ratio"] for b in seen), (seen, blind)
     assert all(r["ownership_ratio"] > 10 for r in seen.values()), seen
 
 

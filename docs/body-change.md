@@ -262,25 +262,31 @@ a twenty-fold saving. (Agency alone is easy: even the newborn is at 0.92 after 1
 because turning moves everything it sees and that is quickly learned.)
 
 **One brain, two bodies.** Back in the human body with no practice there, the moved
-brain has lost it (agency 0.90, ownership 6.4, the error on its body four times what it
-was): the robot steps overwrote the human mapping, because a brain that has only ever
-had one body has learned nothing about what the descriptor's differences mean. Practice
-in both is what teaches it. The same brains, after 200 human steps and 100 robot steps,
-practised 200 more steps with the rooms alternating between the two bodies; then each
-body was measured. With the descriptor blinded (every body reads as the human body: an
-ablation, `test_with_the_descriptor_one_brain_keeps_both_bodies`), the forward model can
-only average the two:
+brain has lost part of it (agency 0.96 to 0.84-0.86, ownership 18-19 to 11-15, the error on
+its body 1.5-2 times what it was): the robot steps overwrote some of the human mapping,
+because a brain that has only ever had one body has learned nothing about what the
+descriptor's differences mean. Practice in both is what teaches it. The same brains, after
+200 human steps and 100 robot steps, practised 200 more steps with the rooms alternating
+between the two bodies; then each body was measured. With the descriptor blinded (every body
+reads as the human body: an ablation, `test_with_the_descriptor_one_brain_keeps_both_bodies`),
+the forward model can only average the two. Measured on today's brain, whose body sense
+carries nothing of its world's position or heading:
 
 | descriptor | seed | human body: ownership ratio, own-body error | robot body: ownership ratio, own-body error |
 |---|---|---|---|
-| read (as built) | 0 | 47.1, 0.0071 | 19.3, 0.0057 |
-| read (as built) | 1 | 53.5, 0.0062 | 25.8, 0.0044 |
-| blinded: every body reads as human | 0 | 7.8, 0.0325 | 18.9, 0.0068 |
-| blinded: every body reads as human | 1 | 19.5, 0.0146 | 10.9, 0.0144 |
+| read (as built) | 0 | 69.9, 0.0008 | 86.0, 0.0005 |
+| read (as built) | 1 | 71.9, 0.0008 | 116.1, 0.0004 |
+| blinded: every body reads as human | 0 | 46.1, 0.0011 | 61.2, 0.0008 |
+| blinded: every body reads as human | 1 | 57.4, 0.0009 | 64.4, 0.0008 |
 
-With the descriptor it keeps both — each about as well predicted as when it was its only
-body — so one brain can act in either and knows which it is in; blinded, the summed
-error over the two bodies is 2.7-3.1 times higher.
+With the descriptor it keeps both, each predicted better than when it was its only body
+(0.0027-0.0028 then), so one brain can act in either and knows which it is in; blinded, the
+summed error over the two bodies is 1.4-1.5 times higher and ownership 20-45 % lower in each
+body (agency too is a little lower: 0.93-0.94 against 0.96-0.98). The gap was wider while its
+body sense carried its world's position and heading, where the robot's gait showed most:
+summed error 2.7-3.1 times higher blinded, ownership 47-54 (human) and 19-26 (robot) read
+against 8-20 and 11-19 blinded. What remains is what the descriptor tells it about the body
+it senses of itself.
 
 **Continuity.** None of this touches who it is: the adaptation phase trains only the
 body's own parameters (`test_adaptation_trains_only_the_body`), so after it, as right
