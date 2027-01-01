@@ -660,24 +660,28 @@ def test_the_committed_study_is_the_code_s_own():
 
 # ------------------------------------------------------------------ the trained brain
 @pytest.mark.skipif(not os.environ.get("BRAIN_SLOW_TESTS"),
-                    reason="trains a tiny brain (~5 min) and runs the whole matrix; set BRAIN_SLOW_TESTS=1")
+                    reason="trains a tiny brain (about 10 min) and runs the whole matrix (about 1.5 h on one "
+                           "thread); set BRAIN_SLOW_TESTS=1, and HBP_LESION_CACHE to reuse a study's brain")
 def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     import lesion_study
 
     cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
     result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
     probes, findings = result["probes"], result["findings"]
-    for name in ("choose", "act", "selfother", "agency"):
+    for name in ("choose", "act", "agency", "salience", "heading"):
         assert probes[name]["above_chance"], (name, probes[name])
     parts = findings["parts"]
-    for key, job in (("basal_ganglia", "choose"), ("motor_cortex", "act"), ("parietal", "agency")):
+    for key, job in (("basal_ganglia", "choose"), ("motor_cortex", "act"), ("parietal", "agency"),
+                     ("amygdala", "salience"), ("entorhinal", "heading")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
     # The cerebellum predicts and the parietal cortex compares: felt agency is lost with either.
     assert "agency" in parts["cerebellum"]["elsewhere"]
-    # At 300 rounds the self's other regions have no job a probe sees (docs/lesions.md).
-    for key in ("insula", "amygdala", "anterior_cingulate", "temporoparietal", "self_cortex", "default_mode"):
+    # At 300 rounds the self's cortical regions have no job a probe sees (docs/lesions.md, the
+    # eleventh round).
+    for key in ("anterior_cingulate", "temporoparietal", "self_cortex", "default_mode"):
         assert parts[key]["verdict"] == "no deficit", (key, parts[key])
     assert {"parts": ["basal_ganglia", "motor_cortex"], "jobs": ["choose", "act"]} in findings["double_dissociations"]
+    assert {"parts": ["entorhinal", "basal_ganglia"], "jobs": ["heading", "choose"]} in findings["double_dissociations"]
 
 def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
     """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
