@@ -26,6 +26,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -626,6 +627,37 @@ def test_the_command_line_keeps_its_name_its_memory_and_its_self(tmp_path, capsy
     again = trainer_for(cfg)
     again.load(out)
     assert again.body_record["name"] == ROBOT
+    # Asked again for the body it is in (./hbp up settles its body at every start): nothing written.
+    kept = out.read_bytes()
+    assert main(["--checkpoint", str(out), "--to", ROBOT]) == 0
+    assert "already" in capsys.readouterr().out and out.read_bytes() == kept
+
+
+def test_a_life_lives_on_in_the_body_its_checkpoint_records(tmp_path):
+    """live_in_world: a newborn keeps the body it is born in; a life that has lived lives on in the
+    body its checkpoint records (without --body, in that one), and another asked for is refused until
+    the change of body is recorded (./hbp up makes it)."""
+    import live_in_world as L
+    from brain.embodiment import bodies
+
+    def args(body=None):
+        return SimpleNamespace(body=body, checkpoint=tmp_path / "life.pt")
+
+    newborn = SimpleNamespace(body_record=None)
+    L.keep_body(newborn, args(ROBOT), lived=False)
+    assert newborn.body_record["name"] == ROBOT                      # born in the robot body, kept
+    human_born = SimpleNamespace(body_record=None)
+    L.keep_body(human_born, args(), lived=False)
+    assert human_born.body_record is None                           # the human body needs no record
+    robot = bodies.load(ROBOT).as_dict()
+    told = args()
+    L.keep_body(SimpleNamespace(body_record=robot), told, lived=True)
+    assert told.body == ROBOT                                       # without --body: the one it records
+    L.in_its_body(args(ROBOT), robot)
+    with pytest.raises(SystemExit, match="in the human_adult body .* asked to live in the optimus_like body"):
+        L.in_its_body(args(ROBOT), None)                            # lived human: change recorded first
+    with pytest.raises(SystemExit, match="./hbp up makes it"):
+        L.keep_body(SimpleNamespace(body_record=robot), args("human_adult"), lived=True)
 
 
 def test_a_body_change_puts_no_thought_in_its_mouth(tmp_path):

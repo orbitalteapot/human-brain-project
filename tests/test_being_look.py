@@ -3,8 +3,9 @@
 
 Both worlds read the one file, and give the being that look wherever it is described or
 drawn: in a seen person's state, in its own eyes and the mirror, in the owner's view and the
-snapshots. The look-alike copies it. The people of the house keep their own looks, and a
-robot body keeps its robot look. The realistic world is checked in one headless Godot
+snapshots. The look-alike copies it. The people of the house keep their own looks, and in a
+robot body the being keeps its look on the robot's head (the owner's choice: the robot is
+its body in the house too). The realistic world is checked in one headless Godot
 process (``tests/godot_look_checks.gd``) when a Godot 4.3+ binary is available
 (``GODOT_BIN``), and compared with the reference world.
 """
@@ -25,8 +26,8 @@ from world.scenarios import SCENARIOS
 from world.snapshots import state_of
 
 ROOT = Path(__file__).resolve().parents[1]
-ROBOT = {"skin": [0.07, 0.07, 0.08], "shirt": [0.9, 0.9, 0.88], "trousers": [0.8, 0.8, 0.79],
-         "hair": [0.9, 0.9, 0.88], "eyes": [0.18, 0.13, 0.1]}        # humanoid.gd's robot, as it was
+ROBOT = {"shirt": [0.9, 0.9, 0.88], "trousers": [0.8, 0.8, 0.79], "limbs": [0.07, 0.07, 0.08]}   # humanoid.gd's robot
+PLATE = {"skin": [0.07, 0.07, 0.08], "hair": [0.9, 0.9, 0.88], "eyes": [0.18, 0.13, 0.1]}   # its head with no look
 LOOKS = json.loads((ROOT / "tests" / "looks.json").read_text(encoding="utf-8"))     # how people are drawn
 
 
@@ -150,36 +151,40 @@ def test_the_mirror_shows_its_reflection_with_its_look():
     assert (np.abs(_view(world) - with_look).sum() == 0)                # the same look, the same view
 
 
-def test_the_robot_body_keeps_its_robot_look():
+def test_the_robot_body_shows_its_look_on_the_robots_head():
+    """The robot body is its body in the house too (the owner's choice): the robot's white shell,
+    and on its head its own face, blond hair and blue eyes, as it is seen, in the mirror and in the
+    owner's view; a robot with no look shown has the black face plate."""
     from world.eyes import Eyes
 
     world = World(people=False, start="10:30")
     world.join("Ada", body="optimus_like")
     world.place_agent("Ada", 6.0, 6.75, math.pi / 2)
     me = world.agent("Ada")
-    assert me.look == load_look()                                       # its look waits for a human body
+    assert me.look == load_look()
     seen = [s for s in world.observe("Ada").seen if s.kind == "person" and s.reflection]
-    assert seen and "look" not in seen[0].state
-    assert "look" not in world.snapshot()["agents"][0]
+    assert seen and seen[0].state["look"]["hair"] == "blond"            # in the mirror: its look
+    assert world.snapshot()["agents"][0]["look"] == load_look().to_dict()
     eyes = Eyes(world)                                                  # as rendered, before its camera's noise
     robot = eyes.render(me, 256).astype(int)
     me.look = None
-    assert np.array_equal(eyes.render(me, 256), robot)                  # its look waits: the robot's is drawn
+    plate = eyes.render(me, 256).astype(int)                            # no look: the face plate
     me.look = load_look()
     world.join("Ada", body="human_adult")                               # back in a human body
-    me = [s for s in world.observe("Ada").seen if s.kind == "person" and s.reflection]
-    assert me and me[0].state["look"]["hair"] == "blond"
-    # In the mirror the robot is what the realistic world draws (humanoid.gd): a white shell
-    # and a black face plate, not the human's clothes and skin.
     human = eyes.render(world.agent("Ada"), 256).astype(int)
+    # In the mirror the robot is what the realistic world draws (humanoid.gd): a white shell, not
+    # the human's clothes; its head the same face and hair as in its human body.
     drawn = robot[np.abs(robot - human).sum(axis=2) > 0]
     assert len(drawn) > 200
     shell = (drawn.min(axis=1) > 95) & (drawn.max(axis=1) - drawn.min(axis=1) < 20)
-    plate = drawn.max(axis=1) < 30
-    assert shell.sum() > 0.5 * len(drawn) and plate.sum() > 20
+    assert shell.sum() > 0.5 * len(drawn)
     assert not ((drawn[:, 2] > drawn[:, 0] + 40).any())                 # none of its blue clothes
+    face = np.abs(robot - plate).sum(axis=2) > 0                        # where its look shows: its head
+    assert face.sum() > 20
+    assert (robot[face] > 60).all(axis=1).mean() > 0.9                  # fair skin and blond hair, not the plate
+    assert (plate[face].max(axis=1) < 30).sum() > 10                    # the plate's black where its face is
     from world.being import ROBOT_FACE, ROBOT_SHELL
-    assert list(ROBOT_SHELL) == ROBOT["shirt"] and list(ROBOT_FACE) == ROBOT["skin"]   # Godot's colours
+    assert list(ROBOT_SHELL) == ROBOT["shirt"] and list(ROBOT_FACE) == PLATE["skin"]   # Godot's colours
 
 
 # ------------------------------------------------------------ the realistic world --
@@ -228,9 +233,10 @@ def _parity(out: dict, look: Look, being_file=None) -> None:
     for name, figure in out["figures"].items():                         # and so are their figures
         _colors(figure, looks.of(name).to_dict())
     _colors(out["Marit"], looks.person("Marit").to_dict())
-    for robot in (out["Robo"], out["Ada_robot"]):                       # a robot body: as it was
+    for robot in (out["Robo"], out["Ada_robot"]):                       # a robot body: its shell, its face
         for key, rgb in ROBOT.items():
             assert robot[key] == pytest.approx(rgb, abs=1e-6), key
+        _colors(robot, want)
     _colors(out["Ada_back"], want)                                      # back in a human body
     # What the being sees of itself and of the look-alike, and the owner's view and the
     # snapshots: the same in both worlds.
@@ -252,11 +258,11 @@ def _parity(out: dict, look: Look, being_file=None) -> None:
         assert out["looks"]["recorded"][name] == recorded[name], name
     world.join("Robo", body="optimus_like")
     view = {a["name"]: a.get("look") for a in world.snapshot()["agents"]}
-    assert out["robot_looks"]["view"]["Robo"] is None and view["Robo"] is None
+    assert out["robot_looks"]["view"]["Robo"] == view["Robo"] == want          # a being's look, on a robot
     world.join("Ada", body="optimus_like")
     here = seen_people(world)
     there = {s["id"]: s for s in out["seen_robot"]}
-    assert "look" not in here[truth["reflection_id"]].state and there[out["truth"]["reflection_id"]]["look"] is None
+    assert here[truth["reflection_id"]].state["look"] == there[out["truth"]["reflection_id"]]["look"] == look.words()
     assert here[truth["lookalike_id"]].state["look"] == there[out["truth"]["lookalike_id"]]["look"]
 
 

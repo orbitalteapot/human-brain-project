@@ -549,8 +549,9 @@ colours) beside `color`. Its clothes and `color` are as before. The look-alike c
 The people of the house have looks of their own, drawn alike in both worlds (each card's
 `look` in `world/household.json`; a visitor's by their name: `world/being.py` `Looks`) but
 not in what is seen of them (no `look`), and a being in a robot body
-(`"look": "robot"` in its body file) keeps the robot's look: no `look`, and the eyes draw
-it as the realistic world does, a white shell with a black face plate.
+(`"look": "robot"` in its body file) keeps its look there: its `look` as in a human body,
+and the eyes draw it as the realistic world does, the robot's white shell with its face and
+hair on the head (a black face plate only for a robot with no look shown).
 `tests/test_being_look.py` checks both worlds read the same file and agree.
 
 **Mirrors.** A mirror is a vertical glass rectangle (width along its wall, height z0

@@ -29,8 +29,9 @@ answers, a sense of what its actions change, and a memory of who it has been. It
 in a simulated Norwegian house with a household of small AI people, sleeps and learns
 every night from 01:00 to 05:00, may change its own code through a gate, and can look
 things up on its own computer through a read-only gateway. Researchers can visit it as
-people in its world, and everything it lives goes into a tamper-evident record. Later
-it is to move into a humanoid robot body.
+people in its world, and everything it lives goes into a tamper-evident record. Its body
+in the house is already a humanoid robot's, drawn with its own face, so that moving into a
+real robot later is no change of body for its brain.
 
 From its first step it learns language from an open-weights model, the way a child is
 spoken to from birth. But the self, not the borrowed model, decides what happens in

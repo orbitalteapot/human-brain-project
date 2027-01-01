@@ -398,6 +398,7 @@ a container of their own beside the life, the **robot role** (`deploy/compose.ro
 ./hbp setup spark --world robot                       # the simulated humanoid (world/robot/sim.toml)
 ./hbp setup spark --world robot --robot-config /path/to/robot.toml   # a real one: its driver configuration
 ./hbp body robot                                      # the same, as a switch; ./hbp body house: back home
+                                                      # (in the house it lives in optimus_like too: no change of body)
 ./hbp up                                              # the robot role first, then the life in the robot
 ./hbp check                                           # robot bridge, robot safety layer, robot e-stop
 ```

@@ -8,8 +8,9 @@
 # eyes where its cameras are, its shoulders and arms as long as the file says, and a
 # robot's shell for a robot ("look": "robot"). A being's skin, hair and eyes are its look,
 # world/being.json (scripts/being.gd: the owner's choice, fair, blond and blue-eyed), and so
-# are its look-alike's; a person of the house's are their own (world/household.json), anyone
-# else's come from their name.
+# are its look-alike's, in a robot body too (its face, hair and eyes on the robot's head, the
+# shell white, the neck and hands black); a person of the house's are their own
+# (world/household.json), anyone else's come from their name.
 extends CharacterBody3D
 
 const C = preload("res://scripts/consts.gd")
@@ -25,6 +26,7 @@ var height = 1.7
 var shirt = Color(0.2, 0.45, 0.75)
 var trousers = Color(0.22, 0.23, 0.28)
 var skin = Color(0.86, 0.69, 0.57)
+var limbs = skin                  # the neck, forearms and hands: the skin's, a robot's black
 var hair = Color(0.25, 0.17, 0.11)
 var iris = Color(0.18, 0.13, 0.1)
 var look: Dictionary = {}         # a being's look (scripts/being.gd), or a look-alike's copy; {} for anyone else
@@ -109,8 +111,9 @@ func _robot() -> bool:
 
 ## Skin, hair, eyes and clothes. A being's skin, hair and eyes are its look (the owner's
 ## choice); a person of the house's are their own (world/household.json), anyone else's
-## their name's (scripts/being.gd drawn: the same as the reference world's). A robot body
-## keeps its robot look, whatever the being's look is.
+## their name's (scripts/being.gd drawn: the same as the reference world's). A robot body is
+## the robot's shell, white, its neck and hands black; its head shows the being's look (its
+## face, hair and eyes: the owner's choice), or, with no look, a black face plate under the shell.
 func _colors() -> void:
 	shirt = _clothes
 	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(_tint / 16) % 3]
@@ -118,12 +121,15 @@ func _colors() -> void:
 	skin = Being.color(face, "skin", Color(0.86, 0.69, 0.57))
 	hair = Being.color(face, "hair", Color(0.25, 0.17, 0.11))
 	iris = Being.color(face, "eyes", Color(0.18, 0.13, 0.1))
+	limbs = skin
 	if _robot():
-		skin = Color(0.07, 0.07, 0.08)          # the face plate and the hands: black
+		limbs = Color(0.07, 0.07, 0.08)         # the neck and the hands: black
 		shirt = Color(0.9, 0.9, 0.88)           # the shell: white
 		trousers = Color(0.8, 0.8, 0.79)
-		hair = shirt
-		iris = Color(0.18, 0.13, 0.1)
+		if look.is_empty():                     # no one's look: the face plate black, the shell over it
+			skin = limbs
+			hair = shirt
+			iris = Color(0.18, 0.13, 0.1)
 
 
 func _build_collision() -> void:
@@ -138,8 +144,8 @@ func _build_collision() -> void:
 	add_child(cs)
 
 
-## A being moved into another body: the figure and the collision shape are made again, in
-## the robot's look or, back in a human body, in its own.
+## A being moved into another body: the figure and the collision shape are made again, as
+## the robot's shell with its face or, back in a human body, as its own.
 func reshape(height_: float, shape_: Dictionary) -> void:
 	height = height_
 	shape = shape_
@@ -279,7 +285,7 @@ func _build_mannequin() -> void:
 	var chest = _pivot("chest", spine, Vector3(0, chest_up, 0))
 	_capsule(chest, 0.085 * h, 0.25 * h, shirt, Vector3(0, 0.05 * h, 0), true, Vector3(1, 1.05, 0.62))
 	var neck = _pivot("neck", chest, Vector3(0, neck_up, 0))
-	var nm = _capsule(neck, 0.024 * h, maxf(0.06 * h, neck_up * 0.55), skin, Vector3(0, 0.02 * h, 0))
+	var nm = _capsule(neck, 0.024 * h, maxf(0.06 * h, neck_up * 0.55), limbs, Vector3(0, 0.02 * h, 0))
 	_head_meshes.append(nm)
 	var head = _pivot("head", neck, Vector3(0, 0.07 * h, 0))
 	var r = 0.065 * h
@@ -300,9 +306,9 @@ func _build_mannequin() -> void:
 		var shoulder = _pivot("shoulder_" + side, chest, Vector3(sx * sh, 0.075 * h, 0))
 		_capsule(shoulder, 0.03 * h, ua + 0.02 * h, shirt, Vector3(0, -ua * 0.5, 0))
 		var elbow = _pivot("elbow_" + side, shoulder, Vector3(0, -ua, 0))
-		_capsule(elbow, 0.025 * h, fa + 0.02 * h, skin, Vector3(0, -fa * 0.5, 0))
+		_capsule(elbow, 0.025 * h, fa + 0.02 * h, limbs, Vector3(0, -fa * 0.5, 0))
 		var wrist = _pivot("wrist_" + side, elbow, Vector3(0, -fa, 0))
-		_capsule(wrist, 0.022 * h, 0.08 * h, skin, Vector3(0, -0.04 * h, -0.005 * h), false, Vector3(1.1, 1, 0.55))
+		_capsule(wrist, 0.022 * h, 0.08 * h, limbs, Vector3(0, -0.04 * h, -0.005 * h), false, Vector3(1.1, 1, 0.55))
 		var hip = _pivot("hip_" + side, hips, Vector3(sx * 0.055 * h, -0.01 * h, 0))
 		_capsule(hip, 0.048 * h, 0.25 * h, trousers, Vector3(0, -0.122 * h, 0))
 		var knee = _pivot("knee_" + side, hip, Vector3(0, -0.245 * h, 0))

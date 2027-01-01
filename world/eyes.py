@@ -453,7 +453,7 @@ class Eyes:
             head_r = 0.11 * f / perp
             head_row = horizon - f * (head_z - ez) / perp
             look = drawn_look(agent, looks)           # its look, its own, or its name's
-            shell = robot_body(agent)
+            shell = robot_body(agent) and look is None    # a robot's head with no one's face: its plate
             head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
                            <= head_r ** 2)
             face = ROBOT_FACE if shell else look.skin_color if look is not None else SKIN

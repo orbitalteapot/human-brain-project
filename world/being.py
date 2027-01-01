@@ -14,9 +14,10 @@ it (``Seen.state["look"]``), and in the owner's view, the snapshots and the repl
     look.skin_color                  # (0.96, 0.82, 0.74)
 
 The file names the look in words, and gives each word its colour, so the owner chooses
-"fair" and "blond", not numbers. The look is the human body's: a body whose file says
-``"look": "robot"`` (``optimus_like``) keeps its robot look, a white shell and a black face
-plate (``docs/body.md``; ``ROBOT_SHELL``, ``ROBOT_FACE``), in both worlds' eyes. The look-alike of the
+"fair" and "blond", not numbers. The look goes with it into any body: a body whose file says
+``"look": "robot"`` (``optimus_like``) is the robot's white shell, and its head shows the
+being's face, hair and eyes (the owner's choice; with no look, a black face plate:
+``docs/body.md``; ``ROBOT_SHELL``, ``ROBOT_FACE``), in both worlds' eyes. The look-alike of the
 ``lookalike`` scenario copies the being's.
 
 **Everyone else** is drawn from the same palette (``Looks``): each person of the house in
@@ -45,8 +46,8 @@ from typing import Dict, Mapping, Optional, Tuple, Union
 BEING_FILE = Path(__file__).with_name("being.json")
 PARTS = ("skin", "hair", "eyes")
 RGB = Tuple[float, float, float]
-#: A robot body's look, as the realistic world draws it (``humanoid.gd``): its shell white
-#: over the crown and the back of the head, the face plate and the hands black.
+#: A robot body's look, as the realistic world draws it (``humanoid.gd``): its shell white, its
+#: hands black; a head with no one's look on it the shell over the crown and a black face plate.
 ROBOT_SHELL: RGB = (0.9, 0.9, 0.88)
 ROBOT_FACE: RGB = (0.07, 0.07, 0.08)
 
@@ -132,7 +133,7 @@ def load_look(path: Union[str, Path, None] = None) -> Look:
 
 def robot(agent) -> bool:
     """Whether a body is a robot's (its body file says ``"look": "robot"``): drawn in the
-    robot's shell and face plate, whatever the being's own look is."""
+    robot's shell, with the being's face on its head (``shown``), else a face plate."""
     spec = getattr(agent, "spec", None)
     return spec is not None and getattr(spec, "look", "human") == "robot"
 
@@ -226,10 +227,11 @@ class Looks:
         return self.person(name) or self.named(name)
 
     def drawn(self, agent) -> Optional[Look]:
-        """How a human body's head is drawn: its look (``shown``), else its own (a person of
-        the house), else its name's; None for a robot body (its shell and face plate)."""
+        """How a body's head is drawn: its look (``shown``), else its own (a person of the
+        house), else its name's; a robot body with no look shown has none (its shell and face
+        plate)."""
         if robot(agent):
-            return None
+            return shown(agent)
         return shown(agent) or self.of(getattr(agent, "name", "") or getattr(agent, "id", ""))
 
 
@@ -278,10 +280,8 @@ def drawn(agent, looks: Optional[Looks] = None) -> Optional[Look]:
 
 
 def shown(agent) -> Optional[Look]:
-    """The look a body shows: its look (a being's, or a look-alike's copy of it), unless it
-    lives in a robot body, which keeps its robot look. None for anyone else (the people of
-    the house, visitors): their looks are how they are drawn (``Looks``), not shown."""
-    look = getattr(agent, "look", None)
-    if look is None or robot(agent):
-        return None
-    return look
+    """The look a body shows: its look (a being's, or a look-alike's copy of it), in whatever
+    body it lives (in a robot body, on the robot's head: the owner's choice). None for anyone
+    else (the people of the house, visitors): their looks are how they are drawn (``Looks``),
+    not shown."""
+    return getattr(agent, "look", None)

@@ -243,21 +243,29 @@ of its own (`docs/robot.md`).
 
 The being's figure follows its body file: its height, its eyes at `eye_height` (where its
 camera is), its shoulders at `shoulder_height`, its arms `arm_length` long, its collision
-capsule `body_radius` wide; a `"look": "robot"` body is drawn as a white shell with a black
-face plate and hands, never as a human figure. The owner's visit client draws it the same
-way (`shape` in the snapshot).
+capsule `body_radius` wide; a `"look": "robot"` body is drawn as the robot's white shell with
+a black neck and hands, never as a human figure, and its head shows the being's look. The
+owner's visit client draws it the same way (`shape` in the snapshot).
 
-**Its look.** In a human body the being has the look the owner chose for it: the character
-is from Norway, so fair skin, blond hair and blue eyes. That is a setting of its own,
-`world/being.json` (`world/being.py`, `scripts/being.gd`), not part of a body file, so it
-goes with the being from body to body; a body file's `"look"` only says whether the body is
-drawn as a human or as a robot. A robot body keeps its robot look, whatever the being file
-says: the shell, the face plate, the hands as they were, and no `look` in what is seen of it
-or in the snapshots. Moved back into a human body, the being looks itself again. Both worlds
-draw it so: the reference world's eyes draw a robot body as its white shell, over the crown
-and the back of the head too, with the black face plate towards whoever faces it
-(`world/being.py`'s `ROBOT_SHELL` and `ROBOT_FACE`, the realistic world's colours;
-`docs/world.md`, "The being's look"), and `tests/test_being_look.py` checks both.
+**Its body in the house is the robot's.** The owner chose it: the being lives in
+`optimus_like` in the house as well as, later, in a real robot, so moving into a robot is no
+change of body for its brain. `./hbp` passes it (`HOUSE_BODY`; `--body` in its life arguments,
+or `spark.house_body`, chooses another, `human_adult` for the human body), and a life born in
+the human body before is moved into it by `./hbp up`, the change recorded and checked first
+([body-change.md](body-change.md)). A life refuses to start in a body its checkpoint does not
+record (`live_in_world.py` `in_its_body`).
+
+**Its look.** The being has the look the owner chose for it: the character is from Norway,
+so fair skin, blond hair and blue eyes. That is a setting of its own, `world/being.json`
+(`world/being.py`, `scripts/being.gd`), not part of a body file, so it goes with the being
+from body to body; a body file's `"look"` only says whether the body is drawn as a human or
+as a robot. In a robot body its face, hair and eyes are on the robot's head, over the white
+shell and the black neck and hands, and its `look` is in what is seen of it and in the
+snapshots as in a human body; a robot body with no look shown has a black face plate under
+the shell instead. Both worlds draw it so: the reference world's eyes draw a robot body as
+its white shell with the being's face and hair on its head (`world/being.py`'s `ROBOT_SHELL`,
+and `ROBOT_FACE` for a plate, the realistic world's colours; `docs/world.md`, "The being's
+look"), and `tests/test_being_look.py` checks both.
 
 ## Adding another robot's body
 

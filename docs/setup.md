@@ -911,11 +911,17 @@ takes shards from each by the rate it measured (a 1080 is several times slower).
 status` on the Spark shows each machine's card plan, GPU, architecture and capability; on a
 1080, its card, plan, image and what it runs; `./hbp check` there, whether the card runs them.
 
-**Into a robot body**, when the time comes ([robot.md](robot.md), "The robot role"): `./hbp
+**Its body** is the robot's in the house too (`optimus_like`: [body.md](body.md), "Its body in
+the house is the robot's"), drawn with its own face, hair and eyes. A life born in the human
+body before this is moved into it by its next `./hbp up`, the change recorded on its checkpoint
+and checked first; `--body human_adult` in its life arguments keeps the human body.
+
+**Into a real robot**, when the time comes ([robot.md](robot.md), "The robot role"): `./hbp
 setup spark --world robot` (the simulated humanoid; `--robot-config FILE` for a real one, which
 must name its emergency stop) or `./hbp body robot`, then `./hbp up`: the robot's bridge and its
-safety layer start beside the life, and the move is recorded on its checkpoint as the change of
-body it is. `./hbp body house` brings it home.
+safety layer start beside the life; where the robot's body file is the house's, its brain has no
+change of body to make, and a real robot's own body file is recorded as the change it is. `./hbp
+body house` brings it home.
 
 After adding memory or a machine, `./hbp grow --plan` shows the largest brain the machines
 now allow and `./hbp grow` asks for it: the next nights grow it in steps

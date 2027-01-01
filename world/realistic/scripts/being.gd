@@ -219,9 +219,8 @@ static func color(look_: Dictionary, part: String, otherwise: Color) -> Color:
 	return otherwise
 
 
-## The look a body shows: its look (a being's, or a look-alike's copy), unless it lives in a
-## robot body, which keeps its robot look; {} for anyone without one.
+## The look a body shows: its look (a being's, or a look-alike's copy), in whatever body it
+## lives: in a robot body its face, hair and eyes are on the robot's head (the owner's choice;
+## humanoid.gd); {} for anyone without one.
 static func shown(a) -> Dictionary:
-	if a.look.is_empty() or str(a.spec.get("look", "human")) == "robot":
-		return {}
 	return a.look

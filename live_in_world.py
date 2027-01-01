@@ -164,6 +164,46 @@ def body_option(args) -> Dict[str, str]:
     return {"body": body} if body else {}
 
 
+def asked_body(args) -> str:
+    """The body it is to live in: ``--body``, else the reference body (``world/bodies``: human_adult)."""
+    from brain.embodiment import bodies
+
+    return getattr(args, "body", None) or bodies.DEFAULT
+
+
+def in_its_body(args, record) -> None:
+    """A life that has lived lives on only in the body its checkpoint records (``record``: its ``body``;
+    none for one that never changed body, which lived in the human body: change_body.body_of). Without
+    ``--body`` it lives in that one (``args.body`` is set to it: a fork, a test); another asked for is
+    refused before anything of it runs: a change of body is recorded and checked first (``./hbp up``
+    makes it, as ``python -m brain.embodiment.change_body`` does)."""
+    from brain.embodiment import bodies
+    from brain.embodiment.change_body import body_of
+
+    recorded = body_of({"body": record}).name
+    if not getattr(args, "body", None):
+        args.body = recorded if recorded != bodies.DEFAULT else None
+        return
+    asked = asked_body(args)
+    if recorded != asked:
+        raise SystemExit(f"Its brain is in the {recorded} body (its checkpoint's record), and it was asked to live in "
+                         f"the {asked} body: a change of body is recorded and checked first (./hbp up makes it; or "
+                         f"python -m brain.embodiment.change_body --checkpoint {args.checkpoint} --to {asked}). "
+                         "It was not started.")
+
+
+def keep_body(trainer, args, lived: bool) -> None:
+    """The body a trainer's checkpoint keeps: for a brain that has lived, the one it records, which must
+    be the one it lives in (``in_its_body``); a newborn's is the one it is born in, kept when that is not
+    the human body (a checkpoint without a record lived in that one)."""
+    from brain.embodiment import bodies
+
+    if lived:
+        in_its_body(args, getattr(trainer, "body_record", None))
+    elif asked_body(args) != bodies.DEFAULT and not getattr(trainer, "body_record", None):
+        trainer.body_record = bodies.load(asked_body(args)).as_dict()
+
+
 def _construct(kind, **options):
     """``kind(**options)`` with only the options its signature takes."""
     import inspect
@@ -423,10 +463,12 @@ def accelerated(args, cfg, device) -> int:
     cfg = planned(cfg, args.accelerated, getattr(args, "set", None), what=f"these {args.accelerated}")
     trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
                               curriculum=Curriculum(cfg), features=feature_source(args, cfg, device))
-    if args.checkpoint.exists():
+    lived = args.checkpoint.exists()
+    if lived:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
+    keep_body(trainer, args, lived)          # born in its body, or living on in the one it records
     make = world_factory(args.world, cfg, args.seed, **body_option(args), **house_choice(args))
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
     from brain.embodiment.identity import Identity
@@ -500,6 +542,7 @@ class Living:
             from brain.checkpoint import load_payload    # any optimizer backend's brain
             payload = (load_payload(args.checkpoint, map_location="cpu", mmap=True) if self.day_placement
                        else load_payload(args.checkpoint, map_location=device))
+            in_its_body(args, payload.get("body") if isinstance(payload, dict) else None)
             loaded, _, missing = load_compatible(model, payload.get("model", payload))
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()
@@ -973,8 +1016,10 @@ class Living:
             trainer = make_trainer(self.core, cfg, lambda model: LifespanTrainer(
                 model, cfg, self.device, total_steps=args.total_steps, curriculum=Curriculum(cfg),
                 features=self.features), plan=self.plan, checkpoint=args.checkpoint)  # life
-            if args.checkpoint.exists():
+            lived = args.checkpoint.exists()
+            if lived:
                 trainer.load(args.checkpoint)
+            keep_body(trainer, args, lived)     # a newborn's first night keeps the body it was born in
             with self.lock:
                 # (By day it learns its policy, never its workspace: the shards' layers are
                 # the checkpoint's.) The bridge to a local voice is made in the night's brain too

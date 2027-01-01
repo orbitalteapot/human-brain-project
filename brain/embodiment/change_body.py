@@ -485,8 +485,8 @@ def run(args) -> int:
     """Move the checkpoint's being into the new body and write it: optionally measure agency and
     body ownership before, adapt for ``--adapt`` steps (measuring along the way with
     ``--measure``), keep the adapted body-specific weights, save (the old file kept as a
-    generation) and print the continuity checks. Returns 0 when they pass, 2 when they do not, 1
-    when nothing was written."""
+    generation) and print the continuity checks. Returns 0 when they pass (or when it is in that body
+    already: nothing is written then), 2 when they do not, 1 when nothing was written."""
     from ..brain import Brain
     from ..checkpoint import load_compatible
     from ..eval import body_change as checks
@@ -499,6 +499,10 @@ def run(args) -> int:
     cfg = _config(payload)
     old = body_of(payload) if args.old is None else bodies.load(args.old)
     new = bodies.load(args.new)
+    if args.old is None and old.name == new.name:
+        # Asked again for the body it is in (./hbp up settles its body each start): nothing to change.
+        print(f"It is in the {new.name} body already (its checkpoint's record): nothing written.")
+        return 0
     torch.manual_seed(args.seed)
     before = Brain(cfg).eval()
     load_compatible(before, payload["model"])

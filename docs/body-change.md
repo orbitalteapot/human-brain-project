@@ -20,9 +20,13 @@ not (said which).
 In containers, `./hbp body robot` (or `./hbp setup spark --world robot`) and `./hbp body
 house` run it for you on the life's checkpoint, as the life with it stopped, when the life
 moves between the house and the robot role ([robot.md](robot.md), "The robot role"): to the
-robot's body file, or back to the house's (`human_adult`, or your `--body`), with its memory
-checked (its journal is not told anything: see "Remembered" below). If the checks do not
-pass, the life stays where it was.
+robot's body file, or back to the house's (the robot's too, `optimus_like`, unless your
+`--body` or `spark.house_body` says another), with its memory checked (its journal is not told
+anything: see "Remembered" below); where the two are the same body there is nothing to change.
+`./hbp up` makes the same change first when the body the life is to live in is not the one its
+checkpoint records (a life born in the human body before the house's was the robot's), and the
+life itself refuses to start in a body its checkpoint does not record. If the change writes
+nothing, the life stays where it was; asked for the body it is in already, it writes nothing.
 
 | Piece | Where |
 |---|---|

@@ -32,7 +32,7 @@ func _figure(body) -> Dictionary:
 	for m in body._head_meshes:
 		drawn.append(_rgb((m.material_override as StandardMaterial3D).albedo_color))
 	return {"skin": _rgb(body.skin), "hair": _rgb(body.hair), "eyes": _rgb(body.iris), "shirt": _rgb(body.shirt),
-		"trousers": _rgb(body.trousers), "look": body.look,
+		"trousers": _rgb(body.trousers), "limbs": _rgb(body.limbs), "look": body.look,
 		"drawn": {"head": drawn[1], "hair": drawn[2], "iris": drawn[4]}}
 
 

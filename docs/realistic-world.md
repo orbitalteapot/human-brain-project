@@ -152,7 +152,8 @@ mirror, and of the look-alike, has `state["look"]`: `{"skin": "fair", "hair": "b
 palette: each card's `look` in `world/household.json` (`docs/people.md`), drawn by
 `scripts/being.gd` `drawn` as the reference world draws them; anyone else, a visitor, is
 drawn by their name (a mixed hash of it), never with the skin and hair of the being or of
-one of the house. A robot body keeps its robot look (`docs/body.md`). A `being` figure of
+one of the house. In a robot body, its body in the house too, the being's look is on the
+robot's head (`docs/body.md`). A `being` figure of
 your own replaces the jointed figure with its own textures, so make it fair, blond and
 blue-eyed too.
 

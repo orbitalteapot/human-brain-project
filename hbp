@@ -908,9 +908,10 @@ def life_env(cfg: dict) -> Dict[str, object]:
         # Where the owner's code writer is not there: its home advisor writes small changes, through the same
         # requests, checks and gate (world/home_writer.py).
         words += ["--home-writer", f"advisor:http://advisor:{machines().ADVISOR_PORT}"]
-    if lives_in_robot(cfg) and spark.get("robot_body"):
-        # Its body is the robot's, whatever the house's was (after the owner's own options).
-        words += ["--body", spark["robot_body"]]
+    if body_now(cfg) != HUMAN_BODY:
+        # The body its checkpoint is in (the robot's, in the house too; after the owner's own options):
+        # ./hbp up changes it first, recorded, when the one it is to live in is another (settle_body).
+        words += ["--body", body_now(cfg)]
     if core_on_spark(cfg):
         # Its nights across its core shards, on the core link only (brain/regionparallel/lifecore.py).
         for name in spark.get("core_shards") or []:
@@ -1667,6 +1668,68 @@ def lives_in_robot(cfg: dict) -> bool:
     return "spark" in roles_of(cfg) and (cfg["spark"].get("lives_in") or "house") == "robot"
 
 
+#: The body it lives in in the house: the robot's, as the owner chose, so that moving into a real robot
+#: later is no change of body for its brain (world/bodies/optimus_like.json; the house draws it with its
+#: own look). ``--body`` in its life arguments, or ``spark.house_body``, chooses another.
+HOUSE_BODY = "optimus_like"
+#: The body every life was born in before the house's was the robot's (world/bodies/human_adult.json).
+HUMAN_BODY = "human_adult"
+
+
+def house_body(cfg: dict) -> str:
+    """The body the life lives in in the house: the owner's ``--body``, else ``spark.house_body``, else
+    ``HOUSE_BODY``."""
+    return life_option(cfg, "--body") or cfg["spark"].get("house_body") or HOUSE_BODY
+
+
+def wanted_body(cfg: dict) -> str:
+    """The body the life is to live in: the robot's in a robot, the house's in the house."""
+    if lives_in_robot(cfg) and cfg["spark"].get("robot_body"):
+        return cfg["spark"]["robot_body"]
+    return house_body(cfg)
+
+
+def body_now(cfg: dict) -> str:
+    """The body its checkpoint is in, as this machine last changed it or found it (``spark.body``); on a
+    machine that has not kept it yet, the robot's in a robot, else the owner's ``--body``, else the human
+    body every life was born in until the house's was the robot's."""
+    kept = cfg["spark"].get("body")
+    if kept:
+        return str(kept)
+    if lives_in_robot(cfg) and cfg["spark"].get("robot_body"):
+        return cfg["spark"]["robot_body"]
+    return life_option(cfg, "--body") or HUMAN_BODY
+
+
+def settle_body(cfg: dict, home: Path, docker: Docker) -> Optional[int]:
+    """The life brought into the body it is to live in (``wanted_body``) when its checkpoint is in another
+    (``body_now``): with the life stopped, the change recorded on its checkpoint and checked
+    (``body_change_command``: a life not yet born starts in its body; one already in it is left as it is).
+    ``spark.body`` keeps where it is then. None when nothing was to change, else the change's exit code:
+    0 changed, 2 changed but its continuity checks did not pass (the checkpoint before it is kept beside
+    it as a generation), anything else nothing written."""
+    if "spark" not in roles_of(cfg):
+        return None
+    now, wanted = body_now(cfg), wanted_body(cfg)
+    if now == wanted:
+        return None
+    if running(cfg, home, docker, "life"):
+        print("Stopping the life for its body change (it saves itself) ...")
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"])
+    print(f"Its body change, recorded on its checkpoint: {now} to {wanted} (python -m brain.embodiment.change_body) ...")
+    code = docker.run(body_change_command(cfg, home, docker, wanted), check=False).returncode
+    if code in (0, 2):
+        cfg["spark"]["body"] = wanted
+        if code == 2:
+            print(f"Its checkpoint is in the {wanted} body, but the continuity checks did not pass (above): the "
+                  "checkpoint before the change is kept beside it as a generation.", file=sys.stderr)
+    else:
+        print(f"The body change was not made ({code}): it lives on in the {now} body.", file=sys.stderr)
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    return code
+
+
 def robot_config(home: Path) -> Path:
     """Where the robot role's driver configuration is kept in the owner's settings."""
     return home / ROBOT_DIR / "robot.toml"
@@ -1764,6 +1827,7 @@ def switch_body(cfg: dict, home: Path, docker: Docker, to: str) -> int:
         raise SystemExit("The robot role runs beside the life, on the Spark: the robot must be reachable from "
                          "the Spark's network (a bridge on another machine is not built yet; docs/robot.md)")
     before = cfg["spark"].get("lives_in") or "house"
+    cfg["spark"]["body"] = body_now(cfg)          # the body it is in, as it was before the move
     cfg["spark"]["lives_in"] = to
     config = robot_config(home)
     if to == "robot":
@@ -1775,27 +1839,23 @@ def switch_body(cfg: dict, home: Path, docker: Docker, to: str) -> int:
         if problem:
             raise SystemExit(problem)
         cfg["spark"]["robot_body"] = robot_body_of(config)
-    body = cfg["spark"]["robot_body"] if to == "robot" else (life_option(cfg, "--body") or "human_adult")
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
-    if before == to:
-        print(f"It lives in the {'robot body' if to == 'robot' else 'house'} already.")
+    if before == to and body_now(cfg) == wanted_body(cfg):
+        print(f"It lives in the {'robot' if to == 'robot' else 'house'} already, in the {body_now(cfg)} body.")
         return 0
-    if running(cfg, home, docker, "life"):
-        print("Stopping the life for its body change (it saves itself) ...")
-        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"])
-    print(f"Its body change, recorded on its checkpoint: to {body} (python -m brain.embodiment.change_body) ...")
-    code = docker.run(body_change_command(cfg, home, docker, body), check=False).returncode
-    if code:
+    code = settle_body(cfg, home, docker)
+    if code not in (None, 0, 2):                                   # nothing written: where it was
         cfg["spark"]["lives_in"] = before
         save(cfg, home)
         render(cfg, home, docker_subnets(docker))
-        print(f"The body change did not pass its continuity checks ({code}): it stays in the "
-              f"{'robot body' if before == 'robot' else 'house'}.")
+        print(f"It stays in the {'robot' if before == 'robot' else 'house'}.")
         return code
+    if code is None:
+        print(f"Its body is the same there ({body_now(cfg)}): no change of body for its brain.")
     print("Then: ./hbp up   # " + ("the robot role first (its safety layer), then the life in the robot"
                                    if to == "robot" else "the life back in the house"))
-    return 0
+    return code or 0
 
 
 def cmd_body(args) -> int:
@@ -3471,6 +3531,7 @@ def cmd_up(args) -> int:
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
         print(f"NOTE: {moved_words(role, entry)}.")
+    settle_body(cfg, home, docker)           # in the body it is to live in, the change recorded first
     enabled = docker.output([*compose(cfg, home, role_profiles(cfg)), "config", "--services"], check=False).split()
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *console_module("volumes").scale_away(home, enabled),   # parts moved to another machine: not here

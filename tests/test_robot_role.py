@@ -227,7 +227,7 @@ def _env(path: Path) -> dict:
     return {k: v[1:-1] if len(v) > 1 and v[0] == v[-1] == "'" else v for k, v in pairs}
 
 
-def test_setup_moves_the_life_into_the_robot_and_back_recording_each_body_change(tmp_path, monkeypatch, capsys):
+def test_setup_moves_the_life_into_the_robot_and_back_recording_each_change_of_body(tmp_path, monkeypatch, capsys):
     _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
          "--anchors", "", "--no-build", "--cpu", "--owner-uid", "1000:1000")
     home = tmp_path / "hbp"
@@ -247,13 +247,49 @@ def test_setup_moves_the_life_into_the_robot_and_back_recording_each_body_change
     change = next(c for c in ran if any("brain.embodiment.change_body" in w for w in c))
     assert change[-1] == "optimus_like" and "--memory checkpoints/memory" in change[-2]
     assert "Then: ./hbp up" in capsys.readouterr().out
-    # The switch command: back to the house, its body the human one again.
+    # The switch command: back to the house, in the same robot body (the house's is the robot's too):
+    # no change of body for its brain.
     code, ran = _run(tmp_path, monkeypatch, "body", "house")
     assert code == 0 and hbp.load(home)["spark"]["lives_in"] == "house"
-    assert _env(home / "life.env")["WORLD"] == "ws://world:8800" and "--body" not in _env(home / "life.env")["LIFE_ARGS"]
-    change = next(c for c in ran if any("brain.embodiment.change_body" in w for w in c))
-    assert change[-1] == "human_adult"
+    env = _env(home / "life.env")
+    assert env["WORLD"] == "ws://world:8800" and env["LIFE_ARGS"].split()[-2:] == ["--body", "optimus_like"]
+    assert not any("brain.embodiment.change_body" in w for c in ran for w in c)
+    assert "no change of body for its brain" in capsys.readouterr().out
     assert "robot" not in hbp.role_profiles(hbp.load(home))
+    # An owner who keeps the human body in the house: that move is a change of body, recorded.
+    cfg = hbp.load(home)
+    cfg["spark"]["house_body"] = "human_adult"
+    hbp.save(cfg, home)
+    code, ran = _run(tmp_path, monkeypatch, "body", "house")
+    change = next(c for c in ran if any("brain.embodiment.change_body" in w for w in c))
+    assert code == 0 and change[-1] == "human_adult" and hbp.load(home)["spark"]["body"] == "human_adult"
+    assert "--body" not in _env(home / "life.env")["LIFE_ARGS"]
+
+
+def test_up_moves_a_life_born_human_into_the_robot_body_of_the_house_recorded_first(tmp_path, monkeypatch, capsys):
+    """The house's body is the robot's (hbp.HOUSE_BODY): a machine whose life was born in the human body
+    (no ``spark.body`` kept: every life before) has its change of body recorded and checked by ./hbp up,
+    before the life starts, and then lives in the robot body in the house; a second up changes nothing."""
+    monkeypatch.setitem(sys.modules, hbp.__name__, hbp)       # up hands itself to the console's commands
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
+         "--anchors", "", "--no-build", "--cpu", "--owner-uid", "1000:1000")
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    assert "body" not in cfg["spark"] and hbp.body_now(cfg) == "human_adult" and hbp.wanted_body(cfg) == "optimus_like"
+    code, ran = _run(tmp_path, monkeypatch, "up")
+    words = [" ".join(c) for c in ran]
+    change = [i for i, w in enumerate(words) if "brain.embodiment.change_body" in w]
+    up = [i for i, w in enumerate(words) if " up -d " in w + " "]
+    assert change and up and change[0] < up[0] and ran[change[0]][-1] == "optimus_like"
+    assert "human_adult to optimus_like" in capsys.readouterr().out
+    assert hbp.load(home)["spark"]["body"] == "optimus_like"
+    assert _env(home / "life.env")["LIFE_ARGS"].split()[-2:] == ["--body", "optimus_like"]
+    _, ran = _run(tmp_path, monkeypatch, "up")
+    assert not any("brain.embodiment.change_body" in w for c in ran for w in c)
+    # The owner's --body in the house wins over the house's default.
+    cfg = hbp.load(home)
+    cfg["spark"]["life_args"] = "--body human_adult"
+    assert hbp.house_body(cfg) == "human_adult" and hbp.wanted_body(cfg) == "human_adult"
 
 
 def test_hbp_refuses_a_robot_configuration_without_an_e_stop(tmp_path, monkeypatch):
