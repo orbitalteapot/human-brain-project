@@ -359,11 +359,14 @@ class Pastimes:
         day grows ``GROW``, one dry for ``THIRSTY_DAYS`` days or more loses ``WILT``; a patch grown
         again with no crop on it has a new one (``_new_crop``)."""
         world = self.world
+        today = world.day
+        if self.grew_day == today:
+            return                                         # each tick but the first of a day: nothing
         if self.grew_day is None:
-            self.grew_day = self.first_day = world.day
-        if world.day - self.grew_day > 366:
-            self.grew_day = world.day - 366                # a jump of years: the last one's days
-        while self.grew_day < world.day:
+            self.grew_day = self.first_day = today
+        if today - self.grew_day > 366:
+            self.grew_day = today - 366                    # a jump of years: the last one's days
+        while self.grew_day < today:
             day = self.grew_day
             self.grew_day += 1
             if not self.growing():
