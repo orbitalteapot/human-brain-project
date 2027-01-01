@@ -251,7 +251,9 @@ deleted, and `PATH.prev` is read instead; if that cannot be read either, the hou
 fresh. Each part is put back only where it still fits the house as it is now (an imported
 home, a varied one, an edited `house.json`): an id it no longer has is skipped, and a house kept
 in another house (`--home` changed) puts back no places, only the clock, the being, the names
-and what the garden's ids still match. The world says
+and what the garden's ids still match. That house's file is set aside first, renamed
+`PATH.house-<its name>-<time>` and never written over, so going back to that house is stopping
+the world and renaming it back. The world says
 at start where the house is kept, what it restored and each thing it skipped:
 
 ```

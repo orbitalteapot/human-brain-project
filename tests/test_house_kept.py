@@ -371,13 +371,22 @@ def test_a_house_kept_in_another_house_puts_back_no_places(tmp_path):
     state.write_text(json.dumps(kept))
     server = _start(state)
     try:
-        snap = server.client(timeout=60).snapshot()
+        client = server.client(timeout=60)
+        snap = client.snapshot()
+        _keep(client)                        # this house's saves never write over the earlier home's
+        _keep(client)
     finally:
         said = _stop(server)
     assert "the places: kept in the house an earlier home, and this is designed" in said
+    assert "(the house kept there is set aside: house-state.json.house-an-earlier-home-" in said
     ada = _agent(snap, "Ada")
     assert ada["holding"] is None and ada["needs"]["energy"] == pytest.approx(0.42, abs=0.01)
     assert _thing(snap, "cup")["on"] == "counter" and snap["pastimes"]["crops"] == {"vegetable_patch": 2}
+    # The earlier home's file is whole beside it, set aside under its name: going back is renaming it back.
+    aside = list(tmp_path.glob("house-state.json.house-an-earlier-home-*"))
+    assert len(aside) == 1 and json.loads(aside[0].read_text()) == kept
+    assert json.loads(state.read_text())["house"] == "designed"
+    assert json.loads(state.with_name(state.name + ".prev").read_text())["house"] == "designed"
 
 
 @needs_godot
@@ -539,10 +548,12 @@ def test_hbp_world_says_when_the_house_was_kept_and_asks_the_world_for_a_fresh_o
     (volume / "house-state.json.prev").write_text("{}")
     (volume / "house-state.json.fresh-20270101-052300").write_text("{}")
     (volume / "house-state.json.prev.unread-20270101-052301").write_text("{")
+    (volume / "house-state.json.house-an-earlier-home-20270101-052302").write_text("{}")
     said = json.loads(subprocess.run([sys.executable, "-c", hbp.HOUSE_PROBE, str(volume / "house-state.json")],
                                      capture_output=True, text=True, check=True).stdout)
     assert said["kept"] and said["saved_at"] == 1798781106.5 and not said["asked"]
-    assert said["aside"] == ["house-state.json.fresh-20270101-052300", "house-state.json.prev.unread-20270101-052301"]
+    assert said["aside"] == ["house-state.json.fresh-20270101-052300", "house-state.json.house-an-earlier-home-20270101-052302",
+                             "house-state.json.prev.unread-20270101-052301"]
     monkeypatch.setattr(hbp, "exec_in", lambda cfg, home, docker, service, command:
                         subprocess.CompletedProcess(command, 0, json.dumps(said) + "\n", ""))
     assert hbp.main(["world"]) == 0

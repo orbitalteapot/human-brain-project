@@ -22,7 +22,8 @@
 # between the two moves, PATH.tmp whole: taken in place at the next start). At start PATH is read; a file that cannot be read (or is of a newer version) is set aside (renamed
 # with the time, never deleted) and PATH.prev is read instead; if that cannot be read either, the
 # house starts fresh. Each part is restored only where it still fits the house as it is now: an id
-# this house has not is skipped, and said; kept in another house (--home changed), no places are.
+# this house has not is skipped, and said; kept in another house (--home changed), no places are,
+# and that house's file is set aside (PATH.house-<its name>-<time>) before this one writes over it.
 #
 # Two requests come as files beside it (looked for once a second): PATH.stop, keep the house now
 # and quit (deploy/container/world.sh makes it when the container is stopped, the systemd unit
@@ -151,6 +152,15 @@ func _aside(file: String, reason: String) -> String:
 	if DirAccess.rename_absolute(file, to) != OK:
 		return "(not renamed: %s stays)" % file.get_file()
 	return to.get_file()
+
+
+## The reason a kept house of another house is set aside under: "house-" and its name, with only
+## letters, digits, "-" and "_" kept of it ("house-unknown" when it has none).
+static func _house_reason(house: String) -> String:
+	var out := ""
+	for c in house:
+		out += c if (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "-" or c == "_" else "-"
+	return "house-" + (out if out.replace("-", "") != "" else "unknown")
 
 
 ## Sets the kept house (and the one before it) aside, renamed with why and the time; their new
@@ -487,9 +497,12 @@ func restore() -> void:
 	else:
 		# Another house (--home changed): its places mean nothing here. The clock, the beings (where
 		# a being appears), whose names they know and the rest are kept; the garden by the ids it has.
+		# The file of that house is set aside, named for it, before this house writes over it: going
+		# back to that house is renaming it back, not finding its places gone.
+		var aside := set_aside(_house_reason(kept_in))
 		skipped.append("the places: kept in the house %s, and this is %s: the things, the doors, the lamps and where "
 			% [kept_in if kept_in != "" else "?", str(w.house.get("name", "designed"))]
-			+ "everyone was are as this house has them")
+			+ "everyone was are as this house has them (the house kept there is set aside: %s)" % ", ".join(aside))
 		restored["settled"] = w.people.size()
 		_beings(bodies)
 	_names(bodies)
