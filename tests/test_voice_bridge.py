@@ -208,3 +208,31 @@ def test_the_bridge_the_day_trained_is_in_the_checkpoint_the_night_saves(tmp_pat
         living.trainer = None
         living.close()
 
+
+def test_the_nights_judgement_of_the_bridge_is_what_the_night_keeps_beside_its_fast_consolidation(tmp_path):
+    """The day's change to the bridge is undone at night (too few moments held out to tell); its layer's
+    fast trace helped and is made permanent. What the night's brain takes (and its checkpoint keeps, and
+    the living brain takes back in the morning) is the judged bridge with the consolidation in it."""
+    from test_plasticity import _layer, _taught_layers
+
+    living, _, bridge = _living_with_bridge(tmp_path)
+    try:
+        bridge.begin_day()
+        night = {k: v.clone() for k, v in bridge.state_dict().items()}
+        with torch.no_grad():
+            bridge.project.weight.add_(torch.randn_like(bridge.project.weight))    # the day's change
+        fast = living.fast
+        _taught_layers(fast, "voice_bridge.project", "hippocampus.retrieval_query")          # it helps
+        group, index, _ = _layer(fast, "voice_bridge.project")
+        trace = group.change(index).clone()
+        phases = living._phases()
+        phases["voice"](0.01)
+        how = living._fast_decision["report"]["layers"]["by_layer"]["voice_bridge.project"]["consolidated"]
+        judged = night["project.weight"] + how["lambda"] * trace
+        assert torch.allclose(bridge.project.weight, judged, atol=1e-5)          # undone, and consolidated
+        kept = living.trainer.model.state_dict()["voice_bridge.project.weight"]
+        assert torch.allclose(kept, judged, atol=1e-5)                             # what the night keeps
+        assert float(living.trainer.model.state_dict()["voice_bridge.gain"]) == float(night["gain"])
+    finally:
+        living.trainer = None
+        living.close()

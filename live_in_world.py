@@ -936,6 +936,7 @@ class Living:
 
         self._settle_turn(close=True)    # think: it fell asleep thinking
         self._day_at_night()             # day learning: kept or dropped before the night trains
+        self._voice_at_night()           # the voice bridge's day: kept or undone before its fast trace is
         self._fast_at_night()            # fast connections: kept (into the weights) or let go
         self.save()
         args, cfg = self.args, self.cfg
@@ -1033,13 +1034,10 @@ class Living:
                 voice=(lambda prompt: voice.word(prompt, purpose="reply")) if voice else None)
         # <<< life memory
         # The bridge to a local borrowed voice: the day's change kept where it lowered the held-out
-        # loss, undone where not (brain/regions/voice_bridge.py)
-        if self.mind is not None and getattr(self.mind, "voice_bridge", None) is not None:
-            mind = self.mind
-
-            def voice(minutes: float) -> Dict[str, object]:
-                with self.lock:
-                    judged = mind.night_of_the_voice()
+        # loss, undone where not (brain/regions/voice_bridge.py), as the night began (_voice_at_night)
+        judged = getattr(self, "_voice_decision", None)
+        if judged is not None:
+            def voice(minutes: float, judged=judged) -> Dict[str, object]:
                 return {"summary": f"the voice bridge's day {'kept' if judged.get('kept') else 'undone'}"
                                    f" ({judged})", "kept": bool(judged.get("kept"))}
             phases["voice"] = voice
@@ -1657,6 +1655,22 @@ class Living:
             self._day_decision = day.night()
             day.rest()                          # its tensors let go: the night's trainer has the memory
         print(f"[night] day: {self._day_decision['summary']}")
+
+    def _voice_at_night(self) -> None:
+        """The start of the night, under the life's lock: the bridge to its local voice judged
+        (``Mind.night_of_the_voice``: the day's change kept where it lowered the held-out loss, undone
+        where not) before its layer's fast trace is consolidated into it and before the night's trainer
+        takes the living brain's weights, so what the night keeps, and the morning takes back, is the
+        judged bridge with what the fast trace made permanent. Its phase (``voice``) says the decision."""
+        self._voice_decision = None
+        mind = getattr(self, "mind", None)
+        if mind is None or getattr(mind, "voice_bridge", None) is None:
+            return
+        with self.lock:
+            try:
+                self._voice_decision = mind.night_of_the_voice()
+            except Exception as error:  # noqa: BLE001 — a judgement that fails leaves the bridge as it is
+                self._voice_decision = {"kept": False, "why": f"failed: {type(error).__name__}: {error}"}
 
     def _day_row(self) -> None:
         """The night's ``day`` row: the decision with its numbers, as a phase's row is written."""

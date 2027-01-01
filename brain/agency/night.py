@@ -90,7 +90,7 @@ GRACE_SECONDS = 30.0
 WATCH_SECONDS, WATCH_MAX = 0.1, 5.0
 #: Short phases run first when a caller provides them, outside the default order: the
 #: diary is written about the day before the night changes anything (brain/memory/diary.py),
-#: and the voice bridge's day is kept or undone (brain/regions/voice_bridge.py).
+#: and the voice bridge's day is said kept or undone (brain/regions/voice_bridge.py: judged as the night began).
 EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02), ("voice", 0.01))
 
 
