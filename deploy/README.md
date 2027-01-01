@@ -26,7 +26,7 @@ folders, tokens and keys, and starts them. Three commands a machine: `./hbp setu
 | `container/clock.py` | the schedules by the house's clock (`world/locale.json`): the 05:30 battery, the 06:10 anchor, the Sunday walk, the gateway's names when the registry changes |
 | `container/fence.py` | the firewall of its computer's gateway and SearXNG (the public internet only; on the gateway PC, the Spark's address alone at port 47480, and 47481 for the code writer), and the check they make before they start |
 | `container/bridge.py` | the life pass of a withdrawal, from the owner's container to a life container, through a socket `./hbp` holds for that one run |
-| `container/world.sh` | the Godot world server in its container: `gpu` (Xvfb + VirtualGL EGL), `cpu` (llvmpipe), `host` (the desktop's display), `headless` |
+| `container/world.sh` | the Godot world server in its container: `gpu` (Xvfb + VirtualGL EGL), `cpu` (llvmpipe), `host` (the desktop's display), `headless`; the house kept across restarts in its volume (`/srv/hbp/world/house-state.json`), and a stop asks the world to keep it first |
 | `container/health.py` | the containers' health checks |
 | `container/seccomp-life.json`, `seccomp_life.py`, `seccomp-default.json` | the life's seccomp profile: Docker's own default (moby/profiles, pinned, unchanged in `seccomp-default.json`) plus what the gate's sandbox needs; `seccomp_life.py` writes, checks and refreshes it |
 | `container/apparmor-hbp-life` | the life's AppArmor profile `hbp-life`: Docker's `docker-default` plus `userns,` and the sandbox's mounts (`./hbp setup spark` loads it) |
