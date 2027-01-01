@@ -174,6 +174,10 @@ static func furniture(kind: String, root: Node3D, furn: Dictionary, w: float, d:
 			near(P.sphere(0.12, assets.plain(col.darkened(0.1), 1.0), Vector3(0.3, top, 0.2), root, Vector3(1, 0.7, 1)))
 		"vegetable patch", "flower bed":
 			P.box(Vector3(w, top, d), assets.plain(col, 1.0), Vector3(0, top * 0.5, 0), root)
+			var snow_cap := P.box(Vector3(w + 0.04, 0.06, d + 0.04), assets.plain(Color(0.93, 0.94, 0.97), 0.9),
+				Vector3(0, top + 0.03, 0), root)              # the snow lying on it (``season``)
+			snow_cap.name = "bed_snow"
+			snow_cap.visible = false
 			var rows := maxi(1, int(minf(w, d) / 0.45))
 			var along_x := w >= d
 			var bloom := [Color(0.9, 0.25, 0.3), Color(0.95, 0.8, 0.2), Color(0.6, 0.35, 0.8), Color(0.95, 0.95, 0.9)]
@@ -287,7 +291,7 @@ static func _cabinet(kind: String, root: Node3D, col: Color, w: float, d: float,
 
 ## The flower beds and the vegetable patch through the year (builder.gd's set_season): their plants
 ## show from April to October unless snow covers them (``cover`` half or more), their flowers from
-## May to August; with no date, summer.
+## May to August; with no date, summer. Snow covering them lies on them too (``bed_snow``).
 static func season(nodes: Dictionary, layout, date: String, cover: float) -> void:
 	var month := int(date.split("-")[1]) if date.count("-") == 2 else 7
 	for fid in nodes:
@@ -301,6 +305,9 @@ static func season(nodes: Dictionary, layout, date: String, cover: float) -> voi
 			plants.visible = month >= 4 and month <= 10 and cover < 0.5
 		if flowers != null:
 			flowers.visible = month >= 5 and month <= 8 and cover < 0.5
+		var snow = node.find_child("bed_snow", true, false)
+		if snow != null:
+			snow.visible = cover >= 0.5
 
 
 ## Takes the child called ``name`` out of ``node`` (what show_thing or show_furniture drew last), and

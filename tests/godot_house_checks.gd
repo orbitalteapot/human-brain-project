@@ -270,6 +270,8 @@ func _drawn() -> Dictionary:
 		seen.append(shown)
 	out["garden_flowers"] = seen
 	holder.free()
+	world.builder.set_season(world.season_view())          # 21 January: snow lies on the beds
+	out["bed_snow"] = world.builder.furniture_nodes["vegetable_patch"].find_child("bed_snow", true, false).visible
 	return out
 
 

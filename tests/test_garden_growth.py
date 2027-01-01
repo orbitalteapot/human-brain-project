@@ -129,3 +129,4 @@ def test_godot_draws_the_tower_the_marks_and_the_snowman():
     assert out["snowman"] == 3 + 2 + 1                  # three balls, two coal eyes and a carrot nose
     # The flowers along the house bloom from May to September, never in the snow.
     assert out["garden_flowers"] == [[False] * 3, [True] * 3, [False] * 3]
+    assert out["bed_snow"] is True                      # the snow lies on the vegetable patch too
