@@ -59,6 +59,29 @@ TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social of 4 tempera
             workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=32, param_dtype="fp32",
             sequence_length=3, scene_objects=8, negative_queue_size=64, lifetime_experience_hours=1.0,
             episodic_capacity=2000, dropout=0.0, learning_rate=1e-3, warmup_steps=10)
+#: What the study's life learns by living (``Living``), recorded with a trained brain so that a brain
+#: trained without it is trained again: its cache was made by a life that did not.
+LIVING = "the inner compass and the instincts learn by living"
+
+
+class Living:
+    """What the study's life learns from each moment it lives, as the life's own does: the inner
+    compass's calibration, places and goals (``life.learn_compass``) and the instincts' gains
+    (``life.tune_instincts``), both by their own rules and only while a day learns. The life's day
+    learner (``brain/day_learning.py``: the fast weights on every layer and the nights that judge them)
+    is not run here, as in every round of the study before it; without this the compass never learnt
+    how far a turn turns it (its gain stays at birth's 0), so its heading never moved and the
+    ``heading`` probe could only read chance."""
+
+    learning = True
+
+    def observe(self, outputs) -> None:
+        """The day learner's record of a moment: nothing to record here."""
+
+    def work(self) -> None:
+        """The day learner's work between moments: none here."""
+
+
 #: The resting moods of the four rooms' people (``FakeWorld``'s ``temperament``), and how often
 #: something unseen moves a mood there, in seconds (``mood_news``; 900 for most people).
 TEMPERAMENTS = (-0.4, 0.0, 0.4, 0.8)
@@ -180,7 +203,7 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
     if not saved.get("saved", True):
         raise RuntimeError(f"the trained brain was not saved: {saved}")
     write_config_sidecar(cfg, path)
-    (cache / "trained.json").write_text(json.dumps({"rounds": rounds, "seed": seed, "settings": TINY,
+    (cache / "trained.json").write_text(json.dumps({"rounds": rounds, "seed": seed, "settings": TINY, "living": LIVING,
                                                     "seconds": round(trainer.training_seconds, 1)}))
     return trainer
 
@@ -214,7 +237,7 @@ def lessons(trainer, cfg, data: Dict[str, Path], step: Optional[Callable[[str, C
                         mood_spacing=MOOD_SPACING, mood_settle=MOOD_SETTLE, day_ticks=DAY_TICKS)
               for i in range(4)]
     worlds += [FakeWorld.feeding(seed=10 + i, render=True, day_ticks=DAY_TICKS) for i in range(2)]
-    life = Life(trainer, worlds, guidance=0.5)
+    life = Life(trainer, worlds, guidance=0.5, day=Living())
     loaders = {
         "media": DataLoader(MediaWindowDataset(data["film"], cfg, sequence_length=3), batch_size=2),
         "text": DataLoader(TextCorpusDataset(data["books"], cfg, sequence_length=2), batch_size=2),
@@ -251,7 +274,7 @@ def load(cache: Path):
     if not path.exists() or not info.exists():
         return None
     trained = json.loads(info.read_text())
-    if trained.get("settings") != json.loads(json.dumps(TINY)):
+    if trained.get("settings") != json.loads(json.dumps(TINY)) or trained.get("living") != LIVING:
         return None
     cfg = read_config_sidecar(path) or tiny_config()
     payload = load_payload(path, map_location="cpu")
