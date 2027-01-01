@@ -895,3 +895,16 @@ def test_the_units_remove_the_link_relay_as_they_stop_where_the_host_python_need
     assert "hbp-link-agent" in C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True), agent=True)
     monkeypatch.setattr(AG, "psk_python", lambda: "/usr/bin/python3.13")
     assert "ExecStopPost" not in C.unit_text(hbp, cfg, tmp_path, hbp.Docker(dry=True)), "no relay to stop"
+
+
+def test_the_worlds_shader_cache_is_never_kept_in_its_volume():
+    """Mesa's CPU renderer compiles shaders for the CPU it runs on: a cache kept in the world's
+    volume (its HOME) and read on another CPU, after a move or a host change, crashes Godot with
+    "Illegal instruction". The container keeps it in its own /tmp, new at every start, and
+    clears one an older world left; the systemd unit keeps it in the runtime folder."""
+    script = (REPO / "deploy" / "container" / "world.sh").read_text()
+    assert "MESA_SHADER_CACHE_DIR=/tmp/mesa-shader-cache" in script and "export MESA_SHADER_CACHE_DIR" in script
+    assert 'rm -rf "$HOME/.cache/mesa_shader_cache"' in script
+    assert script.index("MESA_SHADER_CACHE_DIR") < script.index('GODOT="$(')
+    unit = (REPO / "deploy" / "systemd" / "hbp-world.service").read_text()
+    assert "Environment=MESA_SHADER_CACHE_DIR=%t/hbp-world-mesa" in unit

@@ -17,6 +17,14 @@ PROJECT="$CODE/world/realistic"
 HOME=/srv/hbp/world
 export HOME
 umask 077
+# Mesa's shader cache (its CPU renderer compiles shaders for the CPU it runs on) in the
+# container's own /tmp, new at every start, never in the world's volume: a world moved to
+# another PC, or a machine whose CPU changed, would run code compiled for another CPU (Godot
+# dies on "Illegal instruction"), and the nightly backup would carry it. One an older world
+# left in the volume goes.
+MESA_SHADER_CACHE_DIR=/tmp/mesa-shader-cache
+export MESA_SHADER_CACHE_DIR
+rm -rf "$HOME/.cache/mesa_shader_cache"
 GODOT="$(python "$PROJECT/get_godot.py" --print)"
 [ -x "$GODOT" ] || { echo "[world] no Godot in this image (./hbp build --role world)" >&2; exit 1; }
 mkdir -p "$HOME/godot-import"

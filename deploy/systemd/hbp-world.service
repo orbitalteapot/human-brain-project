@@ -14,6 +14,9 @@ After=graphical-session.target network-online.target
 Type=simple
 WorkingDirectory=%h/human-brain-project
 Environment=DISPLAY=:0
+# Mesa's shader cache in the runtime folder, new at every boot: a software renderer's shaders
+# are compiled for this CPU, and a cache kept from another would crash the world.
+Environment=MESA_SHADER_CACHE_DIR=%t/hbp-world-mesa
 EnvironmentFile=-%h/.config/hbp/world.env
 ExecStart=/bin/sh -c 'exec "$(%h/human-brain-project/.venv/bin/python world/realistic/get_godot.py --print)" --path world/realistic -- --server --port 8800 --quality high --house-state %h/.local/state/hbp/house-state.json $$WORLD_ARGS'
 ExecStop=/bin/sh -c 'touch %h/.local/state/hbp/house-state.json.stop; i=0; while kill -0 $$MAINPID 2>/dev/null && [ $$i -lt 250 ]; do i=$$((i + 1)); sleep 0.1; done'

@@ -129,7 +129,9 @@ def test_a_life_in_the_godot_world(tmp_path):
         living.run(6)
         assert living.identity.name is None
         owner.say("your name is Nova")
-        living.until(lambda life: life.identity.name == "Nova", 40)
+        # Its owner's words come over their own connection in real time while lockstep ticks run
+        # as fast as the life acts: a busy machine delivers them later in ticks (it stops when named).
+        living.until(lambda life: life.identity.name == "Nova", 200)
         assert living.identity.name == "Nova" and being.name == "Nova"
         assert "Nova" in [a["name"] for a in world.snapshot()["agents"]]
         kept = json.loads((tmp_path / "brain.pt.identity.json").read_text())
