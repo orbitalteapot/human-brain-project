@@ -475,3 +475,25 @@ def test_a_call_ended_and_begun_again_before_the_next_tick_is_not_ended_by_the_f
                     said = data.get("said", said)
                     ended += [data] if "ended" in data else []
             assert said == "hello" and not ended
+
+
+def test_a_connection_that_neither_shares_nor_calls_pays_for_its_pictures_before_any_reply(tmp_path):
+    """Binary messages from a connection with no share and no call are charged to its budget before
+    anything is answered: past it, the connection is closed (as for any message), not answered forever."""
+    pytest.importorskip("websockets")
+    from websockets.exceptions import ConnectionClosed
+
+    from world.join_tokens import VISITOR_BUDGET
+
+    with _server(tmp_path) as port, _connect(port) as ws:
+        closed = None
+        try:
+            for _ in range(int(VISITOR_BUDGET[1]) + 50):
+                ws.send(b"F" + b"\0" * 64)
+            while True:
+                ws.recv(5)
+        except ConnectionClosed as error:
+            closed = error
+        except TimeoutError:
+            pass
+        assert closed is not None and closed.rcvd is not None and closed.rcvd.code == 1008

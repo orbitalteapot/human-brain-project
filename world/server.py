@@ -742,8 +742,11 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 raw = received.get("text")
                 if raw is None:                        # a binary message: a shared screen's picture or sound
                     data = received.get("bytes") or b""
+                    if not budget.spend():             # charged first, whoever sends it (shares, calls or not)
+                        await ws.close(code=1008, reason="too many messages")
+                        return
                     if calling["who"] is not None and getattr(world, "activities", None) is not None:
-                        if not budget.spend() or not share_bytes.spend(len(data)):
+                        if not share_bytes.spend(len(data)):
                             await ws.close(code=1008, reason="too much at once")
                             return
                         async with hub.lock:                # the caller's camera and microphone
@@ -756,7 +759,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     if sharing is None or getattr(world, "activities", None) is None:
                         await ws.send_text(json.dumps({"type": "error", "error": "messages here are JSON text"}))
                         continue
-                    if not budget.spend() or not share_bytes.spend(len(data)):
+                    if not share_bytes.spend(len(data)):
                         await ws.close(code=1008, reason="too much at once")
                         return
                     async with hub.lock:
