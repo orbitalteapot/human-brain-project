@@ -18,8 +18,8 @@
 # private is ever written: no picture, no sound, no one's words.
 #
 # The file: JSON, with "version" (VERSION). It is written whole to PATH.tmp, the last one moved to
-# PATH.prev, and PATH.tmp moved to PATH: a cut at any moment leaves PATH or PATH.prev whole. At
-# start PATH is read; a file that cannot be read (or is of a newer version) is set aside (renamed
+# PATH.prev, and PATH.tmp moved to PATH: a cut at any moment leaves PATH or PATH.prev whole (or, cut
+# between the two moves, PATH.tmp whole: taken in place at the next start). At start PATH is read; a file that cannot be read (or is of a newer version) is set aside (renamed
 # with the time, never deleted) and PATH.prev is read instead; if that cannot be read either, the
 # house starts fresh. Each part is restored only where it still fits the house as it is now: an id
 # this house has not is skipped, and said.
@@ -74,9 +74,16 @@ func open(the_world, file: String, fresh: bool, seconds: float = EVERY) -> void:
 	var dir := path.get_base_dir()
 	if dir != "" and not DirAccess.dir_exists_absolute(dir):
 		DirAccess.make_dir_recursive_absolute(dir)
-	for request in [".stop", ".tmp"]:
-		if FileAccess.file_exists(path + request):
-			DirAccess.remove_absolute(path + request)        # a stop asked of a world that is gone
+	if FileAccess.file_exists(path + ".stop"):
+		DirAccess.remove_absolute(path + ".stop")          # a stop asked of a world that is gone
+	var recovered := ""
+	if FileAccess.file_exists(path + ".tmp"):
+		# Cut between moving the last one to .prev and the new one in place: the new one is whole.
+		if not FileAccess.file_exists(path) and read_file(path + ".tmp").has("data") \
+				and DirAccess.rename_absolute(path + ".tmp", path) == OK:
+			recovered = "the one written last (%s) taken in place" % (path + ".tmp").get_file()
+		else:
+			DirAccess.remove_absolute(path + ".tmp")       # a write cut short: the file before it stands
 	if FileAccess.file_exists(path + ".fresh"):
 		DirAccess.remove_absolute(path + ".fresh")
 		fresh = true
@@ -103,8 +110,11 @@ func open(the_world, file: String, fresh: bool, seconds: float = EVERY) -> void:
 					" either" if not problems.is_empty() else "", second["error"], _aside(path + ".prev", "unread")])
 			problems.append("a fresh house" if not problems.is_empty() else "none kept yet: a fresh house")
 		why = "; ".join(problems)
+	if recovered != "":
+		why = recovered + ("; " + why if why != "" else "")
 	if not _read.is_empty():
-		_keep_clock(_read.get("clock", {}))
+		var clock = _read.get("clock", {})
+		_keep_clock(clock if clock is Dictionary else {})
 
 
 ## The kept house in a file: {"data": the JSON object} or {"error": why} ("none" when there is
@@ -276,8 +286,8 @@ func collect() -> Dictionary:
 			continue                                   # the day's variation's own (house.gd)
 		var p: Vector3 = w.thing_position(t)
 		var e := {"kind": t.kind, "on": t.on, "x": C.r4(p.x), "y": C.r4(p.y), "open": t.open, "lit": t.lit, "full": t.full}
-		if t.held_by != null and w.agents.has(t.held_by):
-			var holder = w.agents[t.held_by]
+		if t.held_by != null and w.agents.has(t.held_by) and w.agents[t.held_by].kind != "visitor":
+			var holder = w.agents[t.held_by]            # (a visitor's: where their hand was, never their name)
 			e["held_by"] = holder.name
 			e["hand"] = "both" if holder.holding == t.id and holder.left == t.id else ("left" if holder.left == t.id else "main")
 		if not layout_ids.has(str(t.id)):
